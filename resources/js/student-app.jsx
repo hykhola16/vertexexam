@@ -1030,7 +1030,7 @@ function AppScaffold(props) {
     );
 }
 
-function HomePage({ bootstrap, navigate, theme, onToggleTheme }) {
+function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
     const firstName = bootstrap.user.name.split(' ')[0] || 'Student';
     const readinessScore = Math.round(bootstrap.readiness.score || 0);
     const accuracy = bootstrap.overview.accuracy || 0;
@@ -1307,6 +1307,213 @@ function HomePage({ bootstrap, navigate, theme, onToggleTheme }) {
                     </button>
                 </div>
             </div>
+        </div>
+    );
+}
+
+function HomePage({ bootstrap, navigate }) {
+    const [bannerIndex, setBannerIndex] = useState(0);
+    const [bannerPaused, setBannerPaused] = useState(false);
+    const homeUi = bootstrap.ui?.home || {};
+    const overview = bootstrap.overview || {};
+    const readiness = bootstrap.readiness || {};
+    const recommendation = bootstrap.recommendation || {};
+    const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
+        ? homeUi.banners
+        : homeBannerCards;
+    const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length
+        ? homeUi.exam_categories
+        : homeExamCategories;
+    const homePerformanceCards = [
+        { icon: CheckCircle2, label: 'Accuracy', value: `${overview.accuracy || 0}%` },
+        { icon: Sparkles, label: 'Readiness', value: `${readiness.score || 0}%` },
+        { icon: Flame, label: 'Streak', value: `${overview.streak || 0} Days` },
+        { icon: Trophy, label: 'Mock Avg', value: `${overview.mock_average || 0}` },
+    ];
+    const categoryIcons = [Layers3, BadgeInfo, Gauge, ClipboardCheck];
+
+    const openHomeMentor = () => navigate('/practice');
+    const openHomeMock = () => navigate('/mock?view=full');
+
+    const handleBannerPress = (banner) => {
+        if (banner?.action_type === 'profile') {
+            navigate('/profile');
+            return;
+        }
+
+        if (banner?.action_type === 'mock_center' || banner?.action_type === 'mock') {
+            openHomeMock();
+            return;
+        }
+
+        navigate(derivePath(banner?.action_type || 'practice'));
+    };
+
+    const handleCategoryPress = (category) => {
+        if (category?.active && category?.action_type !== 'none') {
+            openHomeMock();
+            return;
+        }
+
+        navigate('/mock');
+    };
+
+    useEffect(() => {
+        if (bannerPaused || resolvedHomeBanners.length <= 1) {
+            return undefined;
+        }
+
+        const interval = window.setInterval(() => {
+            setBannerIndex((current) => (current + 1) % resolvedHomeBanners.length);
+        }, 3000);
+
+        return () => window.clearInterval(interval);
+    }, [bannerPaused, resolvedHomeBanners.length]);
+
+    return (
+        <div className="space-y-4 pb-12">
+            <div className="home-banner-shell">
+                <div
+                    className="overflow-hidden rounded-[28px]"
+                    onMouseEnter={() => setBannerPaused(true)}
+                    onMouseLeave={() => setBannerPaused(false)}
+                    onTouchStart={() => setBannerPaused(true)}
+                    onTouchEnd={() => setBannerPaused(false)}
+                >
+                    <div
+                        className="home-banner-track"
+                        style={{
+                            gap: 0,
+                            overflow: 'visible',
+                            transform: `translateX(-${bannerIndex * 100}%)`,
+                            transition: 'transform 420ms ease',
+                        }}
+                    >
+                        {resolvedHomeBanners.map((banner) => (
+                            <button
+                                key={banner.id || banner.title}
+                                type="button"
+                                className={clsx('home-banner-card', `home-banner-card--${banner.tone || 'blue'}`)}
+                                onClick={() => handleBannerPress(banner)}
+                            >
+                                <span className="home-banner-orb home-banner-orb--one" />
+                                <span className="home-banner-orb home-banner-orb--two" />
+                                <div className="home-banner-copy">
+                                    <p className="home-banner-eyebrow">{banner.eyebrow}</p>
+                                    <h2 className="home-banner-title">{banner.title}</h2>
+                                    <p className="home-banner-subtitle">{banner.subtitle}</p>
+                                    <span className="home-banner-cta">{banner.cta}</span>
+                                </div>
+                                <div className="home-banner-visual">
+                                    <div className="home-banner-visual__screen">
+                                        <span className="home-banner-visual__bar home-banner-visual__bar--wide" />
+                                        <span className="home-banner-visual__bar" />
+                                        <span className="home-banner-visual__bar home-banner-visual__bar--short" />
+                                    </div>
+                                    <div className="home-banner-visual__card" />
+                                    <div className="home-banner-visual__badge">{bootstrap.user.name.slice(0, 1).toUpperCase()}</div>
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="home-banner-dots">
+                    {resolvedHomeBanners.map((banner, index) => (
+                        <button
+                            key={banner.id || `dot-${index}`}
+                            type="button"
+                            className={clsx('home-banner-dot', index === bannerIndex && 'home-banner-dot--active')}
+                            onClick={() => setBannerIndex(index)}
+                            aria-label={`Go to banner ${index + 1}`}
+                        />
+                    ))}
+                </div>
+            </div>
+
+            <div className="home-stats-strip">
+                {homePerformanceCards.map(({ icon: Icon, label, value }) => (
+                    <div key={label} className="home-stat-card">
+                        <span className="home-stat-card__shine" />
+                        <div className="home-stat-card__icon-wrap">
+                            <Icon className="home-stat-card__icon" />
+                        </div>
+                        <p className="home-stat-card__label">{label}</p>
+                        <p className="home-stat-card__value">{value}</p>
+                    </div>
+                ))}
+            </div>
+
+            <button type="button" className="home-action-card home-action-card--mentor" onClick={openHomeMentor}>
+                <div className="max-w-[66%]">
+                    <h3 className="home-action-card__title">Let&apos;s improve your score</h3>
+                    <p className="home-action-card__subtitle">{recommendation.reason || 'Target your weak area with guided mentor practice.'}</p>
+                    <span className="home-action-card__button">Improve Now</span>
+                </div>
+                <div className="home-action-card__visual">
+                    <div className="home-action-card__panel home-action-card__panel--back" />
+                    <div className="home-action-card__panel home-action-card__panel--front">
+                        <Sparkles className="home-action-card__icon" />
+                    </div>
+                </div>
+            </button>
+
+            <button type="button" className="home-action-card home-action-card--mock" onClick={openHomeMock}>
+                <div className="max-w-[66%]">
+                    <h3 className="home-action-card__title">Full Mock Test</h3>
+                    <p className="home-action-card__subtitle">100 Qs | 90 mins</p>
+                    <span className="home-action-card__button">Start Mock</span>
+                </div>
+                <div className="home-action-card__visual">
+                    <div className="home-action-card__panel home-action-card__panel--back" />
+                    <div className="home-action-card__panel home-action-card__panel--front">
+                        <ClipboardCheck className="home-action-card__icon" />
+                    </div>
+                </div>
+            </button>
+
+            <section className="home-categories">
+                <div className="home-categories__header">
+                    <h2 className="home-section-title">Exam Categories</h2>
+                    <span className="home-section-caption">Choose your active exam space</span>
+                </div>
+                <div className="home-categories__grid">
+                    {resolvedExamCategories.map((category, index) => {
+                        const Icon = categoryIcons[index % categoryIcons.length];
+                        return (
+                            <button
+                                key={category.id || category.title}
+                                type="button"
+                                className="home-category-card"
+                                onClick={() => handleCategoryPress(category)}
+                            >
+                                <div className="home-category-card__art">
+                                    <div className="home-category-card__art-tile">
+                                        <Icon className="home-category-card__icon" />
+                                    </div>
+                                    <span className="home-category-card__art-dot" />
+                                </div>
+                                <p className="home-category-card__title">{category.title}</p>
+                                <span className={clsx('home-category-card__status', category.active ? 'home-category-card__status--active' : 'home-category-card__status--muted')}>
+                                    {category.status}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+            </section>
+
+            <button type="button" className="home-referral-card" onClick={() => navigate('/profile')}>
+                <div>
+                    <h3 className="home-referral-card__title">Refer &amp; Earn</h3>
+                    <p className="home-referral-card__subtitle">Invite friends and earn AI coins + premium rewards.</p>
+                </div>
+                <div className="home-referral-card__visual">
+                    <span className="home-referral-card__coin" />
+                    <span className="home-referral-card__coin home-referral-card__coin--small" />
+                    <span className="home-referral-card__button">Invite Friends</span>
+                </div>
+            </button>
         </div>
     );
 }

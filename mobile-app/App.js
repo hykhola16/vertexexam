@@ -11,14 +11,15 @@ import {
   Modal,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   UIManager,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -33,6 +34,7 @@ const tabs = [
 ];
 
 const previousAttemptsData = [];
+const HOME_BANNER_GAP = 12;
 
 const fullMockData = [];
 
@@ -978,9 +980,11 @@ export default function App() {
   };
 
   return (
-    <ThemeContext.Provider value={themeValue}>
-      <AppBody {...value} />
-    </ThemeContext.Provider>
+    <SafeAreaProvider>
+      <ThemeContext.Provider value={themeValue}>
+        <AppBody {...value} />
+      </ThemeContext.Provider>
+    </SafeAreaProvider>
   );
 }
 
@@ -1049,6 +1053,9 @@ function AppBody({
   toggleCommunitySolved,
   submitCommunityReply,
 }) {
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const compactTabBar = screenWidth < 380;
   const { palette, theme, themeStyles, toggleTheme } = useThemeMode();
   const [mockView, setMockView] = useState('overview');
   const [subjectFilter, setSubjectFilter] = useState('All');
@@ -1090,6 +1097,7 @@ function AppBody({
   const isMockSubscreen = mockView !== 'overview';
   const mockViewLabel = getMockViewLabel(mockView);
   const homeBannerWidth = Math.min(Dimensions.get('window').width - 32, 388);
+  const homeBannerSnapInterval = homeBannerWidth + HOME_BANNER_GAP;
   const homeBannerCount = resolvedHomeBanners.length;
   const homePerformanceCards = [
     { icon: 'checkbox-outline', label: 'Accuracy', value: `${overview.accuracy || 0}%` },
@@ -1199,9 +1207,8 @@ function AppBody({
 
   useEffect(() => {
     if (screen !== 'home') return;
-    const width = Math.min(Dimensions.get('window').width - 32, 388);
-    homeBannerRef.current?.scrollTo({ x: homeBannerIndex * width, animated: true });
-  }, [homeBannerIndex, screen]);
+    homeBannerRef.current?.scrollTo({ x: homeBannerIndex * homeBannerSnapInterval, animated: true });
+  }, [homeBannerIndex, homeBannerSnapInterval, screen]);
 
   if (!bootstrap) {
     return (
@@ -1334,12 +1341,12 @@ function AppBody({
                   horizontal
                   pagingEnabled
                   showsHorizontalScrollIndicator={false}
-                  snapToInterval={homeBannerWidth}
+                  snapToInterval={homeBannerSnapInterval}
                   decelerationRate="fast"
                   onTouchStart={() => setHomeBannerPaused(true)}
                   onTouchEnd={() => setHomeBannerPaused(false)}
                   onMomentumScrollEnd={(event) => {
-                    const nextIndex = Math.round(event.nativeEvent.contentOffset.x / homeBannerWidth);
+                    const nextIndex = Math.round(event.nativeEvent.contentOffset.x / homeBannerSnapInterval);
                     setHomeBannerIndex(nextIndex);
                     setHomeBannerPaused(false);
                   }}
@@ -1792,18 +1799,45 @@ function AppBody({
       </ScrollView>
       )}
 
-      <View style={[styles.tabBar, themeStyles.tabBar]}>
+      <View
+        style={[
+          styles.tabBar,
+          themeStyles.tabBar,
+          {
+            left: compactTabBar ? 8 : 12,
+            right: compactTabBar ? 8 : 12,
+            bottom: Math.max(compactTabBar ? 8 : 12, insets.bottom ? insets.bottom + 4 : 12),
+            paddingVertical: compactTabBar ? 8 : 10,
+            paddingHorizontal: compactTabBar ? 4 : 6,
+          },
+        ]}
+      >
         {tabs.map(([key, label, icon]) => {
           const active = screen === key;
           return (
-            <Pressable key={key} style={[styles.tabButton, active && styles.tabButtonActive]} onPress={() => {
-              setScreen(key);
-              if (key === 'mock') {
-                setMockView('overview');
-              }
-            }}>
+            <Pressable
+              key={key}
+              style={[styles.tabButton, active && styles.tabButtonActive, compactTabBar && styles.tabButtonCompact]}
+              onPress={() => {
+                setScreen(key);
+                if (key === 'mock') {
+                  setMockView('overview');
+                }
+              }}
+            >
               <Ionicons name={icon} size={18} color={active ? palette.inverse : palette.muted} />
-              <Text style={[styles.tabLabel, themeStyles.tabLabel, active && styles.tabLabelActive, active && themeStyles.tabLabelActive]}>{label}</Text>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.tabLabel,
+                  themeStyles.tabLabel,
+                  active && styles.tabLabelActive,
+                  active && themeStyles.tabLabelActive,
+                  compactTabBar && styles.tabLabelCompact,
+                ]}
+              >
+                {label}
+              </Text>
             </Pressable>
           );
         })}
@@ -6672,14 +6706,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     flex: 1,
+    minWidth: 0,
     borderRadius: 18,
     paddingVertical: 8,
+    justifyContent: 'center',
+  },
+  tabButtonCompact: {
+    paddingVertical: 7,
+    gap: 3,
   },
   tabButtonActive: {
     backgroundColor: '#f97316',
   },
   tabLabel: {
     fontSize: 10,
+    lineHeight: 12,
+  },
+  tabLabelCompact: {
+    fontSize: 9,
+    lineHeight: 11,
   },
   tabLabelActive: {
     fontWeight: '700',
