@@ -157,18 +157,27 @@ class StudentDashboardService
     protected function buildMockLibrary(User $user, Collection $catalogSubjects): Collection
     {
         $subjectNameMap = $catalogSubjects->pluck('name', 'id');
+        $activeAttempts = MockAttempt::query()
+            ->with('mockTest')
+            ->where('user_id', $user->id)
+            ->whereIn('status', ['in_progress', 'paused'])
+            ->get()
+            ->filter(fn (MockAttempt $attempt) => $attempt->time_remaining_seconds > 0)
+            ->keyBy('mock_test_id');
 
         return MockTest::query()
             ->with('exam')
             ->where('status', 'active')
             ->when($user->selected_exam_id, fn ($query) => $query->where('exam_id', $user->selected_exam_id))
+            ->orderByRaw("CASE WHEN category = 'full' THEN 0 ELSE 1 END")
             ->latest('updated_at')
-            ->take(24)
+            ->take(120)
             ->get()
-            ->map(function (MockTest $mock) use ($subjectNameMap) {
+            ->map(function (MockTest $mock) use ($subjectNameMap, $activeAttempts) {
                 $meta = $mock->meta ?? [];
                 $subjectId = (int) ($meta['subject_id'] ?? 0);
                 $labels = collect($mock->labels ?? [])->filter()->values()->all();
+                $activeAttempt = $activeAttempts->get($mock->id);
                 $isPyq = collect($labels)->contains(fn ($label) => Str::contains(Str::lower((string) $label), 'pyq'))
                     || Str::contains(Str::lower($mock->title), 'pyq')
                     || Str::contains(Str::lower((string) ($meta['description'] ?? '')), 'pyq');
@@ -187,10 +196,20 @@ class StudentDashboardService
                     'subject_id' => $subjectId ?: null,
                     'subject_name' => $subjectId ? $subjectNameMap->get($subjectId) : null,
                     'is_pyq' => $isPyq,
+                    'instruction_snapshot' => [
+                        'question_count' => (int) $mock->question_count,
+                        'options_per_question' => (int) ($meta['options_per_question'] ?? 5),
+                        'duration_minutes' => (int) $mock->duration_minutes,
+                        'mark_per_question' => (float) ($meta['mark_per_question'] ?? 4),
+                        'negative_mark' => (float) ($meta['negative_mark'] ?? 1),
+                    ],
                     'meta' => sprintf('%d Qs | %d mins', (int) $mock->question_count, (int) $mock->duration_minutes),
-                    'action_type' => 'mock',
+                    'action_type' => $activeAttempt ? 'resume_mock' : 'mock',
+                    'cta_label' => $activeAttempt ? 'Resume Test' : 'Start Test',
+                    'attempt_status' => $activeAttempt?->status,
                     'payload' => [
                         'mock_id' => $mock->id,
+                        'attempt_id' => $activeAttempt?->id,
                     ],
                 ];
             })
@@ -443,6 +462,14 @@ class StudentDashboardService
 
     protected function buildMockCenterUi(User $user, Collection $catalogSubjects, Collection $mockLibrary, Collection $mockAttemptHistory): array
     {
+        $activeAttempts = MockAttempt::query()
+            ->with('mockTest')
+            ->where('user_id', $user->id)
+            ->whereIn('status', ['in_progress', 'paused'])
+            ->get()
+            ->filter(fn (MockAttempt $attempt) => $attempt->time_remaining_seconds > 0)
+            ->keyBy('mock_test_id');
+
         $fullMocks = $mockLibrary
             ->where('category', 'full')
             ->take(8)
@@ -453,6 +480,8 @@ class StudentDashboardService
                 'difficulty' => $item['difficulty'],
                 'action_type' => $item['action_type'],
                 'payload' => $item['payload'],
+                'cta_label' => $item['cta_label'] ?? null,
+                'attempt_status' => $item['attempt_status'] ?? null,
             ])
             ->values();
 
@@ -467,48 +496,88 @@ class StudentDashboardService
                 'difficulty' => $item['difficulty'],
                 'action_type' => $item['action_type'],
                 'payload' => $item['payload'],
+                'cta_label' => $item['cta_label'] ?? null,
+                'attempt_status' => $item['attempt_status'] ?? null,
             ])->values()->all());
 
-        if ($subjectGroups->isEmpty()) {
-            $subjectGroups = $catalogSubjects
-                ->mapWithKeys(function (array $subject) use ($user) {
-                    $questionCount = $this->practiceQuestionCount($user, min(30, max(10, $subject['questions_count'] ?: 10)));
+        $generatedSubjectGroups = $catalogSubjects
+            ->mapWithKeys(function (array $subject) use ($user, $activeAttempts, $subjectGroups) {
+                if ($subjectGroups->has($subject['name'])) {
+                    return [];
+                }
 
-                    return [
-                        $subject['name'] => [[
-                            'id' => 'subject-'.$subject['id'],
-                            'title' => $subject['name'].' Test',
-                            'meta' => $questionCount.' Qs | '.max(12, (int) round($questionCount * 0.9)).' mins',
-                            'difficulty' => 'Adaptive',
-                            'action_type' => 'practice',
-                            'payload' => $this->practicePayload($user, $subject['id'], null, 'subject', $questionCount),
-                        ]],
-                    ];
-                });
-        }
+                $questionCount = min(30, max(10, (int) ($subject['questions_count'] ?: 10)));
+                $duration = max(12, (int) round($questionCount * 0.9));
+                $card = $this->resolveGeneratedMockCard(
+                    $user,
+                    $activeAttempts,
+                    [
+                        'slug' => 'generated-subject-'.$subject['id'],
+                        'title' => $subject['name'].' Test',
+                        'category' => 'sectional',
+                        'difficulty' => 'adaptive',
+                        'question_count' => $questionCount,
+                        'duration_minutes' => $duration,
+                        'labels' => [$subject['name'], 'Sectional'],
+                        'meta' => [
+                            'subject_id' => $subject['id'],
+                            'generated_type' => 'subject',
+                            'options_per_question' => 5,
+                            'mark_per_question' => 4,
+                            'negative_mark' => 1,
+                        ],
+                        'filters' => [
+                            'subject_id' => $subject['id'],
+                        ],
+                    ]
+                );
+
+                return $card ? [$subject['name'] => [$card]] : [];
+            });
+
+        $subjectGroups = $subjectGroups->merge($generatedSubjectGroups);
 
         $topicGroups = $catalogSubjects
             ->filter(fn (array $subject) => ! empty($subject['topics']))
-            ->mapWithKeys(function (array $subject) use ($user) {
+            ->mapWithKeys(function (array $subject) use ($user, $activeAttempts) {
                 $items = collect($subject['topics'])
                     ->sortByDesc('questions_count')
                     ->take(4)
-                    ->map(function (array $topic) use ($user, $subject) {
-                        $questionCount = $this->practiceQuestionCount($user, min(15, max(8, $topic['questions_count'] ?: 8)));
+                    ->map(function (array $topic) use ($user, $subject, $activeAttempts) {
+                        $questionCount = min(15, max(8, (int) ($topic['questions_count'] ?: 8)));
+                        $duration = max(8, (int) round($questionCount * 0.8));
 
-                        return [
-                            'id' => 'topic-'.$topic['id'],
-                            'title' => $topic['name'],
-                            'meta' => $questionCount.' Qs | '.max(8, (int) round($questionCount * 0.8)).' mins',
-                            'difficulty' => 'Adaptive',
-                            'action_type' => 'practice',
-                            'payload' => $this->practicePayload($user, $subject['id'], $topic['id'], 'topic', $questionCount),
-                        ];
+                        return $this->resolveGeneratedMockCard(
+                            $user,
+                            $activeAttempts,
+                            [
+                                'slug' => 'generated-topic-'.$topic['id'],
+                                'title' => $topic['name'],
+                                'category' => 'sectional',
+                                'difficulty' => 'adaptive',
+                                'question_count' => $questionCount,
+                                'duration_minutes' => $duration,
+                                'labels' => [$subject['name'], $topic['name'], 'Topic'],
+                                'meta' => [
+                                    'subject_id' => $subject['id'],
+                                    'topic_id' => $topic['id'],
+                                    'generated_type' => 'topic',
+                                    'options_per_question' => 5,
+                                    'mark_per_question' => 4,
+                                    'negative_mark' => 1,
+                                ],
+                                'filters' => [
+                                    'subject_id' => $subject['id'],
+                                    'topic_id' => $topic['id'],
+                                ],
+                            ]
+                        );
                     })
+                    ->filter()
                     ->values()
                     ->all();
 
-                return [$subject['name'] => $items];
+                return $items ? [$subject['name'] => $items] : [];
             });
 
         $pyqMocks = Question::query()
@@ -517,18 +586,38 @@ class StudentDashboardService
             ->where('is_pyq', true)
             ->get(['id', 'pyq_year', 'source_name'])
             ->groupBy(fn ($question) => $question->source_name ?: ('PYQ '.($question->pyq_year ?: 'Archive')))
-            ->map(function (Collection $items, string $label) use ($user) {
-                $questionCount = $this->practiceQuestionCount($user, min(30, max(10, $items->count())));
+            ->map(function (Collection $items, string $label) use ($user, $activeAttempts) {
+                $questionCount = min(30, max(10, $items->count()));
+                $first = $items->first();
 
-                return [
-                    'id' => 'pyq-'.md5($label),
-                    'title' => $label,
-                    'meta' => 'Based on real exam',
-                    'difficulty' => null,
-                    'action_type' => 'practice',
-                    'payload' => $this->practicePayload($user, null, null, 'pyq', $questionCount),
-                ];
+                return $this->resolveGeneratedMockCard(
+                    $user,
+                    $activeAttempts,
+                    [
+                        'slug' => 'generated-pyq-'.md5($label),
+                        'title' => $label,
+                        'category' => 'sectional',
+                        'difficulty' => 'adaptive',
+                        'question_count' => $questionCount,
+                        'duration_minutes' => max(12, (int) round($questionCount * 0.9)),
+                        'meta_text' => 'Based on real exam',
+                        'labels' => ['PYQ', $label],
+                        'meta' => [
+                            'generated_type' => 'pyq',
+                            'pyq_label' => $label,
+                            'options_per_question' => 5,
+                            'mark_per_question' => 4,
+                            'negative_mark' => 1,
+                        ],
+                        'filters' => [
+                            'is_pyq' => true,
+                            'source_name' => $first?->source_name,
+                            'pyq_year' => $first?->pyq_year,
+                        ],
+                    ]
+                );
             })
+            ->filter()
             ->values()
             ->take(8);
 
@@ -538,6 +627,102 @@ class StudentDashboardService
             'subject_groups' => $subjectGroups->all(),
             'topic_groups' => $topicGroups->all(),
             'pyq_mocks' => $pyqMocks->all(),
+        ];
+    }
+
+    protected function resolveGeneratedMockCard(User $user, Collection $activeAttempts, array $config): ?array
+    {
+        $examId = (int) ($user->selected_exam_id ?: 0);
+
+        if ($examId <= 0) {
+            return null;
+        }
+
+        $filters = $config['filters'] ?? [];
+        $questionQuery = Question::query()
+            ->where('exam_id', $examId)
+            ->where('is_active', true);
+
+        if (! empty($filters['subject_id'])) {
+            $questionQuery->where('subject_id', $filters['subject_id']);
+        }
+
+        if (! empty($filters['topic_id'])) {
+            $questionQuery->where('topic_id', $filters['topic_id']);
+        }
+
+        if (! empty($filters['is_pyq'])) {
+            $questionQuery->where('is_pyq', true);
+        }
+
+        if (! empty($filters['source_name'])) {
+            $questionQuery->where('source_name', $filters['source_name']);
+        } elseif (! empty($filters['pyq_year'])) {
+            $questionQuery->where('pyq_year', $filters['pyq_year']);
+        }
+
+        $questionIds = $questionQuery
+            ->orderByDesc('id')
+            ->limit((int) ($config['question_count'] ?? 30))
+            ->pluck('id')
+            ->values();
+
+        if ($questionIds->isEmpty()) {
+            return null;
+        }
+
+        $questionCount = $questionIds->count();
+        $durationMinutes = (int) ($config['duration_minutes'] ?? max(10, (int) round($questionCount * 0.9)));
+        $difficulty = (string) ($config['difficulty'] ?? 'adaptive');
+        $meta = array_merge(
+            [
+                'generated' => true,
+                'options_per_question' => 5,
+                'mark_per_question' => 4,
+                'negative_mark' => 1,
+            ],
+            $config['meta'] ?? []
+        );
+
+        $mock = MockTest::query()->updateOrCreate(
+            ['slug' => $config['slug']],
+            [
+                'exam_id' => $examId,
+                'title' => $config['title'],
+                'category' => $config['category'] ?? 'sectional',
+                'difficulty' => $difficulty,
+                'duration_minutes' => $durationMinutes,
+                'question_count' => $questionCount,
+                'visibility_plan' => 'all',
+                'status' => 'active',
+                'labels' => $config['labels'] ?? [],
+                'instructions' => $config['instructions'] ?? null,
+                'meta' => $meta,
+            ]
+        );
+
+        $mock->questions()->sync(
+            $questionIds
+                ->values()
+                ->mapWithKeys(fn ($questionId, $index) => [
+                    $questionId => ['position' => $index + 1],
+                ])
+                ->all()
+        );
+
+        $activeAttempt = $activeAttempts->get($mock->id);
+
+        return [
+            'id' => $mock->id,
+            'title' => $mock->title,
+            'meta' => $config['meta_text'] ?? sprintf('%d Qs | %d mins', $questionCount, $durationMinutes),
+            'difficulty' => ucfirst($difficulty),
+            'action_type' => $activeAttempt ? 'resume_mock' : 'mock',
+            'payload' => [
+                'mock_id' => $mock->id,
+                'attempt_id' => $activeAttempt?->id,
+            ],
+            'cta_label' => $activeAttempt ? 'Resume Test' : 'Start Test',
         ];
     }
 

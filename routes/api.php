@@ -30,5 +30,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mock-tests/{mockTest}/start', [MockAttemptController::class, 'store']);
     Route::get('/mock-attempts/{mockAttempt}', [MockAttemptController::class, 'show']);
     Route::post('/mock-attempts/{mockAttempt}/answer', [MockAttemptController::class, 'answer']);
+    Route::post('/mock-attempts/{mockAttempt}/pause', [MockAttemptController::class, 'pause']);
+    Route::post('/mock-attempts/{mockAttempt}/resume', [MockAttemptController::class, 'resume']);
+    Route::post('/mock-attempts/{mockAttempt}/violation', [MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
 });

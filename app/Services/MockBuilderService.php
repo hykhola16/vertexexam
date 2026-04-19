@@ -66,7 +66,41 @@ class MockBuilderService
             return $defaults;
         }
 
+        $mock->loadMissing('questions');
         $meta = $mock->meta ?? [];
+        $questions = $mock->questions ?? collect();
+        $derivedSubjectDistribution = $questions
+            ->groupBy('subject_id')
+            ->map(fn ($items) => $items->count())
+            ->filter(fn ($count) => $count > 0)
+            ->mapWithKeys(fn ($count, $subjectId) => [(int) $subjectId => (int) $count])
+            ->all();
+        $derivedDifficultyDistribution = array_merge(
+            $defaults['difficulty_distribution'],
+            $questions
+                ->groupBy('difficulty')
+                ->map(fn ($items) => $items->count())
+                ->filter(fn ($count) => $count > 0)
+                ->mapWithKeys(fn ($count, $difficulty) => [(string) $difficulty => (int) $count])
+                ->all()
+        );
+        $derivedTopicIds = $questions
+            ->pluck('topic_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+        $storedTopicIds = collect($meta['topic_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->values()
+            ->all();
+        $storedFixedQuestionIds = collect($meta['fixed_question_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->values()
+            ->all();
 
         return array_merge($defaults, [
             'name' => $mock->title,
@@ -88,10 +122,15 @@ class MockBuilderService
             'pause_allowed' => (bool) ($meta['pause_allowed'] ?? false),
             'resume_allowed' => (bool) ($meta['resume_allowed'] ?? true),
             'randomize_questions' => (bool) ($meta['randomize_questions'] ?? false),
-            'subject_distribution' => $meta['subject_distribution'] ?? [],
-            'difficulty_distribution' => array_merge($defaults['difficulty_distribution'], $meta['difficulty_distribution'] ?? []),
-            'topic_ids' => collect($meta['topic_ids'] ?? [])->map(fn ($id) => (int) $id)->all(),
-            'fixed_question_ids' => collect($meta['fixed_question_ids'] ?? [])->map(fn ($id) => (int) $id)->all(),
+            'subject_distribution' => $meta['subject_distribution'] ?? $derivedSubjectDistribution,
+            'difficulty_distribution' => array_merge(
+                $defaults['difficulty_distribution'],
+                $meta['difficulty_distribution'] ?? $derivedDifficultyDistribution
+            ),
+            'topic_ids' => $storedTopicIds
+                ?: (! empty($meta['topic_id']) ? [(int) $meta['topic_id']] : $derivedTopicIds),
+            'fixed_question_ids' => $storedFixedQuestionIds
+                ?: ($meta['generated'] ?? false ? $questions->pluck('id')->map(fn ($id) => (int) $id)->values()->all() : []),
             'adaptive_enabled' => (bool) ($meta['adaptive_enabled'] ?? false),
             'adaptive_high_accuracy_threshold' => $meta['adaptive_high_accuracy_threshold'] ?? 75,
             'adaptive_low_accuracy_threshold' => $meta['adaptive_low_accuracy_threshold'] ?? 45,

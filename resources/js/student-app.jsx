@@ -38,6 +38,7 @@ import {
     Pencil,
     Play,
     Plus,
+    PauseCircle,
     RefreshCcw,
     Rocket,
     Search,
@@ -74,6 +75,9 @@ import {
     loadBootstrap,
     loadDoubtThread,
     loadDoubts,
+    pauseMock,
+    registerMockViolation,
+    resumeMock,
     startMock,
     startPractice,
     submitMock,
@@ -735,6 +739,7 @@ function AppScaffold(props) {
     const navigate = useNavigate();
     const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, mockAttempt, setMockAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
     const community = useCommunityStore(setNotice);
+    const [mockIntro, setMockIntro] = useState(null);
 
     const unreadCount = bootstrap.notifications?.length ?? 0;
     const ThemeIcon = theme === 'light' ? Moon : Sun;
@@ -786,7 +791,8 @@ function AppScaffold(props) {
                         <MockPage
                             bootstrap={bootstrap}
                             busy={busy}
-                            onStart={(mockId) => onAction(async () => setMockAttempt(await startMock(mockId)))}
+                            onStart={(item) => setMockIntro(item)}
+                            onResumeMock={(attemptId) => onAction(async () => setMockAttempt(await resumeMock(attemptId)))}
                             onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
                         />
                     } />
@@ -850,13 +856,28 @@ function AppScaffold(props) {
             )}
 
             {mockAttempt && (
-                <MockPlayer
+                <MockExamPlayer
                     attempt={mockAttempt}
                     busy={busy}
                     onClose={() => setMockAttempt(null)}
                     onAnswer={(payload) => onAction(async () => setMockAttempt(await answerMock(mockAttempt.id, payload)))}
                     onSubmit={() => onAction(async () => setMockAttempt(await submitMock(mockAttempt.id)))}
-                    onRefresh={onRefresh}
+                    onPause={() => onAction(async () => {
+                        await pauseMock(mockAttempt.id);
+                        setMockAttempt(null);
+                    })}
+                    onRegisterViolation={() => onAction(async () => setMockAttempt(await registerMockViolation(mockAttempt.id)))}
+                />
+            )}
+
+            {mockIntro && (
+                <MockIntroSheet
+                    mock={mockIntro}
+                    onClose={() => setMockIntro(null)}
+                    onStart={() => onAction(async () => {
+                        setMockAttempt(await startMock(mockIntro.payload.mock_id));
+                        setMockIntro(null);
+                    })}
                 />
             )}
         </div>
@@ -1406,7 +1427,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
     );
 }
 
-function MockPage({ bootstrap, onStart, onStartPractice }) {
+function MockPage({ bootstrap, onStart, onResumeMock, onStartPractice }) {
     const location = useLocation();
     const [searchTerm, setSearchTerm] = useState('');
     const [mockView, setMockView] = useState('overview');
@@ -1451,8 +1472,13 @@ function MockPage({ bootstrap, onStart, onStartPractice }) {
             return;
         }
 
+        if (item.action_type === 'resume_mock' && item.payload?.attempt_id) {
+            onResumeMock(item.payload.attempt_id);
+            return;
+        }
+
         if (item.action_type === 'mock' && item.payload?.mock_id) {
-            onStart(item.payload.mock_id);
+            onStart(item);
             return;
         }
 
@@ -1507,18 +1533,23 @@ function MockPage({ bootstrap, onStart, onStartPractice }) {
                         <div className="mb-3 flex items-start justify-between gap-3">
                             <h3 className="text-lg font-bold text-white">{fullMocks[0]?.title || 'Mock Library'}</h3>
                             <span className="inline-flex rounded-full border border-white/50 bg-white/25 px-3 py-1 text-xs font-semibold text-white">
-                                {fullMocks.length > 0 ? 'READY' : 'BUILDING'}
+                                {fullMocks[0]?.action_type === 'resume_mock' ? 'PAUSED' : fullMocks.length > 0 ? 'READY' : 'BUILDING'}
                             </span>
                         </div>
                         <p className="mb-1 text-sm text-white/90">{fullMocks[0]?.meta || 'Publish active mocks from admin to surface them here.'}</p>
                         <p className="text-xs text-white/75">{fullMocks[0]?.difficulty ? `${fullMocks[0].difficulty} difficulty` : 'Student-ready library syncs from admin data.'}</p>
-                        <p className="mb-3 text-xs text-white/75">{fullMocks[0]?.action_type === 'mock' ? 'Based on your active mock library' : 'Real exam and topic data is wired here.'}</p>
+                        <p className="mb-1 text-xs text-white/75">{fullMocks[0]?.action_type === 'resume_mock' ? 'Paused mock detected. Resume from your saved progress.' : fullMocks[0]?.action_type === 'mock' ? 'Based on your active mock library' : 'Real exam and topic data is wired here.'}</p>
+                        {fullMocks[0]?.action_type === 'resume_mock' && (
+                            <div className="mb-3 inline-flex rounded-full border border-white/35 bg-white/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-white">
+                                Paused • Resume Test
+                            </div>
+                        )}
                         <button
                             type="button"
                             onClick={() => handleMockItemAction(fullMocks[0])}
                             className="w-full rounded-2xl bg-white py-3 text-sm font-semibold text-orange-600 transition duration-100 hover:bg-white/90 active:scale-[0.97] active:opacity-90"
                         >
-                            {fullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library'}
+                            {fullMocks[0]?.cta_label || (fullMocks[0]?.action_type === 'resume_mock' ? 'Resume Test' : fullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library')}
                         </button>
                     </div>
 
@@ -1713,6 +1744,7 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
 
 function MockListCard({ item, onStart }) {
     const handleStart = () => onStart(item);
+    const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
 
     return (
         <div
@@ -1730,6 +1762,7 @@ function MockListCard({ item, onStart }) {
             <p className="text-[15px] font-semibold text-white">{item.title}</p>
             <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
             {item.difficulty ? <p className="mt-1 text-sm text-slate-400">{item.difficulty}</p> : null}
+            {isPaused ? <div className="mt-2 inline-flex rounded-full border border-sky-300/30 bg-sky-400/12 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-100">Paused • Resume Test</div> : null}
             <div className="mt-2.5 flex justify-end">
                 <button
                     type="button"
@@ -1739,7 +1772,7 @@ function MockListCard({ item, onStart }) {
                     }}
                     className="rounded-2xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition duration-100 hover:bg-orange-400 active:scale-[0.97] active:brightness-110"
                 >
-                    Start Test
+                    {item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}
                 </button>
             </div>
         </div>
@@ -2824,12 +2857,12 @@ function QuestionView({ item, index, total, onAnswer, onSkip, onBookmark }) {
 
 function FullscreenPlayer({ title, subtitle, onClose, children }) {
     return (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/95 px-4 py-5 backdrop-blur-xl">
+        <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-5 backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
             <div className="mx-auto max-w-md">
-                <div className="mb-4 flex items-center justify-between rounded-3xl border border-white/8 bg-white/5 px-4 py-4">
+                <div className="mb-4 flex items-center justify-between rounded-3xl border px-4 py-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
                     <div>
                         <p className="text-xs uppercase tracking-[0.25em] text-orange-200/70">{title}</p>
-                        <p className="mt-1 text-sm text-white">{subtitle}</p>
+                        <p className="mt-1 text-sm" style={{ color: 'var(--text-strong)' }}>{subtitle}</p>
                     </div>
                     <button type="button" onClick={onClose} className="icon-badge">Close</button>
                 </div>
@@ -2895,9 +2928,9 @@ function MetricCard({ icon: Icon, label, value, subtext, tone }) {
 
 function MetricMini({ label, value }) {
     return (
-        <div className="rounded-2xl border border-white/8 bg-slate-950/40 px-4 py-3">
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-400">{label}</p>
-            <p className="mt-2 text-lg font-semibold text-white">{value}</p>
+        <div className="rounded-2xl border px-4 py-3" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+            <p className="text-xs uppercase tracking-[0.2em]" style={{ color: 'var(--text-muted)' }}>{label}</p>
+            <p className="mt-2 text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>{value}</p>
         </div>
     );
 }
@@ -3000,6 +3033,363 @@ async function loadSession(sessionId) {
     const { default: axios } = await import('axios');
     const { data } = await axios.get(`/api/practice-sessions/${sessionId}`);
     return data;
+}
+
+function formatExamClock(totalSeconds) {
+    const safe = Math.max(0, Number(totalSeconds || 0));
+    const hours = Math.floor(safe / 3600);
+    const minutes = Math.floor((safe % 3600) / 60);
+    const seconds = safe % 60;
+
+    return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+function getAttemptedState(answer, draftSelections) {
+    const selected = draftSelections[answer.id] ?? answer.selected_option_id ?? null;
+
+    if (answer.is_marked_for_review) return 'review';
+    if (selected) return 'attempted';
+
+    return 'unattempted';
+}
+
+function buildAttemptSummary(attempt, draftSelections) {
+    const answers = attempt.answers || [];
+    const attempted = answers.filter((answer) => (draftSelections[answer.id] ?? answer.selected_option_id ?? null)).length;
+    const marked = answers.filter((answer) => answer.is_marked_for_review).length;
+
+    return {
+        attempted,
+        marked,
+        unattempted: Math.max(0, answers.length - attempted),
+        totalTimeTaken: attempt.elapsed_seconds || attempt.time_spent_seconds || 0,
+    };
+}
+
+function MockIntroSheet({ mock, onClose, onStart }) {
+    const [agreed, setAgreed] = useState(false);
+    const instructions = mock.instruction_snapshot || {};
+
+    return (
+        <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-5 backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
+            <div className="mx-auto max-w-md">
+                <div className="rounded-[30px] border p-5 shadow-2xl" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
+                    <div className="flex items-start justify-between gap-4">
+                        <div>
+                            <p className="text-xs uppercase tracking-[0.26em] text-orange-200/70">Exam Instructions</p>
+                            <h2 className="mt-2 text-2xl font-semibold" style={{ color: 'var(--text-strong)' }}>{mock.title}</h2>
+                            <p className="mt-2 text-sm" style={{ color: 'var(--text-soft)' }}>{mock.exam || 'Vertex Exam mock test'} will begin after you confirm the rules below.</p>
+                        </div>
+                        <button type="button" onClick={onClose} className="icon-badge">
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    <div className="mt-5 space-y-3">
+                        {[
+                            `This test contains ${instructions.question_count || mock.question_count || 0} questions.`,
+                            `Each question can show up to ${instructions.options_per_question || 5} options.`,
+                            `You have ${instructions.duration_minutes || mock.duration || 0} minutes to complete this test.`,
+                            `Each correct answer carries ${instructions.mark_per_question || 4} marks.`,
+                            `Every wrong answer deducts ${instructions.negative_mark || 1} marks.`,
+                        ].map((line) => (
+                            <div key={line} className="flex items-start gap-3 rounded-2xl border px-4 py-3" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
+                                <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold" style={{ background: 'var(--surface-alt)', borderColor: 'var(--border-strong)', color: 'var(--text-strong)' }}>i</div>
+                                <p className="text-sm leading-6" style={{ color: 'var(--text-main)' }}>{line}</p>
+                            </div>
+                        ))}
+                    </div>
+
+                    <label className="mt-5 flex items-start gap-3 rounded-2xl border px-4 py-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
+                        <input type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} className="mt-1 h-4 w-4 accent-orange-500" />
+                        <span className="text-sm leading-6" style={{ color: 'var(--text-main)' }}>I have carefully read the instructions and have understood them. I agree not to cheat or use unfair means in this exam.</span>
+                    </label>
+
+                    <div className="mt-5 grid grid-cols-2 gap-3">
+                        <button type="button" onClick={onClose} className="secondary-cta justify-center">Cancel</button>
+                        <button type="button" disabled={!agreed} onClick={onStart} className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Agree & Start</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, onRegisterViolation }) {
+    const [currentAnswerId, setCurrentAnswerId] = useState(() => {
+        const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
+        return firstPending?.id || attempt.answers?.[0]?.id || null;
+    });
+    const [draftSelections, setDraftSelections] = useState(() => Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
+    const [summaryOpen, setSummaryOpen] = useState(false);
+    const [summaryReason, setSummaryReason] = useState('');
+    const [, setQuestionTick] = useState(0);
+    const [remainingSeconds, setRemainingSeconds] = useState(() => Math.max(0, attempt.time_remaining_seconds || 0));
+    const [warningText, setWarningText] = useState('');
+    const questionEnteredAtRef = useRef(Date.now());
+    const stripRefs = useRef(new Map());
+    const hiddenAtRef = useRef(null);
+    const localViolationCountRef = useRef(Number(attempt.violation_count || 0));
+
+    useEffect(() => {
+        setDraftSelections(Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
+        setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
+        localViolationCountRef.current = Number(attempt.violation_count || 0);
+        if (!attempt.answers?.some((item) => item.id === currentAnswerId)) {
+            const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
+            setCurrentAnswerId(firstPending?.id || attempt.answers?.[0]?.id || null);
+        }
+    }, [attempt, currentAnswerId]);
+
+    useEffect(() => {
+        questionEnteredAtRef.current = Date.now();
+        setQuestionTick(0);
+        const timer = window.setInterval(() => setQuestionTick((current) => current + 1), 1000);
+        return () => window.clearInterval(timer);
+    }, [currentAnswerId]);
+
+    useEffect(() => {
+        if (attempt.status === 'submitted' || summaryOpen) return undefined;
+        const timer = window.setInterval(() => {
+            setRemainingSeconds((current) => {
+                if (current <= 1) {
+                    window.clearInterval(timer);
+                    setSummaryReason('Time is over. Review the summary and submit your test.');
+                    setSummaryOpen(true);
+                    return 0;
+                }
+                return current - 1;
+            });
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [attempt.status, summaryOpen]);
+
+    useEffect(() => {
+        const currentNode = stripRefs.current.get(currentAnswerId);
+        currentNode?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }, [currentAnswerId]);
+
+    useEffect(() => {
+        if (attempt.status === 'submitted') return undefined;
+        const handleVisibility = async () => {
+            if (document.visibilityState === 'hidden') {
+                if (localViolationCountRef.current >= 1) {
+                    setSummaryReason('Repeated tab switching detected. Your test has been submitted automatically.');
+                    await onSubmit();
+                    return;
+                }
+                hiddenAtRef.current = Date.now();
+                return;
+            }
+            if (!hiddenAtRef.current) return;
+            const secondsAway = Math.floor((Date.now() - hiddenAtRef.current) / 1000);
+            hiddenAtRef.current = null;
+            if (secondsAway >= 60) {
+                setSummaryReason('You were away for more than one minute. Your test has been submitted automatically.');
+                await onSubmit();
+                return;
+            }
+            localViolationCountRef.current += 1;
+            setWarningText('Switching tabs is not allowed. Your test will be submitted automatically next time.');
+            await onRegisterViolation();
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+        return () => document.removeEventListener('visibilitychange', handleVisibility);
+    }, [attempt.status, onRegisterViolation, onSubmit]);
+
+    useEffect(() => {
+        if (!warningText) return undefined;
+        const timeout = window.setTimeout(() => setWarningText(''), 2800);
+        return () => window.clearTimeout(timeout);
+    }, [warningText]);
+
+    const current = attempt.answers?.find((item) => item.id === currentAnswerId) || attempt.answers?.[0];
+    const index = attempt.answers?.findIndex((item) => item.id === current?.id) ?? 0;
+    const summary = buildAttemptSummary(attempt, draftSelections);
+    const questionSeconds = current ? (Number(current.time_spent_seconds || 0) + Math.floor((Date.now() - questionEnteredAtRef.current) / 1000)) : 0;
+    const totalQuestions = attempt.answers?.length || 0;
+    const isLastQuestion = index === totalQuestions - 1;
+    const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
+
+    const persistCurrent = async ({ nextAnswerId = null, markForReview = false, openSummary = false, clearSelection = false } = {}) => {
+        if (!current) return;
+        const selectedOptionId = clearSelection ? null : (draftSelections[current.id] ?? null);
+        await onAnswer({
+            answer_id: current.id,
+            selected_option_id: selectedOptionId,
+            mark_for_review: markForReview,
+            time_spent_seconds: questionSeconds,
+        });
+        if (clearSelection) {
+            setDraftSelections((previous) => ({ ...previous, [current.id]: null }));
+        }
+        if (nextAnswerId) {
+            setCurrentAnswerId(nextAnswerId);
+        }
+        if (openSummary) {
+            setSummaryReason('Review your test summary before final submission.');
+            setSummaryOpen(true);
+        }
+    };
+
+    const handleNavigate = async (answerId) => {
+        if (!current || answerId === current.id) return;
+        await persistCurrent({ nextAnswerId: answerId, markForReview: current.is_marked_for_review });
+    };
+
+    if (attempt.status === 'submitted') {
+        return (
+            <FullscreenPlayer title="Mock Result" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
+                <div className="space-y-4">
+                    <div className="rounded-[30px] border p-5" style={{ background: 'linear-gradient(135deg, var(--accent-soft), var(--surface) 72%)', borderColor: 'var(--border-strong)' }}>
+                        <p className="text-sm uppercase tracking-[0.25em] text-orange-200/70">Submitted</p>
+                        <h2 className="mt-2 text-4xl font-semibold" style={{ color: 'var(--text-strong)' }}>{attempt.score}</h2>
+                        <p className="mt-2 text-sm" style={{ color: 'var(--text-soft)' }}>Accuracy {attempt.accuracy}% • Correct {attempt.correct_count} • Wrong {attempt.wrong_count}</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                        <MetricMini label="Skipped" value={attempt.skipped_count} />
+                        <MetricMini label="Time" value={formatExamClock(attempt.time_spent_seconds || 0)} />
+                    </div>
+                    <div className="rounded-2xl border p-4" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+                        <p className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>Weak areas</p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                            {Object.keys(attempt.analysis?.weak_areas || {}).length === 0 && <span className="text-sm" style={{ color: 'var(--text-soft)' }}>No major weakness spikes detected.</span>}
+                            {Object.entries(attempt.analysis?.weak_areas || {}).map(([topic, count]) => (
+                                <span key={topic} className="rounded-full px-3 py-1 text-xs" style={{ background: 'var(--surface-soft)', color: 'var(--text-main)' }}>{topic} • {count}</span>
+                            ))}
+                        </div>
+                    </div>
+                    <button type="button" onClick={onClose} className="primary-cta w-full justify-center">Close Result</button>
+                </div>
+            </FullscreenPlayer>
+        );
+    }
+
+    if (!current) return null;
+
+    return (
+        <div className="fixed inset-0 z-50 overflow-hidden backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
+            <div className="mx-auto flex h-full max-w-md flex-col px-4 pb-4 pt-0">
+                <div className="rounded-b-[28px] rounded-t-none border border-t-0 px-4 py-3" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
+                    <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                            <button type="button" onClick={onPause} className="inline-flex h-10 items-center gap-2 rounded-2xl border px-3 text-sm font-semibold" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border-strong)', color: 'var(--text-strong)' }}>
+                                <PauseCircle className="h-4 w-4" />
+                                Pause
+                            </button>
+                            <div>
+                                <p className="text-xs uppercase tracking-[0.25em] text-orange-200/70">Live Exam</p>
+                                <p className="mt-1 text-sm" style={{ color: 'var(--text-strong)' }}>{attempt.mock_test?.title || 'Mock Attempt'}</p>
+                            </div>
+                        </div>
+                        <div className="text-right">
+                            <p className="text-[11px] uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Total Timer</p>
+                            <p className={clsx('mt-1 text-xl font-semibold', timerTone)}>{formatExamClock(remainingSeconds)}</p>
+                        </div>
+                    </div>
+                    {warningText && (
+                        <div className="mt-3 rounded-2xl border border-red-500/30 bg-red-500/10 px-3 py-3 text-sm font-medium text-red-200">{warningText}</div>
+                    )}
+                    <div className="mt-3 flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                            <div className={clsx('flex h-11 w-11 items-center justify-center rounded-full border text-sm font-semibold', draftSelections[current.id] ? 'border-sky-300/70 bg-sky-400/15 text-sky-100 shadow-[0_0_0_5px_rgba(56,189,248,0.08)]' : '')} style={draftSelections[current.id] ? undefined : { borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}>
+                                {index + 1}
+                            </div>
+                            <div>
+                                <p className="text-xs uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Question {index + 1} of {totalQuestions}</p>
+                            </div>
+                        </div>
+                        <div className="flex flex-col items-end text-right">
+                            <p className="text-[11px] uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Question Timer</p>
+                            <p className="mt-1 text-sm font-normal" style={{ color: 'var(--text-muted)' }}>{formatExamClock(questionSeconds)}</p>
+                        </div>
+                    </div>
+                </div>
+
+                {summaryOpen ? (
+                    <div className="mt-3 flex-1 overflow-y-auto rounded-[30px] border p-5" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
+                        <p className="text-xs uppercase tracking-[0.25em] text-orange-200/70">Submission Summary</p>
+                        <h2 className="mt-2 text-2xl font-semibold" style={{ color: 'var(--text-strong)' }}>{attempt.mock_test?.title}</h2>
+                        <p className="mt-2 text-sm leading-6" style={{ color: 'var(--text-soft)' }}>{summaryReason}</p>
+                        <div className="mt-5 grid grid-cols-2 gap-3">
+                            <MetricMini label="Attempted" value={summary.attempted} />
+                            <MetricMini label="Marked Review" value={summary.marked} />
+                            <MetricMini label="Unattempted" value={summary.unattempted} />
+                            <MetricMini label="Time Taken" value={formatExamClock(summary.totalTimeTaken)} />
+                        </div>
+                        <div className="mt-5 rounded-2xl border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
+                            <p className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>Final check</p>
+                            <p className="mt-2 text-sm leading-6" style={{ color: 'var(--text-soft)' }}>Once submitted, your answers will be locked and the result analysis screen will open immediately.</p>
+                        </div>
+                        <div className="mt-5 grid grid-cols-2 gap-3">
+                            <button type="button" onClick={() => !summaryReason.startsWith('Time is over') && !summaryReason.includes('submitted automatically') && setSummaryOpen(false)} className="secondary-cta justify-center" disabled={summaryReason.startsWith('Time is over') || summaryReason.includes('submitted automatically')}>Back to Exam</button>
+                            <button type="button" onClick={onSubmit} disabled={busy} className="primary-cta justify-center">Submit Test</button>
+                        </div>
+                    </div>
+                ) : (
+                    <>
+                        <div className="mt-3 flex-1 overflow-y-auto rounded-[30px] border p-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
+                            <div className="hidden">
+                                <div className="flex items-center gap-3">
+                                    <div className={clsx('flex h-12 w-12 items-center justify-center rounded-full border text-sm font-semibold', draftSelections[current.id] ? 'border-sky-300/70 bg-sky-400/15 text-sky-100 shadow-[0_0_0_5px_rgba(56,189,248,0.08)]' : 'border-white/15 bg-white/5 text-white')}>
+                                        {index + 1}
+                                    </div>
+                                    <div>
+                                        <p className="text-xs uppercase tracking-[0.22em] text-slate-400">Question {index + 1} of {totalQuestions}</p>
+                                        <p className="mt-1 text-sm text-slate-300">{current.question.subject?.name || 'Subject'} • {current.question.topic?.name || 'Topic'}</p>
+                                    </div>
+                                </div>
+                                <div className="flex flex-col items-end text-right">
+                                    <p className="text-[11px] uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Question Timer</p>
+                                    <p className="mt-1 text-sm font-normal" style={{ color: 'var(--text-muted)' }}>{formatExamClock(questionSeconds)}</p>
+                                </div>
+                            </div>
+                            <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
+                                <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{current.question.question_text}</h3>
+                                <div className="mt-5 space-y-3">
+                                    {current.question.options.map((option) => {
+                                        const selected = (draftSelections[current.id] ?? current.selected_option_id ?? null) === option.id;
+                                        return (
+                                            <button key={option.id} type="button" onClick={() => setDraftSelections((previous) => ({ ...previous, [current.id]: option.id }))} className={clsx('flex w-full items-center gap-2.5 rounded-[20px] border-0 px-4 py-2 text-left transition duration-100 active:scale-[0.98]', selected ? 'shadow-[0_0_0_4px_rgba(56,189,248,0.08)]' : 'hover:bg-white/8')} style={{ background: selected ? 'rgba(56,189,248,0.12)' : 'var(--surface)' }}>
+                                                <span className={clsx('flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold', selected ? 'text-sky-100' : '')} style={{ background: selected ? 'rgba(56,189,248,0.2)' : 'var(--surface-soft)', color: selected ? undefined : 'var(--text-soft)' }}>{option.option_key}</span>
+                                                <span className="flex-1 text-sm leading-5" style={{ color: selected ? 'var(--text-strong)' : 'var(--text-main)' }}>{option.option_text}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                        <div className="mt-3 grid grid-cols-3 gap-2">
+                            <button type="button" disabled={busy} onClick={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, markForReview: true, openSummary: isLastQuestion })} className="primary-cta justify-center">Mark & Next</button>
+                            <button type="button" disabled={busy} onClick={() => persistCurrent({ clearSelection: true })} className="secondary-cta justify-center">Clear</button>
+                            <button type="button" disabled={busy} onClick={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, openSummary: isLastQuestion })} className="justify-center rounded-2xl bg-sky-400 px-4 py-3 text-sm font-semibold text-sky-950 transition duration-100 hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.97]">{isLastQuestion ? 'Submit' : 'Save & Next'}</button>
+                        </div>
+                        <div className="no-scrollbar mt-3 overflow-x-auto">
+                            <div className="flex min-w-full items-center gap-2 pb-1">
+                                {(attempt.answers || []).map((answer, answerIndex) => {
+                                    const state = getAttemptedState(answer, draftSelections);
+                                    const isCurrent = answer.id === current.id;
+                                    return (
+                                        <button
+                                            key={answer.id}
+                                            type="button"
+                                            ref={(node) => {
+                                                if (node) stripRefs.current.set(answer.id, node);
+                                            }}
+                                            onClick={() => handleNavigate(answer.id)}
+                                            className={clsx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-sm font-semibold transition duration-150', isCurrent && 'scale-110', state === 'attempted' && 'border-sky-300/60 bg-sky-400 text-slate-950', state === 'review' && 'border-orange-300/70 bg-orange-400 text-slate-950', state === 'unattempted' && 'border-slate-500/40 bg-slate-700/50 text-slate-200')}
+                                        >
+                                            {answerIndex + 1}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    );
 }
 
 const container = document.getElementById('student-app');

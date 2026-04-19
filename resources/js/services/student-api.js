@@ -43,8 +43,28 @@ export async function startMock(mockId) {
     return data;
 }
 
+export async function loadMockAttempt(mockAttemptId) {
+    const { data } = await axios.get(`/api/mock-attempts/${mockAttemptId}`);
+    return data;
+}
+
 export async function answerMock(mockAttemptId, payload) {
     const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/answer`, payload);
+    return data;
+}
+
+export async function pauseMock(mockAttemptId) {
+    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/pause`);
+    return data;
+}
+
+export async function resumeMock(mockAttemptId) {
+    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/resume`);
+    return data;
+}
+
+export async function registerMockViolation(mockAttemptId) {
+    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/violation`);
     return data;
 }
 
