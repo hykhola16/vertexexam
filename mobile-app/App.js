@@ -153,6 +153,61 @@ const mentorMiniCards = [];
 
 const mentorSubjectCards = [];
 
+function applyOptimisticMockAnswer(attempt, answerId, payload) {
+  if (!attempt?.answers?.length) {
+    return attempt;
+  }
+
+  const answers = attempt.answers.map((answer) => {
+    if (answer.id !== answerId) {
+      return answer;
+    }
+
+    const hasSelection = Object.prototype.hasOwnProperty.call(payload, 'selected_option_id');
+    const hasReview = Object.prototype.hasOwnProperty.call(payload, 'mark_for_review');
+    const hasBookmark = Object.prototype.hasOwnProperty.call(payload, 'bookmark');
+    const hasTime = Object.prototype.hasOwnProperty.call(payload, 'time_spent_seconds');
+
+    return {
+      ...answer,
+      selected_option_id: hasSelection ? payload.selected_option_id ?? null : answer.selected_option_id,
+      is_marked_for_review: hasReview ? Boolean(payload.mark_for_review) : answer.is_marked_for_review,
+      is_bookmarked: hasBookmark ? Boolean(payload.bookmark) : answer.is_bookmarked,
+      time_spent_seconds: hasTime ? Number(payload.time_spent_seconds || 0) : answer.time_spent_seconds,
+    };
+  });
+
+  return {
+    ...attempt,
+    answers,
+    time_spent_seconds: answers.reduce((sum, answer) => sum + Number(answer.time_spent_seconds || 0), 0),
+  };
+}
+
+function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
+  if (!serverAttempt?.answers?.length || !currentAttempt?.answers?.length) {
+    return serverAttempt;
+  }
+
+  const localAnswers = new Map(currentAttempt.answers.map((answer) => [answer.id, answer]));
+
+  return {
+    ...serverAttempt,
+    answers: serverAttempt.answers.map((answer) => {
+      const local = localAnswers.get(answer.id);
+
+      return local ? {
+        ...answer,
+        selected_option_id: local.selected_option_id,
+        is_marked_for_review: local.is_marked_for_review,
+        is_bookmarked: local.is_bookmarked,
+        time_spent_seconds: local.time_spent_seconds,
+      } : answer;
+    }),
+    time_spent_seconds: currentAttempt.time_spent_seconds ?? serverAttempt.time_spent_seconds,
+  };
+}
+
 const ThemeContext = createContext(null);
 
 const palettes = {
@@ -204,6 +259,9 @@ export default function App() {
   const [message, setMessage] = useState('');
   const [practiceSession, setPracticeSession] = useState(null);
   const [mockAttempt, setMockAttempt] = useState(null);
+  const [mockSubmittedView, setMockSubmittedView] = useState('result');
+  const mockAttemptRef = useRef(null);
+  const mockSaveQueueRef = useRef(Promise.resolve());
   const [theme, setTheme] = useState('light');
   const [form, setForm] = useState({
     email: '',
@@ -247,6 +305,10 @@ export default function App() {
     themeStyles,
     toggleTheme: () => setTheme((current) => current === 'light' ? 'dark' : 'light'),
   }), [theme, palette, themeStyles]);
+
+  useEffect(() => {
+    mockAttemptRef.current = mockAttempt;
+  }, [mockAttempt]);
 
   async function fetchJson(path, options = {}, authToken = token) {
     const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
@@ -395,15 +457,53 @@ export default function App() {
     }
   }
 
+  function queueMockSave(runner) {
+    mockSaveQueueRef.current = mockSaveQueueRef.current
+      .catch(() => null)
+      .then(runner);
+
+    return mockSaveQueueRef.current;
+  }
+
   async function answerMock(answerId, extra = {}) {
+    const attemptId = mockAttemptRef.current?.id;
+    if (!attemptId) return mockAttemptRef.current;
+
+    const payload = { answer_id: answerId, time_spent_seconds: 42, ...extra };
+    setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, answerId, payload) : current);
+
+    return queueMockSave(async () => {
+      try {
+        const data = await fetchJson(`/api/mock-attempts/${attemptId}/answer`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setMockAttempt((current) => current?.id === attemptId ? mergeMockAttemptSnapshot(data, current) : current);
+        if (data?.status === 'submitted') {
+          refreshBootstrap().catch(() => null);
+        }
+        return data;
+      } catch (error) {
+        setMessage(error.message || 'Mock answer could not be saved. Resyncing the test.');
+        try {
+          const restored = await fetchJson(`/api/mock-attempts/${attemptId}`);
+          setMockAttempt((current) => current?.id === attemptId ? restored : current);
+          return restored;
+        } catch {
+          return mockAttemptRef.current;
+        }
+      }
+    });
+  }
+
+  async function submitCurrentMock() {
     if (!mockAttempt) return;
     setBusy(true);
     try {
-      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/answer`, {
-        method: 'POST',
-        body: JSON.stringify({ answer_id: answerId, time_spent_seconds: 42, ...extra }),
-      });
+      setMockSubmittedView('result');
+      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/submit`, { method: 'POST' });
       setMockAttempt(data);
+      await refreshBootstrap();
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -411,15 +511,15 @@ export default function App() {
     }
   }
 
-  async function submitCurrentMock() {
-    if (!mockAttempt) return;
+  async function openSubmittedMockAttempt(view, attemptId) {
+    if (!attemptId) return;
     setBusy(true);
     try {
-      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/submit`, { method: 'POST' });
+      setMockSubmittedView(view || 'result');
+      const data = await fetchJson(`/api/mock-attempts/${attemptId}`);
       setMockAttempt(data);
-      await refreshBootstrap();
     } catch (error) {
-      setMessage(error.message);
+      setMessage(error.message || 'Completed mock could not be opened.');
     } finally {
       setBusy(false);
     }
@@ -823,12 +923,15 @@ export default function App() {
     setPracticeSession,
     mockAttempt,
     setMockAttempt,
+    mockSubmittedView,
+    setMockSubmittedView,
     login,
     startPractice,
     answerPractice,
     finishPractice,
     startMock,
     resumeMockAttempt,
+    openSubmittedMockAttempt,
     pauseMockAttempt,
     registerMockViolation,
     answerMock,
@@ -891,12 +994,15 @@ function AppBody({
   setPracticeSession,
   mockAttempt,
   setMockAttempt,
+  mockSubmittedView,
+  setMockSubmittedView,
   login,
   startPractice,
   answerPractice,
   finishPractice,
   startMock,
   resumeMockAttempt,
+  openSubmittedMockAttempt,
   pauseMockAttempt,
   registerMockViolation,
   answerMock,
@@ -1039,13 +1145,24 @@ function AppBody({
     }
     openHomeMentor();
   };
-  const handleMockItemAction = (item) => {
+  const handleMockItemAction = (item, action = null) => {
     if (item?.action_type === 'resume_mock' && item.payload?.attempt_id) {
       resumeMockAttempt(item.payload.attempt_id);
       return;
     }
     if (item?.action_type === 'mock' && item.payload?.mock_id) {
       setMockIntro(item);
+      return;
+    }
+    if (item?.action_type === 'submitted_mock' && item.payload?.submitted_attempt_id) {
+      if (action === 'reattempt') {
+        if (item.payload?.mock_id) {
+          setMockSubmittedView('result');
+          startMock(item.payload.mock_id);
+        }
+        return;
+      }
+      openSubmittedMockAttempt(action === 'explanation' ? 'explanation' : 'result', item.payload.submitted_attempt_id);
       return;
     }
     if (item?.action_type === 'practice' && item.payload) {
@@ -1545,9 +1662,25 @@ function AppBody({
                       <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1 }}>Paused • Resume Test</Text>
                     </View>
                   ) : null}
-                  <Pressable style={styles.registerButton} onPress={() => handleMockItemAction(resolvedFullMocks[0])}>
-                    <Text style={styles.registerButtonText}>{resolvedFullMocks[0]?.cta_label || (resolvedFullMocks[0]?.action_type === 'resume_mock' ? 'Resume Test' : resolvedFullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library')}</Text>
-                  </Pressable>
+                  {resolvedFullMocks[0]?.action_type === 'submitted_mock' ? (
+                    <View style={{ marginTop: 12, gap: 8 }}>
+                      <Pressable style={styles.registerButton} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'reattempt')}>
+                        <Text style={styles.registerButtonText}>Reattempt</Text>
+                      </Pressable>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'result')}>
+                          <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
+                        </Pressable>
+                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(217,70,239,0.18)', borderWidth: 1, borderColor: 'rgba(217,70,239,0.28)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'explanation')}>
+                          <Text style={{ color: '#f5d0fe', fontSize: 12, fontWeight: '700' }}>Explanation</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable style={styles.registerButton} onPress={() => handleMockItemAction(resolvedFullMocks[0])}>
+                      <Text style={styles.registerButtonText}>{resolvedFullMocks[0]?.cta_label || (resolvedFullMocks[0]?.action_type === 'resume_mock' ? 'Resume Test' : resolvedFullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library')}</Text>
+                    </Pressable>
+                  )}
                 </View>
 
                 <View style={styles.mockGrid}>
@@ -1720,12 +1853,23 @@ function AppBody({
         visible={!!mockAttempt}
         attempt={mockAttempt}
         busy={busy}
+        submittedView={mockSubmittedView}
         palette={palette}
         themeStyles={themeStyles}
-        onClose={() => setMockAttempt(null)}
+        onClose={() => {
+          setMockSubmittedView('result');
+          setMockAttempt(null);
+        }}
         onAnswer={(answerId, payload) => answerMock(answerId, payload)}
         onSubmit={submitCurrentMock}
-        onPause={() => mockAttempt?.id && pauseMockAttempt(mockAttempt.id)}
+        onReattempt={() => {
+          setMockSubmittedView('result');
+          return (mockAttempt?.mock_test?.id || mockAttempt?.mock_test_id) && startMock(mockAttempt?.mock_test?.id || mockAttempt?.mock_test_id);
+        }}
+        onPause={() => {
+          setMockSubmittedView('result');
+          return mockAttempt?.id && pauseMockAttempt(mockAttempt.id);
+        }}
         onRegisterViolation={() => mockAttempt?.id && registerMockViolation(mockAttempt.id)}
       />
 
@@ -3004,14 +3148,15 @@ function FilterSection({ containerStyle, selected, onSelect, groups, tabs, cardT
 function UnifiedTestCard({ item, onPress }) {
   const { themeStyles } = useThemeMode();
   const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
+  const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
 
-  const handleButtonPress = (event) => {
+  const handleButtonPress = (event, action = null) => {
     event?.stopPropagation?.();
-    onPress(item);
+    onPress(item, action);
   };
 
   return (
-    <Pressable style={({ pressed }) => [styles.unifiedTestCard, themeStyles.unifiedTestCard, getCardPressState(pressed)]} onPress={() => onPress(item)}>
+    <Pressable style={({ pressed }) => [styles.unifiedTestCard, themeStyles.unifiedTestCard, getCardPressState(pressed)]} onPress={() => onPress(item, isCompleted ? 'result' : null)}>
       <Text style={[styles.unifiedCardTitle, themeStyles.unifiedCardTitle]}>{item.title}</Text>
       <Text style={[styles.unifiedCardMeta, themeStyles.unifiedCardMeta]}>{item.meta}</Text>
       {!!item.difficulty && <Text style={[styles.unifiedCardDifficulty, themeStyles.unifiedCardDifficulty]}>{item.difficulty}</Text>}
@@ -3020,11 +3165,27 @@ function UnifiedTestCard({ item, onPress }) {
           <Text style={{ color: '#38bdf8', fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1 }}>Paused • Resume Test</Text>
         </View>
       ) : null}
-      <View style={styles.cardButtonRow}>
-        <Pressable style={({ pressed }) => [styles.primaryButton, styles.startTestButton, getButtonPressState(pressed)]} onPress={handleButtonPress}>
-          <Text style={[styles.primaryButtonText, styles.startTestButtonText]}>{item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}</Text>
-        </Pressable>
-      </View>
+      {isCompleted ? (
+        <View style={{ marginTop: 10, gap: 8 }}>
+          <Pressable style={({ pressed }) => [styles.primaryButton, styles.startTestButton, getButtonPressState(pressed)]} onPress={(event) => handleButtonPress(event, 'reattempt')}>
+            <Text style={[styles.primaryButtonText, styles.startTestButtonText]}>Reattempt</Text>
+          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(148,163,184,0.18)' }, getButtonPressState(pressed)]} onPress={(event) => handleButtonPress(event, 'result')}>
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
+            </Pressable>
+            <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(217,70,239,0.14)', borderWidth: 1, borderColor: 'rgba(217,70,239,0.28)' }, getButtonPressState(pressed)]} onPress={(event) => handleButtonPress(event, 'explanation')}>
+              <Text style={{ color: '#f5d0fe', fontSize: 12, fontWeight: '700' }}>Explanation</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.cardButtonRow}>
+          <Pressable style={({ pressed }) => [styles.primaryButton, styles.startTestButton, getButtonPressState(pressed)]} onPress={handleButtonPress}>
+            <Text style={[styles.primaryButtonText, styles.startTestButtonText]}>{item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}</Text>
+          </Pressable>
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -3094,6 +3255,42 @@ function buildMockSummaryNative(attempt, draftSelections) {
     marked,
     unattempted: Math.max(0, answers.length - attempted),
     totalTimeTaken: attempt?.elapsed_seconds || attempt?.time_spent_seconds || 0,
+  };
+}
+
+function getReviewOptionToneNative(option, answer, palette) {
+  const isLightTheme = palette.statusBar === 'dark';
+
+  if (option.is_correct) {
+    return {
+      backgroundColor: 'rgba(34,197,94,0.14)',
+      textColor: isLightTheme ? '#166534' : '#dcfce7',
+      badgeColor: 'rgba(34,197,94,0.2)',
+    };
+  }
+
+  if (answer.selected_option_id === option.id && !option.is_correct) {
+    return {
+      backgroundColor: 'rgba(239,68,68,0.14)',
+      textColor: isLightTheme ? '#b91c1c' : '#fecaca',
+      badgeColor: 'rgba(239,68,68,0.2)',
+    };
+  }
+
+  return {
+    backgroundColor: palette.panelSoft,
+    textColor: palette.textStrong,
+    badgeColor: palette.panelAlt,
+  };
+}
+
+function getAiExplainToneNative(palette) {
+  const isLightTheme = palette.statusBar === 'dark';
+
+  return {
+    backgroundColor: isLightTheme ? 'rgba(217,70,239,0.08)' : 'rgba(217,70,239,0.14)',
+    borderColor: isLightTheme ? 'rgba(162,28,175,0.24)' : 'rgba(217,70,239,0.28)',
+    textColor: isLightTheme ? '#86198f' : '#f5d0fe',
   };
 }
 
@@ -3170,7 +3367,7 @@ function MockIntroModalNative({ visible, mock, palette, onClose, onStart }) {
   );
 }
 
-function MockExamModalNative({ visible, attempt, busy, palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation }) {
+function MockExamModalNative({ visible, attempt, busy, submittedView = 'result', palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt }) {
   const [currentAnswerId, setCurrentAnswerId] = useState(null);
   const [draftSelections, setDraftSelections] = useState({});
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -3183,6 +3380,15 @@ function MockExamModalNative({ visible, attempt, busy, palette, onClose, onAnswe
   const hiddenAtRef = useRef(null);
   const violationCountRef = useRef(Number(attempt?.violation_count || 0));
   const stripRef = useRef(null);
+  const stripViewportWidthRef = useRef(0);
+  const stripContentWidthRef = useRef(0);
+  const [submittedTab, setSubmittedTab] = useState(submittedView);
+  const [reviewAnswerId, setReviewAnswerId] = useState(null);
+  const [aiThinking, setAiThinking] = useState(false);
+  const [aiTypedText, setAiTypedText] = useState('');
+  const aiTypingTimerRef = useRef(null);
+  const reviewScrollRef = useRef(null);
+  const aiExplainTone = getAiExplainToneNative(palette);
 
   useEffect(() => {
     if (!visible || !attempt) return;
@@ -3191,7 +3397,11 @@ function MockExamModalNative({ visible, attempt, busy, palette, onClose, onAnswe
     setDraftSelections(Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
     setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
     violationCountRef.current = Number(attempt.violation_count || 0);
-  }, [attempt, visible]);
+    setSubmittedTab(submittedView || 'result');
+    setReviewAnswerId((current) => current && attempt.answers?.some((item) => item.id === current) ? current : (attempt.answers?.[0]?.id || null));
+    setAiThinking(false);
+    setAiTypedText('');
+  }, [attempt, visible, submittedView]);
 
   useEffect(() => {
     if (!visible || !currentAnswerId) return;
@@ -3262,7 +3472,24 @@ function MockExamModalNative({ visible, attempt, busy, palette, onClose, onAnswe
     if (!attempt?.answers?.length || !currentAnswerId) return;
     const index = attempt.answers.findIndex((item) => item.id === currentAnswerId);
     if (index >= 0) {
-      stripRef.current?.scrollTo({ x: Math.max(0, (index - 2) * 54), animated: true });
+      const totalQuestions = attempt.answers.length;
+      const viewportWidth = stripViewportWidthRef.current;
+      const contentWidth = stripContentWidthRef.current;
+      const maxOffset = Math.max(0, contentWidth - viewportWidth);
+
+      let targetOffset = 0;
+
+      if (index <= 2) {
+        targetOffset = 0;
+      } else if (index >= totalQuestions - 4) {
+        targetOffset = maxOffset;
+      } else {
+        const itemSpan = 48;
+        const estimatedCenterOffset = (index * itemSpan) - Math.max(0, (viewportWidth / 2) - 20);
+        targetOffset = Math.min(Math.max(0, estimatedCenterOffset), maxOffset);
+      }
+
+      stripRef.current?.scrollTo({ x: targetOffset, animated: true });
     }
   }, [attempt, currentAnswerId]);
 
@@ -3279,7 +3506,7 @@ function MockExamModalNative({ visible, attempt, busy, palette, onClose, onAnswe
   const persistCurrent = async ({ nextAnswerId = null, markForReview = false, openSummary: shouldOpenSummary = false, clearSelection = false } = {}) => {
     if (!current) return;
     const selectedOptionId = clearSelection ? null : (draftSelections[current.id] ?? null);
-    await onAnswer(current.id, {
+    onAnswer(current.id, {
       selected_option_id: selectedOptionId,
       mark_for_review: markForReview,
       time_spent_seconds: questionSeconds,
@@ -3296,35 +3523,125 @@ function MockExamModalNative({ visible, attempt, busy, palette, onClose, onAnswe
     }
   };
 
-  const handleNavigate = async (answerId) => {
+  const handleNavigate = (answerId) => {
     if (!current || answerId === current.id) return;
-    await persistCurrent({ nextAnswerId: answerId, markForReview: current.is_marked_for_review });
+    persistCurrent({ nextAnswerId: answerId, markForReview: current.is_marked_for_review });
+  };
+
+  const reviewCurrent = attempt.answers?.find((item) => item.id === reviewAnswerId) || attempt.answers?.[0] || null;
+  const reviewIndex = attempt.answers?.findIndex((item) => item.id === reviewCurrent?.id) ?? 0;
+  const triggerAiExplain = () => {
+    const explanation = reviewCurrent?.question?.explanation?.trim() || 'Stored explanation is not available for this question yet.';
+
+    if (aiTypingTimerRef.current) {
+      clearInterval(aiTypingTimerRef.current);
+    }
+
+    setAiThinking(true);
+    setAiTypedText('');
+
+    setTimeout(() => {
+      setAiThinking(false);
+      const words = explanation.split(/\s+/).filter(Boolean);
+      let cursor = 0;
+
+      aiTypingTimerRef.current = setInterval(() => {
+        cursor += 1;
+        setAiTypedText(words.slice(0, cursor).join(' '));
+        reviewScrollRef.current?.scrollToEnd({ animated: true });
+
+        if (cursor >= words.length) {
+          clearInterval(aiTypingTimerRef.current);
+          aiTypingTimerRef.current = null;
+        }
+      }, 55);
+    }, 1500);
   };
 
   return (
     <Modal visible={visible} animationType="slide">
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.overlay }}>
         {attempt.status === 'submitted' ? (
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
-            <View style={{ borderRadius: 24, padding: 18, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
-              <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.8 }}>Submitted</Text>
-              <Text style={{ color: palette.textStrong, fontSize: 28, fontWeight: '800', marginTop: 8 }}>{attempt.score}</Text>
-              <Text style={{ color: palette.textSoft, fontSize: 14, lineHeight: 22, marginTop: 6 }}>Accuracy {attempt.accuracy}% • Correct {attempt.correct_count} • Wrong {attempt.wrong_count}</Text>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={{ flex: 1, borderRadius: 18, padding: 14, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border }}>
-                <Text style={{ color: palette.textSoft, fontSize: 12 }}>Skipped</Text>
-                <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{attempt.skipped_count}</Text>
+          submittedTab === 'explanation' && reviewCurrent ? (
+            <ScrollView ref={reviewScrollRef} contentContainerStyle={{ padding: 16, gap: 14 }}>
+              <View style={{ borderRadius: 24, padding: 18, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: palette.textSoft, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.4 }}>Explanation Review</Text>
+                  <Text style={{ color: palette.textStrong, fontSize: 22, fontWeight: '800', marginTop: 8 }}>Question {reviewIndex + 1} of {attempt.answers.length}</Text>
+                </View>
+                <Pressable style={({ pressed }) => [{ paddingHorizontal: 14, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('result')}>
+                  <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
+                </Pressable>
               </View>
-              <View style={{ flex: 1, borderRadius: 18, padding: 14, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border }}>
-                <Text style={{ color: palette.textSoft, fontSize: 12 }}>Time</Text>
-                <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{formatMockClockNative(attempt.time_spent_seconds || 0)}</Text>
+              <View style={{ borderRadius: 24, padding: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
+                <Text style={{ color: palette.textStrong, fontSize: 18, lineHeight: 28, fontWeight: '700' }}>{reviewCurrent.question.question_text}</Text>
+                <View style={{ marginTop: 16, gap: 12 }}>
+                  {(reviewCurrent.question.options || []).map((option) => {
+                    const tone = getReviewOptionToneNative(option, reviewCurrent, palette);
+                    return (
+                      <View key={option.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: tone.backgroundColor }}>
+                        <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: tone.badgeColor }}>
+                          <Text style={{ color: tone.textColor, fontSize: 11, fontWeight: '800', includeFontPadding: false }}>{option.option_key}</Text>
+                        </View>
+                        <Text style={{ flex: 1, color: tone.textColor, fontSize: 14, lineHeight: 18 }}>{option.option_text}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+                <Pressable style={({ pressed }) => [{ alignSelf: 'flex-start', marginTop: 14, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: aiExplainTone.backgroundColor, borderWidth: 1, borderColor: aiExplainTone.borderColor }, getButtonPressState(pressed)]} onPress={triggerAiExplain}>
+                  <Text style={{ color: aiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI</Text>
+                </Pressable>
+                {aiThinking ? (
+                  <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <ActivityIndicator color={palette.accent} size="small" />
+                    <Text style={{ color: palette.textSoft, fontSize: 13, fontWeight: '600' }}>AI is Thinking...</Text>
+                  </View>
+                ) : null}
+                {aiTypedText ? (
+                  <View style={{ marginTop: 14, borderRadius: 18, padding: 14, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.border }}>
+                    <Text style={{ color: palette.text, fontSize: 14, lineHeight: 22 }}>{aiTypedText}</Text>
+                  </View>
+                ) : null}
               </View>
-            </View>
-            <Pressable style={({ pressed }) => [{ height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent }, getButtonPressState(pressed)]} onPress={onClose}>
-              <Text style={{ color: palette.inverse, fontSize: 15, fontWeight: '700' }}>Close Result</Text>
-            </Pressable>
-          </ScrollView>
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: reviewIndex <= 0 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={reviewIndex <= 0} onPress={() => { setReviewAnswerId(attempt.answers[Math.max(0, reviewIndex - 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }}>
+                  <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '700' }}>Previous</Text>
+                </Pressable>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent, opacity: reviewIndex >= attempt.answers.length - 1 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={reviewIndex >= attempt.answers.length - 1} onPress={() => { setReviewAnswerId(attempt.answers[Math.min(attempt.answers.length - 1, reviewIndex + 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }}>
+                  <Text style={{ color: palette.inverse, fontSize: 14, fontWeight: '700' }}>Next Question</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          ) : (
+            <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
+              <View style={{ borderRadius: 24, padding: 18, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
+                <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.8 }}>Submitted</Text>
+                <Text style={{ color: palette.textStrong, fontSize: 28, fontWeight: '800', marginTop: 8 }}>{attempt.score}</Text>
+                <Text style={{ color: palette.textSoft, fontSize: 14, lineHeight: 22, marginTop: 6 }}>Accuracy {attempt.accuracy}% • Correct {attempt.correct_count} • Wrong {attempt.wrong_count}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <View style={{ flex: 1, borderRadius: 18, padding: 14, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border }}>
+                  <Text style={{ color: palette.textSoft, fontSize: 12 }}>Skipped</Text>
+                  <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{attempt.skipped_count}</Text>
+                </View>
+                <View style={{ flex: 1, borderRadius: 18, padding: 14, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border }}>
+                  <Text style={{ color: palette.textSoft, fontSize: 12 }}>Time</Text>
+                  <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{formatMockClockNative(attempt.time_spent_seconds || 0)}</Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={onReattempt}>
+                  <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '700' }}>Reattempt</Text>
+                </Pressable>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: aiExplainTone.backgroundColor, borderWidth: 1, borderColor: aiExplainTone.borderColor }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('explanation')}>
+                  <Text style={{ color: aiExplainTone.textColor, fontSize: 14, fontWeight: '700' }}>Explanation</Text>
+                </Pressable>
+              </View>
+              <Pressable style={({ pressed }) => [{ height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent }, getButtonPressState(pressed)]} onPress={onClose}>
+                <Text style={{ color: palette.inverse, fontSize: 15, fontWeight: '700' }}>Close Result</Text>
+              </Pressable>
+            </ScrollView>
+          )
         ) : summaryOpen ? (
           <View style={{ flex: 1, paddingTop: 16, paddingHorizontal: 16, paddingBottom: 0 }}>
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 14, paddingBottom: 16 }} showsVerticalScrollIndicator={false}>
@@ -3454,7 +3771,18 @@ function MockExamModalNative({ visible, attempt, busy, palette, onClose, onAnswe
                 </Pressable>
               </View>
 
-              <ScrollView ref={stripRef} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 14, paddingBottom: 0 }}>
+              <ScrollView
+                ref={stripRef}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                onLayout={(event) => {
+                  stripViewportWidthRef.current = event.nativeEvent.layout.width;
+                }}
+                onContentSizeChange={(width) => {
+                  stripContentWidthRef.current = width;
+                }}
+                contentContainerStyle={{ gap: 8, paddingTop: 14, paddingBottom: 0 }}
+              >
                 {(attempt.answers || []).map((answer, answerIndex) => {
                   const state = getMockAttemptStateNative(answer, draftSelections);
                   const isCurrent = answer.id === current?.id;

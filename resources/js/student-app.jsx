@@ -72,6 +72,7 @@ import {
     completePractice,
     createDoubt,
     createReply,
+    loadMockAttempt,
     loadBootstrap,
     loadDoubtThread,
     loadDoubts,
@@ -236,12 +237,70 @@ const profileStateDistricts = {
 
 const communitySkeletonItems = Array.from({ length: 5 }, (_, index) => ({ id: `skeleton-${index}` }));
 
+function applyOptimisticMockAnswer(attempt, payload) {
+    if (!attempt?.answers?.length) {
+        return attempt;
+    }
+
+    const answers = attempt.answers.map((answer) => {
+        if (answer.id !== payload.answer_id) {
+            return answer;
+        }
+
+        const hasSelection = Object.prototype.hasOwnProperty.call(payload, 'selected_option_id');
+        const hasReview = Object.prototype.hasOwnProperty.call(payload, 'mark_for_review');
+        const hasBookmark = Object.prototype.hasOwnProperty.call(payload, 'bookmark');
+        const hasTime = Object.prototype.hasOwnProperty.call(payload, 'time_spent_seconds');
+
+        return {
+            ...answer,
+            selected_option_id: hasSelection ? payload.selected_option_id ?? null : answer.selected_option_id,
+            is_marked_for_review: hasReview ? Boolean(payload.mark_for_review) : answer.is_marked_for_review,
+            is_bookmarked: hasBookmark ? Boolean(payload.bookmark) : answer.is_bookmarked,
+            time_spent_seconds: hasTime ? Number(payload.time_spent_seconds || 0) : answer.time_spent_seconds,
+        };
+    });
+
+    return {
+        ...attempt,
+        answers,
+        time_spent_seconds: answers.reduce((sum, answer) => sum + Number(answer.time_spent_seconds || 0), 0),
+    };
+}
+
+function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
+    if (!serverAttempt?.answers?.length || !currentAttempt?.answers?.length) {
+        return serverAttempt;
+    }
+
+    const localAnswers = new Map(currentAttempt.answers.map((answer) => [answer.id, answer]));
+
+    return {
+        ...serverAttempt,
+        answers: serverAttempt.answers.map((answer) => {
+            const local = localAnswers.get(answer.id);
+
+            return local ? {
+                ...answer,
+                selected_option_id: local.selected_option_id,
+                is_marked_for_review: local.is_marked_for_review,
+                is_bookmarked: local.is_bookmarked,
+                time_spent_seconds: local.time_spent_seconds,
+            } : answer;
+        }),
+        time_spent_seconds: currentAttempt.time_spent_seconds ?? serverAttempt.time_spent_seconds,
+    };
+}
+
 function StudentApp() {
     const [bootstrap, setBootstrap] = useState(null);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState('');
     const [practiceSession, setPracticeSession] = useState(null);
     const [mockAttempt, setMockAttempt] = useState(null);
+    const [mockSubmittedView, setMockSubmittedView] = useState('result');
+    const mockAttemptRef = useRef(null);
+    const mockSaveQueueRef = useRef(Promise.resolve());
     const [theme, setTheme] = useState(() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('theme');
@@ -255,6 +314,10 @@ function StudentApp() {
         document.documentElement.setAttribute('data-theme', theme);
         document.body.setAttribute('data-theme', theme);
     }, [theme]);
+
+    useEffect(() => {
+        mockAttemptRef.current = mockAttempt;
+    }, [mockAttempt]);
 
     const refreshBootstrap = async () => {
         const data = await loadBootstrap();
@@ -272,6 +335,63 @@ function StudentApp() {
             await refreshBootstrap();
         } catch (error) {
             setNotice(error?.response?.data?.message || error?.response?.data?.errors?.plan?.[0] || 'Something went wrong.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const queueMockSave = (runner) => {
+        mockSaveQueueRef.current = mockSaveQueueRef.current
+            .catch(() => null)
+            .then(runner);
+
+        return mockSaveQueueRef.current;
+    };
+
+    const handleMockAnswer = (payload) => {
+        const attemptId = mockAttemptRef.current?.id;
+
+        if (!attemptId) {
+            return Promise.resolve(mockAttemptRef.current);
+        }
+
+        setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, payload) : current);
+
+        return queueMockSave(async () => {
+            try {
+                const syncedAttempt = await answerMock(attemptId, payload);
+                setMockAttempt((current) => current?.id === attemptId ? mergeMockAttemptSnapshot(syncedAttempt, current) : current);
+
+                if (syncedAttempt?.status === 'submitted') {
+                    refreshBootstrap().catch(() => null);
+                }
+
+                return syncedAttempt;
+            } catch (error) {
+                setNotice(error?.response?.data?.message || error?.response?.data?.errors?.attempt?.[0] || 'Mock answer could not be saved. Resyncing the test.');
+
+                try {
+                    const restoredAttempt = await loadMockAttempt(attemptId);
+                    setMockAttempt((current) => current?.id === attemptId ? restoredAttempt : current);
+                    return restoredAttempt;
+                } catch {
+                    return mockAttemptRef.current;
+                }
+            }
+        });
+    };
+
+    const openSubmittedMockAttempt = async (view, attemptId) => {
+        if (!attemptId) {
+            return;
+        }
+
+        setBusy(true);
+        try {
+            setMockSubmittedView(view || 'result');
+            setMockAttempt(await loadMockAttempt(attemptId));
+        } catch (error) {
+            setNotice(error?.response?.data?.message || 'Completed mock could not be opened.');
         } finally {
             setBusy(false);
         }
@@ -304,6 +424,10 @@ function StudentApp() {
                 setPracticeSession={setPracticeSession}
                 mockAttempt={mockAttempt}
                 setMockAttempt={setMockAttempt}
+                mockSubmittedView={mockSubmittedView}
+                setMockSubmittedView={setMockSubmittedView}
+                onMockAnswer={handleMockAnswer}
+                onOpenSubmittedAttempt={openSubmittedMockAttempt}
                 onRefresh={refreshBootstrap}
                 onAction={handleAction}
                 theme={theme}
@@ -737,7 +861,7 @@ function getInitials(name = '') {
 function AppScaffold(props) {
     const location = useLocation();
     const navigate = useNavigate();
-    const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, mockAttempt, setMockAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
+    const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, mockAttempt, setMockAttempt, mockSubmittedView, setMockSubmittedView, onMockAnswer, onOpenSubmittedAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
     const community = useCommunityStore(setNotice);
     const [mockIntro, setMockIntro] = useState(null);
 
@@ -793,7 +917,15 @@ function AppScaffold(props) {
                             busy={busy}
                             onStart={(item) => setMockIntro(item)}
                             onResumeMock={(attemptId) => onAction(async () => setMockAttempt(await resumeMock(attemptId)))}
+                            onOpenSubmittedAttempt={onOpenSubmittedAttempt}
                             onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
+                            onReattemptMock={(item) => onAction(async () => {
+                                if (!item?.payload?.mock_id) {
+                                    return;
+                                }
+                                setMockSubmittedView('result');
+                                setMockAttempt(await startMock(item.payload.mock_id));
+                            })}
                         />
                     } />
                     <Route path="/revision" element={
@@ -859,11 +991,24 @@ function AppScaffold(props) {
                 <MockExamPlayer
                     attempt={mockAttempt}
                     busy={busy}
-                    onClose={() => setMockAttempt(null)}
-                    onAnswer={(payload) => onAction(async () => setMockAttempt(await answerMock(mockAttempt.id, payload)))}
-                    onSubmit={() => onAction(async () => setMockAttempt(await submitMock(mockAttempt.id)))}
+                    submittedView={mockSubmittedView}
+                    theme={theme}
+                    onClose={() => {
+                        setMockSubmittedView('result');
+                        setMockAttempt(null);
+                    }}
+                    onAnswer={onMockAnswer}
+                    onSubmit={() => onAction(async () => {
+                        setMockSubmittedView('result');
+                        setMockAttempt(await submitMock(mockAttempt.id));
+                    })}
+                    onReattempt={() => onAction(async () => {
+                        setMockSubmittedView('result');
+                        setMockAttempt(await startMock(mockAttempt.mock_test?.id || mockAttempt.mock_test_id));
+                    })}
                     onPause={() => onAction(async () => {
                         await pauseMock(mockAttempt.id);
+                        setMockSubmittedView('result');
                         setMockAttempt(null);
                     })}
                     onRegisterViolation={() => onAction(async () => setMockAttempt(await registerMockViolation(mockAttempt.id)))}
@@ -875,6 +1020,7 @@ function AppScaffold(props) {
                     mock={mockIntro}
                     onClose={() => setMockIntro(null)}
                     onStart={() => onAction(async () => {
+                        setMockSubmittedView('result');
                         setMockAttempt(await startMock(mockIntro.payload.mock_id));
                         setMockIntro(null);
                     })}
@@ -1427,7 +1573,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
     );
 }
 
-function MockPage({ bootstrap, onStart, onResumeMock, onStartPractice }) {
+function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onReattemptMock }) {
     const location = useLocation();
     const [searchTerm, setSearchTerm] = useState('');
     const [mockView, setMockView] = useState('overview');
@@ -1466,7 +1612,7 @@ function MockPage({ bootstrap, onStart, onResumeMock, onStartPractice }) {
 
     const isSubscreen = mockView !== 'overview';
     const showSoonToast = () => setToast('No live item is available for this section yet.');
-    const handleMockItemAction = (item) => {
+    const handleMockItemAction = (item, action = null) => {
         if (!item) {
             showSoonToast();
             return;
@@ -1479,6 +1625,16 @@ function MockPage({ bootstrap, onStart, onResumeMock, onStartPractice }) {
 
         if (item.action_type === 'mock' && item.payload?.mock_id) {
             onStart(item);
+            return;
+        }
+
+        if (item.action_type === 'submitted_mock' && item.payload?.submitted_attempt_id) {
+            if (action === 'reattempt') {
+                onReattemptMock?.(item);
+                return;
+            }
+
+            onOpenSubmittedAttempt(action === 'explanation' ? 'explanation' : 'result', item.payload.submitted_attempt_id);
             return;
         }
 
@@ -1544,13 +1700,29 @@ function MockPage({ bootstrap, onStart, onResumeMock, onStartPractice }) {
                                 Paused • Resume Test
                             </div>
                         )}
-                        <button
-                            type="button"
-                            onClick={() => handleMockItemAction(fullMocks[0])}
-                            className="w-full rounded-2xl bg-white py-3 text-sm font-semibold text-orange-600 transition duration-100 hover:bg-white/90 active:scale-[0.97] active:opacity-90"
-                        >
-                            {fullMocks[0]?.cta_label || (fullMocks[0]?.action_type === 'resume_mock' ? 'Resume Test' : fullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library')}
-                        </button>
+                        {fullMocks[0]?.action_type === 'submitted_mock' ? (
+                            <div className="mt-4 space-y-2">
+                                <button
+                                    type="button"
+                                    onClick={() => handleMockItemAction(fullMocks[0], 'reattempt')}
+                                    className="w-full rounded-2xl bg-white py-3 text-sm font-semibold text-orange-600 transition duration-100 hover:bg-white/90 active:scale-[0.97] active:opacity-90"
+                                >
+                                    Reattempt
+                                </button>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'result')} className="rounded-2xl border border-white/30 bg-white/12 px-3 py-2.5 text-xs font-semibold text-white transition duration-100 hover:bg-white/18 active:scale-[0.97]">Analyse Result</button>
+                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'explanation')} className="rounded-2xl border border-white/30 bg-white/12 px-3 py-2.5 text-xs font-semibold text-white transition duration-100 hover:bg-white/18 active:scale-[0.97]">Explanation</button>
+                                </div>
+                            </div>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => handleMockItemAction(fullMocks[0])}
+                                className="w-full rounded-2xl bg-white py-3 text-sm font-semibold text-orange-600 transition duration-100 hover:bg-white/90 active:scale-[0.97] active:opacity-90"
+                            >
+                                {fullMocks[0]?.cta_label || (fullMocks[0]?.action_type === 'resume_mock' ? 'Resume Test' : fullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library')}
+                            </button>
+                        )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
@@ -1653,7 +1825,7 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
             <div className="px-4">
                 <div className="space-y-2.5">
                     {filterItems(fullMocks).map((item) => (
-                        <MockListCard key={item.title} item={item} onStart={onStart} />
+                        <MockActionCard key={item.title} item={item} onStart={onStart} />
                     ))}
                 </div>
             </div>
@@ -1690,7 +1862,7 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
         <div className="px-4">
             <div className="space-y-2.5">
                 {filterItems(pyqMocks).map((item) => (
-                    <MockListCard key={item.title} item={item} onStart={onStart} />
+                    <MockActionCard key={item.title} item={item} onStart={onStart} />
                 ))}
             </div>
         </div>
@@ -1728,7 +1900,7 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
                         <h3 className="text-sm font-semibold text-white">{group}</h3>
                         <div className="space-y-2.5">
                             {items.map((item) => (
-                                <MockListCard key={`${group}-${item.title}`} item={item} onStart={onStart} />
+                                <MockActionCard key={`${group}-${item.title}`} item={item} onStart={onStart} />
                             ))}
                         </div>
                     </div>
@@ -1775,6 +1947,81 @@ function MockListCard({ item, onStart }) {
                     {item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}
                 </button>
             </div>
+        </div>
+    );
+}
+
+function MockActionCard({ item, onStart }) {
+    const handleStart = (action = null) => onStart(item, action);
+    const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
+    const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+
+    return (
+        <div
+            role="button"
+            tabIndex={0}
+            onClick={() => handleStart(isCompleted ? 'result' : null)}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    handleStart(isCompleted ? 'result' : null);
+                }
+            }}
+            className="mock-card w-full cursor-pointer rounded-[14px] p-[14px] text-left transition duration-100 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-orange-500/30 active:scale-[0.97] active:opacity-90"
+        >
+            <p className="text-[15px] font-semibold text-white">{item.title}</p>
+            <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
+            {item.difficulty ? <p className="mt-1 text-sm text-slate-400">{item.difficulty}</p> : null}
+            {isPaused ? <div className="mt-2 inline-flex rounded-full border border-sky-300/30 bg-sky-400/12 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-100">Paused • Resume Test</div> : null}
+            {isCompleted ? (
+                <div className="mt-3 space-y-2">
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            handleStart('reattempt');
+                        }}
+                        className="w-full rounded-2xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition duration-100 hover:bg-orange-400 active:scale-[0.97] active:brightness-110"
+                    >
+                        Reattempt
+                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                handleStart('result');
+                            }}
+                            className="rounded-2xl border border-white/12 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition duration-100 hover:bg-white/8 active:scale-[0.97]"
+                        >
+                            Analyse Result
+                        </button>
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                handleStart('explanation');
+                            }}
+                            className="rounded-2xl border border-fuchsia-400/30 bg-fuchsia-500/12 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/18 active:scale-[0.97]"
+                        >
+                            Explanation
+                        </button>
+                    </div>
+                </div>
+            ) : (
+                <div className="mt-2.5 flex justify-end">
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            handleStart();
+                        }}
+                        className="rounded-2xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition duration-100 hover:bg-orange-400 active:scale-[0.97] active:brightness-110"
+                    >
+                        {item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}
+                    </button>
+                </div>
+            )}
         </div>
     );
 }
@@ -2780,6 +3027,56 @@ function PracticePlayer({ session, busy, onClose, onAnswer, onComplete }) {
 }
 
 function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
+    if (attempt.status === 'submitted' && submittedTab === 'explanation' && reviewCurrent) {
+        return (
+            <FullscreenPlayer title="Mock Explanation" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
+                <div ref={reviewScrollRef} className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 rounded-[28px] border px-4 py-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
+                        <div>
+                            <p className="text-xs uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Explanation Review</p>
+                            <h2 className="mt-1 text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>Question {reviewIndex + 1} of {attempt.answers.length}</h2>
+                        </div>
+                        <button type="button" onClick={() => setSubmittedTab('result')} className="secondary-cta justify-center">Analyse Result</button>
+                    </div>
+                    <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
+                        <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{reviewCurrent.question.question_text}</h3>
+                        <div className="mt-5 space-y-3">
+                            {reviewCurrent.question.options.map((option) => {
+                                const tone = getReviewOptionTone(option, reviewCurrent);
+                                return (
+                                    <div key={option.id} className="flex items-center gap-2.5 rounded-[20px] border-0 px-4 py-2" style={{ background: tone.background }}>
+                                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold" style={{ background: tone.badgeBackground, color: tone.color }}>{option.option_key}</span>
+                                        <span className="flex-1 text-sm leading-5" style={{ color: tone.color }}>{option.option_text}</span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        <div className="mt-4 flex justify-start">
+                            <button type="button" onClick={triggerAiExplain} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
+                                Explain with AI
+                            </button>
+                        </div>
+                        {aiThinking ? (
+                            <div className="mt-4 inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}>
+                                <Sparkles className="h-4 w-4 animate-pulse" />
+                                AI is Thinking...
+                            </div>
+                        ) : null}
+                        {aiTypedText ? (
+                            <div className="mt-4 rounded-2xl border p-4 text-sm leading-7" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-main)' }}>
+                                {aiTypedText}
+                            </div>
+                        ) : null}
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                        <button type="button" disabled={reviewIndex <= 0} onClick={() => { setReviewAnswerId(attempt.answers[Math.max(0, reviewIndex - 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="secondary-cta justify-center disabled:opacity-40">Previous</button>
+                        <button type="button" disabled={reviewIndex >= attempt.answers.length - 1} onClick={() => { setReviewAnswerId(attempt.answers[Math.min(attempt.answers.length - 1, reviewIndex + 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="primary-cta justify-center disabled:opacity-40">Next Question</button>
+                    </div>
+                </div>
+            </FullscreenPlayer>
+        );
+    }
+
     if (attempt.status === 'submitted') {
         return (
             <FullscreenPlayer title="Mock Result" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
@@ -3066,6 +3363,38 @@ function buildAttemptSummary(attempt, draftSelections) {
     };
 }
 
+function getReviewOptionTone(option, answer, isLightTheme = false) {
+    if (option.is_correct) {
+        return {
+            background: 'rgba(34,197,94,0.14)',
+            color: isLightTheme ? '#166534' : '#dcfce7',
+            badgeBackground: 'rgba(34,197,94,0.2)',
+        };
+    }
+
+    if (answer.selected_option_id === option.id && !option.is_correct) {
+        return {
+            background: 'rgba(239,68,68,0.14)',
+            color: isLightTheme ? '#b91c1c' : '#fecaca',
+            badgeBackground: 'rgba(239,68,68,0.22)',
+        };
+    }
+
+    return {
+        background: 'var(--surface)',
+        color: 'var(--text-main)',
+        badgeBackground: 'var(--surface-soft)',
+    };
+}
+
+function getAiExplainButtonTone(isLightTheme = false) {
+    return {
+        background: isLightTheme ? 'rgba(217,70,239,0.08)' : 'rgba(217,70,239,0.14)',
+        borderColor: isLightTheme ? 'rgba(162,28,175,0.24)' : 'rgba(217,70,239,0.3)',
+        color: isLightTheme ? '#86198f' : '#f5d0fe',
+    };
+}
+
 function MockIntroSheet({ mock, onClose, onStart }) {
     const [agreed, setAgreed] = useState(false);
     const instructions = mock.instruction_snapshot || {};
@@ -3115,7 +3444,7 @@ function MockIntroSheet({ mock, onClose, onStart }) {
     );
 }
 
-function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, onRegisterViolation }) {
+function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'light', onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt }) {
     const [currentAnswerId, setCurrentAnswerId] = useState(() => {
         const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
         return firstPending?.id || attempt.answers?.[0]?.id || null;
@@ -3128,18 +3457,35 @@ function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, o
     const [warningText, setWarningText] = useState('');
     const questionEnteredAtRef = useRef(Date.now());
     const stripRefs = useRef(new Map());
+    const stripContainerRef = useRef(null);
     const hiddenAtRef = useRef(null);
     const localViolationCountRef = useRef(Number(attempt.violation_count || 0));
+    const [submittedTab, setSubmittedTab] = useState(submittedView);
+    const [reviewAnswerId, setReviewAnswerId] = useState(() => attempt.answers?.[0]?.id || null);
+    const [aiThinking, setAiThinking] = useState(false);
+    const [aiTypedText, setAiTypedText] = useState('');
+    const reviewScrollRef = useRef(null);
+    const aiTypingTimerRef = useRef(null);
 
     useEffect(() => {
         setDraftSelections(Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
         setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
         localViolationCountRef.current = Number(attempt.violation_count || 0);
+        setSubmittedTab(submittedView || 'result');
+        setReviewAnswerId((current) => current && attempt.answers?.some((item) => item.id === current) ? current : (attempt.answers?.[0]?.id || null));
+        setAiThinking(false);
+        setAiTypedText('');
         if (!attempt.answers?.some((item) => item.id === currentAnswerId)) {
             const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
             setCurrentAnswerId(firstPending?.id || attempt.answers?.[0]?.id || null);
         }
-    }, [attempt, currentAnswerId]);
+    }, [attempt, currentAnswerId, submittedView]);
+
+    useEffect(() => () => {
+        if (aiTypingTimerRef.current) {
+            window.clearInterval(aiTypingTimerRef.current);
+        }
+    }, []);
 
     useEffect(() => {
         questionEnteredAtRef.current = Date.now();
@@ -3165,8 +3511,30 @@ function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, o
     }, [attempt.status, summaryOpen]);
 
     useEffect(() => {
+        const container = stripContainerRef.current;
         const currentNode = stripRefs.current.get(currentAnswerId);
-        currentNode?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+
+        if (!container || !currentNode) {
+            return;
+        }
+
+        const totalQuestions = attempt.answers?.length || 0;
+        const currentIndex = attempt.answers?.findIndex((item) => item.id === currentAnswerId) ?? -1;
+        const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+
+        if (currentIndex <= 2) {
+            container.scrollTo({ left: 0, behavior: 'smooth' });
+            return;
+        }
+
+        if (currentIndex >= totalQuestions - 4) {
+            container.scrollTo({ left: maxScrollLeft, behavior: 'smooth' });
+            return;
+        }
+
+        const targetLeft = currentNode.offsetLeft - ((container.clientWidth - currentNode.offsetWidth) / 2);
+        const clampedLeft = Math.min(Math.max(0, targetLeft), maxScrollLeft);
+        container.scrollTo({ left: clampedLeft, behavior: 'smooth' });
     }, [currentAnswerId]);
 
     useEffect(() => {
@@ -3210,11 +3578,13 @@ function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, o
     const totalQuestions = attempt.answers?.length || 0;
     const isLastQuestion = index === totalQuestions - 1;
     const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
+    const isLightTheme = theme === 'light';
+    const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
 
     const persistCurrent = async ({ nextAnswerId = null, markForReview = false, openSummary = false, clearSelection = false } = {}) => {
         if (!current) return;
         const selectedOptionId = clearSelection ? null : (draftSelections[current.id] ?? null);
-        await onAnswer({
+        onAnswer({
             answer_id: current.id,
             selected_option_id: selectedOptionId,
             mark_for_review: markForReview,
@@ -3232,10 +3602,94 @@ function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, o
         }
     };
 
-    const handleNavigate = async (answerId) => {
+    const handleNavigate = (answerId) => {
         if (!current || answerId === current.id) return;
-        await persistCurrent({ nextAnswerId: answerId, markForReview: current.is_marked_for_review });
+        persistCurrent({ nextAnswerId: answerId, markForReview: current.is_marked_for_review });
     };
+
+    const reviewCurrent = attempt.answers?.find((item) => item.id === reviewAnswerId) || attempt.answers?.[0] || null;
+    const reviewIndex = attempt.answers?.findIndex((item) => item.id === reviewCurrent?.id) ?? 0;
+    const triggerAiExplain = () => {
+        const explanation = reviewCurrent?.question?.explanation?.trim() || 'Stored explanation is not available for this question yet.';
+
+        if (aiTypingTimerRef.current) {
+            window.clearInterval(aiTypingTimerRef.current);
+        }
+
+        setAiThinking(true);
+        setAiTypedText('');
+
+        window.setTimeout(() => {
+            setAiThinking(false);
+            const words = explanation.split(/\s+/).filter(Boolean);
+            let cursor = 0;
+            aiTypingTimerRef.current = window.setInterval(() => {
+                cursor += 1;
+                setAiTypedText(words.slice(0, cursor).join(' '));
+                reviewScrollRef.current?.scrollTo({ top: reviewScrollRef.current.scrollHeight, behavior: 'smooth' });
+
+                if (cursor >= words.length) {
+                    window.clearInterval(aiTypingTimerRef.current);
+                    aiTypingTimerRef.current = null;
+                }
+            }, 55);
+        }, 1500);
+    };
+
+    if (attempt.status === 'submitted' && submittedTab === 'explanation' && reviewCurrent) {
+        return (
+            <FullscreenPlayer title="Mock Explanation" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
+                <div ref={reviewScrollRef} className="space-y-4">
+                    <div className="flex items-center justify-between gap-3 rounded-[28px] border px-4 py-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
+                        <div>
+                            <p className="text-xs uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Explanation Review</p>
+                            <h2 className="mt-1 text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>Question {reviewIndex + 1} of {attempt.answers.length}</h2>
+                        </div>
+                        <button type="button" onClick={() => setSubmittedTab('result')} className="secondary-cta justify-center">Analyse Result</button>
+                    </div>
+                    <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
+                        <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{reviewCurrent.question.question_text}</h3>
+                        <div className="mt-5 space-y-3">
+                            {reviewCurrent.question.options.map((option) => {
+                                const tone = getReviewOptionTone(option, reviewCurrent, isLightTheme);
+                                return (
+                                    <div key={option.id} className="flex items-center gap-2.5 rounded-[20px] border-0 px-4 py-2" style={{ background: tone.background }}>
+                                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold" style={{ background: tone.badgeBackground, color: tone.color }}>{option.option_key}</span>
+                                        <span className="flex-1 text-sm leading-5" style={{ color: tone.color }}>{option.option_text}</span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        <div className="mt-4 flex justify-start">
+                            <button
+                                type="button"
+                                onClick={triggerAiExplain}
+                                className="rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
+                                style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
+                            >
+                                Explain with AI
+                            </button>
+                        </div>
+                        {aiThinking ? (
+                            <div className="mt-4 inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}>
+                                <Sparkles className="h-4 w-4 animate-pulse" />
+                                AI is Thinking...
+                            </div>
+                        ) : null}
+                        {aiTypedText ? (
+                            <div className="mt-4 rounded-2xl border p-4 text-sm leading-7" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-main)' }}>
+                                {aiTypedText}
+                            </div>
+                        ) : null}
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                        <button type="button" disabled={reviewIndex <= 0} onClick={() => { setReviewAnswerId(attempt.answers[Math.max(0, reviewIndex - 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="secondary-cta justify-center disabled:opacity-40">Previous</button>
+                        <button type="button" disabled={reviewIndex >= attempt.answers.length - 1} onClick={() => { setReviewAnswerId(attempt.answers[Math.min(attempt.answers.length - 1, reviewIndex + 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="primary-cta justify-center disabled:opacity-40">Next Question</button>
+                    </div>
+                </div>
+            </FullscreenPlayer>
+        );
+    }
 
     if (attempt.status === 'submitted') {
         return (
@@ -3258,6 +3712,17 @@ function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, o
                                 <span key={topic} className="rounded-full px-3 py-1 text-xs" style={{ background: 'var(--surface-soft)', color: 'var(--text-main)' }}>{topic} • {count}</span>
                             ))}
                         </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                        <button type="button" onClick={onReattempt} className="secondary-cta justify-center">Reattempt</button>
+                        <button
+                            type="button"
+                            onClick={() => setSubmittedTab('explanation')}
+                            className="justify-center rounded-2xl border px-4 py-3 text-sm font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
+                            style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
+                        >
+                            Explanation
+                        </button>
                     </div>
                     <button type="button" onClick={onClose} className="primary-cta w-full justify-center">Close Result</button>
                 </div>
@@ -3364,7 +3829,7 @@ function MockExamPlayer({ attempt, busy, onClose, onAnswer, onSubmit, onPause, o
                             <button type="button" disabled={busy} onClick={() => persistCurrent({ clearSelection: true })} className="secondary-cta justify-center">Clear</button>
                             <button type="button" disabled={busy} onClick={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, openSummary: isLastQuestion })} className="justify-center rounded-2xl bg-sky-400 px-4 py-3 text-sm font-semibold text-sky-950 transition duration-100 hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.97]">{isLastQuestion ? 'Submit' : 'Save & Next'}</button>
                         </div>
-                        <div className="no-scrollbar mt-3 overflow-x-auto">
+                        <div ref={stripContainerRef} className="no-scrollbar mt-3 overflow-x-auto">
                             <div className="flex min-w-full items-center gap-2 pb-1">
                                 {(attempt.answers || []).map((answer, answerIndex) => {
                                     const state = getAttemptedState(answer, draftSelections);

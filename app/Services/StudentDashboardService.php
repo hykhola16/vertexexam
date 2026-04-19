@@ -164,6 +164,14 @@ class StudentDashboardService
             ->get()
             ->filter(fn (MockAttempt $attempt) => $attempt->time_remaining_seconds > 0)
             ->keyBy('mock_test_id');
+        $completedAttempts = MockAttempt::query()
+            ->with('mockTest')
+            ->where('user_id', $user->id)
+            ->where('status', 'submitted')
+            ->latest('id')
+            ->get()
+            ->unique('mock_test_id')
+            ->keyBy('mock_test_id');
 
         return MockTest::query()
             ->with('exam')
@@ -173,14 +181,18 @@ class StudentDashboardService
             ->latest('updated_at')
             ->take(120)
             ->get()
-            ->map(function (MockTest $mock) use ($subjectNameMap, $activeAttempts) {
+            ->map(function (MockTest $mock) use ($subjectNameMap, $activeAttempts, $completedAttempts) {
                 $meta = $mock->meta ?? [];
                 $subjectId = (int) ($meta['subject_id'] ?? 0);
+                $topicId = (int) ($meta['topic_id'] ?? 0);
+                $generatedType = (string) ($meta['generated_type'] ?? '');
                 $labels = collect($mock->labels ?? [])->filter()->values()->all();
                 $activeAttempt = $activeAttempts->get($mock->id);
+                $completedAttempt = $completedAttempts->get($mock->id);
                 $isPyq = collect($labels)->contains(fn ($label) => Str::contains(Str::lower((string) $label), 'pyq'))
                     || Str::contains(Str::lower($mock->title), 'pyq')
                     || Str::contains(Str::lower((string) ($meta['description'] ?? '')), 'pyq');
+                $actionType = $activeAttempt ? 'resume_mock' : ($completedAttempt ? 'submitted_mock' : 'mock');
 
                 return [
                     'id' => $mock->id,
@@ -194,7 +206,9 @@ class StudentDashboardService
                     'category_label' => ucfirst((string) $mock->category),
                     'labels' => $labels,
                     'subject_id' => $subjectId ?: null,
+                    'topic_id' => $topicId ?: null,
                     'subject_name' => $subjectId ? $subjectNameMap->get($subjectId) : null,
+                    'generated_type' => $generatedType ?: null,
                     'is_pyq' => $isPyq,
                     'instruction_snapshot' => [
                         'question_count' => (int) $mock->question_count,
@@ -204,12 +218,13 @@ class StudentDashboardService
                         'negative_mark' => (float) ($meta['negative_mark'] ?? 1),
                     ],
                     'meta' => sprintf('%d Qs | %d mins', (int) $mock->question_count, (int) $mock->duration_minutes),
-                    'action_type' => $activeAttempt ? 'resume_mock' : 'mock',
-                    'cta_label' => $activeAttempt ? 'Resume Test' : 'Start Test',
-                    'attempt_status' => $activeAttempt?->status,
+                    'action_type' => $actionType,
+                    'cta_label' => $activeAttempt ? 'Resume Test' : ($completedAttempt ? 'Reattempt' : 'Start Test'),
+                    'attempt_status' => $activeAttempt?->status ?? $completedAttempt?->status,
                     'payload' => [
                         'mock_id' => $mock->id,
                         'attempt_id' => $activeAttempt?->id,
+                        'submitted_attempt_id' => $completedAttempt?->id,
                     ],
                 ];
             })
@@ -238,8 +253,13 @@ class StudentDashboardService
                 'score' => rtrim(rtrim(number_format($currentScore, 1), '0'), '.').'%',
                 'trend' => $trend,
                 'accuracy' => (float) $attempt->accuracy,
-                'action_type' => $attempt->mockTest ? 'mock' : 'none',
-                'payload' => $attempt->mockTest ? ['mock_id' => $attempt->mockTest->id] : null,
+                'action_type' => $attempt->mockTest ? 'submitted_mock' : 'none',
+                'cta_label' => $attempt->mockTest ? 'Reattempt' : null,
+                'attempt_status' => $attempt->status,
+                'payload' => $attempt->mockTest ? [
+                    'mock_id' => $attempt->mockTest->id,
+                    'submitted_attempt_id' => $attempt->id,
+                ] : null,
             ];
         })->values();
     }
@@ -469,6 +489,14 @@ class StudentDashboardService
             ->get()
             ->filter(fn (MockAttempt $attempt) => $attempt->time_remaining_seconds > 0)
             ->keyBy('mock_test_id');
+        $completedAttempts = MockAttempt::query()
+            ->with('mockTest')
+            ->where('user_id', $user->id)
+            ->where('status', 'submitted')
+            ->latest('id')
+            ->get()
+            ->unique('mock_test_id')
+            ->keyBy('mock_test_id');
 
         $fullMocks = $mockLibrary
             ->where('category', 'full')
@@ -488,6 +516,9 @@ class StudentDashboardService
         $subjectGroups = $mockLibrary
             ->where('category', 'sectional')
             ->filter(fn ($item) => ! empty($item['subject_name']))
+            ->filter(fn ($item) => empty($item['topic_id']))
+            ->filter(fn ($item) => ($item['generated_type'] ?? null) !== 'topic')
+            ->filter(fn ($item) => ! ($item['is_pyq'] ?? false))
             ->groupBy('subject_name')
             ->map(fn (Collection $items) => $items->take(4)->map(fn ($item) => [
                 'id' => $item['id'],
@@ -501,7 +532,7 @@ class StudentDashboardService
             ])->values()->all());
 
         $generatedSubjectGroups = $catalogSubjects
-            ->mapWithKeys(function (array $subject) use ($user, $activeAttempts, $subjectGroups) {
+            ->mapWithKeys(function (array $subject) use ($user, $activeAttempts, $completedAttempts, $subjectGroups) {
                 if ($subjectGroups->has($subject['name'])) {
                     return [];
                 }
@@ -511,6 +542,7 @@ class StudentDashboardService
                 $card = $this->resolveGeneratedMockCard(
                     $user,
                     $activeAttempts,
+                    $completedAttempts,
                     [
                         'slug' => 'generated-subject-'.$subject['id'],
                         'title' => $subject['name'].' Test',
@@ -539,17 +571,18 @@ class StudentDashboardService
 
         $topicGroups = $catalogSubjects
             ->filter(fn (array $subject) => ! empty($subject['topics']))
-            ->mapWithKeys(function (array $subject) use ($user, $activeAttempts) {
+            ->mapWithKeys(function (array $subject) use ($user, $activeAttempts, $completedAttempts) {
                 $items = collect($subject['topics'])
                     ->sortByDesc('questions_count')
                     ->take(4)
-                    ->map(function (array $topic) use ($user, $subject, $activeAttempts) {
+                    ->map(function (array $topic) use ($user, $subject, $activeAttempts, $completedAttempts) {
                         $questionCount = min(15, max(8, (int) ($topic['questions_count'] ?: 8)));
                         $duration = max(8, (int) round($questionCount * 0.8));
 
                         return $this->resolveGeneratedMockCard(
                             $user,
                             $activeAttempts,
+                            $completedAttempts,
                             [
                                 'slug' => 'generated-topic-'.$topic['id'],
                                 'title' => $topic['name'],
@@ -586,13 +619,14 @@ class StudentDashboardService
             ->where('is_pyq', true)
             ->get(['id', 'pyq_year', 'source_name'])
             ->groupBy(fn ($question) => $question->source_name ?: ('PYQ '.($question->pyq_year ?: 'Archive')))
-            ->map(function (Collection $items, string $label) use ($user, $activeAttempts) {
+            ->map(function (Collection $items, string $label) use ($user, $activeAttempts, $completedAttempts) {
                 $questionCount = min(30, max(10, $items->count()));
                 $first = $items->first();
 
                 return $this->resolveGeneratedMockCard(
                     $user,
                     $activeAttempts,
+                    $completedAttempts,
                     [
                         'slug' => 'generated-pyq-'.md5($label),
                         'title' => $label,
@@ -630,7 +664,7 @@ class StudentDashboardService
         ];
     }
 
-    protected function resolveGeneratedMockCard(User $user, Collection $activeAttempts, array $config): ?array
+    protected function resolveGeneratedMockCard(User $user, Collection $activeAttempts, Collection $completedAttempts, array $config): ?array
     {
         $examId = (int) ($user->selected_exam_id ?: 0);
 
@@ -711,18 +745,22 @@ class StudentDashboardService
         );
 
         $activeAttempt = $activeAttempts->get($mock->id);
+        $completedAttempt = $completedAttempts->get($mock->id);
+        $actionType = $activeAttempt ? 'resume_mock' : ($completedAttempt ? 'submitted_mock' : 'mock');
 
         return [
             'id' => $mock->id,
             'title' => $mock->title,
             'meta' => $config['meta_text'] ?? sprintf('%d Qs | %d mins', $questionCount, $durationMinutes),
             'difficulty' => ucfirst($difficulty),
-            'action_type' => $activeAttempt ? 'resume_mock' : 'mock',
+            'action_type' => $actionType,
             'payload' => [
                 'mock_id' => $mock->id,
                 'attempt_id' => $activeAttempt?->id,
+                'submitted_attempt_id' => $completedAttempt?->id,
             ],
-            'cta_label' => $activeAttempt ? 'Resume Test' : 'Start Test',
+            'cta_label' => $activeAttempt ? 'Resume Test' : ($completedAttempt ? 'Reattempt' : 'Start Test'),
+            'attempt_status' => $activeAttempt?->status ?? $completedAttempt?->status,
         ];
     }
 

@@ -10,6 +10,52 @@ use Illuminate\Validation\ValidationException;
 
 class MockService
 {
+    protected function loadAttemptPayload(MockAttempt $attempt): MockAttempt
+    {
+        $isReviewMode = $attempt->status === 'submitted';
+
+        return $attempt->load([
+            'answers' => fn ($query) => $query
+                ->select([
+                    'id',
+                    'mock_attempt_id',
+                    'question_id',
+                    'selected_option_id',
+                    ...($isReviewMode ? ['is_correct'] : []),
+                    'is_marked_for_review',
+                    'is_bookmarked',
+                    'time_spent_seconds',
+                    'position',
+                ])
+                ->orderBy('position'),
+            'answers.question' => fn ($query) => $query->select([
+                'id',
+                'subject_id',
+                'topic_id',
+                'question_text',
+                ...($isReviewMode ? ['explanation'] : []),
+            ]),
+            'answers.question.options' => fn ($query) => $query
+                ->select([
+                    'id',
+                    'question_id',
+                    'option_key',
+                    'option_text',
+                    ...($isReviewMode ? ['is_correct'] : []),
+                ])
+                ->orderBy('id'),
+            'mockTest' => fn ($query) => $query->select([
+                'id',
+                'exam_id',
+                'title',
+                'duration_minutes',
+                'question_count',
+                'meta',
+            ]),
+            'mockTest.exam:id,name',
+        ]);
+    }
+
     public function start(User $user, MockTest $mockTest): MockAttempt
     {
         $guard = app(PlanService::class)->guardMock($user);
@@ -49,7 +95,7 @@ class MockService
 
     public function load(MockAttempt $attempt): MockAttempt
     {
-        $attempt = $attempt->load('answers.question.options', 'answers.question.subject', 'answers.question.topic', 'mockTest.exam');
+        $attempt = $this->loadAttemptPayload($attempt);
 
         if (in_array($attempt->status, ['in_progress', 'paused'], true) && $attempt->time_remaining_seconds <= 0) {
             return $this->submit($attempt);
