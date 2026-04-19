@@ -1,0 +1,145 @@
+<?php
+
+namespace App\Models;
+
+// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Laravel\Sanctum\HasApiTokens;
+
+class User extends Authenticatable
+{
+    /** @use HasFactory<UserFactory> */
+    use HasApiTokens, HasFactory, Notifiable;
+
+    /**
+     * The attributes that are mass assignable.
+     *
+     * @var list<string>
+     */
+    protected $fillable = [
+        'name',
+        'email',
+        'phone',
+        'state',
+        'district',
+        'avatar_url',
+        'role',
+        'status',
+        'selected_exam_id',
+        'preferred_language',
+        'target_exam_date',
+        'plan_type',
+        'trial_started_at',
+        'trial_ends_at',
+        'premium_ends_at',
+        'referral_code',
+        'referred_by_code',
+        'last_seen_at',
+        'onboarding_completed_at',
+        'password',
+    ];
+
+    /**
+     * The attributes that should be hidden for serialization.
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'password',
+        'remember_token',
+    ];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'target_exam_date' => 'date',
+            'trial_started_at' => 'datetime',
+            'trial_ends_at' => 'datetime',
+            'premium_ends_at' => 'datetime',
+            'last_seen_at' => 'datetime',
+            'onboarding_completed_at' => 'datetime',
+            'password' => 'hashed',
+        ];
+    }
+
+    public function exam(): BelongsTo
+    {
+        return $this->belongsTo(Exam::class, 'selected_exam_id');
+    }
+
+    public function practiceSessions(): HasMany
+    {
+        return $this->hasMany(PracticeSession::class);
+    }
+
+    public function mockAttempts(): HasMany
+    {
+        return $this->hasMany(MockAttempt::class);
+    }
+
+    public function revisionItems(): HasMany
+    {
+        return $this->hasMany(RevisionItem::class);
+    }
+
+    public function subscriptions(): HasMany
+    {
+        return $this->hasMany(Subscription::class);
+    }
+
+    public function referrals(): HasMany
+    {
+        return $this->hasMany(Referral::class, 'referrer_id');
+    }
+
+    public function walletTransactions(): HasMany
+    {
+        return $this->hasMany(WalletTransaction::class);
+    }
+
+    public function notificationsFeed(): HasMany
+    {
+        return $this->hasMany(AppNotification::class);
+    }
+
+    public function doubts(): HasMany
+    {
+        return $this->hasMany(Doubt::class);
+    }
+
+    public function doubtReplies(): HasMany
+    {
+        return $this->hasMany(DoubtReply::class);
+    }
+
+    public function communityUpvotes(): HasMany
+    {
+        return $this->hasMany(CommunityUpvote::class);
+    }
+
+    public function readinessSnapshots(): HasMany
+    {
+        return $this->hasMany(ReadinessSnapshot::class);
+    }
+
+    public function recommendationSnapshots(): HasMany
+    {
+        return $this->hasMany(RecommendationSnapshot::class);
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role === 'admin';
+    }
+}

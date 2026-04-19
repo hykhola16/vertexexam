@@ -1,0 +1,34 @@
+<?php
+
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CommunityController;
+use App\Http\Controllers\Api\MockAttemptController;
+use App\Http\Controllers\Api\PracticeSessionController;
+use App\Http\Controllers\Api\StudentApiController;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/mobile/login', [AuthController::class, 'login']);
+Route::post('/mobile/register', [AuthController::class, 'register']);
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/mobile/logout', [AuthController::class, 'logout']);
+    Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
+    Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
+    Route::put('/student/password', [StudentApiController::class, 'updatePassword']);
+    Route::get('/doubts', [CommunityController::class, 'index']);
+    Route::post('/doubt', [CommunityController::class, 'store']);
+    Route::get('/doubt/{doubt}', [CommunityController::class, 'show']);
+    Route::post('/reply', [CommunityController::class, 'reply']);
+    Route::post('/upvote', [CommunityController::class, 'upvote']);
+    Route::post('/mark-solved', [CommunityController::class, 'markSolved']);
+
+    Route::post('/practice-sessions', [PracticeSessionController::class, 'store']);
+    Route::get('/practice-sessions/{practiceSession}', [PracticeSessionController::class, 'show']);
+    Route::post('/practice-sessions/{practiceSession}/answer', [PracticeSessionController::class, 'answer']);
+    Route::post('/practice-sessions/{practiceSession}/complete', [PracticeSessionController::class, 'complete']);
+
+    Route::post('/mock-tests/{mockTest}/start', [MockAttemptController::class, 'store']);
+    Route::get('/mock-attempts/{mockAttempt}', [MockAttemptController::class, 'show']);
+    Route::post('/mock-attempts/{mockAttempt}/answer', [MockAttemptController::class, 'answer']);
+    Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
+});

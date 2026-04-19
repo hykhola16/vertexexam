@@ -1,0 +1,88 @@
+import axios from 'axios';
+
+export async function loadBootstrap() {
+    const { data } = await axios.get('/api/student/bootstrap');
+    return data;
+}
+
+export async function updateProfile(payload) {
+    const config = payload instanceof FormData
+        ? { headers: { 'Content-Type': 'multipart/form-data' } }
+        : undefined;
+    const { data } = await axios.put('/api/student/profile', payload, config);
+    return data;
+}
+
+export async function updateStudentPassword(payload) {
+    const { data } = await axios.put('/api/student/password', payload);
+    return data;
+}
+
+export async function logoutStudent() {
+    const { data } = await axios.post('/logout');
+    return data;
+}
+
+export async function startPractice(payload) {
+    const { data } = await axios.post('/api/practice-sessions', payload);
+    return data;
+}
+
+export async function answerPractice(sessionId, payload) {
+    const { data } = await axios.post(`/api/practice-sessions/${sessionId}/answer`, payload);
+    return data;
+}
+
+export async function completePractice(sessionId) {
+    const { data } = await axios.post(`/api/practice-sessions/${sessionId}/complete`);
+    return data;
+}
+
+export async function startMock(mockId) {
+    const { data } = await axios.post(`/api/mock-tests/${mockId}/start`);
+    return data;
+}
+
+export async function answerMock(mockAttemptId, payload) {
+    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/answer`, payload);
+    return data;
+}
+
+export async function submitMock(mockAttemptId) {
+    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/submit`);
+    return data;
+}
+
+export async function loadDoubts(params = {}) {
+    const { data } = await axios.get('/api/doubts', { params });
+    return data;
+}
+
+export async function createDoubt(payload) {
+    const { data } = await axios.post('/api/doubt', payload, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+}
+
+export async function loadDoubtThread(doubtId, params = {}) {
+    const { data } = await axios.get(`/api/doubt/${doubtId}`, { params });
+    return data;
+}
+
+export async function createReply(payload) {
+    const { data } = await axios.post('/api/reply', payload, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+}
+
+export async function toggleCommunityUpvote(payload) {
+    const { data } = await axios.post('/api/upvote', payload);
+    return data;
+}
+
+export async function toggleSolved(doubtId) {
+    const { data } = await axios.post('/api/mark-solved', { doubt_id: doubtId });
+    return data;
+}

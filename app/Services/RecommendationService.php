@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\RecommendationSnapshot;
+use App\Models\User;
+
+class RecommendationService
+{
+    public function nextStep(User $user): array
+    {
+        $ongoingSession = $user->practiceSessions()->where('status', 'in_progress')->latest()->first();
+        if ($ongoingSession) {
+            return $this->persist($user, [
+                'title' => 'Continue your unfinished practice set',
+                'reason' => 'You already started '.$ongoingSession->mode.' and still have momentum to convert.',
+                'action_type' => 'practice_resume',
+                'payload' => ['session_id' => $ongoingSession->id],
+            ]);
+        }
+
+        $dueRevision = $user->revisionItems()->where('status', 'due')->count();
+        if ($dueRevision > 0) {
+            return $this->persist($user, [
+                'title' => 'Clear your due revision bucket',
+                'reason' => $dueRevision.' items are due today and will strengthen retention faster than new questions.',
+                'action_type' => 'revision_due',
+                'payload' => ['count' => $dueRevision],
+            ]);
+        }
+
+        $subjects = app(AnalyticsService::class)->subjectPerformance($user);
+        $weakest = collect($subjects)->sortBy('accuracy')->first();
+
+        if ($weakest) {
+            return $this->persist($user, [
+                'title' => $weakest['name'].' needs recovery practice',
+                'reason' => $weakest['accuracy'].'% accuracy means targeted timed drilling can lift readiness quickly.',
+                'action_type' => 'weak_subject',
+                'payload' => ['subject_id' => $weakest['id']],
+            ]);
+        }
+
+        return $this->persist($user, [
+            'title' => 'Start a fresh mixed practice session',
+            'reason' => 'A short mixed set is the fastest way to build the next insight loop for your dashboard.',
+            'action_type' => 'mixed_practice',
+            'payload' => [],
+        ]);
+    }
+
+    public function todayTarget(User $user): array
+    {
+        $recommendation = $this->nextStep($user);
+        $analytics = app(AnalyticsService::class)->overview($user);
+
+        return [
+            'title' => 'Today\'s Focus',
+            'headline' => $recommendation['title'],
+            'reason' => $recommendation['reason'],
+            'progress' => min(100, (int) round($analytics['attempted'] / 2)),
+            'cta' => str_contains($recommendation['action_type'], 'revision') ? 'Start Revision' : 'Start Study',
+            'action' => $recommendation['action_type'],
+            'payload' => $recommendation['payload'],
+        ];
+    }
+
+    protected function persist(User $user, array $recommendation): array
+    {
+        RecommendationSnapshot::updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'exam_id' => $user->selected_exam_id,
+            ],
+            $recommendation
+        );
+
+        return $recommendation;
+    }
+}
