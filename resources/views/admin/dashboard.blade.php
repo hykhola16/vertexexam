@@ -33,19 +33,26 @@
 
         <section class="admin-card">
             <p class="text-sm font-semibold text-white">Recent Students</p>
-            <div class="mt-4 space-y-3">
-                @foreach ($recent_students as $student)
-                    <div class="rounded-2xl border border-white/8 bg-white/5 px-4 py-3">
-                        <div class="flex items-center justify-between gap-3">
-                            <div>
-                                <p class="font-medium text-white">{{ $student->name }}</p>
-                                <p class="mt-1 text-xs text-slate-300">{{ $student->email }}</p>
+            @if ($recent_students->isEmpty())
+                <div class="mt-4 rounded-2xl border border-dashed border-white/10 bg-white/5 px-4 py-8 text-center">
+                    <p class="text-sm font-semibold text-white">No student accounts yet</p>
+                    <p class="mt-2 text-sm text-slate-300">As soon as onboarding starts, this area will surface the latest learner signups and their plan state.</p>
+                </div>
+            @else
+                <div class="mt-4 space-y-3">
+                    @foreach ($recent_students as $student)
+                        <div class="rounded-2xl border border-white/8 bg-white/5 px-4 py-3">
+                            <div class="flex items-center justify-between gap-3">
+                                <div>
+                                    <p class="font-medium text-white">{{ $student->name }}</p>
+                                    <p class="mt-1 text-xs text-slate-300">{{ $student->email }}</p>
+                                </div>
+                                <span class="rounded-full bg-slate-800 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-slate-100">{{ $student->plan_type }}</span>
                             </div>
-                            <span class="rounded-full bg-slate-800 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-slate-100">{{ $student->plan_type }}</span>
                         </div>
-                    </div>
-                @endforeach
-            </div>
+                    @endforeach
+                </div>
+            @endif
         </section>
     </div>
 
