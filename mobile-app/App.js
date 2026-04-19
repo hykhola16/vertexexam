@@ -1,0 +1,6390 @@
+﻿import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { StatusBar } from 'expo-status-bar';
+import {
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  LayoutAnimation,
+  Modal,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  UIManager,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.9:8000';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+const tabs = [
+  ['home', 'Home', 'home-outline'],
+  ['practice', 'Mentor', 'book-outline'],
+  ['mock', 'Mock', 'clipboard-outline'],
+  ['community', 'Community', 'people-outline'],
+  ['profile', 'Profile', 'person-outline'],
+];
+
+const previousAttemptsData = [
+  { title: 'Mock #12', date: '12 Apr 2026', score: '68%', trend: 'Improving' },
+  { title: 'Signal Test', date: '10 Apr 2026', score: '75%', trend: 'Improving' },
+  { title: 'Network Mock 2', date: '08 Apr 2026', score: '82%', trend: 'Stable' },
+];
+
+const fullMockData = [
+  { title: 'Telecom Full Mock 1', meta: '100 Qs â€¢ 90 mins', difficulty: 'Medium' },
+  { title: 'Telecom Full Mock 2', meta: '100 Qs â€¢ 90 mins', difficulty: 'Hard' },
+  { title: 'Telecom Full Mock 3', meta: '100 Qs â€¢ 90 mins', difficulty: 'Medium' },
+  { title: 'Telecom Full Mock 4', meta: '100 Qs â€¢ 90 mins', difficulty: 'Easy' },
+];
+
+const subjectTabs = ['All', 'English', 'Mathematics', 'Reasoning', 'History', 'Polity', 'Geography', 'Haryana GK', 'Hindi', 'Computer'];
+
+const subjectMockGroups = {
+  English: [
+    { title: 'English Mock 1', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
+    { title: 'English Mock 2', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
+  ],
+  Mathematics: [
+    { title: 'Math Mock 1', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
+    { title: 'Math Mock 2', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
+  ],
+  Reasoning: [
+    { title: 'Reasoning Mock 1', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
+    { title: 'Reasoning Mock 2', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
+  ],
+};
+
+const topicMockGroups = {
+  English: [
+    { title: 'Idioms & Phrases', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+    { title: 'Tense', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+    { title: 'Error Detection', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+  ],
+  Mathematics: [
+    { title: 'Profit & Loss', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+    { title: 'Percentage', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+    { title: 'Trigonometry', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+  ],
+  Reasoning: [
+    { title: 'Seating Arrangement', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+    { title: 'Blood Relation', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+    { title: 'Coding-Decoding', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
+  ],
+};
+
+const pyqData = [
+  { title: 'HSSC Group D 2021 â€“ 22 Aug Morning', meta: 'Based on real exam' },
+  { title: 'HSSC Group D 2021 â€“ 22 Aug Evening', meta: 'Based on real exam' },
+  { title: 'HSSC Group D 2022 â€“ 23 Aug Morning', meta: 'Based on real exam' },
+  { title: 'HSSC Group D 2022 â€“ 23 Aug Evening', meta: 'Based on real exam' },
+];
+
+const homeBannerData = [
+  { eyebrow: 'New Mock Test Live', title: 'New Mock Test Live!', subtitle: 'Fresh exam-pattern practice with tight analysis and smarter review.', cta: 'Start Now', tone: 'blue' },
+  { eyebrow: 'Boost Accuracy', title: 'Let’s improve your score', subtitle: 'Target your weakest area with fast mentor-driven practice.', cta: 'Improve Now', tone: 'orange' },
+  { eyebrow: 'Full Mock Ready', title: 'Full Mock Test', subtitle: '100 Qs | 90 mins with exam-like pressure and pace.', cta: 'Start Mock', tone: 'violet' },
+  { eyebrow: 'Refer & Earn', title: 'Invite your study circle', subtitle: 'Earn AI coins and premium rewards by inviting friends.', cta: 'Invite Now', tone: 'green' },
+];
+
+const homeExamCategories = [
+  { title: 'HSSC Group D', status: 'Active', icon: 'shield-checkmark-outline', active: true },
+  { title: 'HSSC Group C', status: 'Coming Soon', icon: 'briefcase-outline', active: false },
+  { title: 'HTET', status: 'Coming Soon', icon: 'school-outline', active: false },
+  { title: 'SSC', status: 'Coming Soon', icon: 'document-text-outline', active: false },
+];
+
+const communityTagGroups = {
+  SUBJECT: ['English', 'Physics', 'Chemistry', 'History', 'Polity', 'Geography', 'Haryana GK', 'Mathematics', 'Reasoning', 'Computer', 'Hindi', 'Biology'],
+  TYPE: ['PYQ', 'Concept', 'Doubt'],
+};
+
+const communityTagOptions = [...communityTagGroups.SUBJECT, ...communityTagGroups.TYPE];
+const communityFilterOptions = [
+  ['all', 'All'],
+  ['solved', 'Solved'],
+  ['unsolved', 'Unsolved'],
+  ['english', 'English'],
+  ['physics', 'Physics'],
+  ['chemistry', 'Chemistry'],
+  ['history', 'History'],
+  ['polity', 'Polity'],
+  ['geography', 'Geography'],
+  ['haryana gk', 'Haryana GK'],
+  ['mathematics', 'Mathematics'],
+  ['reasoning', 'Reasoning'],
+  ['computer', 'Computer'],
+  ['hindi', 'Hindi'],
+  ['biology', 'Biology'],
+];
+const profileVersion = '1.0.3';
+const profileStateDistricts = {
+  Haryana: [
+    'Ambala',
+    'Bhiwani',
+    'Charkhi Dadri',
+    'Faridabad',
+    'Fatehabad',
+    'Gurugram',
+    'Hisar',
+    'Jhajjar',
+    'Jind',
+    'Kaithal',
+    'Karnal',
+    'Kurukshetra',
+    'Mahendragarh',
+    'Nuh',
+    'Palwal',
+    'Panchkula',
+    'Panipat',
+    'Rewari',
+    'Rohtak',
+    'Sirsa',
+    'Sonipat',
+    'Yamunanagar',
+  ],
+  Rajasthan: [
+    'Ajmer',
+    'Alwar',
+    'Anupgarh',
+    'Balotra',
+    'Banswara',
+    'Baran',
+    'Barmer',
+    'Beawar',
+    'Bharatpur',
+    'Bhilwara',
+    'Bikaner',
+    'Bundi',
+    'Chittorgarh',
+    'Churu',
+    'Dausa',
+    'Deeg',
+    'Dholpur',
+    'Didwana',
+    'Dudu',
+    'Dungarpur',
+    'Gangapur City',
+    'Hanumangarh',
+    'Jaipur I',
+    'Jaipur II',
+    'Jaisalmer',
+    'Jalore',
+    'Jhalawar',
+    'Jhunjhunu',
+    'Jodhpur',
+    'Jodhpur West',
+    'Karauli',
+    'Kekri',
+    'Khairthal-Tijara',
+    'Kota',
+    'Kotputli-Behror',
+    'Nagaur',
+    'Neem Ka Thana',
+    'Pali',
+    'Phalodi',
+    'Pratapgarh',
+    'Rajsamand',
+    'Salumber',
+    'Sanchore',
+    'Sawai Madhopur',
+    'Shahpura',
+    'Sikar',
+    'Sirohi',
+    'Sri Ganganagar',
+    'Tonk',
+    'Udaipur',
+  ],
+};
+const communitySkeletonItems = Array.from({ length: 5 }, (_, index) => ({ id: `community-skeleton-${index}` }));
+const mentorMiniCards = [
+  {
+    eyebrow: 'Suggested by AI',
+    title: 'Coverage Gap',
+    description: 'Reviewing missed topics',
+    meta: '10 Questions | 8 mins',
+    cta: 'Review Gaps',
+    tone: 'blue',
+    icon: 'alert-circle-outline',
+    subjectHints: ['English'],
+    topicHints: ['Error Detection'],
+    mode: 'topic',
+  },
+  {
+    eyebrow: 'Suggested by AI',
+    title: 'Smart Practice Set',
+    description: 'Improve overall score',
+    meta: '50 Questions | 45 mins',
+    cta: 'Boost Score',
+    tone: 'violet',
+    icon: 'sparkles-outline',
+    subjectHints: ['Mathematics', 'Reasoning'],
+    topicHints: [],
+    mode: 'mixed',
+  },
+];
+
+const mentorSubjectCards = [
+  { title: 'English', improvement: 2, tone: 'blue', icon: 'book-outline', subjectHints: ['English'], topicHints: ['Error Detection'] },
+  { title: 'Mathematics', improvement: 4, tone: 'orange', icon: 'radio-button-on-outline', subjectHints: ['Mathematics', 'Math'], topicHints: ['Profit & Loss'] },
+  { title: 'Reasoning', improvement: 3, tone: 'green', icon: 'bulb-outline', subjectHints: ['Reasoning'], topicHints: ['Coding-Decoding'] },
+  { title: 'Indian History', improvement: 3, tone: 'violet', icon: 'ribbon-outline', subjectHints: ['History', 'General Awareness', 'General Knowledge'], topicHints: [] },
+  { title: 'Polity', improvement: 2, tone: 'blue', icon: 'document-text-outline', subjectHints: ['Polity', 'General Awareness', 'General Knowledge'], topicHints: [] },
+  { title: 'Geography', improvement: 2, tone: 'orange', icon: 'location-outline', subjectHints: ['Geography', 'General Awareness', 'General Knowledge'], topicHints: [] },
+  { title: 'Economics', improvement: 2, tone: 'green', icon: 'wallet-outline', subjectHints: ['Economics', 'General Awareness', 'General Knowledge'], topicHints: [] },
+  { title: 'Hindi', improvement: 2, tone: 'violet', icon: 'book-outline', subjectHints: ['Hindi'], topicHints: [] },
+  { title: 'Computer', improvement: 3, tone: 'blue', icon: 'hardware-chip-outline', subjectHints: ['Computer', 'General Awareness', 'General Knowledge'], topicHints: [] },
+  { title: 'Haryana GK', improvement: 4, tone: 'orange', icon: 'gift-outline', subjectHints: ['Haryana GK', 'General Awareness', 'General Knowledge'], topicHints: [] },
+];
+
+const mentorSubjectDetailMap = {
+  English: {
+    readiness: 58,
+    readinessMeta: '10 Questions | 8 mins',
+    trendLabel: 'Improving',
+    studyTime: '14 hrs',
+    heroMeta: '10 Questions | 8 mins',
+    coverageSystem: 'System detected low revision',
+    fullMeta: '20 Questions | 20 mins',
+  },
+  Mathematics: {
+    readiness: 64,
+    readinessMeta: '12 Questions | 9 mins',
+    trendLabel: 'Improving',
+    studyTime: '18 hrs',
+    heroMeta: '10 Questions | 8 mins',
+    coverageSystem: 'Profit & Loss needs another cycle',
+    fullMeta: '20 Questions | 20 mins',
+  },
+  Reasoning: {
+    readiness: 61,
+    readinessMeta: '10 Questions | 8 mins',
+    trendLabel: 'Recovering',
+    studyTime: '12 hrs',
+    heroMeta: '10 Questions | 8 mins',
+    coverageSystem: 'Repeated misses in logic patterns',
+    fullMeta: '20 Questions | 20 mins',
+  },
+  default: {
+    readiness: 56,
+    readinessMeta: '10 Questions | 8 mins',
+    trendLabel: 'Improving',
+    studyTime: '11 hrs',
+    heroMeta: '10 Questions | 8 mins',
+    coverageSystem: 'System detected low revision',
+    fullMeta: '20 Questions | 20 mins',
+  },
+};
+const ThemeContext = createContext(null);
+
+const palettes = {
+  light: {
+    appBg: '#eef4fb',
+    panel: '#ffffff',
+    panelSoft: '#f7f9fc',
+    panelAlt: '#eef3f9',
+    border: 'rgba(15,23,42,0.08)',
+    borderStrong: 'rgba(15,23,42,0.12)',
+    textStrong: '#0f1f32',
+    text: '#25384d',
+    textSoft: '#516377',
+    muted: '#7c8ea3',
+    accent: '#f97316',
+    accentSoft: 'rgba(249,115,22,0.14)',
+    inverse: '#ffffff',
+    overlay: '#eef4fb',
+    statusBar: 'dark',
+  },
+  dark: {
+    appBg: '#050b14',
+    panel: 'rgba(15,23,42,0.88)',
+    panelSoft: 'rgba(2,6,23,0.72)',
+    panelAlt: 'rgba(15,23,42,0.72)',
+    border: 'rgba(148,163,184,0.14)',
+    borderStrong: 'rgba(148,163,184,0.18)',
+    textStrong: '#ffffff',
+    text: '#e2e8f0',
+    textSoft: '#cbd5e1',
+    muted: '#94a3b8',
+    accent: '#f97316',
+    accentSoft: 'rgba(249,115,22,0.18)',
+    inverse: '#ffffff',
+    overlay: '#050b14',
+    statusBar: 'light',
+  },
+};
+
+function useThemeMode() {
+  return useContext(ThemeContext);
+}
+
+export default function App() {
+  const [token, setToken] = useState('');
+  const [bootstrap, setBootstrap] = useState(null);
+  const [screen, setScreen] = useState('home');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [practiceSession, setPracticeSession] = useState(null);
+  const [mockAttempt, setMockAttempt] = useState(null);
+  const [theme, setTheme] = useState('light');
+  const [form, setForm] = useState({
+    email: 'premium@vertexexam.ai',
+    password: 'password',
+  });
+  const [communityItems, setCommunityItems] = useState([]);
+  const [communityPagination, setCommunityPagination] = useState({ currentPage: 1, nextPage: 1, hasMore: true, limit: 10 });
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [communityLoadingMore, setCommunityLoadingMore] = useState(false);
+  const [communityError, setCommunityError] = useState('');
+  const [communityQuery, setCommunityQuery] = useState('');
+  const [communityDebouncedQuery, setCommunityDebouncedQuery] = useState('');
+  const [communityFilter, setCommunityFilter] = useState('all');
+  const [communityShowSearch, setCommunityShowSearch] = useState(false);
+  const [communityShowFilters, setCommunityShowFilters] = useState(false);
+  const [communityComposerVisible, setCommunityComposerVisible] = useState(false);
+  const [communityComposerBusy, setCommunityComposerBusy] = useState(false);
+  const [communityComposer, setCommunityComposer] = useState({
+    title: '',
+    description: '',
+    tags: [],
+    image: null,
+    imagePreview: '',
+    tagSearch: '',
+  });
+  const [communityThread, setCommunityThread] = useState(null);
+  const [communityThreadLoading, setCommunityThreadLoading] = useState(false);
+  const [communityThreadSort, setCommunityThreadSort] = useState('top');
+  const [communityReplyDraft, setCommunityReplyDraft] = useState({
+    text: '',
+    image: null,
+    imagePreview: '',
+  });
+  const [communityReplyBusy, setCommunityReplyBusy] = useState(false);
+
+  const palette = palettes[theme];
+  const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
+  const themeValue = useMemo(() => ({
+    theme,
+    palette,
+    themeStyles,
+    toggleTheme: () => setTheme((current) => current === 'light' ? 'dark' : 'light'),
+  }), [theme, palette, themeStyles]);
+
+  async function fetchJson(path, options = {}, authToken = token) {
+    const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      headers: {
+        Accept: 'application/json',
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+      ...options,
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.message || Object.values(data?.errors || {})?.flat?.()[0] || 'Request failed');
+    }
+
+    return data;
+  }
+
+  useEffect(() => {
+    const timeout = setTimeout(() => setCommunityDebouncedQuery(communityQuery.trim()), 300);
+    return () => clearTimeout(timeout);
+  }, [communityQuery]);
+
+  async function refreshBootstrap(authToken = token) {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/student/bootstrap', {}, authToken);
+      setBootstrap(data);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function login() {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/mobile/login', {
+        method: 'POST',
+        body: JSON.stringify(form),
+      }, '');
+      setToken(data.token);
+      setMessage('Connected to Vertex Exam backend.');
+      await refreshBootstrap(data.token);
+    } catch (error) {
+      setMessage(`${error.message}. API URL: ${API_BASE_URL}. Check EXPO_PUBLIC_API_URL and ensure your phone is on the same Wi-Fi as Laravel.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startPractice(payload) {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/practice-sessions', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setPracticeSession(data);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function answerPractice(sessionQuestionId, extra = {}) {
+    if (!practiceSession) return;
+    setBusy(true);
+    try {
+      const data = await fetchJson(`/api/practice-sessions/${practiceSession.id}/answer`, {
+        method: 'POST',
+        body: JSON.stringify({ session_question_id: sessionQuestionId, time_spent_seconds: 35, ...extra }),
+      });
+      setPracticeSession(data);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishPractice() {
+    if (!practiceSession) return;
+    setBusy(true);
+    try {
+      await fetchJson(`/api/practice-sessions/${practiceSession.id}/complete`, { method: 'POST' });
+      setPracticeSession(null);
+      await refreshBootstrap();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startMock(mockId) {
+    setBusy(true);
+    try {
+      const data = await fetchJson(`/api/mock-tests/${mockId}/start`, { method: 'POST' });
+      setMockAttempt(data);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function answerMock(answerId, extra = {}) {
+    if (!mockAttempt) return;
+    setBusy(true);
+    try {
+      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/answer`, {
+        method: 'POST',
+        body: JSON.stringify({ answer_id: answerId, time_spent_seconds: 42, ...extra }),
+      });
+      setMockAttempt(data);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCurrentMock() {
+    if (!mockAttempt) return;
+    setBusy(true);
+    try {
+      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/submit`, { method: 'POST' });
+      setMockAttempt(data);
+      await refreshBootstrap();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveStudentProfile(payload) {
+    if (!bootstrap) return;
+    setBusy(true);
+    try {
+      await fetchJson('/api/student/profile', {
+        method: 'PUT',
+        body: payload,
+      });
+      setMessage('Profile updated successfully.');
+      await refreshBootstrap();
+    } catch (error) {
+      setMessage(error.message);
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateStudentPassword(payload) {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/student/password', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setMessage(data.message || 'Password updated successfully.');
+      return data;
+    } catch (error) {
+      setMessage(error.message);
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logoutStudent() {
+    setBusy(true);
+    try {
+      await fetchJson('/api/mobile/logout', { method: 'POST' });
+      setToken('');
+      setBootstrap(null);
+      setScreen('home');
+      setMessage('Logged out successfully.');
+    } catch (error) {
+      setMessage(error.message);
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updateCommunityItem(doubtId, mutator) {
+    setCommunityItems((current) => current.map((item) => item.id === String(doubtId) ? mutator(item) : item));
+  }
+
+  function buildCommunityImagePayload(asset, fallbackName) {
+    if (!asset?.uri) return null;
+
+    const fileName = asset.fileName || fallbackName;
+    const extension = fileName.split('.').pop() || 'jpg';
+
+    return {
+      uri: asset.uri,
+      name: fileName,
+      type: asset.mimeType || `image/${extension}`,
+    };
+  }
+
+  async function fetchCommunityFeed({ page = 1, append = false } = {}) {
+    const loader = append ? setCommunityLoadingMore : setCommunityLoading;
+    loader(true);
+    setCommunityError('');
+
+    try {
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: '10',
+        filter: communityFilter,
+      });
+
+      if (communityDebouncedQuery) {
+        params.set('q', communityDebouncedQuery);
+      }
+
+      const data = await fetchJson(`/api/doubts?${params.toString()}`);
+      setCommunityItems((current) => append ? [...current, ...data.data] : data.data);
+      setCommunityPagination(data.pagination);
+    } catch (error) {
+      setCommunityError(error.message);
+    } finally {
+      loader(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!token || screen !== 'community') return;
+    fetchCommunityFeed({ page: 1, append: false });
+  }, [token, screen, communityDebouncedQuery, communityFilter]);
+
+  async function loadMoreCommunity() {
+    if (communityLoading || communityLoadingMore || !communityPagination.hasMore || !communityPagination.nextPage) {
+      return;
+    }
+
+    await fetchCommunityFeed({ page: communityPagination.nextPage, append: true });
+  }
+
+  async function openCommunityThread(doubtId, sort = communityThreadSort) {
+    setCommunityThreadLoading(true);
+    try {
+      const data = await fetchJson(`/api/doubt/${doubtId}?sort=${sort}`);
+      setCommunityThread({ doubt: data.doubt, replies: data.replies });
+      setCommunityThreadSort(data.sort || sort);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setCommunityThreadLoading(false);
+    }
+  }
+
+  async function pickCommunityImage(target) {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      setMessage('Media permission is required to attach an image.');
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.8,
+      allowsEditing: true,
+      aspect: [16, 9],
+    });
+
+    if (result.canceled || !result.assets?.[0]) {
+      return;
+    }
+
+    const asset = result.assets[0];
+
+    if (target === 'composer') {
+      setCommunityComposer((current) => ({
+        ...current,
+        image: asset,
+        imagePreview: asset.uri,
+      }));
+      return;
+    }
+
+    setCommunityReplyDraft((current) => ({
+      ...current,
+      image: asset,
+      imagePreview: asset.uri,
+    }));
+  }
+
+  async function submitCommunityDoubt() {
+    const tempId = `temp-doubt-${Date.now()}`;
+    const optimisticItem = {
+      id: tempId,
+      userId: 'self',
+      title: communityComposer.title.trim(),
+      description: communityComposer.description.trim(),
+      imageUrl: communityComposer.imagePreview || '',
+      tags: communityComposer.tags,
+      upvotesCount: 0,
+      repliesCount: 0,
+      isSolved: false,
+      createdAt: new Date().toISOString(),
+      hasUpvoted: false,
+      canMarkSolved: true,
+      user: {
+        id: 'self',
+        name: 'You',
+        avatar: null,
+      },
+    };
+
+    setCommunityComposerBusy(true);
+    setCommunityItems((current) => [optimisticItem, ...current]);
+
+    try {
+      const body = new FormData();
+      body.append('title', communityComposer.title.trim());
+      body.append('description', communityComposer.description.trim());
+      communityComposer.tags.forEach((tag, index) => body.append(`tags[${index}]`, tag));
+      const imagePayload = buildCommunityImagePayload(communityComposer.image, `community-doubt-${Date.now()}.jpg`);
+      if (imagePayload) {
+        body.append('image', imagePayload);
+      }
+
+      const data = await fetchJson('/api/doubt', { method: 'POST', body });
+      setCommunityItems((current) => current.map((item) => item.id === tempId ? data.doubt : item));
+      setCommunityComposerVisible(false);
+      setCommunityComposer({
+        title: '',
+        description: '',
+        tags: [],
+        image: null,
+        imagePreview: '',
+        tagSearch: '',
+      });
+      setMessage('Doubt posted to community.');
+    } catch (error) {
+      setCommunityItems((current) => current.filter((item) => item.id !== tempId));
+      setMessage(error.message);
+    } finally {
+      setCommunityComposerBusy(false);
+    }
+  }
+
+  async function toggleCommunityVote({ doubtId = null, replyId = null }) {
+    let previousDoubt = null;
+    let previousReply = null;
+
+    if (doubtId) {
+      updateCommunityItem(doubtId, (item) => {
+        previousDoubt = item;
+        return {
+          ...item,
+          hasUpvoted: !item.hasUpvoted,
+          upvotesCount: item.upvotesCount + (item.hasUpvoted ? -1 : 1),
+        };
+      });
+
+      setCommunityThread((current) => {
+        if (!current || current.doubt.id !== String(doubtId)) return current;
+        previousDoubt = previousDoubt || current.doubt;
+        return {
+          ...current,
+          doubt: {
+            ...current.doubt,
+            hasUpvoted: !current.doubt.hasUpvoted,
+            upvotesCount: current.doubt.upvotesCount + (current.doubt.hasUpvoted ? -1 : 1),
+          },
+        };
+      });
+    }
+
+    if (replyId) {
+      setCommunityThread((current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          replies: current.replies.map((reply) => {
+            if (reply.id !== String(replyId)) return reply;
+            previousReply = reply;
+            return {
+              ...reply,
+              hasUpvoted: !reply.hasUpvoted,
+              upvotesCount: reply.upvotesCount + (reply.hasUpvoted ? -1 : 1),
+            };
+          }),
+        };
+      });
+    }
+
+    try {
+      const data = await fetchJson('/api/upvote', {
+        method: 'POST',
+        body: JSON.stringify({
+          doubt_id: doubtId || null,
+          reply_id: replyId || null,
+        }),
+      });
+
+      if (data.targetType === 'doubt') {
+        updateCommunityItem(data.targetId, (item) => ({ ...item, hasUpvoted: data.hasUpvoted, upvotesCount: data.upvotesCount }));
+        setCommunityThread((current) => current?.doubt?.id === data.targetId ? {
+          ...current,
+          doubt: {
+            ...current.doubt,
+            hasUpvoted: data.hasUpvoted,
+            upvotesCount: data.upvotesCount,
+          },
+        } : current);
+      }
+
+      if (data.targetType === 'reply') {
+        setCommunityThread((current) => current ? {
+          ...current,
+          replies: current.replies.map((reply) => reply.id === data.targetId ? {
+            ...reply,
+            hasUpvoted: data.hasUpvoted,
+            upvotesCount: data.upvotesCount,
+          } : reply),
+        } : current);
+      }
+    } catch (error) {
+      if (previousDoubt) {
+        updateCommunityItem(previousDoubt.id, () => previousDoubt);
+        setCommunityThread((current) => current?.doubt?.id === previousDoubt.id ? { ...current, doubt: previousDoubt } : current);
+      }
+      if (previousReply) {
+        setCommunityThread((current) => current ? {
+          ...current,
+          replies: current.replies.map((reply) => reply.id === previousReply.id ? previousReply : reply),
+        } : current);
+      }
+      setMessage(error.message);
+    }
+  }
+
+  async function toggleCommunitySolved(doubtId) {
+    let previous = null;
+
+    updateCommunityItem(doubtId, (item) => {
+      previous = item;
+      return { ...item, isSolved: !item.isSolved };
+    });
+
+    setCommunityThread((current) => {
+      if (!current || current.doubt.id !== String(doubtId)) return current;
+      previous = previous || current.doubt;
+      return {
+        ...current,
+        doubt: {
+          ...current.doubt,
+          isSolved: !current.doubt.isSolved,
+        },
+      };
+    });
+
+    try {
+      const data = await fetchJson('/api/mark-solved', {
+        method: 'POST',
+        body: JSON.stringify({ doubt_id: doubtId }),
+      });
+      updateCommunityItem(doubtId, () => data.doubt);
+      setCommunityThread((current) => current?.doubt?.id === String(doubtId) ? { ...current, doubt: data.doubt } : current);
+    } catch (error) {
+      if (previous) {
+        updateCommunityItem(previous.id, () => previous);
+        setCommunityThread((current) => current?.doubt?.id === previous.id ? { ...current, doubt: previous } : current);
+      }
+      setMessage(error.message);
+    }
+  }
+
+  async function submitCommunityReply() {
+    if (!communityThread) return;
+
+    const tempId = `temp-reply-${Date.now()}`;
+    const optimisticReply = {
+      id: tempId,
+      doubtId: communityThread.doubt.id,
+      userId: 'self',
+      text: communityReplyDraft.text.trim(),
+      imageUrl: communityReplyDraft.imagePreview || '',
+      upvotesCount: 0,
+      createdAt: new Date().toISOString(),
+      hasUpvoted: false,
+      user: { id: 'self', name: 'You', avatar: null },
+    };
+
+    setCommunityReplyBusy(true);
+    setCommunityThread((current) => current ? { ...current, replies: [optimisticReply, ...current.replies] } : current);
+    updateCommunityItem(communityThread.doubt.id, (item) => ({ ...item, repliesCount: item.repliesCount + 1 }));
+
+    try {
+      const body = new FormData();
+      body.append('doubt_id', communityThread.doubt.id);
+      body.append('text', communityReplyDraft.text.trim());
+      const imagePayload = buildCommunityImagePayload(communityReplyDraft.image, `community-reply-${Date.now()}.jpg`);
+      if (imagePayload) {
+        body.append('image', imagePayload);
+      }
+
+      const data = await fetchJson('/api/reply', { method: 'POST', body });
+      setCommunityThread((current) => current ? {
+        ...current,
+        replies: current.replies.map((reply) => reply.id === tempId ? data.reply : reply),
+      } : current);
+      setCommunityReplyDraft({ text: '', image: null, imagePreview: '' });
+    } catch (error) {
+      setCommunityThread((current) => current ? {
+        ...current,
+        replies: current.replies.filter((reply) => reply.id !== tempId),
+      } : current);
+      updateCommunityItem(communityThread.doubt.id, (item) => ({ ...item, repliesCount: Math.max(0, item.repliesCount - 1) }));
+      setMessage(error.message);
+    } finally {
+      setCommunityReplyBusy(false);
+    }
+  }
+
+  const value = {
+    token,
+    bootstrap,
+    screen,
+    setScreen,
+    busy,
+    message,
+    setMessage,
+    practiceSession,
+    setPracticeSession,
+    mockAttempt,
+    setMockAttempt,
+    login,
+    startPractice,
+    answerPractice,
+    finishPractice,
+    startMock,
+    answerMock,
+    submitCurrentMock,
+    saveStudentProfile,
+    updateStudentPassword,
+    logoutStudent,
+    form,
+    setForm,
+    communityItems,
+    communityPagination,
+    communityLoading,
+    communityLoadingMore,
+    communityError,
+    communityQuery,
+    setCommunityQuery,
+    communityFilter,
+    setCommunityFilter,
+    communityShowSearch,
+    setCommunityShowSearch,
+    communityShowFilters,
+    setCommunityShowFilters,
+    communityComposerVisible,
+    setCommunityComposerVisible,
+    communityComposer,
+    setCommunityComposer,
+    communityComposerBusy,
+    communityThread,
+    setCommunityThread,
+    communityThreadLoading,
+    communityThreadSort,
+    setCommunityThreadSort,
+    communityReplyDraft,
+    setCommunityReplyDraft,
+    communityReplyBusy,
+    fetchCommunityFeed,
+    loadMoreCommunity,
+    openCommunityThread,
+    pickCommunityImage,
+    submitCommunityDoubt,
+    toggleCommunityVote,
+    toggleCommunitySolved,
+    submitCommunityReply,
+  };
+
+  return (
+    <ThemeContext.Provider value={themeValue}>
+      <AppBody {...value} />
+    </ThemeContext.Provider>
+  );
+}
+
+function AppBody({
+  token,
+  bootstrap,
+  busy,
+  message,
+  setMessage,
+  practiceSession,
+  setPracticeSession,
+  mockAttempt,
+  setMockAttempt,
+  login,
+  startPractice,
+  answerPractice,
+  finishPractice,
+  startMock,
+  answerMock,
+  submitCurrentMock,
+  saveStudentProfile,
+  updateStudentPassword,
+  logoutStudent,
+  form,
+  setForm,
+  screen,
+  setScreen,
+  communityItems,
+  communityPagination,
+  communityLoading,
+  communityLoadingMore,
+  communityError,
+  communityQuery,
+  setCommunityQuery,
+  communityFilter,
+  setCommunityFilter,
+  communityShowSearch,
+  setCommunityShowSearch,
+  communityShowFilters,
+  setCommunityShowFilters,
+  communityComposerVisible,
+  setCommunityComposerVisible,
+  communityComposer,
+  setCommunityComposer,
+  communityComposerBusy,
+  communityThread,
+  setCommunityThread,
+  communityThreadLoading,
+  communityThreadSort,
+  setCommunityThreadSort,
+  communityReplyDraft,
+  setCommunityReplyDraft,
+  communityReplyBusy,
+  fetchCommunityFeed,
+  loadMoreCommunity,
+  openCommunityThread,
+  pickCommunityImage,
+  submitCommunityDoubt,
+  toggleCommunityVote,
+  toggleCommunitySolved,
+  submitCommunityReply,
+}) {
+  const { palette, theme, themeStyles, toggleTheme } = useThemeMode();
+  const [mockView, setMockView] = useState('overview');
+  const [subjectFilter, setSubjectFilter] = useState('All');
+  const [topicFilter, setTopicFilter] = useState('All');
+  const [toastMessage, setToastMessage] = useState('');
+  const [practiceDetail, setPracticeDetail] = useState(null);
+  const [practiceScrollY, setPracticeScrollY] = useState(0);
+  const [homeBannerIndex, setHomeBannerIndex] = useState(0);
+  const [homeBannerPaused, setHomeBannerPaused] = useState(false);
+  const scrollRef = useRef(null);
+  const homeBannerRef = useRef(null);
+
+  useEffect(() => {
+    if (!toastMessage) return undefined;
+
+    const timeout = setTimeout(() => setToastMessage(''), 2000);
+    return () => clearTimeout(timeout);
+  }, [toastMessage]);
+
+  useEffect(() => {
+    if (screen !== 'practice') {
+      setPracticeDetail(null);
+    }
+  }, [screen]);
+
+  useEffect(() => {
+    if (screen !== 'home') return undefined;
+    if (homeBannerPaused) return undefined;
+
+    const interval = setInterval(() => {
+      setHomeBannerIndex((current) => (current + 1) % homeBannerData.length);
+    }, 3000);
+
+    return () => clearInterval(interval);
+  }, [screen, homeBannerPaused]);
+
+  useEffect(() => {
+    if (screen !== 'home') return;
+    const width = Math.min(Dimensions.get('window').width - 32, 388);
+    homeBannerRef.current?.scrollTo({ x: homeBannerIndex * width, animated: true });
+  }, [homeBannerIndex, screen]);
+
+  if (!bootstrap) {
+    return (
+      <SafeAreaView style={[styles.safeArea, themeStyles.safeArea]}>
+        <StatusBar style={palette.statusBar} />
+        {!token ? (
+          <View style={[styles.authShell, themeStyles.authShell]}>
+            <Text style={[styles.kicker, themeStyles.kicker]}>Vertex Exam Mobile</Text>
+            <Text style={[styles.title, themeStyles.title]}>Login and test the student experience in Expo Go.</Text>
+            <Text style={[styles.copy, themeStyles.copy]}>Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with a seeded demo account.</Text>
+
+            <TextInput
+              style={[styles.input, themeStyles.input]}
+              autoCapitalize="none"
+              placeholder="Email"
+              placeholderTextColor={palette.muted}
+              value={form.email}
+              onChangeText={(email) => setForm((current) => ({ ...current, email }))}
+            />
+            <TextInput
+              style={[styles.input, themeStyles.input]}
+              secureTextEntry
+              placeholder="Password"
+              placeholderTextColor={palette.muted}
+              value={form.password}
+              onChangeText={(password) => setForm((current) => ({ ...current, password }))}
+            />
+            <Pressable style={styles.primaryButton} onPress={login}>
+              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Connect Mobile App</Text>}
+            </Pressable>
+            <Text style={[styles.infoText, themeStyles.infoText]}>Demo accounts: premium@vertexexam.ai / trial@vertexexam.ai / free@vertexexam.ai</Text>
+            {!!message && <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>}
+          </View>
+        ) : (
+          <View style={styles.centered}>
+            <ActivityIndicator color={palette.accent} />
+            <Text style={[styles.copy, themeStyles.copy]}>Loading your mobile dashboard...</Text>
+          </View>
+        )}
+      </SafeAreaView>
+    );
+  }
+
+  const revisionIds = (bootstrap.revision_queue || []).map((item) => item.question_id);
+  const currentQuestion = practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped) || practiceSession?.session_questions?.[0];
+  const currentMockQuestion = mockAttempt?.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review) || mockAttempt?.answers?.[0];
+  const showSoonMessage = () => setToastMessage('Test attempt will be available soon');
+  const isMockSubscreen = mockView !== 'overview';
+  const mockViewLabel = getMockViewLabel(mockView);
+  const homeBannerWidth = Math.min(Dimensions.get('window').width - 32, 388);
+  const homePerformanceCards = [
+    { icon: 'checkbox-outline', label: 'Accuracy', value: `${bootstrap.overview.accuracy}%` },
+    { icon: 'sparkles-outline', label: 'Readiness', value: `${bootstrap.readiness.score}%` },
+    { icon: 'flame-outline', label: 'Streak', value: `${bootstrap.overview.streak} Days` },
+    { icon: 'trophy-outline', label: 'Rank', value: 'Top 12%' },
+  ];
+  const appSubjects = bootstrap.catalog.subjects || [];
+  const findMentorSubject = (hints = []) => appSubjects.find((subject) => hints.some((hint) => subject.name.toLowerCase().includes(hint.toLowerCase())));
+  const findMentorTopic = (subject, hints = []) => (subject?.topics || []).find((topic) => hints.some((hint) => topic.name.toLowerCase().includes(hint.toLowerCase())));
+  const buildMentorPayload = ({ subjectHints = [], topicHints = [], mode = 'subject', questionCount = 10 }) => {
+    const subject = findMentorSubject(subjectHints) || appSubjects[0];
+    const topic = findMentorTopic(subject, topicHints);
+
+    return {
+      exam_id: bootstrap.catalog.exam_id,
+      subject_id: subject?.id,
+      topic_id: topic?.id,
+      mode: topic ? 'topic' : mode,
+      question_count: bootstrap.user.plan_type === 'free' ? Math.min(questionCount, 10) : Math.min(questionCount, 15),
+      difficulty: bootstrap.user.plan_type === 'trial' ? 'hard' : 'medium',
+    };
+  };
+  const heroPracticePayload = buildMentorPayload({ subjectHints: ['Mathematics', 'Math'], topicHints: ['Profit & Loss'], mode: 'topic', questionCount: 10 });
+  const isDarkTheme = theme === 'dark';
+  const getMentorMiniToneStyle = (tone) => (!isDarkTheme ? styles[`mentorMiniCard${capitalize(tone)}`] : null);
+  const getMentorMiniButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
+  const getMentorMiniIconToneStyle = (tone) => styles[`mentorMiniIcon${capitalize(tone)}`];
+  const getMentorSubjectToneStyle = (tone) => (!isDarkTheme ? styles[`mentorSubjectCard${capitalize(tone)}`] : null);
+  const getMentorSubjectButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
+  const getMentorSubjectDotToneStyle = (tone) => styles[`mentorSubjectDot${capitalize(tone)}`];
+  const resolveMentorSubjectDetail = (card) => ({
+    ...card,
+    ...(mentorSubjectDetailMap[card.title] || mentorSubjectDetailMap.default),
+  });
+  const openPracticeDetail = (card) => {
+    setPracticeDetail(resolveMentorSubjectDetail(card));
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: false }));
+  };
+  const closePracticeDetail = () => {
+    setPracticeDetail(null);
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: practiceScrollY, animated: false }));
+  };
+  const openHomeMentor = () => setScreen('practice');
+  const openHomeMock = () => {
+    setScreen('mock');
+    setMockView('full');
+  };
+  const handleHomeCategoryPress = (category) => {
+    if (category.active) {
+      openHomeMock();
+      return;
+    }
+    setToastMessage('Coming Soon');
+  };
+  return (
+    <SafeAreaView style={[styles.safeArea, themeStyles.safeArea]}>
+      <StatusBar style={palette.statusBar} />
+
+      {screen === 'home' && (
+        <View style={[styles.header, themeStyles.header]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.headerTitle, themeStyles.headerTitle]}>Hi, {bootstrap.user.name.split(' ')[0]} 👋</Text>
+            <Text style={[styles.headerSubtitle, themeStyles.headerSubtitle]}>Stay focused. Your next score jump starts today.</Text>
+          </View>
+          <View style={styles.headerActions}>
+            <Pressable style={[styles.iconButton, themeStyles.iconButton]}>
+              <Ionicons name="notifications-outline" size={18} color={palette.textStrong} />
+            </Pressable>
+            <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={() => setScreen('profile')}>
+              <Ionicons name="person-outline" size={18} color={palette.textStrong} />
+            </Pressable>
+            <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={toggleTheme}>
+              <Ionicons name={theme === 'dark' ? 'sunny-outline' : 'moon-outline'} size={18} color={palette.textStrong} />
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {!!message && (
+        <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>
+      )}
+
+      {screen === 'community' && (
+        <CommunityScreen
+          palette={palette}
+          themeStyles={themeStyles}
+          items={communityItems}
+          pagination={communityPagination}
+          loading={communityLoading}
+          loadingMore={communityLoadingMore}
+          error={communityError}
+          query={communityQuery}
+          setQuery={setCommunityQuery}
+          filter={communityFilter}
+          setFilter={setCommunityFilter}
+          showSearch={communityShowSearch}
+          setShowSearch={setCommunityShowSearch}
+          showFilters={communityShowFilters}
+          setShowFilters={setCommunityShowFilters}
+          composerVisible={communityComposerVisible}
+          setComposerVisible={setCommunityComposerVisible}
+          composer={communityComposer}
+          setComposer={setCommunityComposer}
+          composerBusy={communityComposerBusy}
+          thread={communityThread}
+          setThread={setCommunityThread}
+          threadLoading={communityThreadLoading}
+          threadSort={communityThreadSort}
+          setThreadSort={setCommunityThreadSort}
+          replyDraft={communityReplyDraft}
+          setReplyDraft={setCommunityReplyDraft}
+          replyBusy={communityReplyBusy}
+          onRetry={() => fetchCommunityFeed({ page: 1, append: false })}
+          onLoadMore={loadMoreCommunity}
+          onOpenThread={openCommunityThread}
+          onPickComposerImage={() => pickCommunityImage('composer')}
+          onPickReplyImage={() => pickCommunityImage('reply')}
+          onSubmitDoubt={submitCommunityDoubt}
+          onToggleUpvote={toggleCommunityVote}
+          onToggleSolved={toggleCommunitySolved}
+          onSubmitReply={submitCommunityReply}
+        />
+      )}
+
+      {screen !== 'community' && (
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={(event) => {
+          if (screen === 'practice' && !practiceDetail) {
+            setPracticeScrollY(event.nativeEvent.contentOffset.y);
+          }
+        }}
+      >
+        {screen === 'home' && (
+          <View style={styles.homeScreen}>
+              <View>
+                <ScrollView
+                  ref={homeBannerRef}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  snapToInterval={homeBannerWidth}
+                  decelerationRate="fast"
+                  onTouchStart={() => setHomeBannerPaused(true)}
+                  onTouchEnd={() => setHomeBannerPaused(false)}
+                  onMomentumScrollEnd={(event) => {
+                    const nextIndex = Math.round(event.nativeEvent.contentOffset.x / homeBannerWidth);
+                    setHomeBannerIndex(nextIndex);
+                    setHomeBannerPaused(false);
+                  }}
+                  contentContainerStyle={styles.homeBannerTrack}
+                >
+                  {homeBannerData.map((banner) => (
+                    <Pressable
+                      key={banner.title}
+                      style={({ pressed }) => [
+                        styles.homeBannerCard,
+                        styles[`homeBannerCard${capitalize(banner.tone)}`],
+                        { width: homeBannerWidth },
+                        getCardPressState(pressed),
+                      ]}
+                      onPress={() => {
+                        if (banner.cta === 'Start Mock') {
+                          openHomeMock();
+                          return;
+                        }
+                        if (banner.cta === 'Invite Now') {
+                          setScreen('profile');
+                          return;
+                        }
+                        openHomeMentor();
+                      }}
+                    >
+                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbLarge]} />
+                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbSmall]} />
+                      <View style={styles.homeBannerCopy}>
+                        <Text style={[styles.homeBannerEyebrow, themeStyles.homeBannerEyebrow]}>{banner.eyebrow}</Text>
+                        <Text style={[styles.homeBannerTitle, themeStyles.homeBannerTitle]}>{banner.title}</Text>
+                        <Text style={[styles.homeBannerSubtitle, themeStyles.homeBannerSubtitle]}>{banner.subtitle}</Text>
+                        <View style={styles.homeBannerCta}>
+                          <Text style={styles.homeBannerCtaText}>{banner.cta}</Text>
+                        </View>
+                      </View>
+                      <View style={[styles.homeBannerVisual, themeStyles.homeBannerVisual]}>
+                        <View style={[styles.homeBannerVisualGlow, themeStyles.homeBannerVisualGlow]} />
+                        <View style={[styles.homeBannerVisualScreen, themeStyles.homeBannerVisualScreen]}>
+                          <View style={[styles.homeBannerVisualBar, styles.homeBannerVisualBarWide, themeStyles.homeBannerVisualBar]} />
+                          <View style={[styles.homeBannerVisualBar, themeStyles.homeBannerVisualBar]} />
+                          <View style={[styles.homeBannerVisualBar, styles.homeBannerVisualBarShort, themeStyles.homeBannerVisualBar]} />
+                        </View>
+                        <View style={[styles.homeBannerVisualCard, themeStyles.homeBannerVisualCard]}>
+                          <View style={[styles.homeBannerVisualCardLine, themeStyles.homeBannerVisualBar]} />
+                          <View style={[styles.homeBannerVisualCardLine, styles.homeBannerVisualCardLineShort, themeStyles.homeBannerVisualBar]} />
+                        </View>
+                        <View style={[styles.homeBannerVisualBadge, themeStyles.homeBannerVisualBadge]}>
+                          <Text style={[styles.homeBannerVisualBadgeText, themeStyles.homeBannerVisualBadgeText]}>{bootstrap.user.name.slice(0, 1).toUpperCase()}</Text>
+                        </View>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+
+                <View style={styles.homeBannerDots}>
+                  {homeBannerData.map((banner, index) => (
+                    <Pressable
+                      key={banner.title}
+                      style={[
+                        styles.homeBannerDot,
+                        index === homeBannerIndex && styles.homeBannerDotActive,
+                        index === homeBannerIndex && themeStyles.homeBannerDotActive,
+                      ]}
+                      onPress={() => setHomeBannerIndex(index)}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.homeStatsStrip}>
+                {homePerformanceCards.map((card) => (
+                  <View key={card.label} style={[styles.homeStatCard, themeStyles.homeStatCard]}>
+                    <View style={[styles.homeStatGlow, themeStyles.homeStatGlow]} />
+                    <View style={[styles.homeStatIconWrap, themeStyles.homeStatIconWrap]}>
+                      <Ionicons name={card.icon} size={16} color={palette.accent} />
+                    </View>
+                    <Text style={[styles.homeStatLabel, themeStyles.homeStatLabel]}>{card.label}</Text>
+                    <Text style={[styles.homeStatValue, themeStyles.homeStatValue]}>{card.value}</Text>
+                    <View style={styles.homeStatMiniRow}>
+                      <View style={[styles.homeStatMiniBar, styles.homeStatMiniBarWide, themeStyles.homeStatMiniBar]} />
+                      <View style={[styles.homeStatMiniBar, themeStyles.homeStatMiniBar]} />
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+
+              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={openHomeMentor}>
+                <View style={styles.homeActionCopy}>
+                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>Let&apos;s improve your score</Text>
+                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>{bootstrap.recommendation.reason || 'Target your weak area with guided mentor practice.'}</Text>
+                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={openHomeMentor}>
+                    <Text style={styles.homeActionButtonText}>Improve Now</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.homeActionVisual}>
+                  <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
+                  <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
+                  <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
+                    <View style={styles.homeActionPanelContent}>
+                      <Ionicons name="sparkles-outline" size={22} color={palette.accent} />
+                      <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
+                      <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+
+              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMock, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={openHomeMock}>
+                <View style={styles.homeActionCopy}>
+                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>Full Mock Test</Text>
+                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>100 Qs | 90 mins</Text>
+                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={openHomeMock}>
+                    <Text style={styles.homeActionButtonText}>Start Mock</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.homeActionVisual}>
+                  <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
+                  <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
+                  <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
+                    <View style={styles.homeActionPanelContent}>
+                      <Ionicons name="clipboard-outline" size={22} color={palette.accent} />
+                      <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
+                      <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+
+              <View style={styles.homeCategoriesSection}>
+                <Text style={[styles.homeSectionTitle, themeStyles.homeSectionTitle]}>Exam Categories</Text>
+                <View style={styles.homeCategoriesGrid}>
+                  {homeExamCategories.map((category) => (
+                    <Pressable
+                      key={category.title}
+                      style={({ pressed }) => [styles.homeCategoryCard, themeStyles.homeCategoryCard, getCardPressState(pressed)]}
+                      onPress={() => handleHomeCategoryPress(category)}
+                    >
+                      <View style={styles.homeCategoryArt}>
+                        <View style={[styles.homeCategoryArtGlow, themeStyles.homeCategoryArtGlow]} />
+                        <View style={[styles.homeCategoryIconWrap, themeStyles.homeCategoryIconWrap]}>
+                          <Ionicons name={category.icon} size={18} color={palette.accent} />
+                        </View>
+                        <View style={[styles.homeCategoryArtStrip, themeStyles.homeCategoryArtStrip]} />
+                        <View style={styles.homeCategoryArtDot} />
+                      </View>
+                      <Text style={[styles.homeCategoryTitle, themeStyles.homeCategoryTitle]}>{category.title}</Text>
+                      <Text style={[styles.homeCategoryStatus, category.active ? styles.homeCategoryStatusActive : styles.homeCategoryStatusMuted, category.active ? themeStyles.homeCategoryStatusActive : themeStyles.homeCategoryStatusMuted]}>
+                        {category.status}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+
+              <Pressable style={({ pressed }) => [styles.homeReferralCard, themeStyles.homeReferralCard, getCardPressState(pressed)]} onPress={() => setScreen('profile')}>
+                <View style={styles.homeActionCopy}>
+                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>Refer &amp; Earn</Text>
+                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>Invite friends and earn AI coins + premium rewards.</Text>
+                </View>
+                <View style={styles.homeReferralVisual}>
+                  <View style={[styles.homeReferralVisualGlow, themeStyles.homeReferralVisualGlow]} />
+                  <View style={styles.homeReferralCoin} />
+                  <View style={[styles.homeReferralCoin, styles.homeReferralCoinSmall]} />
+                  <View style={[styles.homeReferralMiniCard, themeStyles.homeReferralMiniCard]}>
+                    <Ionicons name="paper-plane-outline" size={14} color={palette.accent} />
+                  </View>
+                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
+                    <Text style={styles.homeActionButtonText}>Invite Friends</Text>
+                  </Pressable>
+                </View>
+              </Pressable>
+          </View>
+        )}
+
+        {screen === 'practice' && (
+          <>
+            {practiceDetail ? (
+              <MentorSubjectScreen
+                detail={practiceDetail}
+                busy={busy}
+                onBack={closePracticeDetail}
+                onStart={(config) => startPractice(buildMentorPayload(config))}
+              />
+            ) : (
+              <>
+                <View style={styles.mentorHeading}>
+                  <Text style={[styles.mentorScreenTitle, themeStyles.mentorScreenTitle]}>Mentor</Text>
+                  <Text style={[styles.mentorScreenSubtitle, themeStyles.mentorScreenSubtitle]}>Improve your performance with AI guidance</Text>
+                </View>
+
+                <View style={styles.mentorSection}>
+                  <Text style={[styles.mentorSectionTitle, themeStyles.mentorSectionTitle]}>Suggested Practice</Text>
+
+                  <Pressable style={({ pressed }) => [styles.mentorHeroCard, themeStyles.mentorHeroCard, getCardPressState(pressed)]} onPress={() => startPractice(heroPracticePayload)}>
+                    <View style={styles.mentorHeroTopline}>
+                      <View style={[styles.mentorHeroBadge, themeStyles.mentorHeroBadge]}>
+                        <Text style={[styles.mentorHeroBadgeText, themeStyles.mentorHeroBadgeText]}>Recommended for you</Text>
+                      </View>
+                      <Text style={[styles.mentorWhyText, themeStyles.mentorWhyText]}>Why this?</Text>
+                    </View>
+
+                    <View style={styles.mentorHeroHeader}>
+                      <View style={styles.mentorHeroTextWrap}>
+                        <Text style={[styles.mentorHeroTitle, themeStyles.mentorHeroTitle]}>AI Recommended</Text>
+                        <Text style={[styles.mentorHeroCopy, themeStyles.mentorHeroCopy]}>Based on your recent performance</Text>
+                      </View>
+                      <View style={[styles.mentorHeroHeart, themeStyles.mentorHeroHeart]}>
+                        <Ionicons name="heart-outline" size={20} color={palette.accent} />
+                      </View>
+                    </View>
+
+                    <View style={[styles.mentorHeroFocus, themeStyles.mentorHeroFocus]}>
+                      <Text style={[styles.mentorHeroSubject, themeStyles.mentorHeroSubject]}>Mathematics</Text>
+                      <Text style={[styles.mentorHeroTopic, themeStyles.mentorHeroTopic]}>Profit & Loss</Text>
+                      <View style={styles.mentorHeroMetaRow}>
+                        <View style={[styles.mentorHeroTag, themeStyles.mentorHeroTag]}>
+                          <Text style={[styles.mentorHeroTagText, themeStyles.mentorHeroTagText]}>Weak Topic</Text>
+                        </View>
+                        <Text style={[styles.mentorHeroMeta, themeStyles.mentorHeroMeta]}>10 Questions | 9 mins</Text>
+                      </View>
+                    </View>
+
+                    <View style={[styles.mentorProgressTrack, themeStyles.mentorProgressTrack]}>
+                      <View style={[styles.mentorProgressFill, themeStyles.mentorProgressFill]} />
+                    </View>
+
+                    <Pressable style={({ pressed }) => [styles.mentorPrimaryButton, themeStyles.mentorPrimaryButton, getButtonPressState(pressed)]} onPress={() => startPractice(heroPracticePayload)}>
+                      <View style={styles.mentorButtonInline}>
+                        <Text style={[styles.mentorPrimaryButtonText, themeStyles.mentorPrimaryButtonText]}>Start Practice</Text>
+                        <Ionicons name="arrow-forward" size={14} color={palette.inverse} />
+                      </View>
+                    </Pressable>
+                  </Pressable>
+
+                  <View style={styles.mentorMiniGrid}>
+                    {mentorMiniCards.map((card) => (
+                      <Pressable
+                        key={card.title}
+                        style={({ pressed }) => [styles.mentorMiniCard, themeStyles.mentorMiniCard, getMentorMiniToneStyle(card.tone), getCardPressState(pressed)]}
+                        onPress={() => startPractice(buildMentorPayload({ subjectHints: card.subjectHints, topicHints: card.topicHints, mode: card.mode, questionCount: 10 }))}
+                      >
+                        <View style={[styles.mentorMiniIconWrap, getMentorMiniIconToneStyle(card.tone)]}>
+                          <Ionicons name={card.icon} size={18} color="#fff" />
+                        </View>
+                        <Text style={[styles.mentorMiniEyebrow, themeStyles.mentorMiniEyebrow]}>{card.eyebrow}</Text>
+                        <Text style={[styles.mentorMiniTitle, themeStyles.mentorMiniTitle]}>{card.title}</Text>
+                        <Text style={[styles.mentorMiniDesc, themeStyles.mentorMiniDesc]}>{card.description}</Text>
+                        <Text style={[styles.mentorMiniMeta, themeStyles.mentorMiniMeta]}>{card.meta}</Text>
+                        <Pressable style={({ pressed }) => [styles.mentorSecondaryButton, getMentorMiniButtonToneStyle(card.tone), getButtonPressState(pressed)]} onPress={() => startPractice(buildMentorPayload({ subjectHints: card.subjectHints, topicHints: card.topicHints, mode: card.mode, questionCount: 10 }))}>
+                          <Text style={styles.mentorButtonToneText}>{card.cta}</Text>
+                        </Pressable>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+
+                <View style={styles.mentorSection}>
+                  <Text style={[styles.mentorSectionTitle, themeStyles.mentorSectionTitle]}>Improve by Subject</Text>
+                  <View style={styles.mentorSubjectGrid}>
+                    {mentorSubjectCards.map((card) => (
+                      <Pressable
+                        key={card.title}
+                        style={({ pressed }) => [styles.mentorSubjectCard, themeStyles.mentorSubjectCard, getMentorSubjectToneStyle(card.tone), getCardPressState(pressed)]}
+                        onPress={() => openPracticeDetail(card)}
+                      >
+                        <View style={styles.mentorSubjectHeader}>
+                          <View style={[styles.mentorSubjectDot, getMentorSubjectDotToneStyle(card.tone)]}>
+                            <Ionicons name={card.icon} size={12} color="#fff" />
+                          </View>
+                          <Text style={[styles.mentorSubjectTitle, themeStyles.mentorSubjectTitle]}>{card.title}</Text>
+                        </View>
+                        <Text style={[styles.mentorSubjectWeakness, themeStyles.mentorSubjectWeakness]}>Weakness: Medium</Text>
+                        <Text style={[styles.mentorSubjectImprovement, themeStyles.mentorSubjectImprovement]}>+{card.improvement} marks improve possible</Text>
+                        <Pressable style={({ pressed }) => [styles.mentorSubjectButton, getMentorSubjectButtonToneStyle(card.tone), getButtonPressState(pressed)]} onPress={() => openPracticeDetail(card)}>
+                          <View style={styles.mentorButtonInline}>
+                            <Text style={styles.mentorButtonToneText}>Practice</Text>
+                            <Ionicons name="arrow-forward" size={12} color="#fff" />
+                          </View>
+                        </Pressable>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              </>
+            )}
+          </>
+        )}
+
+        {screen === 'mock' && (
+          <>
+            <Text style={[styles.title, themeStyles.title]}>Mock Center</Text>
+            {isMockSubscreen ? (
+              <Text style={[styles.mockModeLabel, themeStyles.mockModeLabel]}>{mockViewLabel}</Text>
+            ) : (
+              <Text style={[styles.copy, themeStyles.copy]}>Pick the right test, track earlier attempts, and jump into the next mock.</Text>
+            )}
+
+            <View style={styles.searchRow}>
+              {isMockSubscreen && (
+                <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setMockView('overview')}>
+                  <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
+                  <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
+                </Pressable>
+              )}
+              <View style={styles.searchWrap}>
+                <TextInput
+                  style={[styles.searchInput, themeStyles.searchInput]}
+                  placeholder="Search Tests..."
+                  placeholderTextColor={palette.muted}
+                />
+                <Ionicons name="search" size={18} color={palette.muted} style={styles.searchIcon} />
+              </View>
+            </View>
+
+            {!isMockSubscreen && (
+              <>
+                <View style={styles.liveTestCard}>
+                  <View style={styles.liveTestHead}>
+                    <Text style={styles.liveTestTitle}>Live Test</Text>
+                    <View style={styles.liveBadge}>
+                      <Text style={styles.liveBadgeText}>LIVE SOON</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.liveTestMeta}>In 3 Days, Sunday 28 Apr 10:00 AM</Text>
+                  <Text style={styles.liveTestSmall}>12,000+ students registered</Text>
+                  <Text style={styles.liveTestSmall}>Based on real exam pattern</Text>
+                  <Pressable style={styles.registerButton}>
+                    <Text style={styles.registerButtonText}>Register Now</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.mockGrid}>
+                  {[
+                    ['clipboard-outline', '#fdba74', 'Full Mock', '100 Qs | 90 mins', 'full'],
+                    ['book-outline', '#60a5fa', 'Subject', '30 Qs | 25 mins', 'subject'],
+                    ['layers-outline', '#c084fc', 'Topic', '10 Qs | 8 mins', 'topic'],
+                    ['time-outline', '#fbbf24', 'PYQ', 'Previous year Qs', 'pyq'],
+                  ].map(([icon, color, title, subtitle, viewKey]) => (
+                    <Pressable key={title} style={({ pressed }) => [styles.mockTypeCard, themeStyles.mockTypeCard, getCardPressState(pressed)]} onPress={() => setMockView(viewKey)}>
+                      <Ionicons name={icon} size={20} color={color} style={{ marginBottom: 8 }} />
+                      <Text style={[styles.mockTypeTitle, themeStyles.mockTypeTitle]}>{title}</Text>
+                      <Text style={[styles.mockTypeSubtitle, themeStyles.mockTypeSubtitle]}>{subtitle}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
+            <MockCenterContent
+              mockView={mockView}
+              subjectFilter={subjectFilter}
+              setSubjectFilter={setSubjectFilter}
+              topicFilter={topicFilter}
+              setTopicFilter={setTopicFilter}
+              onStartTest={showSoonMessage}
+              onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
+            />
+          </>
+        )}
+
+        {screen === 'revision' && (
+          <Card title="Revision Queue">
+            <Text style={[styles.copy, themeStyles.copy]}>{bootstrap.revision_queue.length} items are ready right now.</Text>
+            {bootstrap.revision_queue.map((item) => (
+              <View key={item.id} style={[styles.queueItem, themeStyles.queueItem]}>
+                <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{item.subject} â€¢ {item.topic}</Text>
+                <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{item.source} â€¢ {item.estimated_time}</Text>
+              </View>
+            ))}
+            {!!revisionIds.length && (
+              <Pressable
+                style={styles.primaryButton}
+                onPress={() => startPractice({
+                  exam_id: bootstrap.catalog.exam_id,
+                  mode: 'revision',
+                  question_ids: revisionIds,
+                  question_count: revisionIds.length,
+                })}
+              >
+                <Text style={styles.primaryButtonText}>Start Revision Sprint</Text>
+              </Pressable>
+            )}
+          </Card>
+        )}
+
+        {screen === 'community' && (
+          <>
+            <Card title="Community Pulse">
+              <Text style={[styles.copy, themeStyles.copy]}>Readiness band: {bootstrap.readiness.band}</Text>
+              <View style={styles.grid}>
+                <Metric label="Circles" value="4" />
+                <Metric label="Streak" value={`${bootstrap.overview.streak}d`} />
+                <Metric label="AI Coins" value={`${bootstrap.referral.coins}`} />
+                <Metric label="Rank Band" value={bootstrap.readiness.band} />
+              </View>
+            </Card>
+
+            <Card title="Study Circles">
+              {bootstrap.subjects.slice(0, 4).map((subject, index) => (
+                <View key={subject.id} style={[styles.progressRow, themeStyles.progressRow]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{subject.name} Circle</Text>
+                    <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{subject.attempts} attempts â€¢ {subject.mastery}</Text>
+                  </View>
+                  <Text style={[styles.metricValue, themeStyles.metricValue]}>{180 + (index * 37)}</Text>
+                </View>
+              ))}
+            </Card>
+
+            <Card title="Shareable Milestones">
+              {bootstrap.milestones.map((milestone) => (
+                <View key={milestone.title} style={[styles.progressRow, themeStyles.progressRow]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{milestone.title}</Text>
+                    <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{milestone.done ? 'Ready to share with your batch' : 'Keep pushing to unlock this badge'}</Text>
+                  </View>
+                  <Text style={[styles.metricValue, themeStyles.metricValue]}>{milestone.done ? 'Live' : 'Soon'}</Text>
+                </View>
+              ))}
+            </Card>
+          </>
+        )}
+
+        {screen === 'profile' && (
+          <ProfileScreen
+            bootstrap={bootstrap}
+            busy={busy}
+            onSaveProfile={saveStudentProfile}
+            onChangePassword={updateStudentPassword}
+            onLogout={logoutStudent}
+            onToast={setToastMessage}
+          />
+        )}
+      </ScrollView>
+      )}
+
+      <View style={[styles.tabBar, themeStyles.tabBar]}>
+        {tabs.map(([key, label, icon]) => {
+          const active = screen === key;
+          return (
+            <Pressable key={key} style={[styles.tabButton, active && styles.tabButtonActive]} onPress={() => {
+              setScreen(key);
+              if (key === 'mock') {
+                setMockView('overview');
+              }
+            }}>
+              <Ionicons name={icon} size={18} color={active ? palette.inverse : palette.muted} />
+              <Text style={[styles.tabLabel, themeStyles.tabLabel, active && styles.tabLabelActive, active && themeStyles.tabLabelActive]}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <Modal visible={!!practiceSession} animationType="slide">
+        <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
+          <ScrollView contentContainerStyle={styles.scrollContent}>
+            <Text style={[styles.title, themeStyles.title]}>Practice Session</Text>
+            {currentQuestion ? (
+              <View style={[styles.questionCard, themeStyles.questionCard]}>
+                <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{currentQuestion.question.subject?.name} â€¢ {currentQuestion.question.topic?.name}</Text>
+                <Text style={[styles.questionText, themeStyles.questionText]}>{currentQuestion.question.question_text}</Text>
+                {currentQuestion.question.options.map((option) => (
+                  <Pressable key={option.id} style={[styles.optionButton, themeStyles.optionButton]} onPress={() => answerPractice(currentQuestion.id, { selected_option_id: option.id })}>
+                    <Text style={[styles.optionLabel, themeStyles.optionLabel]}>{option.option_key}. {option.option_text}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Text style={[styles.copy, themeStyles.copy]}>All questions in this session are already processed.</Text>
+            )}
+            <Pressable style={styles.primaryButton} onPress={finishPractice}>
+              <Text style={styles.primaryButtonText}>Finish Practice</Text>
+            </Pressable>
+            <Pressable style={[styles.secondaryButton, themeStyles.secondaryButton]} onPress={() => setPracticeSession(null)}>
+              <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Close</Text>
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      <Modal visible={!!mockAttempt} animationType="slide">
+        <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
+          <ScrollView contentContainerStyle={styles.scrollContent}>
+            <Text style={[styles.title, themeStyles.title]}>{mockAttempt?.status === 'submitted' ? 'Mock Result' : 'Mock Attempt'}</Text>
+            {mockAttempt?.status === 'submitted' ? (
+              <Card title={mockAttempt.mock_test?.title || 'Result'}>
+                <Text style={[styles.heroTitle, themeStyles.heroTitle]}>{mockAttempt.score}</Text>
+                <Text style={[styles.copy, themeStyles.copy]}>Accuracy {mockAttempt.accuracy}% â€¢ Correct {mockAttempt.correct_count} â€¢ Wrong {mockAttempt.wrong_count}</Text>
+              </Card>
+            ) : currentMockQuestion ? (
+              <View style={[styles.questionCard, themeStyles.questionCard]}>
+                <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{currentMockQuestion.question.subject?.name} â€¢ {currentMockQuestion.question.topic?.name}</Text>
+                <Text style={[styles.questionText, themeStyles.questionText]}>{currentMockQuestion.question.question_text}</Text>
+                {currentMockQuestion.question.options.map((option) => (
+                  <Pressable key={option.id} style={[styles.optionButton, themeStyles.optionButton]} onPress={() => answerMock(currentMockQuestion.id, { selected_option_id: option.id })}>
+                    <Text style={[styles.optionLabel, themeStyles.optionLabel]}>{option.option_key}. {option.option_text}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Text style={[styles.copy, themeStyles.copy]}>All mock questions are already processed.</Text>
+            )}
+            {mockAttempt?.status !== 'submitted' && (
+              <Pressable style={styles.primaryButton} onPress={submitCurrentMock}>
+                <Text style={styles.primaryButtonText}>Submit Mock</Text>
+              </Pressable>
+            )}
+            <Pressable style={[styles.secondaryButton, themeStyles.secondaryButton]} onPress={() => setMockAttempt(null)}>
+              <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Close</Text>
+            </Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {!!toastMessage && (
+        <View pointerEvents="none" style={styles.toastWrap}>
+          <View style={[styles.toastCard, themeStyles.toastCard]}>
+            <Text style={[styles.toastText, themeStyles.toastText]}>{toastMessage}</Text>
+          </View>
+        </View>
+      )}
+    </SafeAreaView>
+  );
+}
+
+function CommunityScreen({
+  palette,
+  themeStyles,
+  items,
+  pagination,
+  loading,
+  loadingMore,
+  error,
+  query,
+  setQuery,
+  filter,
+  setFilter,
+  showSearch,
+  setShowSearch,
+  showFilters,
+  setShowFilters,
+  composerVisible,
+  setComposerVisible,
+  composer,
+  setComposer,
+  composerBusy,
+  thread,
+  setThread,
+  threadLoading,
+  threadSort,
+  setThreadSort,
+  replyDraft,
+  setReplyDraft,
+  replyBusy,
+  onRetry,
+  onLoadMore,
+  onOpenThread,
+  onPickComposerImage,
+  onPickReplyImage,
+  onSubmitDoubt,
+  onToggleUpvote,
+  onToggleSolved,
+  onSubmitReply,
+}) {
+  const filteredTags = useMemo(() => communityTagOptions.filter((tag) => tag.toLowerCase().includes((composer.tagSearch || '').trim().toLowerCase())), [composer.tagSearch]);
+
+  useEffect(() => {
+    if (thread?.doubt?.id) {
+      onOpenThread(thread.doubt.id, threadSort);
+    }
+  }, [threadSort]);
+
+  const renderFeedCard = ({ item }) => (
+    <CommunityDoubtCard
+      doubt={item}
+      palette={palette}
+      themeStyles={themeStyles}
+      onOpen={() => onOpenThread(item.id, threadSort)}
+      onUpvote={() => onToggleUpvote({ doubtId: item.id })}
+    />
+  );
+
+  const renderReplyCard = ({ item }) => (
+    <CommunityReplyCard
+      reply={item}
+      palette={palette}
+      themeStyles={themeStyles}
+      onUpvote={() => onToggleUpvote({ replyId: item.id })}
+    />
+  );
+
+  return (
+    <View style={styles.communityScreen}>
+      <View style={styles.communityHeading}>
+        <Text style={[styles.title, themeStyles.title]}>Community</Text>
+        <Text style={[styles.copy, themeStyles.copy]}>Ask doubts, filter by subject, and keep track of solved discussions.</Text>
+      </View>
+
+      {thread ? (
+        <View style={styles.communityBackRow}>
+          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => {
+            setThread(null);
+            setReplyDraft({ text: '', image: null, imagePreview: '' });
+          }}>
+            <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
+            <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {!thread && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.communityFilterRow}>
+          {communityFilterOptions.map(([value, label]) => (
+            <Pressable
+              key={value}
+              style={[
+                styles.communityFilterChip,
+                {
+                  backgroundColor: filter === value ? palette.accentSoft : palette.panel,
+                  borderColor: palette.borderStrong,
+                },
+              ]}
+              onPress={() => setFilter(value)}
+            >
+              <Text style={[styles.communityFilterChipText, { color: filter === value ? palette.textStrong : palette.textSoft }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+
+      {thread ? (
+        <View style={styles.communityThreadContainer}>
+          {threadLoading ? (
+            <View style={styles.communityLoadingWrap}>
+              <ActivityIndicator color={palette.accent} />
+            </View>
+          ) : (
+            <>
+              <FlatList
+                data={thread.replies}
+                keyExtractor={(item) => item.id}
+                renderItem={renderReplyCard}
+                contentContainerStyle={styles.communityThreadList}
+                ListHeaderComponent={(
+                  <View>
+                    <CommunityDoubtCard
+                      doubt={thread.doubt}
+                      palette={palette}
+                      themeStyles={themeStyles}
+                      expanded
+                      onOpen={null}
+                      onUpvote={() => onToggleUpvote({ doubtId: thread.doubt.id })}
+                      onToggleSolved={thread.doubt.canMarkSolved ? () => onToggleSolved(thread.doubt.id) : null}
+                    />
+                    <View style={styles.communitySortRow}>
+                      {['top', 'latest'].map((value) => (
+                        <Pressable
+                          key={value}
+                          style={[
+                            styles.communitySortChip,
+                            {
+                              backgroundColor: threadSort === value ? palette.accentSoft : palette.panel,
+                              borderColor: palette.borderStrong,
+                            },
+                          ]}
+                          onPress={() => setThreadSort(value)}
+                        >
+                          <Text style={[styles.communitySortChipText, { color: threadSort === value ? palette.textStrong : palette.textSoft }]}>{value === 'top' ? 'Top' : 'Latest'}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                )}
+                ListEmptyComponent={!threadLoading ? (
+                  <View style={styles.communityEmptyState}>
+                    <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>No replies yet</Text>
+                    <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>Be the first learner to help on this doubt.</Text>
+                  </View>
+                ) : null}
+              />
+
+              <View style={[styles.communityReplyBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                <TextInput
+                  style={[styles.communityReplyInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                  placeholder="Write a reply"
+                  placeholderTextColor={palette.muted}
+                  value={replyDraft.text}
+                  onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
+                />
+                <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
+                  <Ionicons name="image-outline" size={20} color={palette.textStrong} />
+                </Pressable>
+                <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
+                  <Ionicons name="send" size={16} color={palette.inverse} />
+                </Pressable>
+              </View>
+
+              {replyDraft.imagePreview ? (
+                <View style={[styles.communityReplyPreview, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+                  <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
+                  <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '' }))}>
+                    <Ionicons name="close" size={14} color={palette.textStrong} />
+                  </Pressable>
+                </View>
+              ) : null}
+            </>
+          )}
+        </View>
+      ) : (
+        <>
+          {loading ? (
+            <FlatList
+              data={communitySkeletonItems}
+              keyExtractor={(item) => item.id}
+              renderItem={() => <View style={[styles.communitySkeletonCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]} />}
+              contentContainerStyle={styles.communityFeedList}
+            />
+          ) : error ? (
+            <View style={styles.communityEmptyState}>
+              <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>Could not load doubts</Text>
+              <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>{error}</Text>
+              <Pressable style={[styles.communityRetryButton, { backgroundColor: palette.accent }]} onPress={onRetry}>
+                <Text style={styles.communityRetryButtonText}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : !items.length ? (
+            <View style={styles.communityEmptyState}>
+              <Ionicons name="people-outline" size={48} color={palette.muted} />
+              <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>No doubts yet</Text>
+              <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>Start the first thread from the plus button below.</Text>
+            </View>
+          ) : (
+            <FlatList
+              data={items}
+              keyExtractor={(item) => item.id}
+              renderItem={renderFeedCard}
+              contentContainerStyle={styles.communityFeedList}
+              onEndReached={onLoadMore}
+              onEndReachedThreshold={0.35}
+              ListFooterComponent={loadingMore ? <Text style={[styles.communityLoadingMoreText, { color: palette.muted }]}>Loading more...</Text> : <View style={styles.communityListSpacer} />}
+            />
+          )}
+
+          <Pressable style={[styles.communityFab, { backgroundColor: palette.accent }]} onPress={() => setComposerVisible(true)}>
+            <Ionicons name="add" size={28} color={palette.inverse} />
+          </Pressable>
+        </>
+      )}
+
+      <Modal visible={composerVisible} transparent animationType="slide" onRequestClose={() => setComposerVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.communityComposerOverlay}>
+          <Pressable style={styles.communityComposerBackdrop} onPress={() => setComposerVisible(false)} />
+          <View style={[styles.communityComposerSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+            <View style={[styles.communityComposerHeader, { borderBottomColor: palette.border }]}>
+              <View style={styles.communityHeaderPlaceholder} />
+              <Text style={[styles.communityComposerTitle, { color: palette.textStrong }]}>Ask a Doubt</Text>
+              <Pressable style={[styles.communityIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={() => setComposerVisible(false)}>
+                <Ionicons name="close" size={20} color={palette.textStrong} />
+              </Pressable>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.communityComposerContent} keyboardShouldPersistTaps="handled">
+              <Pressable style={[styles.communityUploadBox, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickComposerImage}>
+                {!composer.imagePreview ? (
+                  <View style={styles.communityUploadPlaceholder}>
+                    <Ionicons name="image-outline" size={22} color={palette.textSoft} />
+                    <Text style={[styles.communityUploadPlaceholderText, { color: palette.textSoft }]}>Add image</Text>
+                  </View>
+                ) : (
+                  <View style={styles.communityUploadPreview}>
+                    <Image source={{ uri: composer.imagePreview }} style={styles.communityPreviewImage} />
+                    <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setComposer((current) => ({ ...current, image: null, imagePreview: '' }))}>
+                      <Ionicons name="close" size={14} color={palette.textStrong} />
+                    </Pressable>
+                  </View>
+                )}
+              </Pressable>
+
+              <TextInput
+                style={[styles.communityComposerInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                placeholder="Enter title"
+                placeholderTextColor={palette.muted}
+                maxLength={100}
+                value={composer.title}
+                onChangeText={(title) => setComposer((current) => ({ ...current, title }))}
+              />
+
+              <TextInput
+                style={[styles.communityComposerTextarea, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                placeholder="Describe your doubt"
+                placeholderTextColor={palette.muted}
+                multiline
+                textAlignVertical="top"
+                value={composer.description}
+                onChangeText={(description) => setComposer((current) => ({ ...current, description }))}
+              />
+
+              <TextInput
+                style={[styles.communityComposerInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                placeholder="Search tags"
+                placeholderTextColor={palette.muted}
+                value={composer.tagSearch}
+                onChangeText={(tagSearch) => setComposer((current) => ({ ...current, tagSearch }))}
+              />
+
+              {Object.entries(communityTagGroups).map(([group, tags]) => (
+                <View key={group} style={styles.communityTagGroup}>
+                  <Text style={[styles.communityTagHeading, { color: palette.muted }]}>{group}</Text>
+                  <View style={styles.communityTagWrap}>
+                    {tags.filter((tag) => filteredTags.includes(tag)).map((tag) => {
+                      const selected = composer.tags.includes(tag);
+                      return (
+                        <Pressable
+                          key={tag}
+                          style={[
+                            styles.communityTagChip,
+                            {
+                              backgroundColor: selected ? palette.accentSoft : palette.panelSoft,
+                              borderColor: palette.borderStrong,
+                            },
+                          ]}
+                          onPress={() => setComposer((current) => ({
+                            ...current,
+                            tags: selected ? current.tags.filter((item) => item !== tag) : [...current.tags, tag],
+                          }))}
+                        >
+                          {selected && <Ionicons name="checkmark" size={14} color={palette.textStrong} />}
+                          <Text style={[styles.communityTagChipText, { color: palette.textSoft }]}>{tag}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ))}
+
+              <Pressable
+                style={[styles.communitySubmitButton, { backgroundColor: palette.accent, opacity: composerBusy || !composer.title.trim() || !composer.description.trim() ? 0.45 : 1 }]}
+                disabled={composerBusy || !composer.title.trim() || !composer.description.trim()}
+                onPress={onSubmitDoubt}
+              >
+                <Text style={styles.communitySubmitButtonText}>{composerBusy ? 'Posting...' : 'Post Doubt'}</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </View>
+  );
+}
+
+function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onToast }) {
+  const { palette, themeStyles } = useThemeMode();
+  const initialState = profileStateDistricts[bootstrap.user.state] ? bootstrap.user.state : '';
+  const initialDistrict = initialState && profileStateDistricts[initialState]?.includes(bootstrap.user.district || '')
+    ? bootstrap.user.district
+    : '';
+  const [subScreen, setSubScreen] = useState('main');
+  const [openAccordion, setOpenAccordion] = useState(null);
+  const [openDropdown, setOpenDropdown] = useState(null);
+  const [muteVoiceAssistant, setMuteVoiceAssistant] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState('1x');
+  const [avatarAsset, setAvatarAsset] = useState(null);
+  const [avatarPreview, setAvatarPreview] = useState(bootstrap.user.avatar_url || '');
+  const [profileForm, setProfileForm] = useState({
+    name: bootstrap.user.name || '',
+    phone: bootstrap.user.phone || '',
+    state: initialState,
+    district: initialDistrict,
+    selected_exam_id: String(bootstrap.catalog.exam_id || bootstrap.catalog.exams?.[0]?.id || ''),
+  });
+  const [passwordForm, setPasswordForm] = useState({
+    old_password: '',
+    new_password: '',
+    confirm_password: '',
+  });
+  const [passwordErrors, setPasswordErrors] = useState({});
+
+  const isPremium = bootstrap.user.plan_type === 'premium';
+  const examOptions = getMobileProfileExamOptions(bootstrap);
+  const districtOptions = useMemo(() => profileStateDistricts[profileForm.state] || [], [profileForm.state]);
+
+  useEffect(() => {
+    setOpenDropdown(null);
+  }, [subScreen]);
+
+  useEffect(() => {
+    if (profileForm.district && !districtOptions.includes(profileForm.district)) {
+      setProfileForm((current) => current.district ? {
+        ...current,
+        district: '',
+      } : current);
+    }
+  }, [districtOptions, profileForm.district]);
+
+  const toggleAccordion = (value) => {
+    setOpenAccordion((current) => current === value ? null : value);
+  };
+
+  const pickProfileImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      onToast('Media permission is required to change avatar.');
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.8,
+      allowsEditing: true,
+      aspect: [1, 1],
+    });
+
+    if (result.canceled || !result.assets?.[0]) return;
+
+    const asset = result.assets[0];
+    setAvatarAsset(asset);
+    setAvatarPreview(asset.uri);
+  };
+
+  const submitProfile = async () => {
+    const body = new FormData();
+    body.append('name', profileForm.name);
+    body.append('phone', profileForm.phone);
+    body.append('state', profileForm.state);
+    body.append('district', profileForm.district);
+    body.append('selected_exam_id', profileForm.selected_exam_id);
+    body.append('preferred_language', bootstrap.user.preferred_language || 'english');
+    if (bootstrap.user.target_exam_date) {
+      body.append('target_exam_date', bootstrap.user.target_exam_date);
+    }
+    if (avatarAsset?.uri) {
+      const extension = (avatarAsset.fileName || 'avatar.jpg').split('.').pop() || 'jpg';
+      body.append('avatar', {
+        uri: avatarAsset.uri,
+        name: avatarAsset.fileName || `profile-avatar.${extension}`,
+        type: avatarAsset.mimeType || `image/${extension}`,
+      });
+    }
+
+    try {
+      await onSaveProfile(body);
+      setSubScreen('main');
+      onToast('Profile updated successfully.');
+    } catch (error) {
+      // handled upstream
+    }
+  };
+
+  const submitPassword = async () => {
+    const errors = validateMobileProfilePassword(passwordForm);
+    setPasswordErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    try {
+      await onChangePassword({
+        old_password: passwordForm.old_password,
+        new_password: passwordForm.new_password,
+        new_password_confirmation: passwordForm.confirm_password,
+      });
+      setPasswordForm({ old_password: '', new_password: '', confirm_password: '' });
+      setPasswordErrors({});
+      setSubScreen('main');
+      onToast('Password updated successfully.');
+    } catch (error) {
+      setPasswordErrors((current) => ({
+        ...current,
+        old_password: error.message || 'Unable to update password.',
+      }));
+    }
+  };
+
+  if (subScreen === 'edit') {
+    return (
+      <View style={styles.profileScreen}>
+        <View style={styles.profileSubHeader}>
+          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
+            <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
+            <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
+          </Pressable>
+          <Text style={[styles.profileSubTitle, { color: palette.textStrong }]}>Edit Profile</Text>
+        </View>
+
+        <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+          <View style={styles.profileEditHero}>
+            <ProfileAvatarNative avatarUrl={avatarPreview} name={profileForm.name} onPress={pickProfileImage} palette={palette} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.profileHeaderName, { color: palette.textStrong }]}>{profileForm.name}</Text>
+              <Text style={[styles.profileSecondaryText, { color: palette.textSoft }]}>Upload or change your profile image</Text>
+            </View>
+          </View>
+
+          <View style={styles.profileFormStack}>
+            <ProfileField label="Name" value={profileForm.name} onChangeText={(name) => setProfileForm((current) => ({ ...current, name }))} palette={palette} />
+            <ProfileField label="WhatsApp Number" value={profileForm.phone} onChangeText={(phone) => setProfileForm((current) => ({ ...current, phone }))} keyboardType="number-pad" palette={palette} />
+            <ProfileSelectField
+              label="State"
+              value={profileForm.state}
+              onChange={(state) => setProfileForm((current) => ({ ...current, state, district: '' }))}
+              options={Object.keys(profileStateDistricts)}
+              palette={palette}
+              placeholder="Select State"
+              open={openDropdown === 'state'}
+              onOpenChange={(isOpen) => setOpenDropdown(isOpen ? 'state' : null)}
+            />
+            <ProfileSelectField
+              label="District"
+              value={profileForm.district}
+              onChange={(district) => setProfileForm((current) => ({ ...current, district }))}
+              options={districtOptions}
+              palette={palette}
+              placeholder={profileForm.state ? 'Select District' : 'Select State First'}
+              disabled={!profileForm.state}
+              open={openDropdown === 'district'}
+              onOpenChange={(isOpen) => setOpenDropdown(isOpen ? 'district' : null)}
+            />
+            <ProfileSelectField
+              label="Target Exam"
+              value={profileForm.selected_exam_id}
+              onChange={(selected_exam_id) => setProfileForm((current) => ({ ...current, selected_exam_id }))}
+              options={examOptions.map((item) => item.value)}
+              labels={Object.fromEntries(examOptions.map((item) => [item.value, item.label]))}
+              palette={palette}
+              placeholder="Select Target Exam"
+              open={openDropdown === 'exam'}
+              onOpenChange={(isOpen) => setOpenDropdown(isOpen ? 'exam' : null)}
+            />
+          </View>
+        </View>
+
+        <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent }, getButtonPressState(pressed)]} disabled={busy} onPress={submitProfile}>
+          <Text style={styles.profilePrimaryButtonText}>{busy ? 'Saving...' : 'Save Changes'}</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (subScreen === 'password') {
+    return (
+      <View style={styles.profileScreen}>
+        <View style={styles.profileSubHeader}>
+          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
+            <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
+            <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
+          </Pressable>
+          <Text style={[styles.profileSubTitle, { color: palette.textStrong }]}>Change Password</Text>
+        </View>
+
+        <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+          <View style={styles.profileFormStack}>
+            <ProfileField label="Old Password" value={passwordForm.old_password} onChangeText={(old_password) => setPasswordForm((current) => ({ ...current, old_password }))} secureTextEntry palette={palette} error={passwordErrors.old_password} />
+            <ProfileField label="New Password" value={passwordForm.new_password} onChangeText={(new_password) => setPasswordForm((current) => ({ ...current, new_password }))} secureTextEntry palette={palette} error={passwordErrors.new_password} />
+            <ProfileField label="Confirm Password" value={passwordForm.confirm_password} onChangeText={(confirm_password) => setPasswordForm((current) => ({ ...current, confirm_password }))} secureTextEntry palette={palette} error={passwordErrors.confirm_password} />
+            <View style={[styles.profileRulesCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}>
+              <Text style={[styles.profileRulesTitle, { color: palette.textStrong }]}>Password rules</Text>
+              <Text style={[styles.profileRulesText, { color: palette.textSoft }]}>Minimum 8 characters</Text>
+              <Text style={[styles.profileRulesText, { color: palette.textSoft }]}>Include at least 1 number</Text>
+              <Text style={[styles.profileRulesText, { color: palette.textSoft }]}>Include at least 1 special character</Text>
+            </View>
+          </View>
+        </View>
+
+        <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent }, getButtonPressState(pressed)]} disabled={busy} onPress={submitPassword}>
+          <Text style={styles.profilePrimaryButtonText}>{busy ? 'Saving...' : 'Save Changes'}</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.profileScreen}>
+      <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+        <View style={styles.profileHeaderRow}>
+          <ProfileAvatarNative avatarUrl={avatarPreview} name={bootstrap.user.name} onPress={pickProfileImage} palette={palette} />
+          <View style={{ flex: 1 }}>
+            <View style={styles.profileHeaderTop}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.profileHeaderName, { color: palette.textStrong }]} numberOfLines={1}>{bootstrap.user.name}</Text>
+                <Text style={[styles.profileSecondaryText, { color: palette.textSoft }]}>{bootstrap.user.selected_exam || 'Competitive Exam'} Aspirant</Text>
+              </View>
+              {isPremium ? (
+                <View style={[styles.profilePremiumBadge, { backgroundColor: palette.accentSoft }]}>
+                  <Text style={[styles.profilePremiumBadgeText, { color: palette.textStrong }]}>Premium User</Text>
+                </View>
+              ) : (
+                <Pressable style={({ pressed }) => [styles.profileUpgradeButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => onToast('Upgrade plans are available in premium packs.')}>
+                  <Text style={[styles.profileUpgradeText, { color: palette.textStrong }]}>Upgrade</Text>
+                </Pressable>
+              )}
+            </View>
+
+            {isPremium ? (
+              <View style={styles.profileCoinsRow}>
+                <Ionicons name="wallet-outline" size={14} color={palette.textSoft} />
+                <Text style={[styles.profileCoinsText, { color: palette.textSoft }]}>{bootstrap.referral.coins} Coins | Daily Usage: -5/day</Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </View>
+
+      <ProfileAccordionNative title="My Stats" open={openAccordion === 'stats'} onToggle={() => toggleAccordion('stats')} palette={palette}>
+        <View style={styles.profileStatsList}>
+          {[
+            ['flame-outline', `${bootstrap.overview.streak} Day Streak`],
+            ['book-outline', `${bootstrap.overview.attempted} Questions Solved`],
+            ['checkbox-outline', `Accuracy: ${bootstrap.overview.accuracy}%`],
+          ].map(([icon, label]) => (
+            <View key={label} style={styles.profileStatRow}>
+              <Ionicons name={icon} size={16} color={palette.accent} />
+              <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>{label}</Text>
+            </View>
+          ))}
+          <View style={[styles.profileProgressTrack, { backgroundColor: palette.panelSoft }]}>
+            <View style={[styles.profileProgressFill, { width: `${Math.min(100, bootstrap.overview.accuracy)}%`, backgroundColor: palette.accent }]} />
+          </View>
+        </View>
+      </ProfileAccordionNative>
+
+      <ProfileSectionNative title="Account" palette={palette}>
+        <ProfileListRowNative icon="create-outline" label="Edit Profile" palette={palette} onPress={() => setSubScreen('edit')} />
+        <ProfileListRowNative icon="key-outline" label="Change Password" palette={palette} onPress={() => setSubScreen('password')} border />
+      </ProfileSectionNative>
+
+      <ProfileAccordionNative title="Learning Experience" open={openAccordion === 'learning'} onToggle={() => toggleAccordion('learning')} palette={palette}>
+        <View style={styles.profileLearningRow}>
+          <View style={styles.profileLearningLabelWrap}>
+            <Ionicons name={muteVoiceAssistant ? 'volume-mute-outline' : 'volume-high-outline'} size={18} color={palette.textStrong} />
+            <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>Voice Assistant</Text>
+          </View>
+          <Pressable style={({ pressed }) => [styles.profileToggle, { backgroundColor: muteVoiceAssistant ? palette.accent : palette.panelSoft }, getButtonPressState(pressed)]} onPress={() => setMuteVoiceAssistant((current) => !current)}>
+            <View style={[styles.profileToggleKnob, { alignSelf: muteVoiceAssistant ? 'flex-end' : 'flex-start' }]} />
+          </Pressable>
+        </View>
+        <View style={styles.profileLearningRow}>
+          <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>Playback Speed</Text>
+          <View style={styles.profileSpeedGroup}>
+            {['0.75x', '1x', '1.5x'].map((speed) => (
+              <Pressable
+                key={speed}
+                style={({ pressed }) => [
+                  styles.profileSpeedChip,
+                  {
+                    backgroundColor: playbackSpeed === speed ? palette.accentSoft : palette.panelSoft,
+                    borderColor: palette.borderStrong,
+                  },
+                  getButtonPressState(pressed),
+                ]}
+                onPress={() => setPlaybackSpeed(speed)}
+              >
+                <Text style={[styles.profileSpeedChipText, { color: palette.textStrong }]}>{speed}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </ProfileAccordionNative>
+
+      <ProfileSectionNative title="Security" palette={palette}>
+        <ProfileListRowNative icon="log-out-outline" label="Logout" palette={palette} onPress={onLogout} />
+      </ProfileSectionNative>
+
+      <ProfileSectionNative title="Support" palette={palette}>
+        <ProfileListRowNative icon="chatbubble-ellipses-outline" label="Contact Support" palette={palette} onPress={() => onToast('Support contact will be available soon.')} />
+        <ProfileListRowNative icon="alert-circle-outline" label="Report Issue" palette={palette} onPress={() => onToast('Issue reporting will be available soon.')} border />
+        <ProfileListRowNative icon="help-circle-outline" label="FAQ" palette={palette} onPress={() => onToast('FAQ screen will be available soon.')} border />
+      </ProfileSectionNative>
+
+      <ProfileSectionNative title="About" palette={palette}>
+        <ProfileListRowNative icon="information-circle-outline" label={`Version: ${profileVersion}`} palette={palette} onPress={() => onToast(`App version ${profileVersion}`)} />
+        <ProfileListRowNative icon="document-text-outline" label="Terms & Conditions" palette={palette} onPress={() => onToast('Terms & Conditions page will be available soon.')} border />
+      </ProfileSectionNative>
+    </View>
+  );
+}
+
+function ProfileSectionNative({ title, palette, children }) {
+  return (
+    <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+      <Text style={[styles.profileSectionTitle, { color: palette.textStrong }]}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function ProfileAccordionNative({ title, open, onToggle, palette, children }) {
+  const handleToggle = () => {
+    LayoutAnimation.configureNext({
+      duration: 260,
+      create: {
+        type: LayoutAnimation.Types.easeInEaseOut,
+        property: LayoutAnimation.Properties.opacity,
+      },
+      update: {
+        type: LayoutAnimation.Types.easeInEaseOut,
+      },
+      delete: {
+        type: LayoutAnimation.Types.easeInEaseOut,
+        property: LayoutAnimation.Properties.opacity,
+      },
+    });
+    onToggle();
+  };
+
+  return (
+    <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+      <Pressable style={({ pressed }) => [styles.profileAccordionHeader, getButtonPressState(pressed)]} onPress={handleToggle}>
+        <Text style={[styles.profileSectionTitle, { color: palette.textStrong }]}>{title}</Text>
+        <Ionicons name="chevron-down" size={18} color={palette.textSoft} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
+      </Pressable>
+      {open ? (
+        <View style={styles.profileAccordionBody}>
+          {children}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ProfileListRowNative({ icon, label, onPress, palette, border = false }) {
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        styles.profileListRow,
+        border && { borderTopWidth: 1, borderTopColor: palette.border },
+        getButtonPressState(pressed),
+      ]}
+      onPress={onPress}
+    >
+      <View style={styles.profileListRowLeft}>
+        <Ionicons name={icon} size={18} color={palette.textSoft} />
+        <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>{label}</Text>
+      </View>
+      <Ionicons name="chevron-forward-outline" size={18} color={palette.textSoft} />
+    </Pressable>
+  );
+}
+
+function ProfileAvatarNative({ avatarUrl, name, onPress, palette }) {
+  const hasAvatar = Boolean(avatarUrl);
+
+  return (
+    <Pressable style={({ pressed }) => [styles.profileAvatarWrap, getButtonPressState(pressed)]} onPress={onPress}>
+      {hasAvatar ? (
+        <Image source={{ uri: avatarUrl }} style={styles.profileAvatarImage} />
+      ) : (
+        <View style={[styles.profileAvatarImage, { backgroundColor: palette.accentSoft }]}>
+          <Text style={[styles.profileAvatarText, { color: palette.textStrong }]}>{getInitials(name)}</Text>
+        </View>
+      )}
+      <View style={[styles.profileAvatarOverlay, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+        <Ionicons name={hasAvatar ? 'create-outline' : 'add'} size={12} color={palette.textStrong} />
+      </View>
+    </Pressable>
+  );
+}
+
+function ProfileField({ label, value, onChangeText, palette, error, ...props }) {
+  return (
+    <View style={styles.profileFieldWrap}>
+      <Text style={[styles.profileFieldLabel, { color: palette.textSoft }]}>{label}</Text>
+      <TextInput
+        {...props}
+        value={value}
+        onChangeText={onChangeText}
+        style={[styles.profileFieldInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+        placeholderTextColor={palette.muted}
+      />
+      {error ? <Text style={styles.profileFieldError}>{error}</Text> : null}
+    </View>
+  );
+}
+
+function ProfileSelectField({ label, value, onChange, options, labels, palette, placeholder = 'Select option', disabled = false, open = false, onOpenChange }) {
+  const labelMap = labels || Object.fromEntries(options.map((item) => [item, item]));
+  const selectedLabel = value ? (labelMap[value] || value) : placeholder;
+
+  return (
+    <View style={styles.profileFieldWrap}>
+      <Text style={[styles.profileFieldLabel, { color: palette.textSoft }]}>{label}</Text>
+      <Pressable
+        style={({ pressed }) => [
+          styles.profileSelectTrigger,
+          {
+            borderColor: palette.borderStrong,
+            backgroundColor: palette.panelSoft,
+            opacity: disabled ? 0.72 : 1,
+          },
+          getButtonPressState(pressed),
+        ]}
+        disabled={disabled}
+        onPress={() => onOpenChange?.(!open)}
+      >
+        <Text style={[styles.profileSelectValue, { color: value ? palette.textStrong : palette.muted }]}>{selectedLabel}</Text>
+        <Ionicons name={open ? 'chevron-up-outline' : 'chevron-down-outline'} size={18} color={palette.textSoft} />
+      </Pressable>
+      {open ? (
+        <View style={[styles.profileSelectMenu, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
+          <ScrollView nestedScrollEnabled style={styles.profileSelectMenuScroll}>
+            {options.map((item, index) => (
+              <Pressable
+                key={item}
+                style={({ pressed }) => [
+                  styles.profileSelectOption,
+                  index > 0 && { borderTopWidth: 1, borderTopColor: palette.border },
+                  value === item && { backgroundColor: palette.accentSoft },
+                  getButtonPressState(pressed),
+                ]}
+                onPress={() => {
+                  onChange(item);
+                  onOpenChange?.(false);
+                }}
+              >
+                <Text style={[styles.profileSelectOptionText, { color: palette.textStrong }]}>{labelMap[item] || item}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function getMobileProfileExamOptions(bootstrap) {
+  const exams = bootstrap.catalog.exams || [];
+  if (exams.length > 0) {
+    return exams.map((exam) => ({
+      value: String(exam.id),
+      label: exam.name,
+    }));
+  }
+
+  return [{
+    value: String(bootstrap.catalog.exam_id || ''),
+    label: bootstrap.user.selected_exam || 'Target Exam',
+  }];
+}
+
+function validateMobileProfilePassword(passwordForm) {
+  const errors = {};
+  const password = passwordForm.new_password || '';
+
+  if (!passwordForm.old_password.trim()) {
+    errors.old_password = 'Enter your old password.';
+  }
+
+  if (password.length < 8 || !/\d/.test(password) || !/[!@#$%^&*(),.?":{}|<>_\-\\/\[\];'`~+=]/.test(password)) {
+    errors.new_password = 'Use at least 8 characters with 1 number and 1 special character.';
+  }
+
+  if (passwordForm.confirm_password !== password) {
+    errors.confirm_password = 'Passwords do not match.';
+  }
+
+  return errors;
+}
+
+function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onToggleSolved, expanded = false }) {
+  const metaTags = Array.from(new Set([
+    ...(doubt.isAdminPost ? ['Admin'] : []),
+    ...(doubt.postType === 'announcement' ? ['Announcement'] : []),
+    ...(doubt.pinSlot === 'admin' ? ['Pinned Update'] : []),
+    ...(doubt.pinSlot === 'doubt' ? ['Pinned Doubt'] : []),
+    ...(doubt.tags || []),
+  ]));
+
+  return (
+    <View style={[styles.communityCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+      <View style={styles.communityCardHeader}>
+        <View style={styles.communityCardUserRow}>
+          <View style={[styles.communityAvatar, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.communityAvatarText, { color: palette.textStrong }]}>{getInitials(doubt.user?.name)}</Text>
+          </View>
+          <View style={styles.communityCardIdentity}>
+            <Text style={[styles.communityUserName, { color: palette.textStrong }]}>{doubt.user?.name}</Text>
+            <Text style={[styles.communityTimeText, { color: palette.muted }]}>{formatRelativeTime(doubt.createdAt)}</Text>
+          </View>
+        </View>
+        <Ionicons name="ellipsis-horizontal" size={20} color={palette.muted} />
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.communityTagRow}>
+        {metaTags.map((tag, index) => (
+          <View key={`${tag}-${index}`} style={[styles.communityListTag, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.communityListTagText, { color: palette.textSoft }]}>{tag}</Text>
+          </View>
+        ))}
+      </ScrollView>
+
+      <Text style={[styles.communityCardTitle, { color: palette.textStrong }]} numberOfLines={expanded ? 0 : 2}>{doubt.title}</Text>
+      <Text style={[styles.communityCardDescription, { color: palette.textSoft }]} numberOfLines={expanded ? 0 : 3}>{doubt.description}</Text>
+
+      {!!doubt.imageUrl && (
+        <CommunityMedia uri={doubt.imageUrl} />
+      )}
+
+      <View style={styles.communityCardFooter}>
+        <Pressable style={styles.communityFooterAction} onPress={(event) => {
+          event.stopPropagation?.();
+          onUpvote();
+        }}>
+          <Ionicons name="trending-up-outline" size={20} color={doubt.hasUpvoted ? palette.textStrong : palette.textSoft} />
+          <Text style={[styles.communityFooterText, { color: doubt.hasUpvoted ? palette.textStrong : palette.textSoft }]}>{doubt.upvotesCount}</Text>
+        </Pressable>
+        <Pressable style={styles.communityFooterAction} onPress={onOpen} disabled={!onOpen}>
+          <Ionicons name="chatbubble-outline" size={20} color={palette.textSoft} />
+          <Text style={[styles.communityFooterText, { color: palette.textSoft }]}>{doubt.repliesCount}</Text>
+        </Pressable>
+        {doubt.isSolved ? (
+          <View style={[styles.communitySolvedBadge, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+            <Ionicons name="checkmark-circle-outline" size={16} color={palette.textStrong} />
+            <Text style={[styles.communitySolvedText, { color: palette.textStrong }]}>Solved</Text>
+          </View>
+        ) : onToggleSolved ? (
+          <Pressable style={[styles.communitySolveButton, { backgroundColor: palette.accentSoft }]} onPress={(event) => {
+            event.stopPropagation?.();
+            onToggleSolved();
+          }}>
+            <Text style={[styles.communitySolveButtonText, { color: palette.textStrong }]}>Mark as solved</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.communityFooterSpacer} />
+        )}
+      </View>
+    </View>
+  );
+}
+
+function CommunityReplyCard({ reply, palette, onUpvote }) {
+  return (
+    <View style={[styles.communityReplyCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+      <View style={styles.communityReplyHeader}>
+        <View style={[styles.communityReplyAvatar, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+          <Text style={[styles.communityReplyAvatarText, { color: palette.textStrong }]}>{getInitials(reply.user?.name)}</Text>
+        </View>
+        <View style={styles.communityReplyMeta}>
+          <Text style={[styles.communityUserName, { color: palette.textStrong }]}>{reply.user?.name}</Text>
+          <Text style={[styles.communityTimeText, { color: palette.muted }]}>{formatRelativeTime(reply.createdAt)}</Text>
+        </View>
+      </View>
+      <Text style={[styles.communityReplyText, { color: palette.textSoft }]}>{reply.text}</Text>
+      {!!reply.imageUrl && <CommunityMedia uri={reply.imageUrl} />}
+      <Pressable style={[styles.communityFooterAction, styles.communityReplyVote]} onPress={onUpvote}>
+        <Ionicons name="trending-up-outline" size={20} color={reply.hasUpvoted ? palette.textStrong : palette.textSoft} />
+        <Text style={[styles.communityFooterText, { color: reply.hasUpvoted ? palette.textStrong : palette.textSoft }]}>{reply.upvotesCount}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function CommunityMedia({ uri }) {
+  if (/\.svg(\?|$)/i.test(uri)) {
+    return (
+      <View style={[styles.communityCardImage, styles.communitySvgFallback]}>
+        <Ionicons name="image-outline" size={22} color="#94a3b8" />
+        <Text style={styles.communitySvgFallbackText}>Diagram preview available on web</Text>
+      </View>
+    );
+  }
+
+  return <Image source={{ uri }} style={styles.communityCardImage} />;
+}
+
+function formatRelativeTime(timestamp) {
+  const date = timestamp ? new Date(timestamp) : null;
+  if (!date || Number.isNaN(date.getTime())) {
+    return 'Just now';
+  }
+
+  const diffSeconds = Math.max(1, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (diffSeconds < 60) return `${diffSeconds}s ago`;
+  if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}m ago`;
+  if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}h ago`;
+  return `${Math.floor(diffSeconds / 86400)}d ago`;
+}
+
+function getInitials(name = '') {
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('') || 'VE';
+}
+
+function Card({ title, children }) {
+  const { themeStyles } = useThemeMode();
+  return (
+    <View style={[styles.card, themeStyles.card]}>
+      <Text style={[styles.cardTitle, themeStyles.cardTitle]}>{title}</Text>
+      <View style={{ marginTop: 12, gap: 12 }}>{children}</View>
+    </View>
+  );
+}
+
+function Metric({ label, value }) {
+  const { themeStyles } = useThemeMode();
+  return (
+    <View style={[styles.metricCard, themeStyles.metricCard]}>
+      <Text style={[styles.metricLabel, themeStyles.metricLabel]}>{label}</Text>
+      <Text style={[styles.metricValue, themeStyles.metricValue]}>{value}</Text>
+    </View>
+  );
+}
+
+function ActionRow({ label, icon, onPress }) {
+  const { palette, themeStyles } = useThemeMode();
+  return (
+    <Pressable style={[styles.actionRow, themeStyles.actionRow]} onPress={onPress}>
+      <View style={[styles.actionIcon, themeStyles.actionIcon]}>
+        <Ionicons name={icon} size={18} color={palette.accent} />
+      </View>
+      <Text style={[styles.actionLabel, themeStyles.actionLabel]}>{label}</Text>
+      <Ionicons name="chevron-forward-outline" size={18} color={palette.muted} />
+    </Pressable>
+  );
+}
+
+function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
+  const { palette, themeStyles } = useThemeMode();
+  const readiness = Math.max(0, Math.min(detail.readiness || 0, 100));
+  const primaryRotation = `${22 + ((Math.min(readiness, 50) / 50) * 180)}deg`;
+  const secondaryRotation = `${202 + ((Math.max(readiness - 50, 0) / 50) * 180)}deg`;
+
+  return (
+    <View style={styles.mentorDetailScreen}>
+      <Pressable style={({ pressed }) => [styles.mentorDetailBack, themeStyles.mentorDetailBack, getButtonPressState(pressed)]} onPress={onBack}>
+        <Ionicons name="arrow-back-outline" size={16} color={palette.textStrong} />
+        <Text style={[styles.mentorDetailBackText, themeStyles.mentorDetailBackText]}>Back</Text>
+      </Pressable>
+
+      <View style={styles.mentorDetailHeading}>
+        <Text style={[styles.mentorDetailTitle, themeStyles.mentorDetailTitle]}>{detail.title}</Text>
+        <Text style={[styles.mentorDetailSubtitle, themeStyles.mentorDetailSubtitle]}>Improve this subject with AI guidance</Text>
+      </View>
+
+      <View style={styles.mentorInsightGrid}>
+        <View style={[styles.mentorInsightCard, themeStyles.mentorInsightCard]}>
+          <Text style={[styles.mentorInsightTitle, themeStyles.mentorInsightTitle]}>Exam Readiness</Text>
+          <View style={styles.mentorInsightBody}>
+            <View style={styles.mentorRingWrap}>
+              <View style={[styles.mentorRingTrack, themeStyles.mentorRingTrack]} />
+              <View style={[styles.mentorRingArcPrimary, themeStyles.mentorRingArcPrimary, { transform: [{ rotate: primaryRotation }] }]} />
+              <View style={[styles.mentorRingArcSecondary, themeStyles.mentorRingArcSecondary, { opacity: readiness > 50 ? 1 : 0, transform: [{ rotate: secondaryRotation }] }]} />
+              <Text style={[styles.mentorRingValue, themeStyles.mentorRingValue]}>{detail.readiness}%</Text>
+            </View>
+            <View style={styles.mentorInsightCopy}>
+              <Text style={[styles.mentorInsightSubject, themeStyles.mentorInsightSubject]}>{detail.title}</Text>
+              <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Based on recent performance</Text>
+              <Text style={[styles.mentorInsightMeta, themeStyles.mentorInsightMeta]}>{detail.readinessMeta}</Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={[styles.mentorInsightCard, themeStyles.mentorInsightCard]}>
+          <Text style={[styles.mentorInsightTitle, themeStyles.mentorInsightTitle]}>Subject Insights</Text>
+          <View style={styles.mentorInsightStack}>
+            <View style={[styles.mentorMicroCard, themeStyles.mentorMicroCard]}>
+              <View>
+                <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Performance Trend</Text>
+                <View style={[styles.mentorTrendPill, themeStyles.mentorTrendPill]}>
+                  <Text style={[styles.mentorTrendPillText, themeStyles.mentorTrendPillText]}>{detail.trendLabel}</Text>
+                  <Ionicons name="trending-up-outline" size={11} color={palette.accent} />
+                </View>
+              </View>
+              <View style={styles.mentorLineGraph}>
+                <View style={[styles.mentorLineGraphWaveA, themeStyles.mentorLineGraphWave]} />
+                <View style={[styles.mentorLineGraphWaveB, themeStyles.mentorLineGraphWave]} />
+              </View>
+            </View>
+
+            <View style={[styles.mentorMicroCard, themeStyles.mentorMicroCard]}>
+              <View>
+                <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Total Study Time</Text>
+                <Text style={[styles.mentorMicroValue, themeStyles.mentorMicroValue]}>{detail.studyTime}</Text>
+              </View>
+              <View style={[styles.mentorWatchIcon, themeStyles.mentorWatchIcon]}>
+                <Ionicons name="time-outline" size={16} color={palette.accent} />
+              </View>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      <View style={[styles.mentorDetailHero, themeStyles.mentorDetailHero]}>
+        <View style={[styles.mentorDetailHeroIcon, themeStyles.mentorDetailHeroIcon]}>
+          <Ionicons name="sparkles-outline" size={24} color={palette.accent} />
+        </View>
+        <Text style={[styles.mentorDetailHeroTitle, themeStyles.mentorDetailHeroTitle]}>Recommended Practice</Text>
+        <Text style={[styles.mentorDetailHeroSubtitle, themeStyles.mentorDetailHeroSubtitle]}>Weak topic focus</Text>
+        <Text style={[styles.mentorDetailHeroMeta, themeStyles.mentorDetailHeroMeta]}>{detail.heroMeta}</Text>
+        <Pressable
+          disabled={busy}
+          style={({ pressed }) => [styles.mentorDetailHeroButton, themeStyles.mentorDetailHeroButton, getButtonPressState(pressed)]}
+          onPress={() => onStart({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'topic', questionCount: 10 })}
+        >
+          <Text style={[styles.mentorDetailHeroButtonText, themeStyles.mentorDetailHeroButtonText]}>Start Practice</Text>
+        </Pressable>
+      </View>
+
+      <View style={[styles.mentorDetailActionCard, themeStyles.mentorDetailActionCard, styles.mentorDetailActionCardCoverage]}>
+        <View style={styles.mentorDetailActionHeader}>
+          <View>
+            <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>Coverage Gap</Text>
+            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>Mixed forgotten topics</Text>
+          </View>
+          <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
+            <Ionicons name="alert-circle-outline" size={18} color={palette.accent} />
+          </View>
+        </View>
+        <View style={styles.mentorDetailActionMeta}>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Why this?</Text>
+        </View>
+        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>{detail.coverageSystem}</Text>
+        <Pressable
+          disabled={busy}
+          style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, getButtonPressState(pressed)]}
+          onPress={() => onStart({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'topic', questionCount: 10 })}
+        >
+          <Text style={styles.mentorDetailActionButtonText}>Review Now</Text>
+        </Pressable>
+      </View>
+
+      <View style={[styles.mentorDetailActionCard, themeStyles.mentorDetailActionCard, styles.mentorDetailActionCardImprovement]}>
+        <View style={styles.mentorDetailActionHeader}>
+          <View>
+            <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>Full Improvement</Text>
+            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{detail.fullMeta}</Text>
+          </View>
+          <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
+            <Ionicons name="trending-up-outline" size={18} color={palette.accent} />
+          </View>
+        </View>
+        <View style={styles.mentorDetailActionMeta}>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Why this?</Text>
+        </View>
+        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>Mix of weak and forgotten topics</Text>
+        <Pressable
+          disabled={busy}
+          style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonImprovement, themeStyles.mentorDetailActionButtonImprovement, getButtonPressState(pressed)]}
+          onPress={() => onStart({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'mixed', questionCount: 20 })}
+        >
+          <Text style={styles.mentorDetailActionButtonText}>Start Practice</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function MockCenterContent({
+  mockView,
+  subjectFilter,
+  setSubjectFilter,
+  topicFilter,
+  setTopicFilter,
+  onStartTest,
+  onAiAnalysis,
+}) {
+  const { palette, themeStyles } = useThemeMode();
+
+  if (mockView === 'full') {
+    return (
+      <View style={styles.fullMockContainer}>
+        <View style={styles.listContainer}>
+          {fullMockData.map((item) => (
+            <UnifiedTestCard key={item.title} item={item} onPress={onStartTest} />
+          ))}
+        </View>
+      </View>
+    );
+  }
+
+  if (mockView === 'subject') {
+    return (
+      <FilterSection
+        containerStyle={styles.subjectContainer}
+        selected={subjectFilter}
+        onSelect={setSubjectFilter}
+        groups={subjectMockGroups}
+        tabs={subjectTabs}
+        cardType="subject"
+        onStartTest={onStartTest}
+      />
+    );
+  }
+
+  if (mockView === 'topic') {
+    return (
+      <FilterSection
+        containerStyle={styles.subjectContainer}
+        selected={topicFilter}
+        onSelect={setTopicFilter}
+        groups={topicMockGroups}
+        tabs={subjectTabs}
+        cardType="topic"
+        onStartTest={onStartTest}
+      />
+    );
+  }
+
+  if (mockView === 'pyq') {
+    return (
+      <View style={styles.pyqContainer}>
+        <View style={styles.listContainer}>
+          {pyqData.map((item) => (
+            <UnifiedTestCard key={item.title} item={item} onPress={onStartTest} />
+          ))}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.previousAttemptsSection}>
+      <View style={styles.headerRow}>
+        <Text style={[styles.sectionHeaderTitle, themeStyles.sectionHeaderTitle]}>Previous Attempts</Text>
+        <Pressable style={({ pressed }) => [styles.aiAnalysisButton, themeStyles.aiAnalysisButton, getButtonPressState(pressed)]} onPress={onAiAnalysis}>
+          <Text style={[styles.aiAnalysisButtonText, themeStyles.aiAnalysisButtonText]}>AI Analysis</Text>
+        </Pressable>
+      </View>
+      <View style={styles.listContainer}>
+        {previousAttemptsData.map((item) => (
+          <Pressable key={item.title} style={({ pressed }) => [styles.previousAttemptCard, themeStyles.previousAttemptCard, getCardPressState(pressed)]} onPress={onStartTest}>
+            <View style={styles.leftSection}>
+              <View style={[styles.iconBox, themeStyles.iconBox]}>
+                <Ionicons name="clipboard-outline" size={18} color={palette.textStrong} />
+              </View>
+              <View style={styles.textBlock}>
+                <Text style={[styles.previousAttemptTitle, themeStyles.previousAttemptTitle]}>{item.title}</Text>
+                <Text style={[styles.previousAttemptDate, themeStyles.previousAttemptDate]}>{item.date}</Text>
+              </View>
+            </View>
+            <View style={styles.rightSection}>
+              <Text style={[styles.previousAttemptScore, themeStyles.previousAttemptScore]}>{item.score}</Text>
+              <Text style={[styles.previousAttemptTrend, themeStyles.previousAttemptTrend]}>{item.trend}</Text>
+            </View>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function FilterSection({ containerStyle, selected, onSelect, groups, tabs, cardType, onStartTest }) {
+  const { themeStyles } = useThemeMode();
+  const renderedGroups = selected === 'All'
+    ? Object.entries(groups)
+    : Object.entries(groups).filter(([group]) => group === selected);
+
+  return (
+    <View style={containerStyle}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subjectScrollBar}>
+        {tabs.map((item) => (
+          <Pressable
+            key={item}
+            style={({ pressed }) => [styles.filterChip, themeStyles.filterChip, selected === item && styles.filterChipActive, selected === item && themeStyles.filterChipActive, getButtonPressState(pressed)]}
+            onPress={() => onSelect(item)}
+          >
+            <Text style={[styles.filterChipText, themeStyles.filterChipText, selected === item && styles.filterChipTextActive, selected === item && themeStyles.filterChipTextActive]}>{item}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
+      <View style={styles.subjectContent}>
+        {renderedGroups.map(([group, items]) => (
+          <View key={group} style={styles.groupBlock}>
+            <Text style={[styles.groupTitle, themeStyles.groupTitle]}>{group}</Text>
+            <View style={styles.listContainer}>
+              {items.map((item) => (
+                <UnifiedTestCard key={`${group}-${item.title}`} item={item} onPress={onStartTest} />
+              ))}
+            </View>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function UnifiedTestCard({ item, onPress }) {
+  const { themeStyles } = useThemeMode();
+
+  const handleButtonPress = (event) => {
+    event?.stopPropagation?.();
+    onPress();
+  };
+
+  return (
+    <Pressable style={({ pressed }) => [styles.unifiedTestCard, themeStyles.unifiedTestCard, getCardPressState(pressed)]} onPress={onPress}>
+      <Text style={[styles.unifiedCardTitle, themeStyles.unifiedCardTitle]}>{item.title}</Text>
+      <Text style={[styles.unifiedCardMeta, themeStyles.unifiedCardMeta]}>{item.meta}</Text>
+      {!!item.difficulty && <Text style={[styles.unifiedCardDifficulty, themeStyles.unifiedCardDifficulty]}>{item.difficulty}</Text>}
+      <View style={styles.cardButtonRow}>
+        <Pressable style={({ pressed }) => [styles.primaryButton, styles.startTestButton, getButtonPressState(pressed)]} onPress={handleButtonPress}>
+          <Text style={[styles.primaryButtonText, styles.startTestButtonText]}>Start Test</Text>
+        </Pressable>
+      </View>
+    </Pressable>
+  );
+}
+
+function getMockViewLabel(mockView) {
+  if (mockView === 'full') return 'Full Mock';
+  if (mockView === 'subject') return 'Subject';
+  if (mockView === 'topic') return 'Topic';
+  if (mockView === 'pyq') return 'PYQ';
+  return '';
+}
+
+function capitalize(value) {
+  return `${value}`.charAt(0).toUpperCase() + `${value}`.slice(1);
+}
+
+function getCardPressState(pressed) {
+  return pressed ? {
+    transform: [{ scale: 0.97 }],
+    opacity: 0.94,
+  } : null;
+}
+
+function getButtonPressState(pressed) {
+  return pressed ? {
+    transform: [{ scale: 0.97 }],
+    opacity: 0.88,
+  } : null;
+}
+
+function createThemeStyles(palette, theme) {
+  return StyleSheet.create({
+    safeArea: {
+      backgroundColor: palette.appBg,
+    },
+    authShell: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    header: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    iconButton: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.borderStrong,
+    },
+    badge: {
+      backgroundColor: palette.accentSoft,
+    },
+    badgeText: {
+      color: palette.textStrong,
+    },
+    hero: {
+      backgroundColor: palette.accentSoft,
+      borderColor: 'rgba(249,115,22,0.24)',
+    },
+    homeBannerEyebrow: {
+      color: palette.accent,
+    },
+    homeBannerTitle: {
+      color: palette.textStrong,
+    },
+    homeBannerSubtitle: {
+      color: palette.textSoft,
+    },
+    homeBannerVisual: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    homeBannerVisualGlow: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeBannerVisualScreen: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    homeBannerVisualBar: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeBannerVisualCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    homeBannerVisualBadge: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    homeBannerVisualBadgeText: {
+      color: palette.accent,
+    },
+    homeBannerDotActive: {
+      backgroundColor: palette.accent,
+    },
+    homeStatCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    homeStatIconWrap: {
+      backgroundColor: palette.accentSoft,
+      borderColor: palette.border,
+    },
+    homeStatLabel: {
+      color: palette.textSoft,
+    },
+    homeStatValue: {
+      color: palette.textStrong,
+    },
+    homeStatGlow: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeStatMiniBar: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeActionCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    homeActionPanel: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    homeActionTitle: {
+      color: palette.textStrong,
+    },
+    homeActionSubtitle: {
+      color: palette.textSoft,
+    },
+    homeActionButton: {
+      backgroundColor: palette.accent,
+    },
+    homeActionVisualGlow: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeActionPanelLine: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeSectionTitle: {
+      color: palette.textStrong,
+    },
+    homeCategoryCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    homeCategoryIconWrap: {
+      backgroundColor: palette.accentSoft,
+      borderColor: palette.border,
+    },
+    homeCategoryArtGlow: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeCategoryArtStrip: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeCategoryTitle: {
+      color: palette.textStrong,
+    },
+    homeCategoryStatusActive: {
+      color: palette.accent,
+      backgroundColor: palette.accentSoft,
+    },
+    homeCategoryStatusMuted: {
+      color: palette.textSoft,
+      backgroundColor: palette.panelAlt,
+    },
+    homeReferralCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    homeReferralVisualGlow: {
+      backgroundColor: palette.accentSoft,
+    },
+    homeReferralMiniCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    card: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    metricCard: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    actionRow: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    actionIcon: {
+      backgroundColor: palette.accentSoft,
+    },
+    queueItem: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    progressRow: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    secondaryButton: {
+      backgroundColor: palette.panelAlt,
+      borderColor: palette.borderStrong,
+    },
+    secondaryButtonText: {
+      color: palette.textStrong,
+    },
+    searchInput: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      color: palette.textStrong,
+    },
+    mockTypeCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.border,
+    },
+    attemptCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.border,
+    },
+    tabBar: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    tabLabel: {
+      color: palette.muted,
+    },
+    tabLabelActive: {
+      color: palette.inverse,
+    },
+    modalShell: {
+      backgroundColor: palette.overlay,
+    },
+    questionCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    optionButton: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    input: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.borderStrong,
+      color: palette.textStrong,
+    },
+    title: {
+      color: palette.textStrong,
+    },
+    mockModeLabel: {
+      color: palette.textSoft,
+    },
+    cardTitle: {
+      color: palette.textStrong,
+    },
+    headerTitle: {
+      color: palette.textStrong,
+    },
+    heroTitle: {
+      color: palette.textStrong,
+    },
+    copy: {
+      color: palette.text,
+    },
+    kicker: {
+      color: palette.accent,
+    },
+    headerSubtitle: {
+      color: palette.textSoft,
+    },
+    metricLabel: {
+      color: palette.muted,
+    },
+    metricValue: {
+      color: palette.textStrong,
+    },
+    actionLabel: {
+      color: palette.textStrong,
+    },
+    queueTitle: {
+      color: palette.textStrong,
+    },
+    queueMeta: {
+      color: palette.textSoft,
+    },
+    questionText: {
+      color: palette.textStrong,
+    },
+    optionLabel: {
+      color: palette.textStrong,
+    },
+    mockTypeTitle: {
+      color: palette.textStrong,
+    },
+    mockTypeSubtitle: {
+      color: palette.textSoft,
+    },
+    sectionTitle: {
+      color: palette.muted,
+    },
+    attemptTitle: {
+      color: palette.textStrong,
+    },
+    attemptMeta: {
+      color: palette.textSoft,
+    },
+    attemptScore: {
+      color: palette.textStrong,
+    },
+    sectionHeaderTitle: {
+      color: palette.textStrong,
+    },
+    backButton: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.borderStrong,
+    },
+    backButtonText: {
+      color: palette.textStrong,
+    },
+    aiAnalysisButton: {
+      backgroundColor: palette.panelAlt,
+      borderColor: palette.borderStrong,
+    },
+    aiAnalysisButtonText: {
+      color: palette.textStrong,
+    },
+    previousAttemptCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.border,
+    },
+    iconBox: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    previousAttemptTitle: {
+      color: palette.textStrong,
+    },
+    previousAttemptDate: {
+      color: palette.textSoft,
+    },
+    previousAttemptScore: {
+      color: palette.textStrong,
+    },
+    previousAttemptTrend: {
+      color: palette.textSoft,
+    },
+    unifiedTestCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    unifiedCardTitle: {
+      color: palette.textStrong,
+    },
+    unifiedCardMeta: {
+      color: palette.textSoft,
+    },
+    unifiedCardDifficulty: {
+      color: palette.textSoft,
+    },
+    mockCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    mockCardTitle: {
+      color: palette.textStrong,
+    },
+    mockCardMeta: {
+      color: palette.textSoft,
+    },
+    mockCardDifficulty: {
+      color: palette.textSoft,
+    },
+    filterChip: {
+      backgroundColor: palette.panel,
+      borderColor: palette.border,
+    },
+    filterChipActive: {
+      backgroundColor: palette.panelAlt,
+      borderColor: palette.borderStrong,
+    },
+    filterChipText: {
+      color: palette.textSoft,
+    },
+    filterChipTextActive: {
+      color: palette.textStrong,
+    },
+    groupTitle: {
+      color: palette.textStrong,
+    },
+    subjectItemCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    subjectItemTitle: {
+      color: palette.textStrong,
+    },
+    subjectItemMeta: {
+      color: palette.textSoft,
+    },
+    pyqCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    pyqTitle: {
+      color: palette.textStrong,
+    },
+    pyqSubtitle: {
+      color: palette.textSoft,
+    },
+    toastCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    toastText: {
+      color: palette.textStrong,
+    },
+    infoText: {
+      color: palette.textSoft,
+    },
+    mentorHeader: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    mentorLogoBox: {
+      backgroundColor: palette.accentSoft,
+    },
+    mentorLogoText: {
+      color: palette.textStrong,
+    },
+    mentorBrandName: {
+      color: palette.textStrong,
+    },
+    mentorBrandSubtext: {
+      color: palette.textSoft,
+    },
+    mentorIconButton: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.borderStrong,
+    },
+    mentorAvatar: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.borderStrong,
+    },
+    mentorAvatarText: {
+      color: palette.textStrong,
+    },
+    mentorScreenTitle: {
+      color: palette.textStrong,
+    },
+    mentorScreenSubtitle: {
+      color: palette.textSoft,
+    },
+    mentorSectionTitle: {
+      color: palette.textStrong,
+    },
+    mentorHeroCard: {
+      backgroundColor: theme === 'dark' ? 'rgba(82, 42, 12, 0.92)' : '#fff0df',
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    mentorHeroBadge: {
+      backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.9)',
+    },
+    mentorHeroBadgeText: {
+      color: theme === 'dark' ? '#ffd7a7' : '#d86c12',
+    },
+    mentorWhyText: {
+      color: theme === 'dark' ? '#ffd7a7' : '#8e4a11',
+    },
+    mentorHeroTitle: {
+      color: theme === 'dark' ? '#fff8ee' : '#4c2500',
+    },
+    mentorHeroCopy: {
+      color: theme === 'dark' ? '#f7dbc1' : '#7a4412',
+    },
+    mentorHeroHeart: {
+      backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.86)',
+      borderColor: palette.border,
+    },
+    mentorHeroFocus: {
+      backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.84)',
+      borderColor: palette.border,
+    },
+    mentorHeroSubject: {
+      color: theme === 'dark' ? '#ffffff' : '#432100',
+    },
+    mentorHeroTopic: {
+      color: theme === 'dark' ? '#f5d6b8' : '#7a4412',
+    },
+    mentorHeroTag: {
+      backgroundColor: theme === 'dark' ? 'rgba(249,115,22,0.18)' : 'rgba(255,170,87,0.22)',
+    },
+    mentorHeroTagText: {
+      color: theme === 'dark' ? '#fff2dd' : '#8a4405',
+    },
+    mentorHeroMeta: {
+      color: theme === 'dark' ? '#f5d6b8' : '#7a4412',
+    },
+    mentorProgressTrack: {
+      backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.64)',
+    },
+    mentorProgressFill: {
+      backgroundColor: theme === 'dark' ? '#ffb25c' : '#ef7f1a',
+    },
+    mentorPrimaryButton: {
+      backgroundColor: theme === 'dark' ? '#ffb25c' : '#ef7f1a',
+    },
+    mentorPrimaryButtonText: {
+      color: theme === 'dark' ? '#3a1d00' : '#ffffff',
+    },
+    mentorMiniCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    mentorMiniEyebrow: {
+      color: palette.accent,
+    },
+    mentorMiniTitle: {
+      color: palette.textStrong,
+    },
+    mentorMiniDesc: {
+      color: palette.textSoft,
+    },
+    mentorMiniMeta: {
+      color: palette.textSoft,
+    },
+    mentorSecondaryButton: {
+      backgroundColor: palette.panelAlt,
+      borderColor: palette.borderStrong,
+    },
+    mentorSecondaryButtonText: {
+      color: palette.textStrong,
+    },
+    mentorSubjectCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    mentorSubjectDot: {
+      backgroundColor: palette.accent,
+    },
+    mentorSubjectTitle: {
+      color: palette.textStrong,
+    },
+    mentorSubjectWeakness: {
+      color: palette.textSoft,
+    },
+    mentorSubjectImprovement: {
+      color: palette.textSoft,
+    },
+    mentorSubjectButton: {
+      backgroundColor: palette.panelAlt,
+      borderColor: palette.borderStrong,
+    },
+    mentorSubjectButtonText: {
+      color: palette.textStrong,
+    },
+    mentorDetailBack: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+    },
+    mentorDetailBackText: {
+      color: palette.textStrong,
+    },
+    mentorDetailTitle: {
+      color: palette.textStrong,
+    },
+    mentorDetailSubtitle: {
+      color: palette.textSoft,
+    },
+    mentorInsightCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    mentorInsightTitle: {
+      color: palette.textStrong,
+    },
+    mentorRingTrack: {
+      borderColor: palette.borderStrong,
+    },
+    mentorRingArcPrimary: {
+      borderTopColor: palette.accent,
+      borderLeftColor: palette.accent,
+      borderRightColor: 'transparent',
+      borderBottomColor: 'transparent',
+    },
+    mentorRingArcSecondary: {
+      borderBottomColor: palette.accent,
+      borderLeftColor: palette.accent,
+      borderTopColor: 'transparent',
+      borderRightColor: 'transparent',
+    },
+    mentorRingValue: {
+      color: palette.textStrong,
+    },
+    mentorInsightSubject: {
+      color: palette.textStrong,
+    },
+    mentorInsightText: {
+      color: palette.textSoft,
+    },
+    mentorInsightMeta: {
+      color: palette.textSoft,
+    },
+    mentorMicroCard: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    mentorTrendPill: {
+      backgroundColor: palette.accentSoft,
+    },
+    mentorTrendPillText: {
+      color: palette.accent,
+    },
+    mentorLineGraphWave: {
+      borderColor: palette.accent,
+    },
+    mentorLineGraphWaveSoft: {
+      borderColor: palette.muted,
+    },
+    mentorMicroValue: {
+      color: palette.textStrong,
+    },
+    mentorWatchIcon: {
+      backgroundColor: palette.accentSoft,
+      borderColor: palette.border,
+    },
+    mentorDetailHero: {
+      backgroundColor: theme === 'dark' ? 'rgba(82, 42, 12, 0.94)' : '#ffe8cc',
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    mentorDetailHeroIcon: {
+      backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.92)',
+    },
+    mentorDetailHeroTitle: {
+      color: theme === 'dark' ? '#fff8ee' : '#4c2500',
+    },
+    mentorDetailHeroSubtitle: {
+      color: theme === 'dark' ? '#f7dbc1' : '#7a4412',
+    },
+    mentorDetailHeroMeta: {
+      color: theme === 'dark' ? '#f7dbc1' : '#7a4412',
+    },
+    mentorDetailHeroButton: {
+      backgroundColor: theme === 'dark' ? '#ffb25c' : '#ffffff',
+    },
+    mentorDetailHeroButtonText: {
+      color: theme === 'dark' ? '#3a1d00' : palette.accent,
+    },
+    mentorDetailActionCard: {
+      backgroundColor: palette.panel,
+      borderColor: palette.borderStrong,
+      shadowColor: palette.textStrong,
+    },
+    mentorDetailActionIcon: {
+      backgroundColor: palette.panelSoft,
+      borderColor: palette.border,
+    },
+    mentorDetailActionTitle: {
+      color: palette.textStrong,
+    },
+    mentorDetailActionDesc: {
+      color: palette.textSoft,
+    },
+    mentorDetailActionMetaText: {
+      color: palette.textSoft,
+    },
+    mentorDetailActionNote: {
+      color: palette.textSoft,
+    },
+    mentorDetailActionButtonCoverage: {
+      backgroundColor: '#2557d6',
+    },
+    mentorDetailActionButtonImprovement: {
+      backgroundColor: '#22b95d',
+    },
+    notice: {
+      color: palette.accent,
+    },
+  });
+}
+
+const styles = StyleSheet.create({
+  /* Modern Home Styles */
+  modernHeroCard: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    marginBottom: 16,
+    padding: 20,
+    borderRadius: 28,
+    borderWidth: 1,
+  },
+  modernHeroGreeting: {
+    fontSize: 28,
+    fontWeight: '700',
+    lineHeight: 36,
+  },
+  modernHeroSubtitle: {
+    fontSize: 14,
+  },
+  modernStatsRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 16,
+  },
+  modernStatMini: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  modernStatLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  modernStatValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    marginTop: 4,
+  },
+  modernSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginHorizontal: 16,
+  },
+  modernActionCard: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 18,
+    borderRadius: 20,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+  },
+  modernActionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  modernActionSubtext: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  modernRecommendCard: {
+    marginHorizontal: 16,
+    marginBottom: 16,
+    marginTop: 12,
+    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  modernRecommendIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: 'rgba(34,197,94,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modernRecommendTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  modernRecommendText: {
+    fontSize: 13,
+    marginTop: 4,
+    lineHeight: 18,
+  },
+  modernReferralCard: {
+    marginHorizontal: 16,
+    marginBottom: 24,
+    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  modernReferralTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  modernReferralText: {
+    fontSize: 13,
+    marginTop: 4,
+  },
+  modernReferralButton: {
+    marginTop: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  modernReferralButtonText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+
+  mentorHeader: {
+    borderRadius: 26,
+    borderWidth: 1,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 3,
+  },
+  mentorBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  mentorLogoBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  mentorLogoText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  mentorBrandName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mentorBrandSubtext: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  mentorHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  mentorIconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorAvatarText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  srOnly: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    opacity: 0,
+  },
+  mentorHeading: {
+    gap: 4,
+  },
+  mentorScreenTitle: {
+    fontSize: 30,
+    fontWeight: '700',
+    lineHeight: 34,
+  },
+  mentorScreenSubtitle: {
+    fontSize: 13,
+    lineHeight: 20,
+    maxWidth: 260,
+  },
+  mentorSection: {
+    gap: 12,
+  },
+  mentorSectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  mentorHeroCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 16,
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 4,
+  },
+  mentorHeroTopline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  mentorHeroBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  mentorHeroBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  mentorWhyText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  mentorHeroHeader: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  mentorHeroTextWrap: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  mentorHeroTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+  },
+  mentorHeroCopy: {
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 4,
+  },
+  mentorHeroHeart: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorHeroFocus: {
+    marginTop: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 12,
+  },
+  mentorHeroSubject: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  mentorHeroTopic: {
+    fontSize: 12,
+    marginTop: 4,
+  },
+  mentorHeroMetaRow: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  mentorHeroTag: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  mentorHeroTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  mentorHeroMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  mentorProgressTrack: {
+    marginTop: 12,
+    height: 8,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  mentorProgressFill: {
+    width: '72%',
+    height: '100%',
+    borderRadius: 999,
+  },
+  mentorPrimaryButton: {
+    marginTop: 14,
+    minHeight: 46,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorButtonInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  mentorPrimaryButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  mentorMiniGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  mentorMiniCard: {
+    width: '48.2%',
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 14,
+    marginTop: 12,
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  mentorMiniCardBlue: {
+    backgroundColor: '#eef4ff',
+  },
+  mentorMiniCardViolet: {
+    backgroundColor: '#f2edff',
+  },
+  mentorMiniIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  mentorMiniIconBlue: {
+    backgroundColor: '#7a8cff',
+  },
+  mentorMiniIconViolet: {
+    backgroundColor: '#8a63ff',
+  },
+  mentorMiniEyebrow: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  mentorMiniTitle: {
+    marginTop: 8,
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  mentorMiniDesc: {
+    marginTop: 6,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  mentorMiniMeta: {
+    marginTop: 8,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  mentorSecondaryButton: {
+    marginTop: 12,
+    minHeight: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorButtonToneText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  mentorButtonBlue: {
+    backgroundColor: '#7a8cff',
+  },
+  mentorButtonViolet: {
+    backgroundColor: '#8a63ff',
+  },
+  mentorButtonOrange: {
+    backgroundColor: '#ff9a31',
+  },
+  mentorButtonGreen: {
+    backgroundColor: '#52b98f',
+  },
+  mentorSubjectGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  mentorSubjectCard: {
+    width: '48.2%',
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+    marginTop: 12,
+    minHeight: 138,
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  mentorSubjectCardBlue: {
+    backgroundColor: '#f0f4ff',
+  },
+  mentorSubjectCardOrange: {
+    backgroundColor: '#fff2e8',
+  },
+  mentorSubjectCardGreen: {
+    backgroundColor: '#edf9f3',
+  },
+  mentorSubjectCardViolet: {
+    backgroundColor: '#f3efff',
+  },
+  mentorSubjectHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  mentorSubjectDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 999,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorSubjectDotBlue: {
+    width: 26,
+    height: 26,
+    backgroundColor: '#7a8cff',
+  },
+  mentorSubjectDotOrange: {
+    width: 26,
+    height: 26,
+    backgroundColor: '#ff9a31',
+  },
+  mentorSubjectDotGreen: {
+    width: 26,
+    height: 26,
+    backgroundColor: '#52b98f',
+  },
+  mentorSubjectDotViolet: {
+    width: 26,
+    height: 26,
+    backgroundColor: '#8a63ff',
+  },
+  mentorSubjectTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  mentorSubjectWeakness: {
+    marginTop: 8,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  mentorSubjectImprovement: {
+    marginTop: 4,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  mentorSubjectButton: {
+    marginTop: 12,
+    minHeight: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorDetailScreen: {
+    gap: 18,
+  },
+  mentorDetailBack: {
+    alignSelf: 'flex-start',
+    minHeight: 36,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  mentorDetailBackText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  mentorDetailHeading: {
+    gap: 4,
+  },
+  mentorDetailTitle: {
+    fontSize: 34,
+    fontWeight: '800',
+    lineHeight: 36,
+  },
+  mentorDetailSubtitle: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  mentorInsightGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  mentorInsightCard: {
+    width: '48.2%',
+    minHeight: 154,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 14,
+    shadowOpacity: 0.1,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
+  },
+  mentorInsightTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  mentorInsightBody: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  mentorRingWrap: {
+    width: 78,
+    height: 78,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  mentorRingTrack: {
+    position: 'absolute',
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 7,
+  },
+  mentorRingArcPrimary: {
+    position: 'absolute',
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 7,
+    transform: [{ rotate: '22deg' }],
+  },
+  mentorRingArcSecondary: {
+    position: 'absolute',
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 7,
+    transform: [{ rotate: '226deg' }],
+  },
+  mentorRingValue: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  mentorInsightCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  mentorInsightSubject: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mentorInsightText: {
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  mentorInsightMeta: {
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  mentorInsightStack: {
+    marginTop: 14,
+    gap: 10,
+  },
+  mentorMicroCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  mentorTrendPill: {
+    marginTop: 8,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  mentorTrendPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  mentorLineGraph: {
+    width: 44,
+    height: 20,
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  mentorLineGraphWaveA: {
+    position: 'absolute',
+    width: 20,
+    height: 10,
+    borderTopWidth: 2,
+    borderRadius: 10,
+    left: 0,
+    top: 6,
+    transform: [{ rotate: '-10deg' }],
+  },
+  mentorLineGraphWaveB: {
+    position: 'absolute',
+    width: 20,
+    height: 10,
+    borderTopWidth: 2,
+    borderRadius: 10,
+    right: 0,
+    top: 3,
+    transform: [{ rotate: '18deg' }],
+  },
+  mentorLineGraphWaveC: {
+    position: 'absolute',
+    width: 20,
+    height: 10,
+    borderTopWidth: 2,
+    borderRadius: 10,
+    left: 2,
+    top: 8,
+    transform: [{ rotate: '8deg' }],
+  },
+  mentorLineGraphWaveD: {
+    position: 'absolute',
+    width: 20,
+    height: 10,
+    borderTopWidth: 2,
+    borderRadius: 10,
+    right: 2,
+    top: 7,
+    transform: [{ rotate: '-6deg' }],
+  },
+  mentorMicroValue: {
+    marginTop: 8,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mentorWatchIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  mentorDetailHero: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 16,
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 4,
+  },
+  mentorDetailHeroIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorDetailHeroTitle: {
+    marginTop: 10,
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  mentorDetailHeroSubtitle: {
+    marginTop: 4,
+    fontSize: 12,
+  },
+  mentorDetailHeroMeta: {
+    marginTop: 6,
+    fontSize: 12,
+  },
+  mentorDetailHeroButton: {
+    marginTop: 14,
+    minHeight: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorDetailHeroButtonText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  mentorDetailActionCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  mentorDetailActionCardCoverage: {
+    borderLeftWidth: 3,
+    borderLeftColor: '#2f63ea',
+  },
+  mentorDetailActionCardImprovement: {
+    borderLeftWidth: 3,
+    borderLeftColor: '#22b95d',
+  },
+  mentorDetailActionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  mentorDetailActionIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorDetailActionTitle: {
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '800',
+  },
+  mentorDetailActionDesc: {
+    marginTop: 4,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  mentorDetailActionMeta: {
+    marginTop: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  mentorDetailActionMetaText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  mentorDetailActionNote: {
+    marginTop: 4,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  mentorDetailActionButton: {
+    marginTop: 14,
+    minHeight: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorDetailActionButtonCoverage: {
+    backgroundColor: '#2557d6',
+  },
+  mentorDetailActionButtonImprovement: {
+    backgroundColor: '#22b95d',
+  },
+  mentorDetailActionButtonText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  safeArea: {
+    flex: 1,
+  },
+  authShell: {
+    flex: 1,
+    margin: 16,
+    borderRadius: 32,
+    borderWidth: 1,
+    padding: 24,
+    justifyContent: 'center',
+    gap: 14,
+  },
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  header: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 10,
+    padding: 18,
+    borderRadius: 28,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  badgeText: {
+    fontWeight: '700',
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 120,
+    gap: 16,
+  },
+  homeScreen: {
+    gap: 16,
+  },
+  homeBannerTrack: {
+    gap: 12,
+  },
+  homeBannerCard: {
+    borderRadius: 26,
+    borderWidth: 1,
+    padding: 16,
+    minHeight: 148,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
+  },
+  homeBannerCardBlue: {
+    backgroundColor: '#dcecff',
+  },
+  homeBannerCardOrange: {
+    backgroundColor: '#ffe3c3',
+  },
+  homeBannerCardViolet: {
+    backgroundColor: '#e9e0ff',
+  },
+  homeBannerCardGreen: {
+    backgroundColor: '#ddf7e7',
+  },
+  homeBannerCopy: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  homeBannerEyebrow: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 1.2,
+  },
+  homeBannerTitle: {
+    marginTop: 8,
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 24,
+  },
+  homeBannerSubtitle: {
+    marginTop: 8,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  homeBannerCta: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: 'rgba(255,255,255,0.86)',
+  },
+  homeBannerCtaText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#d66e12',
+  },
+  homeBannerVisual: {
+    width: 88,
+    height: 88,
+    borderRadius: 24,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  homeBannerVisualGlow: {
+    position: 'absolute',
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    top: 6,
+    left: 10,
+    opacity: 0.85,
+  },
+  homeBannerVisualScreen: {
+    width: 54,
+    height: 54,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+    justifyContent: 'space-between',
+  },
+  homeBannerVisualBar: {
+    height: 5,
+    borderRadius: 999,
+  },
+  homeBannerVisualBarWide: {
+    width: '100%',
+  },
+  homeBannerVisualBarShort: {
+    width: '62%',
+  },
+  homeBannerVisualCard: {
+    position: 'absolute',
+    right: 8,
+    bottom: 10,
+    width: 42,
+    height: 30,
+    borderRadius: 14,
+    borderWidth: 1,
+    transform: [{ rotate: '14deg' }],
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    justifyContent: 'space-between',
+  },
+  homeBannerVisualCardLine: {
+    height: 4,
+    borderRadius: 999,
+    width: '100%',
+  },
+  homeBannerVisualCardLineShort: {
+    width: '70%',
+  },
+  homeBannerVisualBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeBannerVisualBadgeText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  homeBannerDots: {
+    marginTop: 10,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  homeBannerDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(148,163,184,0.35)',
+  },
+  homeBannerDotActive: {
+    width: 14,
+  },
+  homeStatsStrip: {
+    gap: 10,
+    paddingRight: 2,
+  },
+  homeStatCard: {
+    minWidth: 114,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    overflow: 'hidden',
+  },
+  homeStatIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 15,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeStatLabel: {
+    marginTop: 10,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  homeStatValue: {
+    marginTop: 4,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  homeStatGlow: {
+    position: 'absolute',
+    right: -16,
+    top: -10,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    opacity: 0.85,
+  },
+  homeStatMiniRow: {
+    marginTop: 12,
+    gap: 6,
+  },
+  homeStatMiniBar: {
+    height: 4,
+    borderRadius: 999,
+    width: '56%',
+  },
+  homeStatMiniBarWide: {
+    width: '74%',
+  },
+  homeActionCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
+  },
+  homeActionCardMentor: {
+    backgroundColor: '#fff1dd',
+  },
+  homeActionCardMock: {
+    backgroundColor: '#edf4ff',
+  },
+  homeActionCopy: {
+    flex: 1,
+  },
+  homeActionTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  homeActionSubtitle: {
+    marginTop: 6,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  homeActionButton: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    minHeight: 38,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeActionButtonText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  homeActionVisual: {
+    width: 76,
+    height: 76,
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeActionVisualGlow: {
+    position: 'absolute',
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    opacity: 0.85,
+  },
+  homeActionPanel: {
+    position: 'absolute',
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  homeActionPanelBack: {
+    width: 52,
+    height: 52,
+    right: 2,
+    bottom: 4,
+    transform: [{ rotate: '12deg' }],
+    opacity: 0.9,
+  },
+  homeActionPanelFront: {
+    width: 58,
+    height: 58,
+    left: 0,
+    top: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  homeActionPanelContent: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  homeActionPanelLine: {
+    width: 22,
+    height: 4,
+    borderRadius: 999,
+  },
+  homeActionPanelLineShort: {
+    width: 14,
+  },
+  homeCategoriesSection: {
+    gap: 12,
+  },
+  homeSectionTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  homeCategoriesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  homeCategoryCard: {
+    width: '48.2%',
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 14,
+    minHeight: 128,
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  homeCategoryIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeCategoryArt: {
+    position: 'relative',
+    height: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  homeCategoryArtGlow: {
+    position: 'absolute',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    left: 2,
+    top: 0,
+    opacity: 0.7,
+  },
+  homeCategoryArtStrip: {
+    position: 'absolute',
+    left: 30,
+    top: 24,
+    width: 30,
+    height: 8,
+    borderRadius: 999,
+    opacity: 0.85,
+  },
+  homeCategoryArtDot: {
+    position: 'absolute',
+    right: -6,
+    top: 2,
+    width: 12,
+    height: 12,
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
+    opacity: 0.88,
+  },
+  homeCategoryTitle: {
+    marginTop: 18,
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  homeCategoryStatus: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    overflow: 'hidden',
+  },
+  homeCategoryStatusActive: {},
+  homeCategoryStatusMuted: {},
+  homeReferralCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
+  },
+  profileScreen: {
+    gap: 14,
+    paddingBottom: 112,
+  },
+  profileCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  profileHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+  },
+  profileHeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  profileHeaderName: {
+    fontSize: 19,
+    fontWeight: '700',
+    lineHeight: 24,
+  },
+  profileSecondaryText: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  profilePremiumBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  profilePremiumBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  profileUpgradeButton: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  profileUpgradeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  profileCoinsRow: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  profileCoinsText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  profileAvatarWrap: {
+    position: 'relative',
+    width: 64,
+    height: 64,
+  },
+  profileAvatarImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileAvatarText: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  profileAvatarOverlay: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileAccordionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  profileAccordionBody: {
+    marginTop: 12,
+    gap: 12,
+  },
+  profileSectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  profileStatsList: {
+    gap: 10,
+  },
+  profileStatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  profileProgressTrack: {
+    marginTop: 2,
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  profileProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  profileListRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+  },
+  profileListRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  profileRowLabel: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  profileLearningRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  profileLearningLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  profileToggle: {
+    width: 46,
+    height: 28,
+    borderRadius: 999,
+    padding: 4,
+    justifyContent: 'center',
+  },
+  profileToggleKnob: {
+    width: 20,
+    height: 20,
+    borderRadius: 999,
+    backgroundColor: '#fff',
+  },
+  profileSpeedGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  profileSpeedChip: {
+    minHeight: 32,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileSpeedChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  profileSubHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 2,
+  },
+  profileSubTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    lineHeight: 28,
+  },
+  profileEditHero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 16,
+  },
+  profileFormStack: {
+    gap: 12,
+  },
+  profileFieldWrap: {
+    gap: 6,
+  },
+  profileFieldLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  profileFieldInput: {
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    fontSize: 14,
+  },
+  profileFieldError: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#f43f5e',
+  },
+  profileRulesCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 4,
+  },
+  profileRulesTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  profileRulesText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  profileSelectTrigger: {
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  profileSelectValue: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  profileSelectMenu: {
+    marginTop: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  profileSelectMenuScroll: {
+    maxHeight: 220,
+  },
+  profileSelectOption: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  profileSelectOptionText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  profilePrimaryButton: {
+    minHeight: 50,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 20,
+  },
+  profilePrimaryButtonText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  communityScreen: {
+    flex: 1,
+  },
+  communityHeading: {
+    marginBottom: 10,
+  },
+  communityBackRow: {
+    marginBottom: 12,
+  },
+  communityHeaderPlaceholder: {
+    width: 40,
+    height: 40,
+  },
+  communityIconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communitySearchWrap: {
+    paddingHorizontal: 16,
+    marginBottom: 12,
+  },
+  communitySearchInputWrap: {
+    height: 48,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  communitySearchInput: {
+    flex: 1,
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  communityFilterRow: {
+    paddingHorizontal: 16,
+    paddingRight: 28,
+    gap: 8,
+    marginBottom: 12,
+    paddingBottom: 4,
+  },
+  communityFilterChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    flexShrink: 0,
+  },
+  communityFilterChipText: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
+  },
+  communityFeedList: {
+    paddingTop: 12,
+    paddingBottom: 156,
+  },
+  communityCard: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  communityCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  communityCardUserRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  communityCardIdentity: {
+    flex: 1,
+  },
+  communityAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityAvatarText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  communityUserName: {
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 20,
+  },
+  communityTimeText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  communityTagRow: {
+    gap: 6,
+    marginTop: 8,
+  },
+  communityListTag: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  communityListTagText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  communityCardTitle: {
+    marginTop: 8,
+    fontSize: 17,
+    fontWeight: '600',
+    lineHeight: 24,
+  },
+  communityCardDescription: {
+    marginTop: 6,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  communityCardImage: {
+    marginTop: 10,
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  communitySvgFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  communitySvgFallbackText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#64748b',
+    fontWeight: '500',
+  },
+  communityCardFooter: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  communityFooterAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  communityFooterText: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  communitySolvedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  communitySolvedText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  communitySolveButton: {
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  communitySolveButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  communityFooterSpacer: {
+    width: 12,
+  },
+  communityThreadContainer: {
+    flex: 1,
+  },
+  communityThreadList: {
+    paddingTop: 12,
+    paddingBottom: 196,
+  },
+  communitySortRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  communitySortChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  communitySortChipText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  communityReplyCard: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
+  },
+  communityReplyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  communityReplyAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityReplyAvatarText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  communityReplyMeta: {
+    flex: 1,
+  },
+  communityReplyText: {
+    marginTop: 8,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  communityReplyVote: {
+    marginTop: 12,
+  },
+  communityReplyBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 92,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  communityReplyInput: {
+    flex: 1,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 14,
+  },
+  communityReplyIconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityReplySend: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityReplyPreview: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 152,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 8,
+  },
+  communityPreviewImage: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: 12,
+  },
+  communityPreviewRemove: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityLoadingWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityEmptyState: {
+    flex: 1,
+    minHeight: 320,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    paddingHorizontal: 24,
+    paddingBottom: 96,
+  },
+  communityEmptyTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    lineHeight: 24,
+    textAlign: 'center',
+  },
+  communityEmptyCopy: {
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+  },
+  communityRetryButton: {
+    height: 48,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityRetryButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  communitySkeletonCard: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    height: 220,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  communityLoadingMoreText: {
+    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 17,
+    paddingTop: 8,
+  },
+  communityListSpacer: {
+    height: 20,
+  },
+  communityFab: {
+    position: 'absolute',
+    right: 16,
+    bottom: 92,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+  },
+  communityComposerOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  communityComposerBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(2,6,23,0.54)',
+  },
+  communityComposerSheet: {
+    height: '92%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  communityComposerHeader: {
+    height: 56,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  communityComposerTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+  },
+  communityComposerContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  communityUploadBox: {
+    minHeight: 144,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityUploadPlaceholder: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  communityUploadPlaceholderText: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  communityUploadPreview: {
+    width: '100%',
+    padding: 8,
+  },
+  communityComposerInput: {
+    marginTop: 16,
+    height: 48,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 14,
+  },
+  communityComposerTextarea: {
+    marginTop: 12,
+    minHeight: 112,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  communityTagGroup: {
+    marginTop: 12,
+  },
+  communityTagHeading: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  communityTagWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+  communityTagChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  communityTagChipText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  communitySubmitButton: {
+    marginTop: 20,
+    height: 48,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communitySubmitButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  homeReferralVisual: {
+    width: 110,
+    minHeight: 92,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+    position: 'relative',
+  },
+  homeReferralVisualGlow: {
+    position: 'absolute',
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    right: 14,
+    top: -6,
+    opacity: 0.8,
+  },
+  homeReferralCoin: {
+    position: 'absolute',
+    right: 58,
+    top: -6,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#f6b11a',
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.4)',
+  },
+  homeReferralCoinSmall: {
+    right: 44,
+    top: 18,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+  },
+  homeReferralMiniCard: {
+    position: 'absolute',
+    right: 14,
+    top: 6,
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    transform: [{ rotate: '10deg' }],
+  },
+  hero: {
+    borderRadius: 30,
+    padding: 20,
+    borderWidth: 1,
+  },
+  card: {
+    borderRadius: 28,
+    borderWidth: 1,
+    padding: 18,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  metricCard: {
+    width: '47%',
+    minHeight: 100,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: 1,
+  },
+  metricLabel: {
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 1.5,
+  },
+  metricValue: {
+    fontSize: 22,
+    fontWeight: '700',
+    marginTop: 12,
+  },
+  cardTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  kicker: {
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 2,
+  },
+  title: {
+    fontSize: 30,
+    fontWeight: '700',
+    lineHeight: 38,
+  },
+  mockModeLabel: {
+    fontSize: 21,
+    marginTop: 2,
+    marginBottom: 8,
+    fontWeight: '500',
+  },
+  headerTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+  },
+  headerSubtitle: {
+    fontSize: 13,
+    marginTop: 4,
+  },
+  heroTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginTop: 8,
+  },
+  copy: {
+    fontSize: 14,
+    lineHeight: 22,
+    marginTop: 6,
+  },
+  input: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  primaryButton: {
+    marginTop: 6,
+    borderRadius: 20,
+    paddingVertical: 14,
+    alignItems: 'center',
+    backgroundColor: '#f97316',
+  },
+  primaryButtonText: {
+    color: '#fff',
+    fontWeight: '700',
+  },
+  secondaryButton: {
+    marginTop: 10,
+    borderRadius: 20,
+    paddingVertical: 14,
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  secondaryButtonText: {
+    fontWeight: '600',
+  },
+  infoText: {
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  notice: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  tabBar: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 12,
+    borderRadius: 28,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  tabButton: {
+    alignItems: 'center',
+    gap: 4,
+    flex: 1,
+    borderRadius: 18,
+    paddingVertical: 8,
+  },
+  tabButtonActive: {
+    backgroundColor: '#f97316',
+  },
+  tabLabel: {
+    fontSize: 10,
+  },
+  tabLabelActive: {
+    fontWeight: '700',
+  },
+  actionRow: {
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    gap: 12,
+  },
+  actionIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionLabel: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  queueItem: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+  },
+  queueTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  queueMeta: {
+    fontSize: 12,
+    marginTop: 4,
+  },
+  progressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+  },
+  modalShell: {
+    flex: 1,
+  },
+  questionCard: {
+    borderRadius: 24,
+    padding: 18,
+    borderWidth: 1,
+  },
+  questionText: {
+    fontSize: 16,
+    lineHeight: 24,
+    marginTop: 8,
+    marginBottom: 12,
+  },
+  optionButton: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+    marginTop: 10,
+  },
+  optionLabel: {
+    lineHeight: 20,
+  },
+  searchWrap: {
+    flex: 1,
+    marginBottom: 16,
+    position: 'relative',
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  backButton: {
+    marginBottom: 16,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  backButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  searchInput: {
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 14,
+    paddingRight: 40,
+  },
+  searchIcon: {
+    position: 'absolute',
+    right: 12,
+    top: 12,
+  },
+  liveTestCard: {
+    borderRadius: 28,
+    padding: 18,
+    backgroundColor: '#f97316',
+    marginBottom: 16,
+  },
+  liveTestHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  liveTestTitle: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  liveBadge: {
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  liveBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  liveTestMeta: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 13,
+    marginBottom: 8,
+  },
+  liveTestSmall: {
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 12,
+    marginBottom: 2,
+  },
+  registerButton: {
+    marginTop: 14,
+    borderRadius: 16,
+    paddingVertical: 12,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+  },
+  registerButtonText: {
+    color: '#f97316',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mockGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 18,
+  },
+  mockTypeCard: {
+    width: '47%',
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 14,
+    alignItems: 'flex-start',
+  },
+  mockTypeTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  mockTypeSubtitle: {
+    fontSize: 11,
+    marginTop: 6,
+  },
+  sectionTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 1.2,
+    marginVertical: 14,
+  },
+  attemptCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  attemptTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  attemptMeta: {
+    fontSize: 12,
+    marginTop: 4,
+  },
+  attemptScore: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  attemptTrend: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 3,
+  },
+  previousAttemptsSection: {
+    marginTop: 20,
+    paddingHorizontal: 16,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  sectionHeaderTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  aiAnalysisButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  aiAnalysisButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  listContainer: {
+    flexDirection: 'column',
+    gap: 10,
+  },
+  previousAttemptCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  leftSection: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+    flex: 1,
+  },
+  iconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  textBlock: {
+    flexDirection: 'column',
+    gap: 2,
+  },
+  rightSection: {
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  previousAttemptTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  previousAttemptDate: {
+    fontSize: 12,
+  },
+  previousAttemptScore: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  previousAttemptTrend: {
+    fontSize: 12,
+  },
+  unifiedTestCard: {
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  unifiedCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'left',
+  },
+  unifiedCardMeta: {
+    fontSize: 13,
+    marginTop: 6,
+    textAlign: 'left',
+  },
+  unifiedCardDifficulty: {
+    fontSize: 13,
+    marginTop: 4,
+    textAlign: 'left',
+  },
+  cardButtonRow: {
+    marginTop: 10,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  fullMockContainer: {
+    paddingHorizontal: 16,
+  },
+  mockCard: {
+    padding: 14,
+    borderRadius: 14,
+    flexDirection: 'column',
+    gap: 8,
+    borderWidth: 1,
+  },
+  mockCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  mockCardMeta: {
+    fontSize: 13,
+  },
+  mockCardDifficulty: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  startTestButton: {
+    marginTop: 2,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  startTestButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  subjectContainer: {
+    paddingHorizontal: 16,
+  },
+  subjectScrollBar: {
+    gap: 8,
+    paddingBottom: 4,
+  },
+  filterChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  filterChipActive: {},
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  filterChipTextActive: {},
+  subjectContent: {
+    marginTop: 12,
+    gap: 12,
+  },
+  groupBlock: {
+    gap: 10,
+  },
+  groupTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  subjectItemCard: {
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 8,
+  },
+  subjectItemTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  subjectItemMeta: {
+    fontSize: 12,
+  },
+  pyqContainer: {
+    paddingHorizontal: 16,
+  },
+  pyqCard: {
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 8,
+  },
+  pyqTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  pyqSubtitle: {
+    fontSize: 12,
+  },
+  toastWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 88,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  toastCard: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  toastText: {
+    fontSize: 13,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+});
