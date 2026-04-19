@@ -49,4 +49,14 @@ class Exam extends Model
     {
         return $this->hasMany(PricingPlan::class);
     }
+
+    public function questionTags(): HasMany
+    {
+        return $this->hasMany(QuestionTag::class);
+    }
+
+    public function questionImportBatches(): HasMany
+    {
+        return $this->hasMany(QuestionImportBatch::class);
+    }
 }

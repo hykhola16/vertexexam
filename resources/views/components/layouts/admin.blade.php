@@ -28,18 +28,31 @@
                 <nav class="space-y-2 text-sm">
                     @php
                         $items = [
-                            ['route' => 'admin.dashboard', 'label' => 'Dashboard'],
-                            ['route' => 'admin.exams.index', 'label' => 'Exam Management'],
-                            ['route' => 'admin.questions.index', 'label' => 'Question Bank'],
-                            ['route' => 'admin.students.index', 'label' => 'Students'],
-                            ['route' => 'admin.community.index', 'label' => 'Community'],
-                            ['route' => 'admin.pricing.index', 'label' => 'Pricing'],
-                            ['route' => 'admin.referrals.index', 'label' => 'Referrals'],
-                            ['route' => 'admin.settings.index', 'label' => 'Engine Settings'],
+                            ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
+                            ['route' => 'admin.exams.index', 'active' => 'admin.exams.*|admin.subjects.*', 'label' => 'Exam Management'],
+                            ['route' => 'admin.topics.index', 'active' => 'admin.topics.*', 'label' => 'Topics'],
+                            ['route' => 'admin.questions.index', 'active' => 'admin.questions.*', 'label' => 'Question Bank'],
+                            ['route' => 'admin.mocks.index', 'active' => 'admin.mocks.*', 'label' => 'Mock Manager'],
+                            ['route' => 'admin.question-imports.index', 'active' => 'admin.question-imports.*', 'label' => 'Bulk Question Upload'],
+                            ['route' => 'admin.students.index', 'active' => 'admin.students.*', 'label' => 'Students'],
+                            ['route' => 'admin.community.index', 'active' => 'admin.community.*', 'label' => 'Community'],
+                            ['route' => 'admin.pricing.index', 'active' => 'admin.pricing.*', 'label' => 'Pricing'],
+                            ['route' => 'admin.referrals.index', 'active' => 'admin.referrals.*', 'label' => 'Referrals'],
+                            ['route' => 'admin.settings.index', 'active' => 'admin.settings.*', 'label' => 'Engine Settings'],
                         ];
                     @endphp
                     @foreach ($items as $item)
-                        <a href="{{ route($item['route']) }}" class="block rounded-2xl px-4 py-3 {{ request()->routeIs($item['route']) ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-200 hover:bg-white/10' }}">
+                        @php
+                            $patterns = explode('|', $item['active']);
+                            $isActive = false;
+                            foreach ($patterns as $pattern) {
+                                if (request()->routeIs($pattern)) {
+                                    $isActive = true;
+                                    break;
+                                }
+                            }
+                        @endphp
+                        <a href="{{ route($item['route']) }}" class="block rounded-2xl px-4 py-3 {{ $isActive ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-200 hover:bg-white/10' }}">
                             {{ $item['label'] }}
                         </a>
                     @endforeach

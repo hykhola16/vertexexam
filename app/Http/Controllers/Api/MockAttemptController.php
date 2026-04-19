@@ -20,7 +20,7 @@ class MockAttemptController extends Controller
     {
         abort_unless($mockAttempt->user_id === request()->user()->id, 403);
 
-        return response()->json($mockAttempt->load('answers.question.options', 'mockTest.exam'));
+        return response()->json(app(MockService::class)->load($mockAttempt));
     }
 
     public function answer(Request $request, MockAttempt $mockAttempt, MockService $mockService): JsonResponse
@@ -36,6 +36,27 @@ class MockAttemptController extends Controller
         ]);
 
         return response()->json($mockService->answer($mockAttempt, $payload));
+    }
+
+    public function pause(MockAttempt $mockAttempt, MockService $mockService): JsonResponse
+    {
+        abort_unless($mockAttempt->user_id === request()->user()->id, 403);
+
+        return response()->json($mockService->pause($mockAttempt));
+    }
+
+    public function resume(MockAttempt $mockAttempt, MockService $mockService): JsonResponse
+    {
+        abort_unless($mockAttempt->user_id === request()->user()->id, 403);
+
+        return response()->json($mockService->resume($mockAttempt));
+    }
+
+    public function violation(MockAttempt $mockAttempt, MockService $mockService): JsonResponse
+    {
+        abort_unless($mockAttempt->user_id === request()->user()->id, 403);
+
+        return response()->json($mockService->registerViolation($mockAttempt));
     }
 
     public function submit(MockAttempt $mockAttempt, MockService $mockService): JsonResponse

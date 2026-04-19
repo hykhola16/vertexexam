@@ -666,6 +666,13 @@
         color: var(--text-strong);
     }
 
+    .admin-textarea-xl {
+        min-height: 320px;
+        resize: vertical;
+        line-height: 1.7;
+        font-family: ui-monospace, SFMono-Regular, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
     .admin-table th {
         @apply px-4 py-3 text-left text-xs uppercase tracking-[0.2em] text-slate-400;
     }
@@ -726,6 +733,248 @@
     .admin-shell input::placeholder,
     .admin-shell textarea::placeholder {
         color: var(--text-muted);
+    }
+
+    .btn {
+        @apply inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold transition duration-200;
+        background: var(--accent);
+        color: white;
+    }
+
+    .btn:hover {
+        filter: brightness(1.04);
+    }
+
+    .btn.ghost {
+        background: var(--surface-soft);
+        border: 1px solid var(--border-strong);
+        color: var(--text-strong);
+    }
+
+    .btn.small {
+        @apply rounded-xl px-3 py-2 text-xs;
+    }
+
+    .muted {
+        color: var(--text-muted);
+    }
+
+    .admin-inline {
+        @apply flex flex-wrap items-center gap-3;
+    }
+
+    .admin-inline.compact {
+        @apply gap-2;
+    }
+
+    .admin-section-head {
+        @apply flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between;
+    }
+
+    .admin-section-copy h3 {
+        @apply text-lg font-semibold;
+        margin: 0;
+        color: var(--text-strong);
+    }
+
+    .admin-section-copy p {
+        @apply mt-2 text-sm;
+    }
+
+    .admin-chip-grid {
+        @apply grid gap-3 sm:grid-cols-3;
+    }
+
+    .admin-chip-tile {
+        @apply rounded-2xl px-4 py-3;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-soft);
+    }
+
+    .admin-chip-tile strong {
+        @apply block text-lg font-semibold;
+        color: var(--text-strong);
+    }
+
+    .admin-chip-tile span {
+        @apply mt-1 block text-xs;
+    }
+
+    .admin-form-actions {
+        @apply mt-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between;
+    }
+
+    .admin-table-actions {
+        @apply flex flex-wrap items-center gap-2;
+    }
+
+    .admin-table-wrap {
+        @apply mt-5 overflow-hidden rounded-[24px];
+        border: 1px solid var(--border-strong);
+        background: var(--surface-soft);
+    }
+
+    .admin-pagination {
+        @apply mt-5;
+    }
+
+    .admin-empty {
+        @apply flex flex-col items-center gap-2 px-6 py-12 text-center;
+    }
+
+    .admin-empty strong {
+        color: var(--text-strong);
+    }
+
+    .admin-filter-field {
+        @apply flex flex-col gap-2;
+    }
+
+    .admin-filter-field span {
+        @apply text-xs font-semibold uppercase tracking-[0.18em];
+        color: var(--text-muted);
+    }
+
+    .admin-filter-field input,
+    .admin-filter-field select,
+    .admin-filter-field textarea {
+        @apply w-full rounded-2xl px-4 py-3 text-sm;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-soft);
+        color: var(--text-strong);
+    }
+
+    .admin-filter-grow {
+        grid-column: span 2;
+    }
+
+    .question-bank-filter-grid,
+    .question-bank-form-grid {
+        @apply mt-5 grid gap-4;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .question-bank-filter-actions,
+    .question-bank-form-span {
+        grid-column: 1 / -1;
+    }
+
+    .question-bank-filter-actions {
+        @apply flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between;
+    }
+
+    .admin-filter-hint {
+        @apply text-sm;
+        color: var(--text-muted);
+    }
+
+    .question-bank-copy {
+        @apply mt-2 text-sm leading-7;
+        color: var(--text-strong);
+        white-space: normal;
+    }
+
+    .list-meta {
+        @apply mt-2 text-xs leading-6;
+        color: var(--text-muted);
+    }
+
+    .question-bank-toolbar {
+        @apply mt-6;
+    }
+
+    .question-bank-table th:first-child,
+    .question-bank-table td:first-child {
+        width: 44px;
+    }
+
+    .question-bank-table th:last-child,
+    .question-bank-table td:last-child {
+        width: 170px;
+    }
+
+    .question-bank-head-actions {
+        @apply justify-start lg:justify-end;
+    }
+
+    .admin-control-grid {
+        @apply grid gap-6 xl:grid-cols-[1.2fr,0.8fr];
+    }
+
+    .admin-control-main,
+    .admin-control-side {
+        min-width: 0;
+    }
+
+    .admin-list {
+        @apply space-y-3;
+    }
+
+    .list-item {
+        @apply flex items-start justify-between gap-3 rounded-2xl px-4 py-3;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-soft);
+    }
+
+    .admin-form-heading h4,
+    .admin-section-title {
+        @apply text-base font-semibold;
+        margin: 0;
+        color: var(--text-strong);
+    }
+
+    .admin-form-heading p {
+        @apply mt-2 text-sm;
+        color: var(--text-muted);
+    }
+
+    .admin-card-stack {
+        @apply space-y-3;
+    }
+
+    .admin-card-stack.compact {
+        @apply space-y-2;
+    }
+
+    .admin-action-stack {
+        @apply mt-4 flex flex-col gap-3;
+    }
+
+    .admin-inline.split {
+        @apply justify-between;
+    }
+
+    .mock-manager-grid {
+        @apply items-start;
+    }
+
+    .checkbox-inline {
+        @apply inline-flex items-center gap-2 rounded-2xl px-3 py-3 text-sm;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-soft);
+        color: var(--text-strong);
+    }
+
+    .checkbox-inline input {
+        accent-color: var(--accent);
+    }
+
+    @media (max-width: 1024px) {
+        .question-bank-filter-grid,
+        .question-bank-form-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .admin-filter-grow {
+            grid-column: 1 / -1;
+        }
+    }
+
+    @media (max-width: 640px) {
+        .question-bank-filter-grid,
+        .question-bank-form-grid {
+            grid-template-columns: minmax(0, 1fr);
+        }
     }
 }
 

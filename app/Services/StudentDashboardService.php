@@ -4,10 +4,12 @@ namespace App\Services;
 
 use App\Models\Exam;
 use App\Models\MarketingAsset;
+use App\Models\MockAttempt;
 use App\Models\MockTest;
 use App\Models\PricingPlan;
 use App\Models\Question;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 class StudentDashboardService
@@ -24,39 +26,75 @@ class StudentDashboardService
         $rule = $planService->ruleFor($user);
         $overview = $analyticsService->overview($user);
         $readiness = $readinessService->calculate($user);
-        $subjects = $analyticsService->subjectPerformance($user);
+        $subjectPerformance = collect($analyticsService->subjectPerformance($user));
         $recommendation = $recommendationService->nextStep($user);
         $target = $recommendationService->todayTarget($user);
         $trends = $analyticsService->trends($user);
-        $mocks = MockTest::query()
-            ->with('exam')
-            ->when($user->selected_exam_id, fn ($query) => $query->where('exam_id', $user->selected_exam_id))
-            ->latest()
-            ->take(6)
-            ->get()
-            ->map(fn ($mock) => [
-                'id' => $mock->id,
-                'title' => $mock->title,
-                'exam' => $mock->exam?->name,
-                'duration' => $mock->duration_minutes,
-                'question_count' => $mock->question_count,
-                'difficulty' => ucfirst($mock->difficulty),
-                'category' => ucfirst($mock->category),
-                'labels' => $mock->labels ?? [],
-            ]);
+        $revisionQueue = collect($revisionService->queue($user));
+
+        $exams = Exam::query()
+            ->where('status', 'active')
+            ->withCount(['subjects', 'questions'])
+            ->orderBy('name')
+            ->get();
+
+        $selectedExam = $user->selected_exam_id
+            ? Exam::query()
+                ->with([
+                    'subjects' => fn ($query) => $query
+                        ->withCount(['topics', 'questions'])
+                        ->with([
+                            'topics' => fn ($topicQuery) => $topicQuery
+                                ->where('is_active', true)
+                                ->withCount('questions')
+                                ->orderBy('display_order')
+                                ->orderBy('name'),
+                        ])
+                        ->orderBy('sort_order')
+                        ->orderBy('name'),
+                ])
+                ->find($user->selected_exam_id)
+            : null;
+
+        $catalogSubjects = collect($selectedExam?->subjects ?? [])
+            ->map(fn ($subject) => [
+                'id' => $subject->id,
+                'name' => $subject->name,
+                'icon' => $subject->icon,
+                'topics_count' => (int) ($subject->topics_count ?? 0),
+                'questions_count' => (int) ($subject->questions_count ?? 0),
+                'topics' => collect($subject->topics)->map(fn ($topic) => [
+                    'id' => $topic->id,
+                    'name' => $topic->name,
+                    'questions_count' => (int) ($topic->questions_count ?? 0),
+                ])->values()->all(),
+            ])
+            ->values();
+
+        $mockLibrary = $this->buildMockLibrary($user, $catalogSubjects);
+        $mockAttemptHistory = $this->buildMockAttemptHistory($user);
+        $campaigns = $this->buildCampaigns();
 
         $plans = PricingPlan::query()
             ->where('is_active', true)
             ->take(4)
             ->get()
-            ->map(fn ($plan) => [
-                'id' => $plan->id,
-                'name' => $plan->name,
-                'price' => $plan->price,
-                'discount_price' => $plan->discount_price,
-                'duration_days' => $plan->duration_days,
-                'features' => $plan->features ?? [],
-            ]);
+            ->map(fn ($planItem) => [
+                'id' => $planItem->id,
+                'name' => $planItem->name,
+                'price' => $planItem->price,
+                'discount_price' => $planItem->discount_price,
+                'duration_days' => $planItem->duration_days,
+                'features' => $planItem->features ?? [],
+            ])
+            ->values();
+
+        $referral = [
+            'invited' => $user->referrals()->count(),
+            'converted' => $user->referrals()->whereNotNull('premium_converted_at')->count(),
+            'coins' => $user->walletTransactions()->sum('coins'),
+            'premium_days_earned' => $user->referrals()->with('rewards')->get()->flatMap->rewards->where('reward_type', 'premium_days')->sum('value'),
+        ];
 
         return [
             'user' => [
@@ -68,7 +106,7 @@ class StudentDashboardService
                 'district' => $user->district,
                 'avatar_url' => $this->assetUrl($user->avatar_url),
                 'plan_type' => $plan,
-                'selected_exam' => $user->exam?->name,
+                'selected_exam' => $selectedExam?->name,
                 'referral_code' => $user->referral_code,
                 'preferred_language' => $user->preferred_language,
                 'target_exam_date' => optional($user->target_exam_date)->toDateString(),
@@ -78,27 +116,13 @@ class StudentDashboardService
             'plan_rule' => $rule,
             'catalog' => [
                 'exam_id' => $user->selected_exam_id,
-                'exams' => Exam::query()
-                    ->where('status', 'active')
-                    ->orderBy('name')
-                    ->get(['id', 'name'])
-                    ->map(fn ($exam) => [
-                        'id' => $exam->id,
-                        'name' => $exam->name,
-                    ]),
-                'subjects' => $user->exam?->subjects()
-                    ->with('topics')
-                    ->orderBy('sort_order')
-                    ->get()
-                    ->map(fn ($subject) => [
-                        'id' => $subject->id,
-                        'name' => $subject->name,
-                        'icon' => $subject->icon,
-                        'topics' => $subject->topics->map(fn ($topic) => [
-                            'id' => $topic->id,
-                            'name' => $topic->name,
-                        ]),
-                    ]) ?? [],
+                'exams' => $exams->map(fn ($exam) => [
+                    'id' => $exam->id,
+                    'name' => $exam->name,
+                    'subjects_count' => (int) ($exam->subjects_count ?? 0),
+                    'questions_count' => (int) ($exam->questions_count ?? 0),
+                ])->values(),
+                'subjects' => $catalogSubjects,
                 'question_bank_count' => Question::query()
                     ->when($user->selected_exam_id, fn ($query) => $query->where('exam_id', $user->selected_exam_id))
                     ->count(),
@@ -107,22 +131,441 @@ class StudentDashboardService
             'overview' => $overview,
             'readiness' => $readiness,
             'recommendation' => $recommendation,
-            'subjects' => $subjects,
+            'subjects' => $subjectPerformance->values()->all(),
             'trends' => $trends,
-            'revision_queue' => $revisionService->queue($user),
+            'revision_queue' => $revisionQueue->values()->all(),
             'ongoing_session' => $user->practiceSessions()->where('status', 'in_progress')->latest()->first(),
             'latest_mock_attempt' => $user->mockAttempts()->latest()->first(),
+            'mock_attempt_history' => $mockAttemptHistory->values()->all(),
             'notifications' => $user->notificationsFeed()->latest()->take(5)->get(['id', 'title', 'body', 'type', 'action_url']),
-            'mock_library' => $mocks,
+            'mock_library' => $mockLibrary->values()->all(),
             'milestones' => $analyticsService->milestones($user),
-            'campaigns' => MarketingAsset::query()->where('is_active', true)->take(4)->get(),
+            'campaigns' => $campaigns->values()->all(),
             'pricing' => $plans,
-            'referral' => [
-                'invited' => $user->referrals()->count(),
-                'converted' => $user->referrals()->whereNotNull('premium_converted_at')->count(),
-                'coins' => $user->walletTransactions()->sum('coins'),
-                'premium_days_earned' => $user->referrals()->with('rewards')->get()->flatMap->rewards->where('reward_type', 'premium_days')->sum('value'),
+            'referral' => $referral,
+            'ui' => [
+                'home' => [
+                    'banners' => $this->buildHomeBanners($user, $campaigns, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $referral),
+                    'exam_categories' => $this->buildExamCategories($exams, $user->selected_exam_id),
+                ],
+                'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $recommendation, $revisionQueue, $user),
+                'mock_center' => $this->buildMockCenterUi($user, $catalogSubjects, $mockLibrary, $mockAttemptHistory),
             ],
+        ];
+    }
+
+    protected function buildMockLibrary(User $user, Collection $catalogSubjects): Collection
+    {
+        $subjectNameMap = $catalogSubjects->pluck('name', 'id');
+
+        return MockTest::query()
+            ->with('exam')
+            ->where('status', 'active')
+            ->when($user->selected_exam_id, fn ($query) => $query->where('exam_id', $user->selected_exam_id))
+            ->latest('updated_at')
+            ->take(24)
+            ->get()
+            ->map(function (MockTest $mock) use ($subjectNameMap) {
+                $meta = $mock->meta ?? [];
+                $subjectId = (int) ($meta['subject_id'] ?? 0);
+                $labels = collect($mock->labels ?? [])->filter()->values()->all();
+                $isPyq = collect($labels)->contains(fn ($label) => Str::contains(Str::lower((string) $label), 'pyq'))
+                    || Str::contains(Str::lower($mock->title), 'pyq')
+                    || Str::contains(Str::lower((string) ($meta['description'] ?? '')), 'pyq');
+
+                return [
+                    'id' => $mock->id,
+                    'title' => $mock->title,
+                    'exam' => $mock->exam?->name,
+                    'duration' => (int) $mock->duration_minutes,
+                    'question_count' => (int) $mock->question_count,
+                    'difficulty' => ucfirst((string) $mock->difficulty),
+                    'difficulty_raw' => (string) $mock->difficulty,
+                    'category' => (string) $mock->category,
+                    'category_label' => ucfirst((string) $mock->category),
+                    'labels' => $labels,
+                    'subject_id' => $subjectId ?: null,
+                    'subject_name' => $subjectId ? $subjectNameMap->get($subjectId) : null,
+                    'is_pyq' => $isPyq,
+                    'meta' => sprintf('%d Qs | %d mins', (int) $mock->question_count, (int) $mock->duration_minutes),
+                    'action_type' => 'mock',
+                    'payload' => [
+                        'mock_id' => $mock->id,
+                    ],
+                ];
+            })
+            ->values();
+    }
+
+    protected function buildMockAttemptHistory(User $user): Collection
+    {
+        $attempts = $user->mockAttempts()
+            ->with('mockTest')
+            ->when($user->selected_exam_id, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('exam_id', $user->selected_exam_id)))
+            ->latest('id')
+            ->take(6)
+            ->get()
+            ->values();
+
+        return $attempts->map(function (MockAttempt $attempt, int $index) use ($attempts) {
+            $previousScore = (float) ($attempts->get($index + 1)?->score ?? $attempt->score);
+            $currentScore = (float) $attempt->score;
+            $trend = $currentScore > $previousScore ? 'Improving' : ($currentScore < $previousScore ? 'Needs Work' : 'Stable');
+
+            return [
+                'id' => $attempt->id,
+                'title' => $attempt->mockTest?->title ?: 'Mock Attempt',
+                'date' => optional($attempt->submitted_at ?? $attempt->created_at)->format('d M Y'),
+                'score' => rtrim(rtrim(number_format($currentScore, 1), '0'), '.').'%',
+                'trend' => $trend,
+                'accuracy' => (float) $attempt->accuracy,
+                'action_type' => $attempt->mockTest ? 'mock' : 'none',
+                'payload' => $attempt->mockTest ? ['mock_id' => $attempt->mockTest->id] : null,
+            ];
+        })->values();
+    }
+
+    protected function buildCampaigns(): Collection
+    {
+        return MarketingAsset::query()
+            ->where('is_active', true)
+            ->latest('id')
+            ->take(4)
+            ->get()
+            ->map(function (MarketingAsset $asset) {
+                $payload = $asset->payload ?? [];
+                if (! empty($payload['image_url'])) {
+                    $payload['image_url'] = $this->assetUrl($payload['image_url']);
+                }
+
+                return [
+                    'id' => $asset->id,
+                    'asset_type' => $asset->asset_type,
+                    'title' => $asset->title,
+                    'subtitle' => $asset->subtitle,
+                    'payload' => $payload,
+                ];
+            })
+            ->values();
+    }
+
+    protected function buildHomeBanners(User $user, Collection $campaigns, array $recommendation, Collection $mockLibrary, ?Exam $selectedExam, Collection $catalogSubjects, array $referral): array
+    {
+        $banners = $campaigns
+            ->where('asset_type', 'banner')
+            ->take(4)
+            ->map(function (array $campaign, int $index) {
+                $payload = $campaign['payload'] ?? [];
+
+                return [
+                    'id' => 'campaign-'.$campaign['id'],
+                    'eyebrow' => $payload['eyebrow'] ?? strtoupper($campaign['asset_type']),
+                    'title' => $campaign['title'],
+                    'subtitle' => $campaign['subtitle'] ?: ($payload['copy'] ?? 'Stay in sync with the latest campaign updates.'),
+                    'cta' => $payload['cta'] ?? 'Explore',
+                    'tone' => $payload['tone'] ?? ['blue', 'orange', 'violet', 'green'][$index % 4],
+                    'image_url' => $payload['image_url'] ?? null,
+                    'action_type' => $payload['action_type'] ?? 'mock_center',
+                    'payload' => $payload['action_payload'] ?? [],
+                ];
+            })
+            ->values();
+
+        if ($banners->isNotEmpty()) {
+            return $banners->all();
+        }
+
+        $firstMock = $mockLibrary->first();
+        $subjectCount = $catalogSubjects->count();
+
+        return collect([
+            $firstMock ? [
+                'id' => 'mock-banner',
+                'eyebrow' => 'Live from your library',
+                'title' => $firstMock['title'],
+                'subtitle' => $firstMock['meta'].' with '.$firstMock['difficulty'].' difficulty.',
+                'cta' => 'Start Mock',
+                'tone' => 'blue',
+                'image_url' => null,
+                'action_type' => 'mock',
+                'payload' => $firstMock['payload'],
+            ] : null,
+            [
+                'id' => 'recommendation-banner',
+                'eyebrow' => 'AI target',
+                'title' => $recommendation['title'] ?? 'Focused practice ready',
+                'subtitle' => $recommendation['reason'] ?? 'Follow the next guided study action.',
+                'cta' => 'Improve Now',
+                'tone' => 'orange',
+                'image_url' => null,
+                'action_type' => 'practice',
+                'payload' => $this->practicePayload($user, data_get($recommendation, 'payload.subject_id'), data_get($recommendation, 'payload.topic_id'), 'mixed', $this->practiceQuestionCount($user, 15)),
+            ],
+            [
+                'id' => 'exam-banner',
+                'eyebrow' => 'Active exam',
+                'title' => $selectedExam?->name ?: 'Choose your exam',
+                'subtitle' => $subjectCount > 0 ? $subjectCount.' subjects mapped and ready for study.' : 'Add exam coverage from the admin panel.',
+                'cta' => 'Explore',
+                'tone' => 'violet',
+                'image_url' => null,
+                'action_type' => 'mock_center',
+                'payload' => [],
+            ],
+            [
+                'id' => 'referral-banner',
+                'eyebrow' => 'Refer and earn',
+                'title' => 'Invite your study circle',
+                'subtitle' => 'Earn '.$referral['coins'].' coins so far and keep growing your rewards.',
+                'cta' => 'Invite Now',
+                'tone' => 'green',
+                'image_url' => null,
+                'action_type' => 'profile',
+                'payload' => [],
+            ],
+        ])->filter()->values()->take(4)->all();
+    }
+
+    protected function buildExamCategories(Collection $exams, ?int $selectedExamId): array
+    {
+        return $exams
+            ->take(4)
+            ->map(function (Exam $exam) use ($selectedExamId) {
+                $active = (int) ($exam->questions_count ?? 0) > 0 && (int) ($exam->subjects_count ?? 0) > 0;
+
+                return [
+                    'id' => $exam->id,
+                    'title' => $exam->name,
+                    'status' => $active ? ((int) $selectedExamId === (int) $exam->id ? 'Current Exam' : 'Active') : 'Coming Soon',
+                    'active' => $active,
+                    'subject_count' => (int) ($exam->subjects_count ?? 0),
+                    'question_count' => (int) ($exam->questions_count ?? 0),
+                    'action_type' => $active ? 'mock_center' : 'none',
+                    'payload' => ['exam_id' => $exam->id],
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    protected function buildMentorUi(Collection $catalogSubjects, Collection $subjectPerformance, array $recommendation, Collection $revisionQueue, User $user): array
+    {
+        $toneCycle = ['blue', 'orange', 'green', 'violet'];
+        $weakest = $subjectPerformance->sortBy('accuracy')->first();
+        $heroSubject = $catalogSubjects->firstWhere('id', (int) data_get($recommendation, 'payload.subject_id'))
+            ?: ($weakest ? $catalogSubjects->firstWhere('id', (int) $weakest['id']) : null)
+            ?: $catalogSubjects->first();
+
+        $heroTopic = collect($heroSubject['topics'] ?? [])->sortByDesc('questions_count')->first();
+        $heroQuestionCount = $this->practiceQuestionCount($user, 10);
+        $heroPayload = $this->practicePayload(
+            $user,
+            $heroSubject['id'] ?? null,
+            $heroTopic['id'] ?? null,
+            $heroTopic ? 'topic' : 'subject',
+            $heroQuestionCount
+        );
+
+        $coverageSubject = $catalogSubjects->firstWhere('id', (int) ($weakest['id'] ?? 0)) ?: $heroSubject;
+        $coverageTopic = collect($coverageSubject['topics'] ?? [])->sortByDesc('questions_count')->first();
+
+        $subjectCards = $catalogSubjects
+            ->take(10)
+            ->values()
+            ->map(function (array $subject, int $index) use ($subjectPerformance, $toneCycle, $user) {
+                $stats = $subjectPerformance->firstWhere('id', $subject['id']);
+                $accuracy = (float) ($stats['accuracy'] ?? 0);
+                $attempts = (int) ($stats['attempts'] ?? 0);
+                $avgTime = (float) ($stats['avg_time'] ?? 0);
+                $studyHours = round(($attempts * $avgTime) / 3600, 1);
+                $primaryTopic = collect($subject['topics'] ?? [])->sortByDesc('questions_count')->first();
+                $questionCount = $this->practiceQuestionCount($user, 10);
+
+                return [
+                    'title' => $subject['name'],
+                    'improvement' => max(1, (int) ceil(max(10, 100 - $accuracy) / 20)),
+                    'tone' => $toneCycle[$index % count($toneCycle)],
+                    'subject_id' => $subject['id'],
+                    'subject_name' => $subject['name'],
+                    'topic_name' => $primaryTopic['name'] ?? 'Focused practice',
+                    'readiness' => (int) round(max(25, min(98, $accuracy > 0 ? $accuracy : 48))),
+                    'readinessMeta' => $questionCount.' Questions | '.max(8, $questionCount - 1).' mins',
+                    'trendLabel' => $stats['mastery'] ?? 'Recovering',
+                    'studyTime' => ($studyHours > 0 ? rtrim(rtrim(number_format($studyHours, 1), '0'), '.') : '0').' hrs',
+                    'heroMeta' => $questionCount.' Questions | '.max(8, $questionCount - 1).' mins',
+                    'coverageSystem' => $attempts > 0
+                        ? 'Repeated accuracy drop detected in recent attempts.'
+                        : 'Fresh subject, start with one focused pass.',
+                    'fullMeta' => $this->practiceQuestionCount($user, 20).' Questions | '.max(14, $this->practiceQuestionCount($user, 20)).' mins',
+                    'hero_payload' => $this->practicePayload($user, $subject['id'], $primaryTopic['id'] ?? null, $primaryTopic ? 'topic' : 'subject', $questionCount),
+                    'coverage_payload' => $this->practicePayload($user, $subject['id'], $primaryTopic['id'] ?? null, $primaryTopic ? 'topic' : 'subject', $questionCount),
+                    'improvement_payload' => $this->practicePayload($user, $subject['id'], null, 'mixed', $this->practiceQuestionCount($user, 20)),
+                ];
+            })
+            ->all();
+
+        return [
+            'hero' => [
+                'eyebrow' => 'Recommended for you',
+                'title' => 'AI Recommended',
+                'copy' => 'Based on your recent performance',
+                'subject' => $heroSubject['name'] ?? 'General Practice',
+                'topic' => $heroTopic['name'] ?? 'Mixed Coverage',
+                'tag' => $weakest ? 'Weak Topic' : 'Next Best Step',
+                'meta' => $heroQuestionCount.' Questions | '.max(8, $heroQuestionCount - 1).' mins',
+                'progress' => max(22, min(92, (int) round($recommendation['payload']['count'] ?? data_get($weakest, 'accuracy', 56)))),
+                'reason' => $recommendation['reason'] ?? 'A guided practice burst will sharpen your score faster.',
+                'payload' => $heroPayload,
+            ],
+            'mini_cards' => [
+                [
+                    'eyebrow' => 'Suggested by AI',
+                    'title' => 'Coverage Gap',
+                    'description' => $coverageTopic['name'] ?? 'Reviewing missed topics',
+                    'meta' => $this->practiceQuestionCount($user, 10).' Questions | '.max(8, $this->practiceQuestionCount($user, 10) - 2).' mins',
+                    'cta' => 'Review Gaps',
+                    'tone' => 'blue',
+                    'payload' => $this->practicePayload($user, $coverageSubject['id'] ?? null, $coverageTopic['id'] ?? null, $coverageTopic ? 'topic' : 'subject', $this->practiceQuestionCount($user, 10)),
+                ],
+                [
+                    'eyebrow' => 'Suggested by AI',
+                    'title' => 'Smart Practice Set',
+                    'description' => $revisionQueue->count() > 0 ? 'Mix revision and weak areas' : 'Improve overall score',
+                    'meta' => $this->practiceQuestionCount($user, 20).' Questions | '.max(15, $this->practiceQuestionCount($user, 20) + 5).' mins',
+                    'cta' => 'Boost Score',
+                    'tone' => 'violet',
+                    'payload' => $this->practicePayload($user, null, null, 'mixed', $this->practiceQuestionCount($user, 20)),
+                ],
+            ],
+            'subject_cards' => $subjectCards,
+        ];
+    }
+
+    protected function buildMockCenterUi(User $user, Collection $catalogSubjects, Collection $mockLibrary, Collection $mockAttemptHistory): array
+    {
+        $fullMocks = $mockLibrary
+            ->where('category', 'full')
+            ->take(8)
+            ->map(fn ($item) => [
+                'id' => $item['id'],
+                'title' => $item['title'],
+                'meta' => $item['meta'],
+                'difficulty' => $item['difficulty'],
+                'action_type' => $item['action_type'],
+                'payload' => $item['payload'],
+            ])
+            ->values();
+
+        $subjectGroups = $mockLibrary
+            ->where('category', 'sectional')
+            ->filter(fn ($item) => ! empty($item['subject_name']))
+            ->groupBy('subject_name')
+            ->map(fn (Collection $items) => $items->take(4)->map(fn ($item) => [
+                'id' => $item['id'],
+                'title' => $item['title'],
+                'meta' => $item['meta'],
+                'difficulty' => $item['difficulty'],
+                'action_type' => $item['action_type'],
+                'payload' => $item['payload'],
+            ])->values()->all());
+
+        if ($subjectGroups->isEmpty()) {
+            $subjectGroups = $catalogSubjects
+                ->mapWithKeys(function (array $subject) use ($user) {
+                    $questionCount = $this->practiceQuestionCount($user, min(30, max(10, $subject['questions_count'] ?: 10)));
+
+                    return [
+                        $subject['name'] => [[
+                            'id' => 'subject-'.$subject['id'],
+                            'title' => $subject['name'].' Test',
+                            'meta' => $questionCount.' Qs | '.max(12, (int) round($questionCount * 0.9)).' mins',
+                            'difficulty' => 'Adaptive',
+                            'action_type' => 'practice',
+                            'payload' => $this->practicePayload($user, $subject['id'], null, 'subject', $questionCount),
+                        ]],
+                    ];
+                });
+        }
+
+        $topicGroups = $catalogSubjects
+            ->filter(fn (array $subject) => ! empty($subject['topics']))
+            ->mapWithKeys(function (array $subject) use ($user) {
+                $items = collect($subject['topics'])
+                    ->sortByDesc('questions_count')
+                    ->take(4)
+                    ->map(function (array $topic) use ($user, $subject) {
+                        $questionCount = $this->practiceQuestionCount($user, min(15, max(8, $topic['questions_count'] ?: 8)));
+
+                        return [
+                            'id' => 'topic-'.$topic['id'],
+                            'title' => $topic['name'],
+                            'meta' => $questionCount.' Qs | '.max(8, (int) round($questionCount * 0.8)).' mins',
+                            'difficulty' => 'Adaptive',
+                            'action_type' => 'practice',
+                            'payload' => $this->practicePayload($user, $subject['id'], $topic['id'], 'topic', $questionCount),
+                        ];
+                    })
+                    ->values()
+                    ->all();
+
+                return [$subject['name'] => $items];
+            });
+
+        $pyqMocks = Question::query()
+            ->when($user->selected_exam_id, fn ($query) => $query->where('exam_id', $user->selected_exam_id))
+            ->where('is_active', true)
+            ->where('is_pyq', true)
+            ->get(['id', 'pyq_year', 'source_name'])
+            ->groupBy(fn ($question) => $question->source_name ?: ('PYQ '.($question->pyq_year ?: 'Archive')))
+            ->map(function (Collection $items, string $label) use ($user) {
+                $questionCount = $this->practiceQuestionCount($user, min(30, max(10, $items->count())));
+
+                return [
+                    'id' => 'pyq-'.md5($label),
+                    'title' => $label,
+                    'meta' => 'Based on real exam',
+                    'difficulty' => null,
+                    'action_type' => 'practice',
+                    'payload' => $this->practicePayload($user, null, null, 'pyq', $questionCount),
+                ];
+            })
+            ->values()
+            ->take(8);
+
+        return [
+            'previous_attempts' => $mockAttemptHistory->take(3)->values()->all(),
+            'full_mocks' => $fullMocks->all(),
+            'subject_groups' => $subjectGroups->all(),
+            'topic_groups' => $topicGroups->all(),
+            'pyq_mocks' => $pyqMocks->all(),
+        ];
+    }
+
+    protected function practiceQuestionCount(User $user, int $desired): int
+    {
+        if ($user->plan_type === 'free') {
+            return min($desired, 10);
+        }
+
+        if ($user->plan_type === 'trial') {
+            return min($desired, 25);
+        }
+
+        return min($desired, 50);
+    }
+
+    protected function practicePayload(User $user, ?int $subjectId, ?int $topicId, string $mode, int $questionCount): array
+    {
+        return [
+            'exam_id' => $user->selected_exam_id,
+            'subject_id' => $subjectId,
+            'topic_id' => $topicId,
+            'mode' => $mode,
+            'question_count' => $questionCount,
+            'difficulty' => $user->plan_type === 'trial' ? 'hard' : 'medium',
+            'timed' => false,
+            'language' => $user->preferred_language ?: 'english',
+            'explanation_mode' => 'smart',
         ];
     }
 

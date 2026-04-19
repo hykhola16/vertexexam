@@ -18,6 +18,17 @@ class MockService
             throw ValidationException::withMessages(['plan' => $guard['message']]);
         }
 
+        $existing = MockAttempt::query()
+            ->where('user_id', $user->id)
+            ->where('mock_test_id', $mockTest->id)
+            ->whereIn('status', ['in_progress', 'paused'])
+            ->latest('id')
+            ->first();
+
+        if ($existing) {
+            return $this->load($existing);
+        }
+
         $attempt = MockAttempt::create([
             'mock_test_id' => $mockTest->id,
             'user_id' => $user->id,
@@ -33,11 +44,32 @@ class MockService
             ]);
         }
 
-        return $attempt->load('answers.question.options', 'answers.question.subject', 'answers.question.topic', 'mockTest.exam');
+        return $this->load($attempt);
+    }
+
+    public function load(MockAttempt $attempt): MockAttempt
+    {
+        $attempt = $attempt->load('answers.question.options', 'answers.question.subject', 'answers.question.topic', 'mockTest.exam');
+
+        if (in_array($attempt->status, ['in_progress', 'paused'], true) && $attempt->time_remaining_seconds <= 0) {
+            return $this->submit($attempt);
+        }
+
+        return $attempt;
     }
 
     public function answer(MockAttempt $attempt, array $payload): MockAttempt
     {
+        $attempt = $this->load($attempt);
+
+        if ($attempt->status === 'paused') {
+            throw ValidationException::withMessages(['attempt' => 'This mock is paused. Resume it before answering.']);
+        }
+
+        if ($attempt->status === 'submitted') {
+            return $attempt;
+        }
+
         $answer = $attempt->answers()->whereKey($payload['answer_id'])->firstOrFail();
         $question = $answer->question()->with('options')->firstOrFail();
         $selected = $question->options->firstWhere('id', $payload['selected_option_id'] ?? null);
@@ -53,17 +85,90 @@ class MockService
         app(RevisionService::class)->syncFromAnswer($attempt->user, $question, (bool) $selected?->is_correct, 'mock_error');
         app(RevisionService::class)->toggleBookmark($attempt->user, $question, (bool) ($payload['bookmark'] ?? false));
 
-        return $attempt->fresh('answers.question.options', 'answers.question.subject', 'answers.question.topic', 'mockTest');
+        return $this->load($attempt->fresh());
+    }
+
+    public function pause(MockAttempt $attempt): MockAttempt
+    {
+        $attempt = $this->load($attempt);
+
+        if ($attempt->status === 'submitted') {
+            return $attempt;
+        }
+
+        if ($attempt->status === 'paused') {
+            return $attempt;
+        }
+
+        if (! $attempt->can_pause) {
+            throw ValidationException::withMessages(['attempt' => 'Pause is not available for this mock.']);
+        }
+
+        $attempt->update([
+            'status' => 'paused',
+            'paused_at' => now(),
+        ]);
+
+        return $this->load($attempt->fresh());
+    }
+
+    public function resume(MockAttempt $attempt): MockAttempt
+    {
+        $attempt = $this->load($attempt);
+
+        if ($attempt->status === 'submitted') {
+            return $attempt;
+        }
+
+        if ($attempt->status === 'in_progress') {
+            return $attempt;
+        }
+
+        if ($attempt->status !== 'paused') {
+            throw ValidationException::withMessages(['attempt' => 'This mock cannot be resumed.']);
+        }
+
+        $pausedFor = $attempt->paused_at?->diffInSeconds(now()) ?? 0;
+
+        $attempt->update([
+            'status' => 'in_progress',
+            'paused_at' => null,
+            'total_paused_seconds' => ((int) $attempt->total_paused_seconds) + $pausedFor,
+        ]);
+
+        return $this->load($attempt->fresh());
+    }
+
+    public function registerViolation(MockAttempt $attempt): MockAttempt
+    {
+        $attempt = $this->load($attempt);
+
+        if ($attempt->status === 'submitted') {
+            return $attempt;
+        }
+
+        $attempt->increment('violation_count');
+
+        return $this->load($attempt->fresh());
     }
 
     public function submit(MockAttempt $attempt): MockAttempt
     {
+        $attempt = $attempt->loadMissing('answers.question.subject', 'answers.question.topic', 'mockTest.exam');
+
+        if ($attempt->status === 'submitted') {
+            return $attempt;
+        }
+
         $answers = $attempt->answers()->with('question.subject', 'question.topic')->get();
         $correct = $answers->where('is_correct', true)->count();
         $wrong = $answers->where('is_correct', false)->count();
         $skipped = $answers->whereNull('selected_option_id')->count();
         $total = max(1, $answers->count());
-        $score = ($correct * 4) - $wrong;
+        $meta = $attempt->mockTest?->meta ?? [];
+        $markPerQuestion = (float) ($meta['mark_per_question'] ?? 4);
+        $negativeMark = (float) ($meta['negative_mark'] ?? 1);
+        $score = (int) round(($correct * $markPerQuestion) - ($wrong * $negativeMark));
         $accuracy = round(($correct / $total) * 100, 1);
 
         $weakAreas = $answers
@@ -81,7 +186,7 @@ class MockService
             'correct_count' => $correct,
             'wrong_count' => $wrong,
             'skipped_count' => $skipped,
-            'time_spent_seconds' => $answers->sum('time_spent_seconds'),
+            'time_spent_seconds' => $attempt->elapsed_seconds,
             'submitted_at' => now(),
             'analysis' => [
                 'weak_areas' => $weakAreas,
@@ -90,6 +195,6 @@ class MockService
             ],
         ]);
 
-        return $attempt->fresh('answers.question.subject', 'answers.question.topic', 'mockTest.exam');
+        return $this->load($attempt->fresh());
     }
 }

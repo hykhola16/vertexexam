@@ -23,10 +23,6 @@ import * as ImagePicker from 'expo-image-picker';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.9:8000';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
-
 const tabs = [
   ['home', 'Home', 'home-outline'],
   ['practice', 'Mentor', 'book-outline'],
@@ -35,74 +31,19 @@ const tabs = [
   ['profile', 'Profile', 'person-outline'],
 ];
 
-const previousAttemptsData = [
-  { title: 'Mock #12', date: '12 Apr 2026', score: '68%', trend: 'Improving' },
-  { title: 'Signal Test', date: '10 Apr 2026', score: '75%', trend: 'Improving' },
-  { title: 'Network Mock 2', date: '08 Apr 2026', score: '82%', trend: 'Stable' },
-];
+const previousAttemptsData = [];
 
-const fullMockData = [
-  { title: 'Telecom Full Mock 1', meta: '100 Qs â€¢ 90 mins', difficulty: 'Medium' },
-  { title: 'Telecom Full Mock 2', meta: '100 Qs â€¢ 90 mins', difficulty: 'Hard' },
-  { title: 'Telecom Full Mock 3', meta: '100 Qs â€¢ 90 mins', difficulty: 'Medium' },
-  { title: 'Telecom Full Mock 4', meta: '100 Qs â€¢ 90 mins', difficulty: 'Easy' },
-];
+const fullMockData = [];
 
-const subjectTabs = ['All', 'English', 'Mathematics', 'Reasoning', 'History', 'Polity', 'Geography', 'Haryana GK', 'Hindi', 'Computer'];
+const subjectMockGroups = {};
 
-const subjectMockGroups = {
-  English: [
-    { title: 'English Mock 1', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
-    { title: 'English Mock 2', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
-  ],
-  Mathematics: [
-    { title: 'Math Mock 1', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
-    { title: 'Math Mock 2', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
-  ],
-  Reasoning: [
-    { title: 'Reasoning Mock 1', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
-    { title: 'Reasoning Mock 2', meta: '30 Qs â€¢ 25 mins', difficulty: 'Medium' },
-  ],
-};
+const topicMockGroups = {};
 
-const topicMockGroups = {
-  English: [
-    { title: 'Idioms & Phrases', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-    { title: 'Tense', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-    { title: 'Error Detection', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-  ],
-  Mathematics: [
-    { title: 'Profit & Loss', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-    { title: 'Percentage', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-    { title: 'Trigonometry', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-  ],
-  Reasoning: [
-    { title: 'Seating Arrangement', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-    { title: 'Blood Relation', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-    { title: 'Coding-Decoding', meta: '10 Qs â€¢ 8 mins', difficulty: 'Medium' },
-  ],
-};
+const pyqData = [];
 
-const pyqData = [
-  { title: 'HSSC Group D 2021 â€“ 22 Aug Morning', meta: 'Based on real exam' },
-  { title: 'HSSC Group D 2021 â€“ 22 Aug Evening', meta: 'Based on real exam' },
-  { title: 'HSSC Group D 2022 â€“ 23 Aug Morning', meta: 'Based on real exam' },
-  { title: 'HSSC Group D 2022 â€“ 23 Aug Evening', meta: 'Based on real exam' },
-];
+const homeBannerData = [];
 
-const homeBannerData = [
-  { eyebrow: 'New Mock Test Live', title: 'New Mock Test Live!', subtitle: 'Fresh exam-pattern practice with tight analysis and smarter review.', cta: 'Start Now', tone: 'blue' },
-  { eyebrow: 'Boost Accuracy', title: 'Let’s improve your score', subtitle: 'Target your weakest area with fast mentor-driven practice.', cta: 'Improve Now', tone: 'orange' },
-  { eyebrow: 'Full Mock Ready', title: 'Full Mock Test', subtitle: '100 Qs | 90 mins with exam-like pressure and pace.', cta: 'Start Mock', tone: 'violet' },
-  { eyebrow: 'Refer & Earn', title: 'Invite your study circle', subtitle: 'Earn AI coins and premium rewards by inviting friends.', cta: 'Invite Now', tone: 'green' },
-];
-
-const homeExamCategories = [
-  { title: 'HSSC Group D', status: 'Active', icon: 'shield-checkmark-outline', active: true },
-  { title: 'HSSC Group C', status: 'Coming Soon', icon: 'briefcase-outline', active: false },
-  { title: 'HTET', status: 'Coming Soon', icon: 'school-outline', active: false },
-  { title: 'SSC', status: 'Coming Soon', icon: 'document-text-outline', active: false },
-];
+const homeExamCategories = [];
 
 const communityTagGroups = {
   SUBJECT: ['English', 'Physics', 'Chemistry', 'History', 'Polity', 'Geography', 'Haryana GK', 'Mathematics', 'Reasoning', 'Computer', 'Hindi', 'Biology'],
@@ -207,84 +148,10 @@ const profileStateDistricts = {
   ],
 };
 const communitySkeletonItems = Array.from({ length: 5 }, (_, index) => ({ id: `community-skeleton-${index}` }));
-const mentorMiniCards = [
-  {
-    eyebrow: 'Suggested by AI',
-    title: 'Coverage Gap',
-    description: 'Reviewing missed topics',
-    meta: '10 Questions | 8 mins',
-    cta: 'Review Gaps',
-    tone: 'blue',
-    icon: 'alert-circle-outline',
-    subjectHints: ['English'],
-    topicHints: ['Error Detection'],
-    mode: 'topic',
-  },
-  {
-    eyebrow: 'Suggested by AI',
-    title: 'Smart Practice Set',
-    description: 'Improve overall score',
-    meta: '50 Questions | 45 mins',
-    cta: 'Boost Score',
-    tone: 'violet',
-    icon: 'sparkles-outline',
-    subjectHints: ['Mathematics', 'Reasoning'],
-    topicHints: [],
-    mode: 'mixed',
-  },
-];
+const mentorMiniCards = [];
 
-const mentorSubjectCards = [
-  { title: 'English', improvement: 2, tone: 'blue', icon: 'book-outline', subjectHints: ['English'], topicHints: ['Error Detection'] },
-  { title: 'Mathematics', improvement: 4, tone: 'orange', icon: 'radio-button-on-outline', subjectHints: ['Mathematics', 'Math'], topicHints: ['Profit & Loss'] },
-  { title: 'Reasoning', improvement: 3, tone: 'green', icon: 'bulb-outline', subjectHints: ['Reasoning'], topicHints: ['Coding-Decoding'] },
-  { title: 'Indian History', improvement: 3, tone: 'violet', icon: 'ribbon-outline', subjectHints: ['History', 'General Awareness', 'General Knowledge'], topicHints: [] },
-  { title: 'Polity', improvement: 2, tone: 'blue', icon: 'document-text-outline', subjectHints: ['Polity', 'General Awareness', 'General Knowledge'], topicHints: [] },
-  { title: 'Geography', improvement: 2, tone: 'orange', icon: 'location-outline', subjectHints: ['Geography', 'General Awareness', 'General Knowledge'], topicHints: [] },
-  { title: 'Economics', improvement: 2, tone: 'green', icon: 'wallet-outline', subjectHints: ['Economics', 'General Awareness', 'General Knowledge'], topicHints: [] },
-  { title: 'Hindi', improvement: 2, tone: 'violet', icon: 'book-outline', subjectHints: ['Hindi'], topicHints: [] },
-  { title: 'Computer', improvement: 3, tone: 'blue', icon: 'hardware-chip-outline', subjectHints: ['Computer', 'General Awareness', 'General Knowledge'], topicHints: [] },
-  { title: 'Haryana GK', improvement: 4, tone: 'orange', icon: 'gift-outline', subjectHints: ['Haryana GK', 'General Awareness', 'General Knowledge'], topicHints: [] },
-];
+const mentorSubjectCards = [];
 
-const mentorSubjectDetailMap = {
-  English: {
-    readiness: 58,
-    readinessMeta: '10 Questions | 8 mins',
-    trendLabel: 'Improving',
-    studyTime: '14 hrs',
-    heroMeta: '10 Questions | 8 mins',
-    coverageSystem: 'System detected low revision',
-    fullMeta: '20 Questions | 20 mins',
-  },
-  Mathematics: {
-    readiness: 64,
-    readinessMeta: '12 Questions | 9 mins',
-    trendLabel: 'Improving',
-    studyTime: '18 hrs',
-    heroMeta: '10 Questions | 8 mins',
-    coverageSystem: 'Profit & Loss needs another cycle',
-    fullMeta: '20 Questions | 20 mins',
-  },
-  Reasoning: {
-    readiness: 61,
-    readinessMeta: '10 Questions | 8 mins',
-    trendLabel: 'Recovering',
-    studyTime: '12 hrs',
-    heroMeta: '10 Questions | 8 mins',
-    coverageSystem: 'Repeated misses in logic patterns',
-    fullMeta: '20 Questions | 20 mins',
-  },
-  default: {
-    readiness: 56,
-    readinessMeta: '10 Questions | 8 mins',
-    trendLabel: 'Improving',
-    studyTime: '11 hrs',
-    heroMeta: '10 Questions | 8 mins',
-    coverageSystem: 'System detected low revision',
-    fullMeta: '20 Questions | 20 mins',
-  },
-};
 const ThemeContext = createContext(null);
 
 const palettes = {
@@ -338,8 +205,8 @@ export default function App() {
   const [mockAttempt, setMockAttempt] = useState(null);
   const [theme, setTheme] = useState('light');
   const [form, setForm] = useState({
-    email: 'premium@vertexexam.ai',
-    password: 'password',
+    email: '',
+    password: '',
   });
   const [communityItems, setCommunityItems] = useState([]);
   const [communityPagination, setCommunityPagination] = useState({ currentPage: 1, nextPage: 1, hasMore: true, limit: 10 });
@@ -1043,6 +910,101 @@ function AppBody({
   const [homeBannerPaused, setHomeBannerPaused] = useState(false);
   const scrollRef = useRef(null);
   const homeBannerRef = useRef(null);
+  const user = bootstrap?.user || {};
+  const overview = bootstrap?.overview || {};
+  const readiness = bootstrap?.readiness || {};
+  const recommendation = bootstrap?.recommendation || {};
+  const referral = bootstrap?.referral || {};
+  const catalog = bootstrap?.catalog || {};
+  const revisionQueue = bootstrap?.revision_queue || [];
+  const subjectSummaries = bootstrap?.subjects || [];
+  const milestones = bootstrap?.milestones || [];
+  const homeUi = bootstrap?.ui?.home || {};
+  const mentorUi = bootstrap?.ui?.mentor || {};
+  const mockCenterUi = bootstrap?.ui?.mock_center || {};
+  const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length ? homeUi.banners : homeBannerData;
+  const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length ? homeUi.exam_categories : homeExamCategories;
+  const resolvedMentorHero = mentorUi.hero || {};
+  const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
+  const resolvedMentorSubjectCards = Array.isArray(mentorUi.subject_cards) && mentorUi.subject_cards.length ? mentorUi.subject_cards : mentorSubjectCards;
+  const resolvedPreviousAttempts = Array.isArray(mockCenterUi.previous_attempts) && mockCenterUi.previous_attempts.length ? mockCenterUi.previous_attempts : previousAttemptsData;
+  const resolvedFullMocks = Array.isArray(mockCenterUi.full_mocks) && mockCenterUi.full_mocks.length ? mockCenterUi.full_mocks : fullMockData;
+  const resolvedSubjectGroups = mockCenterUi.subject_groups && typeof mockCenterUi.subject_groups === 'object' && Object.keys(mockCenterUi.subject_groups).length ? mockCenterUi.subject_groups : subjectMockGroups;
+  const resolvedTopicGroups = mockCenterUi.topic_groups && typeof mockCenterUi.topic_groups === 'object' && Object.keys(mockCenterUi.topic_groups).length ? mockCenterUi.topic_groups : topicMockGroups;
+  const resolvedPyqMocks = Array.isArray(mockCenterUi.pyq_mocks) && mockCenterUi.pyq_mocks.length ? mockCenterUi.pyq_mocks : pyqData;
+  const revisionIds = revisionQueue.map((item) => item.question_id);
+  const currentQuestion = practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped) || practiceSession?.session_questions?.[0];
+  const currentMockQuestion = mockAttempt?.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review) || mockAttempt?.answers?.[0];
+  const showSoonMessage = () => setToastMessage('Test attempt will be available soon');
+  const isMockSubscreen = mockView !== 'overview';
+  const mockViewLabel = getMockViewLabel(mockView);
+  const homeBannerWidth = Math.min(Dimensions.get('window').width - 32, 388);
+  const homeBannerCount = resolvedHomeBanners.length;
+  const homePerformanceCards = [
+    { icon: 'checkbox-outline', label: 'Accuracy', value: `${overview.accuracy || 0}%` },
+    { icon: 'sparkles-outline', label: 'Readiness', value: `${readiness.score || 0}%` },
+    { icon: 'flame-outline', label: 'Streak', value: `${overview.streak || 0} Days` },
+    { icon: 'trophy-outline', label: 'Mock Avg', value: `${overview.mock_average || 0}` },
+  ];
+  const appSubjects = catalog.subjects || [];
+  const heroPracticePayload = resolvedMentorHero.payload || null;
+  const isDarkTheme = theme === 'dark';
+  const getMentorMiniToneStyle = (tone) => (!isDarkTheme ? styles[`mentorMiniCard${capitalize(tone)}`] : null);
+  const getMentorMiniButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
+  const getMentorMiniIconToneStyle = (tone) => styles[`mentorMiniIcon${capitalize(tone)}`];
+  const getMentorSubjectToneStyle = (tone) => (!isDarkTheme ? styles[`mentorSubjectCard${capitalize(tone)}`] : null);
+  const getMentorSubjectButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
+  const getMentorSubjectDotToneStyle = (tone) => styles[`mentorSubjectDot${capitalize(tone)}`];
+  const openPracticeDetail = (card) => {
+    setPracticeDetail(card);
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: false }));
+  };
+  const closePracticeDetail = () => {
+    setPracticeDetail(null);
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: practiceScrollY, animated: false }));
+  };
+  const openHomeMentor = () => setScreen('practice');
+  const openHomeMock = () => {
+    setScreen('mock');
+    setMockView('full');
+  };
+  const handleHomeCategoryPress = (category) => {
+    if (category.active && category.action_type !== 'none') {
+      openHomeMock();
+      return;
+    }
+    setToastMessage('Coming Soon');
+  };
+  const handleBannerPress = (banner) => {
+    if (banner.action_type === 'mock' && banner.payload?.mock_id) {
+      startMock(banner.payload.mock_id);
+      return;
+    }
+    if (banner.action_type === 'practice' && banner.payload) {
+      startPractice(banner.payload);
+      return;
+    }
+    if (banner.action_type === 'profile') {
+      setScreen('profile');
+      return;
+    }
+    if (banner.action_type === 'mock_center') {
+      openHomeMock();
+      return;
+    }
+    openHomeMentor();
+  };
+  const handleMockItemAction = (item) => {
+    if (item?.action_type === 'mock' && item.payload?.mock_id) {
+      startMock(item.payload.mock_id);
+      return;
+    }
+    if (item?.action_type === 'practice' && item.payload) {
+      startPractice(item.payload);
+      return;
+    }
+    setToastMessage('No live item is available for this section yet');
+  };
 
   useEffect(() => {
     if (!toastMessage) return undefined;
@@ -1060,13 +1022,14 @@ function AppBody({
   useEffect(() => {
     if (screen !== 'home') return undefined;
     if (homeBannerPaused) return undefined;
+    if (!homeBannerCount) return undefined;
 
     const interval = setInterval(() => {
-      setHomeBannerIndex((current) => (current + 1) % homeBannerData.length);
+      setHomeBannerIndex((current) => (current + 1) % homeBannerCount);
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [screen, homeBannerPaused]);
+  }, [screen, homeBannerPaused, homeBannerCount]);
 
   useEffect(() => {
     if (screen !== 'home') return;
@@ -1082,7 +1045,7 @@ function AppBody({
           <View style={[styles.authShell, themeStyles.authShell]}>
             <Text style={[styles.kicker, themeStyles.kicker]}>Vertex Exam Mobile</Text>
             <Text style={[styles.title, themeStyles.title]}>Login and test the student experience in Expo Go.</Text>
-            <Text style={[styles.copy, themeStyles.copy]}>Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with a seeded demo account.</Text>
+            <Text style={[styles.copy, themeStyles.copy]}>Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with your real student account.</Text>
 
             <TextInput
               style={[styles.input, themeStyles.input]}
@@ -1103,7 +1066,7 @@ function AppBody({
             <Pressable style={styles.primaryButton} onPress={login}>
               {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Connect Mobile App</Text>}
             </Pressable>
-            <Text style={[styles.infoText, themeStyles.infoText]}>Demo accounts: premium@vertexexam.ai / trial@vertexexam.ai / free@vertexexam.ai</Text>
+            <Text style={[styles.infoText, themeStyles.infoText]}>Use the same student credentials that exist in your Laravel database.</Text>
             {!!message && <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>}
           </View>
         ) : (
@@ -1115,68 +1078,6 @@ function AppBody({
       </SafeAreaView>
     );
   }
-
-  const revisionIds = (bootstrap.revision_queue || []).map((item) => item.question_id);
-  const currentQuestion = practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped) || practiceSession?.session_questions?.[0];
-  const currentMockQuestion = mockAttempt?.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review) || mockAttempt?.answers?.[0];
-  const showSoonMessage = () => setToastMessage('Test attempt will be available soon');
-  const isMockSubscreen = mockView !== 'overview';
-  const mockViewLabel = getMockViewLabel(mockView);
-  const homeBannerWidth = Math.min(Dimensions.get('window').width - 32, 388);
-  const homePerformanceCards = [
-    { icon: 'checkbox-outline', label: 'Accuracy', value: `${bootstrap.overview.accuracy}%` },
-    { icon: 'sparkles-outline', label: 'Readiness', value: `${bootstrap.readiness.score}%` },
-    { icon: 'flame-outline', label: 'Streak', value: `${bootstrap.overview.streak} Days` },
-    { icon: 'trophy-outline', label: 'Rank', value: 'Top 12%' },
-  ];
-  const appSubjects = bootstrap.catalog.subjects || [];
-  const findMentorSubject = (hints = []) => appSubjects.find((subject) => hints.some((hint) => subject.name.toLowerCase().includes(hint.toLowerCase())));
-  const findMentorTopic = (subject, hints = []) => (subject?.topics || []).find((topic) => hints.some((hint) => topic.name.toLowerCase().includes(hint.toLowerCase())));
-  const buildMentorPayload = ({ subjectHints = [], topicHints = [], mode = 'subject', questionCount = 10 }) => {
-    const subject = findMentorSubject(subjectHints) || appSubjects[0];
-    const topic = findMentorTopic(subject, topicHints);
-
-    return {
-      exam_id: bootstrap.catalog.exam_id,
-      subject_id: subject?.id,
-      topic_id: topic?.id,
-      mode: topic ? 'topic' : mode,
-      question_count: bootstrap.user.plan_type === 'free' ? Math.min(questionCount, 10) : Math.min(questionCount, 15),
-      difficulty: bootstrap.user.plan_type === 'trial' ? 'hard' : 'medium',
-    };
-  };
-  const heroPracticePayload = buildMentorPayload({ subjectHints: ['Mathematics', 'Math'], topicHints: ['Profit & Loss'], mode: 'topic', questionCount: 10 });
-  const isDarkTheme = theme === 'dark';
-  const getMentorMiniToneStyle = (tone) => (!isDarkTheme ? styles[`mentorMiniCard${capitalize(tone)}`] : null);
-  const getMentorMiniButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
-  const getMentorMiniIconToneStyle = (tone) => styles[`mentorMiniIcon${capitalize(tone)}`];
-  const getMentorSubjectToneStyle = (tone) => (!isDarkTheme ? styles[`mentorSubjectCard${capitalize(tone)}`] : null);
-  const getMentorSubjectButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
-  const getMentorSubjectDotToneStyle = (tone) => styles[`mentorSubjectDot${capitalize(tone)}`];
-  const resolveMentorSubjectDetail = (card) => ({
-    ...card,
-    ...(mentorSubjectDetailMap[card.title] || mentorSubjectDetailMap.default),
-  });
-  const openPracticeDetail = (card) => {
-    setPracticeDetail(resolveMentorSubjectDetail(card));
-    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: false }));
-  };
-  const closePracticeDetail = () => {
-    setPracticeDetail(null);
-    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: practiceScrollY, animated: false }));
-  };
-  const openHomeMentor = () => setScreen('practice');
-  const openHomeMock = () => {
-    setScreen('mock');
-    setMockView('full');
-  };
-  const handleHomeCategoryPress = (category) => {
-    if (category.active) {
-      openHomeMock();
-      return;
-    }
-    setToastMessage('Coming Soon');
-  };
   return (
     <SafeAreaView style={[styles.safeArea, themeStyles.safeArea]}>
       <StatusBar style={palette.statusBar} />
@@ -1278,26 +1179,16 @@ function AppBody({
                   }}
                   contentContainerStyle={styles.homeBannerTrack}
                 >
-                  {homeBannerData.map((banner) => (
+                  {resolvedHomeBanners.map((banner) => (
                     <Pressable
-                      key={banner.title}
+                      key={banner.id || banner.title}
                       style={({ pressed }) => [
                         styles.homeBannerCard,
-                        styles[`homeBannerCard${capitalize(banner.tone)}`],
+                        styles[`homeBannerCard${capitalize(banner.tone || 'blue')}`],
                         { width: homeBannerWidth },
                         getCardPressState(pressed),
                       ]}
-                      onPress={() => {
-                        if (banner.cta === 'Start Mock') {
-                          openHomeMock();
-                          return;
-                        }
-                        if (banner.cta === 'Invite Now') {
-                          setScreen('profile');
-                          return;
-                        }
-                        openHomeMentor();
-                      }}
+                      onPress={() => handleBannerPress(banner)}
                     >
                       <View style={[styles.homeBannerOrb, styles.homeBannerOrbLarge]} />
                       <View style={[styles.homeBannerOrb, styles.homeBannerOrbSmall]} />
@@ -1329,9 +1220,9 @@ function AppBody({
                 </ScrollView>
 
                 <View style={styles.homeBannerDots}>
-                  {homeBannerData.map((banner, index) => (
+                  {resolvedHomeBanners.map((banner, index) => (
                     <Pressable
-                      key={banner.title}
+                      key={banner.id || banner.title}
                       style={[
                         styles.homeBannerDot,
                         index === homeBannerIndex && styles.homeBannerDotActive,
@@ -1405,9 +1296,9 @@ function AppBody({
               <View style={styles.homeCategoriesSection}>
                 <Text style={[styles.homeSectionTitle, themeStyles.homeSectionTitle]}>Exam Categories</Text>
                 <View style={styles.homeCategoriesGrid}>
-                  {homeExamCategories.map((category) => (
+                  {resolvedExamCategories.map((category) => (
                     <Pressable
-                      key={category.title}
+                      key={category.id || category.title}
                       style={({ pressed }) => [styles.homeCategoryCard, themeStyles.homeCategoryCard, getCardPressState(pressed)]}
                       onPress={() => handleHomeCategoryPress(category)}
                     >
@@ -1455,7 +1346,7 @@ function AppBody({
                 detail={practiceDetail}
                 busy={busy}
                 onBack={closePracticeDetail}
-                onStart={(config) => startPractice(buildMentorPayload(config))}
+                onStart={(payload) => payload && startPractice(payload)}
               />
             ) : (
               <>
@@ -1467,18 +1358,18 @@ function AppBody({
                 <View style={styles.mentorSection}>
                   <Text style={[styles.mentorSectionTitle, themeStyles.mentorSectionTitle]}>Suggested Practice</Text>
 
-                  <Pressable style={({ pressed }) => [styles.mentorHeroCard, themeStyles.mentorHeroCard, getCardPressState(pressed)]} onPress={() => startPractice(heroPracticePayload)}>
+                  <Pressable style={({ pressed }) => [styles.mentorHeroCard, themeStyles.mentorHeroCard, getCardPressState(pressed)]} onPress={() => heroPracticePayload && startPractice(heroPracticePayload)}>
                     <View style={styles.mentorHeroTopline}>
                       <View style={[styles.mentorHeroBadge, themeStyles.mentorHeroBadge]}>
-                        <Text style={[styles.mentorHeroBadgeText, themeStyles.mentorHeroBadgeText]}>Recommended for you</Text>
+                        <Text style={[styles.mentorHeroBadgeText, themeStyles.mentorHeroBadgeText]}>{resolvedMentorHero.eyebrow || 'Recommended for you'}</Text>
                       </View>
                       <Text style={[styles.mentorWhyText, themeStyles.mentorWhyText]}>Why this?</Text>
                     </View>
 
                     <View style={styles.mentorHeroHeader}>
                       <View style={styles.mentorHeroTextWrap}>
-                        <Text style={[styles.mentorHeroTitle, themeStyles.mentorHeroTitle]}>AI Recommended</Text>
-                        <Text style={[styles.mentorHeroCopy, themeStyles.mentorHeroCopy]}>Based on your recent performance</Text>
+                        <Text style={[styles.mentorHeroTitle, themeStyles.mentorHeroTitle]}>{resolvedMentorHero.title || 'AI Recommended'}</Text>
+                        <Text style={[styles.mentorHeroCopy, themeStyles.mentorHeroCopy]}>{resolvedMentorHero.copy || 'Based on your recent performance'}</Text>
                       </View>
                       <View style={[styles.mentorHeroHeart, themeStyles.mentorHeroHeart]}>
                         <Ionicons name="heart-outline" size={20} color={palette.accent} />
@@ -1486,21 +1377,21 @@ function AppBody({
                     </View>
 
                     <View style={[styles.mentorHeroFocus, themeStyles.mentorHeroFocus]}>
-                      <Text style={[styles.mentorHeroSubject, themeStyles.mentorHeroSubject]}>Mathematics</Text>
-                      <Text style={[styles.mentorHeroTopic, themeStyles.mentorHeroTopic]}>Profit & Loss</Text>
+                      <Text style={[styles.mentorHeroSubject, themeStyles.mentorHeroSubject]}>{resolvedMentorHero.subject || 'Focused Practice'}</Text>
+                      <Text style={[styles.mentorHeroTopic, themeStyles.mentorHeroTopic]}>{resolvedMentorHero.topic || 'Next best topic'}</Text>
                       <View style={styles.mentorHeroMetaRow}>
                         <View style={[styles.mentorHeroTag, themeStyles.mentorHeroTag]}>
-                          <Text style={[styles.mentorHeroTagText, themeStyles.mentorHeroTagText]}>Weak Topic</Text>
+                          <Text style={[styles.mentorHeroTagText, themeStyles.mentorHeroTagText]}>{resolvedMentorHero.tag || 'Weak Topic'}</Text>
                         </View>
-                        <Text style={[styles.mentorHeroMeta, themeStyles.mentorHeroMeta]}>10 Questions | 9 mins</Text>
+                        <Text style={[styles.mentorHeroMeta, themeStyles.mentorHeroMeta]}>{resolvedMentorHero.meta || '10 Questions | 9 mins'}</Text>
                       </View>
                     </View>
 
                     <View style={[styles.mentorProgressTrack, themeStyles.mentorProgressTrack]}>
-                      <View style={[styles.mentorProgressFill, themeStyles.mentorProgressFill]} />
+                      <View style={[styles.mentorProgressFill, themeStyles.mentorProgressFill, { width: `${Math.max(18, Math.min(100, resolvedMentorHero.progress || 62))}%` }]} />
                     </View>
 
-                    <Pressable style={({ pressed }) => [styles.mentorPrimaryButton, themeStyles.mentorPrimaryButton, getButtonPressState(pressed)]} onPress={() => startPractice(heroPracticePayload)}>
+                    <Pressable style={({ pressed }) => [styles.mentorPrimaryButton, themeStyles.mentorPrimaryButton, getButtonPressState(pressed)]} onPress={() => heroPracticePayload && startPractice(heroPracticePayload)}>
                       <View style={styles.mentorButtonInline}>
                         <Text style={[styles.mentorPrimaryButtonText, themeStyles.mentorPrimaryButtonText]}>Start Practice</Text>
                         <Ionicons name="arrow-forward" size={14} color={palette.inverse} />
@@ -1509,20 +1400,20 @@ function AppBody({
                   </Pressable>
 
                   <View style={styles.mentorMiniGrid}>
-                    {mentorMiniCards.map((card) => (
+                    {resolvedMentorMiniCards.map((card) => (
                       <Pressable
                         key={card.title}
                         style={({ pressed }) => [styles.mentorMiniCard, themeStyles.mentorMiniCard, getMentorMiniToneStyle(card.tone), getCardPressState(pressed)]}
-                        onPress={() => startPractice(buildMentorPayload({ subjectHints: card.subjectHints, topicHints: card.topicHints, mode: card.mode, questionCount: 10 }))}
+                        onPress={() => card.payload && startPractice(card.payload)}
                       >
                         <View style={[styles.mentorMiniIconWrap, getMentorMiniIconToneStyle(card.tone)]}>
-                          <Ionicons name={card.icon} size={18} color="#fff" />
+                          <Ionicons name={card.title?.toLowerCase().includes('coverage') ? 'alert-circle-outline' : 'sparkles-outline'} size={18} color="#fff" />
                         </View>
                         <Text style={[styles.mentorMiniEyebrow, themeStyles.mentorMiniEyebrow]}>{card.eyebrow}</Text>
                         <Text style={[styles.mentorMiniTitle, themeStyles.mentorMiniTitle]}>{card.title}</Text>
                         <Text style={[styles.mentorMiniDesc, themeStyles.mentorMiniDesc]}>{card.description}</Text>
                         <Text style={[styles.mentorMiniMeta, themeStyles.mentorMiniMeta]}>{card.meta}</Text>
-                        <Pressable style={({ pressed }) => [styles.mentorSecondaryButton, getMentorMiniButtonToneStyle(card.tone), getButtonPressState(pressed)]} onPress={() => startPractice(buildMentorPayload({ subjectHints: card.subjectHints, topicHints: card.topicHints, mode: card.mode, questionCount: 10 }))}>
+                        <Pressable style={({ pressed }) => [styles.mentorSecondaryButton, getMentorMiniButtonToneStyle(card.tone), getButtonPressState(pressed)]} onPress={() => card.payload && startPractice(card.payload)}>
                           <Text style={styles.mentorButtonToneText}>{card.cta}</Text>
                         </Pressable>
                       </Pressable>
@@ -1533,19 +1424,19 @@ function AppBody({
                 <View style={styles.mentorSection}>
                   <Text style={[styles.mentorSectionTitle, themeStyles.mentorSectionTitle]}>Improve by Subject</Text>
                   <View style={styles.mentorSubjectGrid}>
-                    {mentorSubjectCards.map((card) => (
+                    {resolvedMentorSubjectCards.map((card) => (
                       <Pressable
-                        key={card.title}
+                        key={card.subject_id || card.title}
                         style={({ pressed }) => [styles.mentorSubjectCard, themeStyles.mentorSubjectCard, getMentorSubjectToneStyle(card.tone), getCardPressState(pressed)]}
                         onPress={() => openPracticeDetail(card)}
                       >
                         <View style={styles.mentorSubjectHeader}>
                           <View style={[styles.mentorSubjectDot, getMentorSubjectDotToneStyle(card.tone)]}>
-                            <Ionicons name={card.icon} size={12} color="#fff" />
+                            <Ionicons name={getSubjectIconName(card.title)} size={12} color="#fff" />
                           </View>
                           <Text style={[styles.mentorSubjectTitle, themeStyles.mentorSubjectTitle]}>{card.title}</Text>
                         </View>
-                        <Text style={[styles.mentorSubjectWeakness, themeStyles.mentorSubjectWeakness]}>Weakness: Medium</Text>
+                        <Text style={[styles.mentorSubjectWeakness, themeStyles.mentorSubjectWeakness]}>Weakness: {card.trendLabel || 'Recovering'}</Text>
                         <Text style={[styles.mentorSubjectImprovement, themeStyles.mentorSubjectImprovement]}>+{card.improvement} marks improve possible</Text>
                         <Pressable style={({ pressed }) => [styles.mentorSubjectButton, getMentorSubjectButtonToneStyle(card.tone), getButtonPressState(pressed)]} onPress={() => openPracticeDetail(card)}>
                           <View style={styles.mentorButtonInline}>
@@ -1592,16 +1483,16 @@ function AppBody({
               <>
                 <View style={styles.liveTestCard}>
                   <View style={styles.liveTestHead}>
-                    <Text style={styles.liveTestTitle}>Live Test</Text>
+                    <Text style={styles.liveTestTitle}>{resolvedFullMocks[0]?.title || 'Mock Library'}</Text>
                     <View style={styles.liveBadge}>
-                      <Text style={styles.liveBadgeText}>LIVE SOON</Text>
+                      <Text style={styles.liveBadgeText}>{resolvedFullMocks[0] ? 'READY' : 'BUILDING'}</Text>
                     </View>
                   </View>
-                  <Text style={styles.liveTestMeta}>In 3 Days, Sunday 28 Apr 10:00 AM</Text>
-                  <Text style={styles.liveTestSmall}>12,000+ students registered</Text>
-                  <Text style={styles.liveTestSmall}>Based on real exam pattern</Text>
-                  <Pressable style={styles.registerButton}>
-                    <Text style={styles.registerButtonText}>Register Now</Text>
+                  <Text style={styles.liveTestMeta}>{resolvedFullMocks[0]?.meta || 'Active mocks from your admin library will appear here.'}</Text>
+                  <Text style={styles.liveTestSmall}>{resolvedFullMocks[0]?.difficulty ? `${resolvedFullMocks[0].difficulty} difficulty` : 'Real exam data is now wired here.'}</Text>
+                  <Text style={styles.liveTestSmall}>{resolvedFullMocks[0]?.action_type === 'mock' ? 'Start a real mock attempt from the live library.' : 'Publish mocks from admin to activate this section.'}</Text>
+                  <Pressable style={styles.registerButton} onPress={() => handleMockItemAction(resolvedFullMocks[0])}>
+                    <Text style={styles.registerButtonText}>{resolvedFullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library'}</Text>
                   </Pressable>
                 </View>
 
@@ -1621,22 +1512,27 @@ function AppBody({
                 </View>
               </>
             )}
-            <MockCenterContent
-              mockView={mockView}
-              subjectFilter={subjectFilter}
-              setSubjectFilter={setSubjectFilter}
-              topicFilter={topicFilter}
-              setTopicFilter={setTopicFilter}
-              onStartTest={showSoonMessage}
-              onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
-            />
+              <MockCenterContent
+                mockView={mockView}
+                subjectFilter={subjectFilter}
+                setSubjectFilter={setSubjectFilter}
+                topicFilter={topicFilter}
+                setTopicFilter={setTopicFilter}
+                previousAttempts={resolvedPreviousAttempts}
+                fullMocks={resolvedFullMocks}
+                subjectGroups={resolvedSubjectGroups}
+                topicGroups={resolvedTopicGroups}
+                pyqMocks={resolvedPyqMocks}
+                onStartTest={handleMockItemAction}
+                onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
+              />
           </>
         )}
 
         {screen === 'revision' && (
           <Card title="Revision Queue">
-            <Text style={[styles.copy, themeStyles.copy]}>{bootstrap.revision_queue.length} items are ready right now.</Text>
-            {bootstrap.revision_queue.map((item) => (
+            <Text style={[styles.copy, themeStyles.copy]}>{revisionQueue.length} items are ready right now.</Text>
+            {revisionQueue.map((item) => (
               <View key={item.id} style={[styles.queueItem, themeStyles.queueItem]}>
                 <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{item.subject} â€¢ {item.topic}</Text>
                 <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{item.source} â€¢ {item.estimated_time}</Text>
@@ -1646,7 +1542,7 @@ function AppBody({
               <Pressable
                 style={styles.primaryButton}
                 onPress={() => startPractice({
-                  exam_id: bootstrap.catalog.exam_id,
+                  exam_id: catalog.exam_id,
                   mode: 'revision',
                   question_ids: revisionIds,
                   question_count: revisionIds.length,
@@ -1661,17 +1557,17 @@ function AppBody({
         {screen === 'community' && (
           <>
             <Card title="Community Pulse">
-              <Text style={[styles.copy, themeStyles.copy]}>Readiness band: {bootstrap.readiness.band}</Text>
+              <Text style={[styles.copy, themeStyles.copy]}>Readiness band: {readiness.band || 'Building'}</Text>
               <View style={styles.grid}>
                 <Metric label="Circles" value="4" />
-                <Metric label="Streak" value={`${bootstrap.overview.streak}d`} />
-                <Metric label="AI Coins" value={`${bootstrap.referral.coins}`} />
-                <Metric label="Rank Band" value={bootstrap.readiness.band} />
+                <Metric label="Streak" value={`${overview.streak || 0}d`} />
+                <Metric label="AI Coins" value={`${referral.coins || 0}`} />
+                <Metric label="Rank Band" value={readiness.band || 'Building'} />
               </View>
             </Card>
 
             <Card title="Study Circles">
-              {bootstrap.subjects.slice(0, 4).map((subject, index) => (
+              {subjectSummaries.slice(0, 4).map((subject, index) => (
                 <View key={subject.id} style={[styles.progressRow, themeStyles.progressRow]}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{subject.name} Circle</Text>
@@ -1683,7 +1579,7 @@ function AppBody({
             </Card>
 
             <Card title="Shareable Milestones">
-              {bootstrap.milestones.map((milestone) => (
+              {milestones.map((milestone) => (
                 <View key={milestone.title} style={[styles.progressRow, themeStyles.progressRow]}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{milestone.title}</Text>
@@ -2865,7 +2761,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
         <Pressable
           disabled={busy}
           style={({ pressed }) => [styles.mentorDetailHeroButton, themeStyles.mentorDetailHeroButton, getButtonPressState(pressed)]}
-          onPress={() => onStart({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'topic', questionCount: 10 })}
+          onPress={() => detail.hero_payload && onStart(detail.hero_payload)}
         >
           <Text style={[styles.mentorDetailHeroButtonText, themeStyles.mentorDetailHeroButtonText]}>Start Practice</Text>
         </Pressable>
@@ -2889,7 +2785,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
         <Pressable
           disabled={busy}
           style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, getButtonPressState(pressed)]}
-          onPress={() => onStart({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'topic', questionCount: 10 })}
+          onPress={() => detail.coverage_payload && onStart(detail.coverage_payload)}
         >
           <Text style={styles.mentorDetailActionButtonText}>Review Now</Text>
         </Pressable>
@@ -2913,7 +2809,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
         <Pressable
           disabled={busy}
           style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonImprovement, themeStyles.mentorDetailActionButtonImprovement, getButtonPressState(pressed)]}
-          onPress={() => onStart({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'mixed', questionCount: 20 })}
+          onPress={() => detail.improvement_payload && onStart(detail.improvement_payload)}
         >
           <Text style={styles.mentorDetailActionButtonText}>Start Practice</Text>
         </Pressable>
@@ -2928,16 +2824,23 @@ function MockCenterContent({
   setSubjectFilter,
   topicFilter,
   setTopicFilter,
+  previousAttempts,
+  fullMocks,
+  subjectGroups,
+  topicGroups,
+  pyqMocks,
   onStartTest,
   onAiAnalysis,
 }) {
   const { palette, themeStyles } = useThemeMode();
+  const subjectTabsResolved = ['All', ...Object.keys(subjectGroups || {})];
+  const topicTabsResolved = ['All', ...Object.keys(topicGroups || {})];
 
   if (mockView === 'full') {
     return (
       <View style={styles.fullMockContainer}>
         <View style={styles.listContainer}>
-          {fullMockData.map((item) => (
+          {fullMocks.map((item) => (
             <UnifiedTestCard key={item.title} item={item} onPress={onStartTest} />
           ))}
         </View>
@@ -2947,29 +2850,29 @@ function MockCenterContent({
 
   if (mockView === 'subject') {
     return (
-      <FilterSection
-        containerStyle={styles.subjectContainer}
-        selected={subjectFilter}
-        onSelect={setSubjectFilter}
-        groups={subjectMockGroups}
-        tabs={subjectTabs}
-        cardType="subject"
-        onStartTest={onStartTest}
-      />
+        <FilterSection
+          containerStyle={styles.subjectContainer}
+          selected={subjectFilter}
+          onSelect={setSubjectFilter}
+          groups={subjectGroups}
+          tabs={subjectTabsResolved}
+          cardType="subject"
+          onStartTest={onStartTest}
+        />
     );
   }
 
   if (mockView === 'topic') {
     return (
-      <FilterSection
-        containerStyle={styles.subjectContainer}
-        selected={topicFilter}
-        onSelect={setTopicFilter}
-        groups={topicMockGroups}
-        tabs={subjectTabs}
-        cardType="topic"
-        onStartTest={onStartTest}
-      />
+        <FilterSection
+          containerStyle={styles.subjectContainer}
+          selected={topicFilter}
+          onSelect={setTopicFilter}
+          groups={topicGroups}
+          tabs={topicTabsResolved}
+          cardType="topic"
+          onStartTest={onStartTest}
+        />
     );
   }
 
@@ -2977,7 +2880,7 @@ function MockCenterContent({
     return (
       <View style={styles.pyqContainer}>
         <View style={styles.listContainer}>
-          {pyqData.map((item) => (
+          {pyqMocks.map((item) => (
             <UnifiedTestCard key={item.title} item={item} onPress={onStartTest} />
           ))}
         </View>
@@ -2994,8 +2897,8 @@ function MockCenterContent({
         </Pressable>
       </View>
       <View style={styles.listContainer}>
-        {previousAttemptsData.map((item) => (
-          <Pressable key={item.title} style={({ pressed }) => [styles.previousAttemptCard, themeStyles.previousAttemptCard, getCardPressState(pressed)]} onPress={onStartTest}>
+        {previousAttempts.map((item) => (
+          <Pressable key={item.id || item.title} style={({ pressed }) => [styles.previousAttemptCard, themeStyles.previousAttemptCard, getCardPressState(pressed)]} onPress={() => onStartTest(item)}>
             <View style={styles.leftSection}>
               <View style={[styles.iconBox, themeStyles.iconBox]}>
                 <Ionicons name="clipboard-outline" size={18} color={palette.textStrong} />
@@ -3057,11 +2960,11 @@ function UnifiedTestCard({ item, onPress }) {
 
   const handleButtonPress = (event) => {
     event?.stopPropagation?.();
-    onPress();
+    onPress(item);
   };
 
   return (
-    <Pressable style={({ pressed }) => [styles.unifiedTestCard, themeStyles.unifiedTestCard, getCardPressState(pressed)]} onPress={onPress}>
+    <Pressable style={({ pressed }) => [styles.unifiedTestCard, themeStyles.unifiedTestCard, getCardPressState(pressed)]} onPress={() => onPress(item)}>
       <Text style={[styles.unifiedCardTitle, themeStyles.unifiedCardTitle]}>{item.title}</Text>
       <Text style={[styles.unifiedCardMeta, themeStyles.unifiedCardMeta]}>{item.meta}</Text>
       {!!item.difficulty && <Text style={[styles.unifiedCardDifficulty, themeStyles.unifiedCardDifficulty]}>{item.difficulty}</Text>}
@@ -3080,6 +2983,21 @@ function getMockViewLabel(mockView) {
   if (mockView === 'topic') return 'Topic';
   if (mockView === 'pyq') return 'PYQ';
   return '';
+}
+
+function getSubjectIconName(title = '') {
+  const normalized = `${title}`.toLowerCase();
+
+  if (normalized.includes('math')) return 'radio-button-on-outline';
+  if (normalized.includes('reason')) return 'bulb-outline';
+  if (normalized.includes('history')) return 'ribbon-outline';
+  if (normalized.includes('polity')) return 'document-text-outline';
+  if (normalized.includes('geography')) return 'location-outline';
+  if (normalized.includes('computer')) return 'hardware-chip-outline';
+  if (normalized.includes('economics')) return 'wallet-outline';
+  if (normalized.includes('haryana')) return 'gift-outline';
+
+  return 'book-outline';
 }
 
 function capitalize(value) {

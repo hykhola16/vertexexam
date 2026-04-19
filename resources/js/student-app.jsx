@@ -92,43 +92,9 @@ const navItems = [
     { path: '/profile', label: 'Profile', icon: UserRound },
 ];
 
-const homeBannerCards = [
-    {
-        eyebrow: 'New Mock Test Live',
-        title: 'New Mock Test Live!',
-        subtitle: 'Fresh exam-pattern practice with exam-like pressure and tighter analysis.',
-        cta: 'Start Now',
-        tone: 'blue',
-    },
-    {
-        eyebrow: 'Boost Accuracy',
-        title: 'Sharpen your weak topics',
-        subtitle: 'Get faster improvement with guided practice and topic-first revision.',
-        cta: 'Improve Score',
-        tone: 'orange',
-    },
-    {
-        eyebrow: 'Weekly Sprint',
-        title: '7-day rank booster',
-        subtitle: 'Follow a compact schedule built around mock, mentor, and revision.',
-        cta: 'Join Sprint',
-        tone: 'violet',
-    },
-    {
-        eyebrow: 'Referral Bonus',
-        title: 'Invite friends, earn rewards',
-        subtitle: 'Unlock AI coins and premium days by growing your study circle.',
-        cta: 'Invite Now',
-        tone: 'green',
-    },
-];
+const homeBannerCards = [];
 
-const homeExamCategories = [
-    { title: 'HSSC Group D', status: 'Active', icon: ClipboardCheck, active: true },
-    { title: 'HSSC Group C', status: 'Coming Soon', icon: BookOpen, active: false },
-    { title: 'HTET', status: 'Coming Soon', icon: Trophy, active: false },
-    { title: 'SSC', status: 'Coming Soon', icon: Target, active: false },
-];
+const homeExamCategories = [];
 
 const practiceModes = [
     ['subject', 'Subject Wise Practice', 'Precision drilling for one subject', BookOpen],
@@ -147,139 +113,19 @@ const revisionCategories = [
     ['Mock Errors', 'mock_error'],
 ];
 
-const mockOverviewAttempts = [
-    { title: 'Mock #12', date: '12 Apr 2026', score: '68%', trend: 'Improving' },
-    { title: 'Signal Test', date: '10 Apr 2026', score: '75%', trend: 'Improving' },
-    { title: 'Network Mock 2', date: '08 Apr 2026', score: '82%', trend: 'Stable' },
-];
+const mockOverviewAttempts = [];
 
-const fullMockCards = [
-    { title: 'Telecom Full Mock 1', meta: '100 Qs | 90 mins', difficulty: 'Medium' },
-    { title: 'Telecom Full Mock 2', meta: '100 Qs | 90 mins', difficulty: 'Hard' },
-    { title: 'Telecom Full Mock 3', meta: '100 Qs | 90 mins', difficulty: 'Medium' },
-    { title: 'Telecom Full Mock 4', meta: '100 Qs | 90 mins', difficulty: 'Easy' },
-];
+const fullMockCards = [];
 
-const mockFilterTabs = ['All', 'English', 'Mathematics', 'Reasoning', 'History', 'Polity', 'Geography', 'Haryana GK', 'Hindi', 'Computer'];
+const subjectMockGroups = {};
 
-const subjectMockGroups = {
-    English: [
-        { title: 'English Mock 1', meta: '30 Qs | 25 mins', difficulty: 'Medium' },
-        { title: 'English Mock 2', meta: '30 Qs | 25 mins', difficulty: 'Medium' },
-    ],
-    Mathematics: [
-        { title: 'Math Mock 1', meta: '30 Qs | 25 mins', difficulty: 'Medium' },
-        { title: 'Math Mock 2', meta: '30 Qs | 25 mins', difficulty: 'Medium' },
-    ],
-    Reasoning: [
-        { title: 'Reasoning Mock 1', meta: '30 Qs | 25 mins', difficulty: 'Medium' },
-        { title: 'Reasoning Mock 2', meta: '30 Qs | 25 mins', difficulty: 'Medium' },
-    ],
-};
+const topicMockGroups = {};
 
-const topicMockGroups = {
-    English: [
-        { title: 'Idioms & Phrases', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-        { title: 'Tense', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-        { title: 'Error Detection', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-    ],
-    Mathematics: [
-        { title: 'Profit & Loss', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-        { title: 'Percentage', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-        { title: 'Trigonometry', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-    ],
-    Reasoning: [
-        { title: 'Seating Arrangement', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-        { title: 'Blood Relation', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-        { title: 'Coding-Decoding', meta: '10 Qs | 8 mins', difficulty: 'Medium' },
-    ],
-};
+const pyqMockCards = [];
 
-const pyqMockCards = [
-    { title: 'HSSC Group D 2021 - 22 Aug Morning', meta: 'Based on real exam' },
-    { title: 'HSSC Group D 2021 - 22 Aug Evening', meta: 'Based on real exam' },
-    { title: 'HSSC Group D 2022 - 23 Aug Morning', meta: 'Based on real exam' },
-    { title: 'HSSC Group D 2022 - 23 Aug Evening', meta: 'Based on real exam' },
-];
+const mentorMiniCards = [];
 
-const mentorMiniCards = [
-    {
-        eyebrow: 'Suggested by AI',
-        title: 'Coverage Gap',
-        description: 'Reviewing missed topics',
-        meta: '10 Questions | 8 mins',
-        cta: 'Review Gaps',
-        tone: 'blue',
-        icon: CircleAlert,
-        subjectHints: ['English'],
-        topicHints: ['Error Detection'],
-        mode: 'topic',
-    },
-    {
-        eyebrow: 'Suggested by AI',
-        title: 'Smart Practice Set',
-        description: 'Improve overall score',
-        meta: '50 Questions | 45 mins',
-        cta: 'Boost Score',
-        tone: 'violet',
-        icon: Sparkles,
-        subjectHints: ['Mathematics', 'Reasoning'],
-        topicHints: [],
-        mode: 'mixed',
-    },
-];
-
-const mentorSubjectCards = [
-    { title: 'English', improvement: 2, tone: 'blue', icon: BookOpen, subjectHints: ['English'], topicHints: ['Error Detection'] },
-    { title: 'Mathematics', improvement: 4, tone: 'orange', icon: Target, subjectHints: ['Mathematics', 'Math'], topicHints: ['Profit & Loss'] },
-    { title: 'Reasoning', improvement: 3, tone: 'green', icon: Brain, subjectHints: ['Reasoning'], topicHints: ['Coding-Decoding'] },
-    { title: 'Indian History', improvement: 3, tone: 'violet', icon: Crown, subjectHints: ['History', 'General Awareness', 'General Knowledge'], topicHints: [] },
-    { title: 'Polity', improvement: 2, tone: 'blue', icon: ClipboardCheck, subjectHints: ['Polity', 'General Awareness', 'General Knowledge'], topicHints: [] },
-    { title: 'Geography', improvement: 2, tone: 'orange', icon: History, subjectHints: ['Geography', 'General Awareness', 'General Knowledge'], topicHints: [] },
-    { title: 'Economics', improvement: 2, tone: 'green', icon: Wallet, subjectHints: ['Economics', 'General Awareness', 'General Knowledge'], topicHints: [] },
-    { title: 'Hindi', improvement: 2, tone: 'violet', icon: BookOpen, subjectHints: ['Hindi'], topicHints: [] },
-    { title: 'Computer', improvement: 3, tone: 'blue', icon: Gauge, subjectHints: ['Computer', 'General Awareness', 'General Knowledge'], topicHints: [] },
-    { title: 'Haryana GK', improvement: 4, tone: 'orange', icon: Gift, subjectHints: ['Haryana GK', 'General Awareness', 'General Knowledge'], topicHints: [] },
-];
-
-const mentorSubjectDetailMap = {
-    English: {
-        readiness: 58,
-        readinessMeta: '10 Questions | 8 mins',
-        trendLabel: 'Improving',
-        studyTime: '14 hrs',
-        heroMeta: '10 Questions | 8 mins',
-        coverageSystem: 'System detected low revision',
-        fullMeta: '20 Questions | 20 mins',
-    },
-    Mathematics: {
-        readiness: 63,
-        readinessMeta: '12 Questions | 10 mins',
-        trendLabel: 'Improving',
-        studyTime: '18 hrs',
-        heroMeta: '12 Questions | 10 mins',
-        coverageSystem: 'Repeated gaps found in revision',
-        fullMeta: '20 Questions | 20 mins',
-    },
-    Reasoning: {
-        readiness: 61,
-        readinessMeta: '10 Questions | 9 mins',
-        trendLabel: 'Improving',
-        studyTime: '15 hrs',
-        heroMeta: '10 Questions | 9 mins',
-        coverageSystem: 'Concept retention needs a quick sprint',
-        fullMeta: '20 Questions | 20 mins',
-    },
-    default: {
-        readiness: 56,
-        readinessMeta: '10 Questions | 8 mins',
-        trendLabel: 'Improving',
-        studyTime: '12 hrs',
-        heroMeta: '10 Questions | 8 mins',
-        coverageSystem: 'System detected low revision',
-        fullMeta: '20 Questions | 20 mins',
-    },
-};
+const mentorSubjectCards = [];
 
 const communityTagGroups = {
     SUBJECT: ['English', 'Physics', 'Chemistry', 'History', 'Polity', 'Geography', 'Haryana GK', 'Mathematics', 'Reasoning', 'Computer', 'Hindi', 'Biology'],
@@ -927,7 +773,7 @@ function AppScaffold(props) {
                 )}
 
                 <Routes>
-                    <Route path="/" element={<HomePage bootstrap={bootstrap} navigate={navigate} theme={theme} onToggleTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')} />} />
+                    <Route path="/" element={<HomePage bootstrap={bootstrap} navigate={navigate} theme={theme} onToggleTheme={onToggleTheme} />} />
                     <Route path="/practice" element={
                         <PracticePage
                             bootstrap={bootstrap}
@@ -941,6 +787,7 @@ function AppScaffold(props) {
                             bootstrap={bootstrap}
                             busy={busy}
                             onStart={(mockId) => onAction(async () => setMockAttempt(await startMock(mockId)))}
+                            onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
                         />
                     } />
                     <Route path="/revision" element={
@@ -962,26 +809,20 @@ function AppScaffold(props) {
                             bootstrap={bootstrap}
                             busy={busy}
                             onSave={async (payload) => {
-                                setBusy(true);
                                 try {
                                     await updateProfile(payload);
-                                    await refreshBootstrap();
+                                    await onRefresh();
                                 } catch (error) {
                                     setNotice(error?.response?.data?.message || error?.response?.data?.errors?.old_password?.[0] || error?.response?.data?.errors?.new_password?.[0] || 'Unable to update profile.');
                                     throw error;
-                                } finally {
-                                    setBusy(false);
                                 }
                             }}
                             onChangePassword={async (payload) => {
-                                setBusy(true);
                                 try {
                                     await updateStudentPassword(payload);
                                 } catch (error) {
                                     setNotice(error?.response?.data?.message || error?.response?.data?.errors?.old_password?.[0] || error?.response?.data?.errors?.new_password?.[0] || 'Unable to update password.');
                                     throw error;
-                                } finally {
-                                    setBusy(false);
                                 }
                             }}
                             onLogout={async () => {
@@ -1305,30 +1146,15 @@ function HomePage({ bootstrap, navigate, theme, onToggleTheme }) {
 
 function PracticePage({ bootstrap, busy, onStart }) {
     const subjects = bootstrap.catalog.subjects || [];
+    const mentorUi = bootstrap.ui?.mentor || {};
+    const hero = mentorUi.hero || {};
+    const miniCards = mentorUi.mini_cards || [];
+    const subjectCards = mentorUi.subject_cards || [];
     const [selectedSubjectDetail, setSelectedSubjectDetail] = useState(null);
     const [mentorScrollY, setMentorScrollY] = useState(0);
-    const findSubject = (hints = []) => subjects.find((subject) => hints.some((hint) => subject.name.toLowerCase().includes(hint.toLowerCase())));
-    const findTopic = (subject, hints = []) => (subject?.topics || []).find((topic) => hints.some((hint) => topic.name.toLowerCase().includes(hint.toLowerCase())));
-    const buildPayload = ({ subjectHints = [], topicHints = [], mode = 'subject', questionCount = 10 }) => {
-        const subject = findSubject(subjectHints) || subjects[0];
-        const topic = findTopic(subject, topicHints);
-
-        return {
-            exam_id: bootstrap.catalog.exam_id,
-            subject_id: subject?.id,
-            topic_id: topic?.id,
-            mode: topic ? 'topic' : mode,
-            question_count: bootstrap.user.plan_type === 'free' ? Math.min(questionCount, 10) : Math.min(questionCount, 15),
-            difficulty: bootstrap.user.plan_type === 'trial' ? 'hard' : 'medium',
-            timed: false,
-            language: bootstrap.user.preferred_language || 'english',
-            explanation_mode: 'smart',
-        };
-    };
-    const heroPayload = buildPayload({ subjectHints: ['Mathematics', 'Math'], topicHints: ['Profit & Loss'], mode: 'topic', questionCount: 10 });
     const openSubjectDetail = (card) => {
         setMentorScrollY(window.scrollY);
-        setSelectedSubjectDetail(resolveSubjectMentorDetail(card));
+        setSelectedSubjectDetail(card);
         window.setTimeout(() => window.scrollTo({ top: 0, behavior: 'auto' }), 0);
     };
     const closeSubjectDetail = () => {
@@ -1337,7 +1163,7 @@ function PracticePage({ bootstrap, busy, onStart }) {
     };
 
     if (selectedSubjectDetail) {
-        return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} buildPayload={buildPayload} />;
+        return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} />;
     }
 
     return (
@@ -1352,39 +1178,39 @@ function PracticePage({ bootstrap, busy, onStart }) {
 
                 <article className="mentor-hero">
                     <div className="mentor-hero__topline">
-                        <span className="mentor-hero__badge">Recommended for you</span>
+                        <span className="mentor-hero__badge">{hero.eyebrow || 'Recommended for you'}</span>
                         <button type="button" className="mentor-hero__why">Why this?</button>
                     </div>
                     <div className="mentor-hero__header">
                         <div>
-                            <h2 className="mentor-hero__title">AI Recommended</h2>
-                            <p className="mentor-hero__copy">Based on your recent performance</p>
+                            <h2 className="mentor-hero__title">{hero.title || 'AI Recommended'}</h2>
+                            <p className="mentor-hero__copy">{hero.copy || 'Based on your recent performance'}</p>
                         </div>
                         <div className="mentor-hero__heart">
                             <Heart className="h-5 w-5" />
                         </div>
                     </div>
                     <div className="mentor-hero__focus">
-                        <p className="mentor-hero__subject">Mathematics</p>
-                        <p className="mentor-hero__topic">Profit &amp; Loss</p>
+                        <p className="mentor-hero__subject">{hero.subject || subjects[0]?.name || 'Focused Practice'}</p>
+                        <p className="mentor-hero__topic">{hero.topic || 'Next best topic'}</p>
                         <div className="mentor-hero__meta-row">
-                            <span className="mentor-hero__tag">Weak Topic</span>
-                            <span className="mentor-hero__meta">10 Questions | 9 mins</span>
+                            <span className="mentor-hero__tag">{hero.tag || 'Weak Topic'}</span>
+                            <span className="mentor-hero__meta">{hero.meta || '10 Questions | 9 mins'}</span>
                         </div>
                     </div>
                     <div className="mentor-hero__progress">
-                        <span className="mentor-hero__progress-fill mentor-hero__progress-fill--strong" />
+                        <span className="mentor-hero__progress-fill mentor-hero__progress-fill--strong" style={{ width: `${Math.max(18, Math.min(100, hero.progress || 62))}%` }} />
                     </div>
-                    <button type="button" disabled={busy} onClick={() => onStart(heroPayload)} className="mentor-button mentor-button--primary">
+                    <button type="button" disabled={busy || !hero.payload} onClick={() => hero.payload && onStart(hero.payload)} className="mentor-button mentor-button--primary">
                         Start Practice <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                 </article>
 
                 <div className="mentor-mini-grid">
-                    {mentorMiniCards.map((card) => (
+                    {miniCards.map((card) => (
                         <article key={card.title} className={clsx('mentor-mini-card', `mentor-mini-card--${card.tone}`)}>
                             <div className={clsx('mentor-mini-card__icon', `mentor-mini-card__icon--${card.tone}`)}>
-                                <card.icon className="h-4 w-4" />
+                                {renderMentorMiniIcon(card.title)}
                             </div>
                             <p className="mentor-mini-card__eyebrow">{card.eyebrow}</p>
                             <h3 className="mentor-mini-card__title">{card.title}</h3>
@@ -1393,7 +1219,7 @@ function PracticePage({ bootstrap, busy, onStart }) {
                             <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => onStart(buildPayload({ subjectHints: card.subjectHints, topicHints: card.topicHints, mode: card.mode, questionCount: 10 }))}
+                                onClick={() => card.payload && onStart(card.payload)}
                                 className={clsx('mentor-button mentor-button--secondary', `mentor-button--${card.tone}`)}
                             >
                                 {card.cta}
@@ -1406,9 +1232,9 @@ function PracticePage({ bootstrap, busy, onStart }) {
             <section className="mentor-page__section">
                 <p className="mentor-page__section-title">Improve by Subject</p>
                 <div className="mentor-subject-grid">
-                    {mentorSubjectCards.map((card) => (
+                    {subjectCards.map((card) => (
                         <article
-                            key={card.title}
+                            key={card.subject_id || card.title}
                             role="button"
                             tabIndex={0}
                             onClick={() => openSubjectDetail(card)}
@@ -1422,11 +1248,11 @@ function PracticePage({ bootstrap, busy, onStart }) {
                         >
                             <div className="mentor-subject-card__head">
                                 <span className={clsx('mentor-subject-card__dot', `mentor-subject-card__dot--${card.tone}`)} aria-hidden="true">
-                                    <card.icon className="h-3.5 w-3.5" />
+                                    {renderMentorSubjectIcon(card.title)}
                                 </span>
                                 <h3 className="mentor-subject-card__title">{card.title}</h3>
                             </div>
-                            <p className="mentor-subject-card__weakness">Weakness: Medium</p>
+                            <p className="mentor-subject-card__weakness">Weakness: {card.trendLabel || 'Recovering'}</p>
                             <p className="mentor-subject-card__improvement">+{card.improvement} marks improve possible</p>
                             <button
                                 type="button"
@@ -1447,7 +1273,7 @@ function PracticePage({ bootstrap, busy, onStart }) {
     );
 }
 
-function SubjectMentorScreen({ detail, busy, onBack, onStart, buildPayload }) {
+function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
     const progressOffset = 226.08 - ((detail.readiness || 58) / 100) * 226.08;
 
     return (
@@ -1520,7 +1346,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, buildPayload }) {
                 <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onStart(buildPayload({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'topic', questionCount: 10 }))}
+                    onClick={() => detail.hero_payload && onStart(detail.hero_payload)}
                     className="subject-mentor__hero-button"
                 >
                     Start Practice
@@ -1545,7 +1371,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, buildPayload }) {
                 <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onStart(buildPayload({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'topic', questionCount: 10 }))}
+                    onClick={() => detail.coverage_payload && onStart(detail.coverage_payload)}
                     className="subject-mentor__action-button subject-mentor__action-button--coverage"
                 >
                     Review Now
@@ -1570,7 +1396,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, buildPayload }) {
                 <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onStart(buildPayload({ subjectHints: detail.subjectHints, topicHints: detail.topicHints, mode: 'mixed', questionCount: 20 }))}
+                    onClick={() => detail.improvement_payload && onStart(detail.improvement_payload)}
                     className="subject-mentor__action-button subject-mentor__action-button--improvement"
                 >
                     Start Practice
@@ -1580,21 +1406,19 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, buildPayload }) {
     );
 }
 
-function resolveSubjectMentorDetail(card) {
-    const detail = mentorSubjectDetailMap[card.title] || mentorSubjectDetailMap.default;
-    return {
-        ...card,
-        ...detail,
-    };
-}
-
-function MockPage() {
+function MockPage({ bootstrap, onStart, onStartPractice }) {
     const location = useLocation();
     const [searchTerm, setSearchTerm] = useState('');
     const [mockView, setMockView] = useState('overview');
     const [subjectFilter, setSubjectFilter] = useState('All');
     const [topicFilter, setTopicFilter] = useState('All');
     const [toast, setToast] = useState('');
+    const mockUi = bootstrap.ui?.mock_center || {};
+    const fullMocks = mockUi.full_mocks || [];
+    const previousAttempts = mockUi.previous_attempts || [];
+    const subjectGroups = mockUi.subject_groups || {};
+    const topicGroups = mockUi.topic_groups || {};
+    const pyqMocks = mockUi.pyq_mocks || [];
     const mockTypeOptions = [
         { id: 'full', label: 'Full Mock', subtitle: '100 Qs | 90 mins', icon: ClipboardCheck },
         { id: 'subject', label: 'Subject', subtitle: '30 Qs | 25 mins', icon: BookOpen },
@@ -1620,7 +1444,25 @@ function MockPage() {
     }, [location.search]);
 
     const isSubscreen = mockView !== 'overview';
-    const showSoonToast = () => setToast('Test attempt will be available soon');
+    const showSoonToast = () => setToast('No live item is available for this section yet.');
+    const handleMockItemAction = (item) => {
+        if (!item) {
+            showSoonToast();
+            return;
+        }
+
+        if (item.action_type === 'mock' && item.payload?.mock_id) {
+            onStart(item.payload.mock_id);
+            return;
+        }
+
+        if (item.action_type === 'practice' && item.payload) {
+            onStartPractice(item.payload);
+            return;
+        }
+
+        showSoonToast();
+    };
 
     return (
         <div className="relative space-y-4 pb-20">
@@ -1663,20 +1505,20 @@ function MockPage() {
                 <>
                     <div className="rounded-[32px] bg-gradient-to-br from-orange-500 to-orange-600 p-4 shadow-2xl shadow-orange-500/20">
                         <div className="mb-3 flex items-start justify-between gap-3">
-                            <h3 className="text-lg font-bold text-white">Live Test</h3>
+                            <h3 className="text-lg font-bold text-white">{fullMocks[0]?.title || 'Mock Library'}</h3>
                             <span className="inline-flex rounded-full border border-white/50 bg-white/25 px-3 py-1 text-xs font-semibold text-white">
-                                LIVE SOON
+                                {fullMocks.length > 0 ? 'READY' : 'BUILDING'}
                             </span>
                         </div>
-                        <p className="mb-1 text-sm text-white/90">In 3 Days, Sunday 28 Apr 10:00 AM</p>
-                        <p className="text-xs text-white/75">12,000+ students registered</p>
-                        <p className="mb-3 text-xs text-white/75">Based on real exam pattern</p>
+                        <p className="mb-1 text-sm text-white/90">{fullMocks[0]?.meta || 'Publish active mocks from admin to surface them here.'}</p>
+                        <p className="text-xs text-white/75">{fullMocks[0]?.difficulty ? `${fullMocks[0].difficulty} difficulty` : 'Student-ready library syncs from admin data.'}</p>
+                        <p className="mb-3 text-xs text-white/75">{fullMocks[0]?.action_type === 'mock' ? 'Based on your active mock library' : 'Real exam and topic data is wired here.'}</p>
                         <button
                             type="button"
-                            onClick={showSoonToast}
+                            onClick={() => handleMockItemAction(fullMocks[0])}
                             className="w-full rounded-2xl bg-white py-3 text-sm font-semibold text-orange-600 transition duration-100 hover:bg-white/90 active:scale-[0.97] active:opacity-90"
                         >
-                            Register Now
+                            {fullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library'}
                         </button>
                     </div>
 
@@ -1710,11 +1552,16 @@ function MockPage() {
                             </button>
                         </div>
                         <div className="space-y-2.5">
-                            {mockOverviewAttempts.map((attempt) => (
+                            {previousAttempts.length === 0 && (
+                                <div className="rounded-xl border border-dashed border-white/10 bg-white/5 px-4 py-5 text-sm text-slate-300">
+                                    No mock attempts yet. Start your first real mock from the library below.
+                                </div>
+                            )}
+                            {previousAttempts.map((attempt) => (
                                 <button
                                     type="button"
-                                    key={attempt.title}
-                                    onClick={showSoonToast}
+                                    key={attempt.id || attempt.title}
+                                    onClick={() => handleMockItemAction(attempt)}
                                     className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-3 text-left transition duration-100 hover:bg-white/8 active:scale-[0.97] active:opacity-90"
                                 >
                                     <div className="flex items-center gap-2.5">
@@ -1745,7 +1592,11 @@ function MockPage() {
                     setSubjectFilter={setSubjectFilter}
                     topicFilter={topicFilter}
                     setTopicFilter={setTopicFilter}
-                    onStart={showSoonToast}
+                    fullMocks={fullMocks}
+                    subjectGroups={subjectGroups}
+                    topicGroups={topicGroups}
+                    pyqMocks={pyqMocks}
+                    onStart={handleMockItemAction}
                 />
             )}
 
@@ -1760,15 +1611,17 @@ function MockPage() {
     );
 }
 
-function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter, topicFilter, setTopicFilter, onStart }) {
+function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter, topicFilter, setTopicFilter, fullMocks, subjectGroups, topicGroups, pyqMocks, onStart }) {
     const query = searchTerm.trim().toLowerCase();
     const filterItems = (items) => items.filter((item) => !query || item.title.toLowerCase().includes(query));
+    const subjectTabs = ['All', ...Object.keys(subjectGroups)];
+    const topicTabs = ['All', ...Object.keys(topicGroups)];
 
     if (mockView === 'full') {
         return (
             <div className="px-4">
                 <div className="space-y-2.5">
-                    {filterItems(fullMockCards).map((item) => (
+                    {filterItems(fullMocks).map((item) => (
                         <MockListCard key={item.title} item={item} onStart={onStart} />
                     ))}
                 </div>
@@ -1779,8 +1632,8 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
     if (mockView === 'subject') {
         return (
             <MockGroupedContent
-                tabs={mockFilterTabs}
-                groups={subjectMockGroups}
+                tabs={subjectTabs}
+                groups={subjectGroups}
                 selected={subjectFilter}
                 onSelect={setSubjectFilter}
                 query={query}
@@ -1792,8 +1645,8 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
     if (mockView === 'topic') {
         return (
             <MockGroupedContent
-                tabs={mockFilterTabs}
-                groups={topicMockGroups}
+                tabs={topicTabs}
+                groups={topicGroups}
                 selected={topicFilter}
                 onSelect={setTopicFilter}
                 query={query}
@@ -1805,7 +1658,7 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
     return (
         <div className="px-4">
             <div className="space-y-2.5">
-                {filterItems(pyqMockCards).map((item) => (
+                {filterItems(pyqMocks).map((item) => (
                     <MockListCard key={item.title} item={item} onStart={onStart} />
                 ))}
             </div>
@@ -1859,15 +1712,17 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
 }
 
 function MockListCard({ item, onStart }) {
+    const handleStart = () => onStart(item);
+
     return (
         <div
             role="button"
             tabIndex={0}
-            onClick={onStart}
+            onClick={handleStart}
             onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    onStart();
+                    handleStart();
                 }
             }}
             className="mock-card w-full cursor-pointer rounded-[14px] p-[14px] text-left transition duration-100 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-orange-500/30 active:scale-[0.97] active:opacity-90"
@@ -1880,7 +1735,7 @@ function MockListCard({ item, onStart }) {
                     type="button"
                     onClick={(event) => {
                         event.stopPropagation();
-                        onStart();
+                        handleStart();
                     }}
                     className="rounded-2xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition duration-100 hover:bg-orange-400 active:scale-[0.97] active:brightness-110"
                 >
@@ -1889,6 +1744,31 @@ function MockListCard({ item, onStart }) {
             </div>
         </div>
     );
+}
+
+function renderMentorMiniIcon(title) {
+    const iconProps = { className: 'h-4 w-4' };
+
+    if (String(title).toLowerCase().includes('coverage')) {
+        return <CircleAlert {...iconProps} />;
+    }
+
+    return <Sparkles {...iconProps} />;
+}
+
+function renderMentorSubjectIcon(title) {
+    const normalized = String(title).toLowerCase();
+
+    if (normalized.includes('math')) return <Target className="h-3.5 w-3.5" />;
+    if (normalized.includes('reason')) return <Brain className="h-3.5 w-3.5" />;
+    if (normalized.includes('history')) return <History className="h-3.5 w-3.5" />;
+    if (normalized.includes('polity')) return <ClipboardCheck className="h-3.5 w-3.5" />;
+    if (normalized.includes('geography')) return <Layers3 className="h-3.5 w-3.5" />;
+    if (normalized.includes('computer')) return <Gauge className="h-3.5 w-3.5" />;
+    if (normalized.includes('economics')) return <Wallet className="h-3.5 w-3.5" />;
+    if (normalized.includes('haryana')) return <Gift className="h-3.5 w-3.5" />;
+
+    return <BookOpen className="h-3.5 w-3.5" />;
 }
 
 function getMockViewLabel(mockView) {
