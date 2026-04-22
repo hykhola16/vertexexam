@@ -36,6 +36,7 @@
                             ['route' => 'admin.pricing.index', 'label' => 'Pricing'],
                             ['route' => 'admin.referrals.index', 'label' => 'Referrals'],
                             ['route' => 'admin.settings.index', 'label' => 'Engine Settings'],
+                            ['route' => 'admin.settings.weakness-system', 'label' => 'Weakness Review'],
                         ];
                     @endphp
                     @foreach ($items as $item)

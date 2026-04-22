@@ -11,6 +11,9 @@ use App\Models\QuestionOption;
 use App\Models\Subject;
 use App\Models\Topic;
 use App\Models\User;
+use App\Models\UserTopicGlobalWeakness;
+use App\Models\TopicPerformance;
+use App\Services\GlobalWeaknessService;
 use App\Services\MockService;
 use App\Services\WeaknessDetectionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -110,6 +113,139 @@ class WeaknessDetectionSystemTest extends TestCase
         $this->assertIsArray($submitted->analysis);
         $this->assertArrayHasKey('topics', $submitted->analysis);
         $this->assertArrayHasKey('ui', $submitted->analysis);
+    }
+
+    public function test_sectional_topic_mock_persists_topic_performance_and_global_rows(): void
+    {
+        [$user, , $topic] = $this->createBaseFixture();
+
+        $secondTopic = Topic::create([
+            'subject_id' => $topic->subject_id,
+            'name' => 'Percentage',
+            'slug' => 'percentage',
+        ]);
+
+        $mockTest = MockTest::create([
+            'exam_id' => $topic->subject->exam_id,
+            'title' => 'Profit and Loss Topic Test',
+            'slug' => 'profit-loss-topic-test',
+            'category' => 'sectional',
+            'difficulty' => 'adaptive',
+            'duration_minutes' => 30,
+            'question_count' => 2,
+            'status' => 'active',
+            'visibility_plan' => 'all',
+            'meta' => [
+                'generated_type' => 'topic',
+                'topic_id' => $topic->id,
+                'subject_id' => $topic->subject_id,
+                'mark_per_question' => 1,
+                'negative_mark' => 0,
+            ],
+        ]);
+
+        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+
+        $questionOne = $this->createQuestion($mockTest, $topic, 'medium');
+        $questionTwo = $this->createQuestion($mockTest, $topic, 'hard');
+        $wrongOption = $questionOne->options()->where('option_key', 'B')->firstOrFail();
+        $correctOption = $questionTwo->options()->where('option_key', 'A')->firstOrFail();
+
+        $attempt = MockAttempt::create([
+            'mock_test_id' => $mockTest->id,
+            'user_id' => $user->id,
+            'status' => 'in_progress',
+            'started_at' => now()->subMinutes(12),
+        ]);
+
+        MockAttemptAnswer::create([
+            'mock_attempt_id' => $attempt->id,
+            'question_id' => $questionOne->id,
+            'selected_option_id' => $wrongOption->id,
+            'is_correct' => false,
+            'time_spent_seconds' => 18,
+            'position' => 1,
+        ]);
+
+        MockAttemptAnswer::create([
+            'mock_attempt_id' => $attempt->id,
+            'question_id' => $questionTwo->id,
+            'selected_option_id' => $correctOption->id,
+            'is_correct' => true,
+            'time_spent_seconds' => 70,
+            'position' => 2,
+        ]);
+
+        $submitted = app(MockService::class)->submit($attempt->fresh());
+
+        $this->assertSame('topic', $submitted->analysis['mock_type']);
+        $this->assertDatabaseHas('topic_performances', [
+            'mock_attempt_id' => $submitted->id,
+            'topic_id' => $topic->id,
+            'mock_type' => 'topic',
+        ]);
+
+        $performance = TopicPerformance::query()->where('mock_attempt_id', $submitted->id)->where('topic_id', $topic->id)->first();
+        $this->assertNotNull($performance);
+        $this->assertSame(2, $performance->num_questions);
+
+        $globalRows = UserTopicGlobalWeakness::query()->where('user_id', $user->id)->get()->keyBy('topic_id');
+        $this->assertTrue($globalRows->has($topic->id));
+        $this->assertTrue($globalRows->has($secondTopic->id));
+        $this->assertSame(
+            round((float) data_get($globalRows->get($secondTopic->id)->meta, 'subject_average'), 4),
+            round((float) $globalRows->get($secondTopic->id)->global_weakness, 4)
+        );
+    }
+
+    public function test_pyq_generated_mock_is_treated_as_full_for_global_context(): void
+    {
+        [$user, , $topic] = $this->createBaseFixture();
+
+        $mockTest = MockTest::create([
+            'exam_id' => $topic->subject->exam_id,
+            'title' => 'PYQ Haryana Set',
+            'slug' => 'pyq-haryana-set',
+            'category' => 'sectional',
+            'difficulty' => 'adaptive',
+            'duration_minutes' => 30,
+            'question_count' => 1,
+            'status' => 'active',
+            'visibility_plan' => 'all',
+            'meta' => [
+                'generated_type' => 'pyq',
+                'mark_per_question' => 1,
+                'negative_mark' => 0,
+            ],
+        ]);
+
+        $question = $this->createQuestion($mockTest, $topic, 'medium');
+        $correctOption = $question->options()->where('option_key', 'A')->firstOrFail();
+
+        $attempt = MockAttempt::create([
+            'mock_test_id' => $mockTest->id,
+            'user_id' => $user->id,
+            'status' => 'in_progress',
+            'started_at' => now()->subMinutes(5),
+        ]);
+
+        MockAttemptAnswer::create([
+            'mock_attempt_id' => $attempt->id,
+            'question_id' => $question->id,
+            'selected_option_id' => $correctOption->id,
+            'is_correct' => true,
+            'time_spent_seconds' => 40,
+            'position' => 1,
+        ]);
+
+        $submitted = app(MockService::class)->submit($attempt->fresh());
+
+        $this->assertSame('full', $submitted->analysis['mock_type']);
+        $this->assertDatabaseHas('topic_performances', [
+            'mock_attempt_id' => $submitted->id,
+            'topic_id' => $topic->id,
+            'mock_type' => 'full',
+        ]);
     }
 
     protected function createBaseFixture(): array

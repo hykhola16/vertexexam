@@ -7,6 +7,7 @@ use App\Models\MockAttempt;
 use App\Models\MockAttemptAnswer;
 use App\Models\Question;
 use App\Models\QuestionOption;
+use App\Support\MockTypeResolver;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 
@@ -23,6 +24,17 @@ class WeaknessDetectionService
             'answers.question.topic.subject',
             'answers.question.options',
         ]);
+
+        $mockType = MockTypeResolver::resolveFromMockTest($attempt->mockTest);
+        if (! $mockType) {
+            throw new WeaknessAnalysisException(
+                'weakness_analysis.mock_type_missing',
+                'Weakness analysis could not resolve mock type for this attempt.',
+                ['attempt_id' => $attempt->id, 'mock_test_id' => $attempt->mock_test_id]
+            );
+        }
+
+        $observedAt = $attempt->submitted_at ?: $attempt->updated_at ?: now();
 
         $topicBuckets = [];
         $subjectBuckets = [];
@@ -48,10 +60,14 @@ class WeaknessDetectionService
                     'subject_id' => $normalized['subject_id'],
                     'subject_name' => $normalized['subject_name'],
                     'mock_test_id' => (int) $attempt->mock_test_id,
+                    'mock_type' => $mockType,
+                    'observed_at' => $observedAt,
                     'N' => 0,
                     'difficulty_counts' => ['easy' => 0, 'medium' => 0, 'hard' => 0],
                     'wrong_counts' => ['easy' => 0, 'medium' => 0, 'hard' => 0],
                     'skip_counts' => ['easy' => 0, 'medium' => 0, 'hard' => 0],
+                    'attempted_time_total' => 0,
+                    'attempted_time_count' => 0,
                     'time_scores' => [],
                     'indecision_scores' => [],
                     'indecision_data_points' => 0,
@@ -59,6 +75,7 @@ class WeaknessDetectionService
                         'fast_wrong' => 0,
                         'slow_correct' => 0,
                         'high_switch' => 0,
+                        'indecision' => 0,
                         'skip' => 0,
                         'revisit' => 0,
                         'easy_wrong' => 0,
@@ -91,6 +108,11 @@ class WeaknessDetectionService
 
             if ($normalized['time_score'] !== null) {
                 $bucket['time_scores'][] = $normalized['time_score'];
+            }
+
+            if ($normalized['is_attempted'] && $normalized['user_time'] !== null) {
+                $bucket['attempted_time_total'] += $normalized['user_time'];
+                $bucket['attempted_time_count']++;
             }
 
             $bucket['indecision_scores'][] = $normalized['indecision_score'];
@@ -189,6 +211,7 @@ class WeaknessDetectionService
 
         return [
             'version' => 1,
+            'mock_type' => $mockType,
             'overall_mock_weakness' => round($overallWeakness, 2),
             'topics' => $topics->all(),
             'subject_breakdown' => $subjectBreakdown->all(),
@@ -285,6 +308,7 @@ class WeaknessDetectionService
                 'fast_wrong' => $isWrong && $expectedTime > 0 && $userTime !== null && ($userTime / $expectedTime) < 0.4,
                 'slow_correct' => $isCorrect && $expectedTime > 0 && $userTime !== null && ($userTime / $expectedTime) > 1.0,
                 'high_switch' => ((int) ($answer->option_switch_count ?? 0)) > 3,
+                'indecision' => $indecision['score'] > 0,
                 'skip' => ! $isAttempted,
                 'revisit' => (bool) ($answer->was_revisited ?? false),
                 'easy_wrong' => $difficulty === 'easy' && $isWrong,
@@ -385,13 +409,32 @@ class WeaknessDetectionService
         $raw = $performance + ($behavior * (1 - $performance));
         $confidence = $questionCount / ($questionCount + max(0.0001, (float) Arr::get($config, 'CONFIDENCE_K', 2)));
         $weakness = $raw * 100 * $confidence;
+        $avgTime = $bucket['attempted_time_count'] > 0
+            ? ($bucket['attempted_time_total'] / $bucket['attempted_time_count'])
+            : null;
 
         return [
             'topic_id' => $bucket['topic_id'],
             'topic_name' => $bucket['topic_name'],
             'subject_id' => $bucket['subject_id'],
             'subject_name' => $bucket['subject_name'],
+            'mock_id' => $bucket['mock_test_id'],
             'mock_test_id' => $bucket['mock_test_id'],
+            'mock_type' => $bucket['mock_type'],
+            'weakness_score' => round($weakness, 2),
+            'num_questions' => $questionCount,
+            'difficulty_distribution' => [
+                'easy' => $bucket['difficulty_counts']['easy'],
+                'medium' => $bucket['difficulty_counts']['medium'],
+                'hard' => $bucket['difficulty_counts']['hard'],
+            ],
+            'avg_time' => $avgTime !== null ? round($avgTime, 2) : null,
+            'behavior_flags' => [
+                'skip' => $bucket['flag_counts']['skip'],
+                'indecision' => $bucket['flag_counts']['indecision'],
+                'fast_wrong' => $bucket['flag_counts']['fast_wrong'],
+            ],
+            'created_at' => optional($bucket['observed_at'])->toISOString(),
             'question_count' => $questionCount,
             'P' => round($performance, 4),
             'B' => round($behavior, 4),

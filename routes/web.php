@@ -74,6 +74,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/students/{user}', [StudentController::class, 'show'])->name('students.show');
     Route::put('/students/{user}', [StudentController::class, 'update'])->name('students.update');
 
+    Route::get('/settings/weakness-system', [SettingsController::class, 'weaknessSystem'])->name('settings.weakness-system');
     Route::get('/community', [AdminCommunityController::class, 'index'])->name('community.index');
     Route::post('/community', [AdminCommunityController::class, 'store'])->name('community.store');
     Route::post('/community/{doubt}/pin', [AdminCommunityController::class, 'pin'])->name('community.pin');

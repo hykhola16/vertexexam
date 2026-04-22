@@ -68,6 +68,11 @@ class MockAttempt extends Model
         return $this->hasMany(MockAttemptAnswer::class);
     }
 
+    public function topicPerformances(): HasMany
+    {
+        return $this->hasMany(TopicPerformance::class);
+    }
+
     public function getDurationSecondsAttribute(): int
     {
         return (int) ($this->mockTest?->duration_minutes ?? 0) * 60;

@@ -6,6 +6,8 @@ use App\Models\MockAttempt;
 use App\Models\MockAttemptAnswer;
 use App\Models\MockTest;
 use App\Models\QuestionOption;
+use App\Models\TopicPerformance;
+use App\Models\UserTopicGlobalWeakness;
 use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
@@ -102,7 +104,7 @@ class MockService
 
     public function load(MockAttempt $attempt): MockAttempt
     {
-        if ($attempt->status === 'submitted' && ! $this->hasWeaknessAnalysis($attempt)) {
+        if ($attempt->status === 'submitted' && (! $this->hasWeaknessAnalysis($attempt) || ! $this->hasWeaknessArtifacts($attempt))) {
             $this->refreshSubmittedAttempt($attempt->fresh());
             $attempt = $attempt->fresh();
         }
@@ -258,6 +260,8 @@ class MockService
             'analysis' => $compiled['analysis'],
         ]);
 
+        $this->syncWeaknessArtifacts($attempt->fresh(['mockTest', 'user']), $compiled['analysis']);
+
         return $this->load($attempt->fresh());
     }
 
@@ -274,6 +278,8 @@ class MockService
             'skipped_count' => $compiled['skipped_count'],
             'analysis' => $compiled['analysis'],
         ]);
+
+        $this->syncWeaknessArtifacts($attempt->fresh(['mockTest', 'user']), $compiled['analysis']);
     }
 
     protected function compileSubmittedAttempt(MockAttempt $attempt): array
@@ -306,6 +312,12 @@ class MockService
             && array_key_exists('ui', $analysis);
     }
 
+    protected function hasWeaknessArtifacts(MockAttempt $attempt): bool
+    {
+        return TopicPerformance::query()->where('mock_attempt_id', $attempt->id)->exists()
+            && UserTopicGlobalWeakness::query()->where('user_id', $attempt->user_id)->exists();
+    }
+
     protected function isAttemptedAnswer(MockAttemptAnswer $answer): bool
     {
         if ($answer->selected_option_id === null) {
@@ -328,5 +340,11 @@ class MockService
             (array) config('weakness_detection.SKIP_OPTION_KEYS', ['E']),
             true
         );
+    }
+
+    protected function syncWeaknessArtifacts(MockAttempt $attempt, array $analysis): void
+    {
+        app(TopicPerformanceService::class)->syncForAttempt($attempt, $analysis);
+        app(GlobalWeaknessService::class)->computeForUser($attempt->user);
     }
 }

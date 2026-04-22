@@ -125,6 +125,7 @@ class TopicController extends Controller
             'display_order' => $data['display_order'],
             'difficulty_baseline' => $data['difficulty_baseline'],
             'priority_score' => $data['priority_score'],
+            'ideal_question_count' => $data['ideal_question_count'],
             'notes' => $data['notes'] ?: null,
             'is_active' => $request->boolean('is_active'),
             'planner_enabled' => $request->boolean('planner_enabled'),
@@ -143,6 +144,7 @@ class TopicController extends Controller
                 'display_order' => $data['display_order'],
                 'difficulty_baseline' => $data['difficulty_baseline'],
                 'priority_score' => $data['priority_score'],
+                'ideal_question_count' => $data['ideal_question_count'],
                 'notes' => null,
                 'is_active' => $request->boolean('is_active'),
                 'planner_enabled' => $request->boolean('planner_enabled'),
@@ -181,6 +183,7 @@ class TopicController extends Controller
             'display_order' => $data['display_order'],
             'difficulty_baseline' => $data['difficulty_baseline'],
             'priority_score' => $data['priority_score'],
+            'ideal_question_count' => $data['ideal_question_count'],
             'notes' => $data['notes'] ?: null,
             'is_active' => $request->boolean('is_active'),
             'planner_enabled' => $request->boolean('planner_enabled'),
@@ -201,6 +204,7 @@ class TopicController extends Controller
                 'display_order' => $data['display_order'],
                 'difficulty_baseline' => $data['difficulty_baseline'],
                 'priority_score' => $data['priority_score'],
+                'ideal_question_count' => $data['ideal_question_count'],
                 'is_active' => $request->boolean('is_active'),
                 'planner_enabled' => $request->boolean('planner_enabled'),
                 'practice_enabled' => $request->boolean('practice_enabled'),
@@ -288,6 +292,7 @@ class TopicController extends Controller
             'difficulty_baseline' => ['required', 'in:easy,medium,hard'],
             'display_order' => ['nullable', 'integer', 'min:0'],
             'priority_score' => ['nullable', 'numeric', 'min:0'],
+            'ideal_question_count' => ['nullable', 'integer', 'min:1'],
             'subtopic_name' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string'],
             'is_active' => ['nullable', 'boolean'],
@@ -299,6 +304,7 @@ class TopicController extends Controller
 
         $data['display_order'] = $data['display_order'] ?? (($subject->topics()->max('display_order') ?? $subject->topics()->max('sort_order') ?? 0) + 1);
         $data['priority_score'] = $data['priority_score'] ?? 0;
+        $data['ideal_question_count'] = $data['ideal_question_count'] ?? (int) config('global_weakness.density.ideal_question_fallback', 5);
 
         $duplicateQuery = Topic::query()
             ->where('subject_id', $subject->id)

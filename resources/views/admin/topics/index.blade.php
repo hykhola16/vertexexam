@@ -130,7 +130,7 @@
                                 <td>
                                     <strong>{{ $topic->name }}</strong>
                                     <div class="list-meta">{{ $topic->subject?->name }} | {{ ucfirst($topic->difficulty_baseline) }}</div>
-                                    <div class="list-meta">Order {{ $topic->display_order }} | Avg accuracy {{ $topic->avg_accuracy ?? 'Data building...' }}</div>
+                                    <div class="list-meta">Order {{ $topic->display_order }} | Ideal {{ $topic->ideal_question_count }} questions | Avg accuracy {{ $topic->avg_accuracy ?? 'Data building...' }}</div>
                                     @if (($subtopicsByTopic[$topic->id] ?? collect())->count())
                                         <div class="list-meta">Subtopics: {{ ($subtopicsByTopic[$topic->id] ?? collect())->pluck('name')->join(', ') }}</div>
                                     @endif
@@ -217,6 +217,10 @@
                     <label class="admin-filter-field">
                         <span>Priority Score</span>
                         <input type="number" step="0.01" name="priority_score" value="{{ old('priority_score', $editingTopic->priority_score ?? 0) }}">
+                    </label>
+                    <label class="admin-filter-field">
+                        <span>Ideal Question Count</span>
+                        <input type="number" min="1" name="ideal_question_count" value="{{ old('ideal_question_count', $editingTopic->ideal_question_count ?? 5) }}">
                     </label>
                     <label class="admin-filter-field">
                         <span>Quick Subtopic</span>

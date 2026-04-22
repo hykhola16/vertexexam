@@ -138,6 +138,16 @@ class User extends Authenticatable
         return $this->hasMany(RecommendationSnapshot::class);
     }
 
+    public function topicPerformances(): HasMany
+    {
+        return $this->hasMany(TopicPerformance::class);
+    }
+
+    public function topicGlobalWeaknesses(): HasMany
+    {
+        return $this->hasMany(UserTopicGlobalWeakness::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
