@@ -28,6 +28,7 @@ import {
     History,
     Home,
     ImagePlus,
+    ClipboardList,
     Layers3,
     Lock,
     LogOut,
@@ -251,6 +252,9 @@ function applyOptimisticMockAnswer(attempt, payload) {
         const hasReview = Object.prototype.hasOwnProperty.call(payload, 'mark_for_review');
         const hasBookmark = Object.prototype.hasOwnProperty.call(payload, 'bookmark');
         const hasTime = Object.prototype.hasOwnProperty.call(payload, 'time_spent_seconds');
+        const hasSwitchCount = Object.prototype.hasOwnProperty.call(payload, 'option_switch_count');
+        const hasAnswerChanged = Object.prototype.hasOwnProperty.call(payload, 'final_answer_changed');
+        const hasRevisited = Object.prototype.hasOwnProperty.call(payload, 'was_revisited');
 
         return {
             ...answer,
@@ -258,6 +262,9 @@ function applyOptimisticMockAnswer(attempt, payload) {
             is_marked_for_review: hasReview ? Boolean(payload.mark_for_review) : answer.is_marked_for_review,
             is_bookmarked: hasBookmark ? Boolean(payload.bookmark) : answer.is_bookmarked,
             time_spent_seconds: hasTime ? Number(payload.time_spent_seconds || 0) : answer.time_spent_seconds,
+            option_switch_count: hasSwitchCount ? Number(payload.option_switch_count || 0) : answer.option_switch_count,
+            final_answer_changed: hasAnswerChanged ? Boolean(payload.final_answer_changed) : answer.final_answer_changed,
+            was_revisited: hasRevisited ? Boolean(payload.was_revisited) : answer.was_revisited,
         };
     });
 
@@ -286,6 +293,9 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
                 is_marked_for_review: local.is_marked_for_review,
                 is_bookmarked: local.is_bookmarked,
                 time_spent_seconds: local.time_spent_seconds,
+                option_switch_count: local.option_switch_count,
+                final_answer_changed: local.final_answer_changed,
+                was_revisited: local.was_revisited,
             } : answer;
         }),
         time_spent_seconds: currentAttempt.time_spent_seconds ?? serverAttempt.time_spent_seconds,
@@ -1917,8 +1927,8 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
                                     Reattempt
                                 </button>
                                 <div className="grid grid-cols-2 gap-2">
-                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'result')} className="rounded-2xl border border-white/30 bg-white/12 px-3 py-2.5 text-xs font-semibold text-white transition duration-100 hover:bg-white/18 active:scale-[0.97]">Analyse Result</button>
-                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'explanation')} className="rounded-2xl border border-white/30 bg-white/12 px-3 py-2.5 text-xs font-semibold text-white transition duration-100 hover:bg-white/18 active:scale-[0.97]">Explanation</button>
+                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'result')} className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]" style={{ borderColor: 'rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.22)', color: '#ffffff' }}>Analyse Result</button>
+                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'explanation')} className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]" style={{ borderColor: 'rgba(250,232,255,0.55)', background: 'rgba(255,255,255,0.28)', color: '#ffffff' }}>Explanation</button>
                                 </div>
                             </div>
                         ) : (
@@ -2029,10 +2039,10 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
 
     if (mockView === 'full') {
         return (
-            <div className="px-4">
+            <div className="full-mock-list px-4">
                 <div className="space-y-2.5">
                     {filterItems(fullMocks).map((item) => (
-                        <MockActionCard key={item.title} item={item} onStart={onStart} />
+                        <FullMockCard key={item.title} item={item} onStart={onStart} />
                     ))}
                 </div>
             </div>
@@ -2199,7 +2209,8 @@ function MockActionCard({ item, onStart }) {
                                 event.stopPropagation();
                                 handleStart('result');
                             }}
-                            className="rounded-2xl border border-white/12 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition duration-100 hover:bg-white/8 active:scale-[0.97]"
+                            className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]"
+                            style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
                         >
                             Analyse Result
                         </button>
@@ -2209,7 +2220,8 @@ function MockActionCard({ item, onStart }) {
                                 event.stopPropagation();
                                 handleStart('explanation');
                             }}
-                            className="rounded-2xl border border-fuchsia-400/30 bg-fuchsia-500/12 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/18 active:scale-[0.97]"
+                            className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]"
+                            style={{ borderColor: 'rgba(217,70,239,0.24)', background: 'rgba(217,70,239,0.12)', color: 'var(--text-strong)' }}
                         >
                             Explanation
                         </button>
@@ -2229,6 +2241,47 @@ function MockActionCard({ item, onStart }) {
                     </button>
                 </div>
             )}
+        </div>
+    );
+}
+
+function FullMockCard({ item, onStart }) {
+    const handleStart = (action = null) => onStart(item, action);
+    const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
+    const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+    const title = item?.title || 'FULL MOCK 01';
+    const difficulty = item?.difficulty || 'Medium';
+    const questionCount = Number(item?.question_count || 0);
+    const duration = Number(item?.duration || 0);
+
+    return (
+        <div className="mock-card">
+            <div className="mock-header">
+                <div className="mock-title">{title}</div>
+                <div className="mock-badge">{difficulty}</div>
+            </div>
+            <div className="mock-info">
+                <div className="info-item">
+                    <ClipboardList className="icon" />
+                    <span>{questionCount} Questions</span>
+                </div>
+                <div className="divider"></div>
+                <div className="info-item">
+                    <Clock3 className="icon" />
+                    <span>{duration} mins</span>
+                </div>
+            </div>
+            <div className="mock-actions">
+                {isCompleted ? (
+                    <>
+                        <button type="button" className="btn primary" onClick={() => handleStart('reattempt')}>Reattempt</button>
+                        <button type="button" className="btn secondary" onClick={() => handleStart('result')}>Analyse Result</button>
+                        <button type="button" className="btn secondary" onClick={() => handleStart('explanation')}>Explanation</button>
+                    </>
+                ) : (
+                    <button type="button" className="btn primary" onClick={() => handleStart()}>{item?.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}</button>
+                )}
+            </div>
         </div>
     );
 }
@@ -3285,6 +3338,141 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
     }
 
     if (attempt.status === 'submitted') {
+        const resultSummary = buildMockResultSummary(attempt);
+        return (
+            <FullscreenPlayer title="Mock Result" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
+                <div className="space-y-4">
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <div className="flex items-center gap-2 text-[16px] font-bold text-[#9a5a1d]">
+                            <CircleAlert className="h-4 w-4" />
+                            <span>{resultSummary.headline}</span>
+                        </div>
+                        <div className="mt-4 flex flex-wrap justify-between">
+                            {[
+                                ['Score', resultSummary.scoreText],
+                                ['Rank', resultSummary.rankText],
+                                ['Percentile', resultSummary.percentileText],
+                                ['Accuracy', resultSummary.accuracyText],
+                            ].map(([label, value]) => (
+                                <div key={label} className="mb-3 flex h-[70px] w-[48%] flex-col justify-center rounded-xl border border-[#e9edf5] bg-[#f7f9fc] px-3">
+                                    <p className="text-[12px] text-[#6b7280]">{label}</p>
+                                    <p className="mt-1 text-[20px] font-bold text-[#111827]">{value}</p>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <div className="flex items-center justify-between gap-2 text-[#374151]">
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#16a34a]">✔</span><span className="text-[12px]">Attempted: {resultSummary.attempted}</span></div>
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#16a34a]">✔</span><span className="text-[12px]">Correct: {resultSummary.correct}</span></div>
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#dc2626]">✖</span><span className="text-[12px]">Incorrect: {resultSummary.incorrect}</span></div>
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#6b7280]">○</span><span className="text-[12px]">Unattempted: {resultSummary.unattempted}</span></div>
+                        </div>
+                    </div>
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <p className="text-[14px] font-semibold text-[#111827]">{resultSummary.resolvedCutoffRangeText || resultSummary.cutoffRangeText}</p>
+                        <div className="relative mt-4 h-6">
+                            <div className="absolute left-0 right-0 top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-[#e5e7eb]"></div>
+                            {resultSummary.cutoffAvailable && resultSummary.cutoffStartPercent !== null && resultSummary.cutoffEndPercent !== null ? (
+                                <div className="absolute top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-[#93c5fd]" style={{ left: `${resultSummary.cutoffStartPercent}%`, width: `${resultSummary.cutoffEndPercent - resultSummary.cutoffStartPercent}%` }}></div>
+                            ) : null}
+                            <div className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-[#1d4ed8] shadow" style={{ left: `calc(${resultSummary.scorePercent}% - 6px)` }}></div>
+                        </div>
+                        <p className="mt-3 text-[14px] text-[#374151]">{resultSummary.belowText}</p>
+                        <p className="mt-1 text-[14px] font-semibold text-[#111827]">{resultSummary.clearText}</p>
+                    </div>
+
+                    {resultSummary.sections.length > 0 && (
+                        <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                            <div className="space-y-4">
+                                {resultSummary.sections.map((section) => (
+                                    <div key={section.name} className="space-y-2">
+                                        <div className="flex items-center justify-between gap-3">
+                                            <p className="text-[16px] font-semibold text-[#111827]">{section.name}</p>
+                                            <p className="text-[13px] text-[#4b5563]">{section.correct} sahi • {section.wrong} galat • {section.unattempted} baki</p>
+                                        </div>
+                                        <div className="flex h-2 overflow-hidden rounded-full bg-[#e5e7eb]">
+                                            <div className="h-full bg-[#16a34a]" style={{ width: `${(section.correct / section.total) * 100}%` }}></div>
+                                            <div className="h-full bg-[#dc2626]" style={{ width: `${(section.wrong / section.total) * 100}%` }}></div>
+                                            <div className="h-full bg-[#9ca3af]" style={{ width: `${(section.unattempted / section.total) * 100}%` }}></div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {resultSummary.weakTopics.length > 0 && (
+                        <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                            <p className="text-[20px] font-bold text-[#111827]">Aapke weak topics</p>
+                            <div className="mt-4 space-y-3">
+                                {resultSummary.weakTopics.map((topic) => (
+                                    <div key={topic.topic_id} className="flex items-center justify-between rounded-xl border border-[#fee2e2] bg-[#fff7f7] px-3 py-3">
+                                        <div>
+                                            <p className="text-[15px] font-semibold text-[#111827]">{topic.topic_name}</p>
+                                            <p className="mt-1 text-[13px] text-[#6b7280]">{topic.subject_name}</p>
+                                        </div>
+                                        <span className="text-[18px] text-[#dc2626]">x</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <div className="flex items-center justify-between gap-3">
+                            <p className="text-[20px] font-bold text-[#111827]">AI Insights</p>
+                            <button type="button" onClick={triggerResultAiExplain} className="rounded-full bg-[#dbeafe] px-3 py-2 text-[12px] font-semibold text-[#1d4ed8]">AI se pucho</button>
+                        </div>
+                        <div className="mt-4 space-y-3">
+                            {resultSummary.insights.map((insight, index) => (
+                                <div key={`${insight.text}-${index}`} className="flex items-start gap-3 rounded-xl border border-[#f1e6d7] bg-[#fffaf2] px-3 py-3">
+                                    <div className="mt-1 flex h-6 w-6 items-center justify-center rounded-full bg-[#f7d9a7] text-[12px] font-bold text-[#9a5a1d]">{insight.icon}</div>
+                                    <p className="text-[14px] text-[#4b5563]">{insight.text}</p>
+                                </div>
+                            ))}
+                        </div>
+                        {resultAiOpen && (
+                            <div className="mt-4 rounded-2xl border border-[#dbe7f5] bg-[#f8fbff] p-4">
+                                {resultAiThinking ? (
+                                    <p className="text-[14px] font-medium text-[#4b5563]">AI thinking...</p>
+                                ) : (
+                                    <div className="max-h-[40vh] overflow-y-auto">
+                                        <p className="whitespace-pre-wrap text-[14px] leading-7 text-[#374151]">{resultAiTypedText}</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+
+                    {resultSummary.nextSteps.length > 0 && (
+                        <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                            <p className="text-[20px] font-bold text-[#111827]">Ab kya karein</p>
+                            <div className="mt-4 space-y-3">
+                                {resultSummary.nextSteps.map((step) => (
+                                    <p key={`${step.topic_id}-${step.text}`} className="rounded-xl border border-[#dbeafe] bg-[#f8fbff] px-3 py-3 text-[14px] text-[#374151]">{step.text}</p>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <button type="button" onClick={() => setSubmittedTab('explanation')} className="flex h-12 w-full items-center justify-center rounded-xl bg-[#2563eb] text-[14px] font-semibold text-white">Practice Weak Areas</button>
+                        <div className="mt-3 grid grid-cols-2 gap-3">
+                            <button type="button" onClick={() => setSubmittedTab('explanation')} className="flex h-12 items-center justify-center rounded-xl border border-[#dbe2ec] bg-white text-[14px] font-semibold text-[#1f2937]">View Solutions</button>
+                            <button type="button" onClick={onReattempt} className="flex h-12 items-center justify-center rounded-xl border border-[#dbe2ec] bg-white text-[14px] font-semibold text-[#1f2937]">Retry Mock</button>
+                        </div>
+                        <button type="button" onClick={onClose} className="mt-3 flex h-12 w-full items-center justify-center rounded-xl border border-[#dbe2ec] bg-white text-[14px] font-semibold text-[#1f2937]">Go to Tests</button>
+                    </div>
+                </div>
+            </FullscreenPlayer>
+        );
+    }
+
+    if (attempt.status === 'submitted__legacy_unused') {
+        const resultSummary = buildMockResultSummary(attempt);
         return (
             <FullscreenPlayer title="Mock Result" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
                 <div className="space-y-4">
@@ -3548,18 +3736,47 @@ function formatExamClock(totalSeconds) {
     return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':');
 }
 
+function findAnswerOption(answer, optionId) {
+    if (optionId === null || typeof optionId === 'undefined') {
+        return null;
+    }
+
+    return (answer.question?.options || []).find((option) => String(option.id) === String(optionId)) || null;
+}
+
+function isSkipSelection(answer, optionId) {
+    return findAnswerOption(answer, optionId)?.option_key === 'E';
+}
+
 function getAttemptedState(answer, draftSelections) {
     const selected = draftSelections[answer.id] ?? answer.selected_option_id ?? null;
 
     if (answer.is_marked_for_review) return 'review';
-    if (selected) return 'attempted';
+    if (selected && !isSkipSelection(answer, selected)) return 'attempted';
 
     return 'unattempted';
 }
 
+function getCompletedReviewState(answer) {
+    const selected = answer.selected_option_id ?? null;
+
+    if (!selected) return 'skipped';
+
+    const selectedOption = (answer.question?.options || []).find((option) => String(option.id) === String(selected));
+    if (selectedOption?.option_key === 'E') return 'fifth_option';
+
+    const correctOption = (answer.question?.options || []).find((option) => option.is_correct);
+    if (!correctOption) return 'attempted';
+
+    return String(correctOption.id) === String(selected) ? 'correct' : 'wrong';
+}
+
 function buildAttemptSummary(attempt, draftSelections) {
     const answers = attempt.answers || [];
-    const attempted = answers.filter((answer) => (draftSelections[answer.id] ?? answer.selected_option_id ?? null)).length;
+    const attempted = answers.filter((answer) => {
+        const selected = draftSelections[answer.id] ?? answer.selected_option_id ?? null;
+        return selected && !isSkipSelection(answer, selected);
+    }).length;
     const marked = answers.filter((answer) => answer.is_marked_for_review).length;
 
     return {
@@ -3599,6 +3816,87 @@ function getAiExplainButtonTone(isLightTheme = false) {
         background: isLightTheme ? 'rgba(217,70,239,0.08)' : 'rgba(217,70,239,0.14)',
         borderColor: isLightTheme ? 'rgba(162,28,175,0.24)' : 'rgba(217,70,239,0.3)',
         color: isLightTheme ? '#86198f' : '#f5d0fe',
+    };
+}
+
+function buildMockResultSummary(attempt) {
+    const safeScore = Number(attempt?.score ?? 0);
+    const safeAccuracy = Number(attempt?.accuracy ?? 0);
+    const correct = Number(attempt?.correct_count ?? 0);
+    const incorrect = Number(attempt?.wrong_count ?? 0);
+    const unattempted = Number(attempt?.skipped_count ?? 0);
+    const attempted = correct + incorrect;
+    const questionCount = Number(attempt?.answers?.length || attempt?.mock_test?.question_count || attempt?.instruction_snapshot?.question_count || 0);
+    const marksPerQuestion = Number(attempt?.instruction_snapshot?.mark_per_question || attempt?.mock_test?.meta?.mark_per_question || 1);
+    const totalMarks = Math.max(questionCount * marksPerQuestion, questionCount || safeScore || 1);
+    const analysisUi = attempt?.analysis?.ui || {};
+    const cutoff = analysisUi.cutoff || {};
+    const weakTopics = analysisUi.weak_topics || [];
+    const nextSteps = analysisUi.next_steps || [];
+    const askAiLines = analysisUi.ask_ai_lines || [];
+    const sections = (analysisUi.subject_sections || []).map((section) => ({
+        name: section.subject_name,
+        correct: Number(section.correct || 0),
+        wrong: Number(section.wrong || 0),
+        unattempted: Number(section.unattempted || 0),
+        total: Math.max(1, Number(section.total || 0)),
+    }));
+    const insightIcons = {
+        easy_mistake: '!',
+        time_issue: '⏱',
+        guessing: '⚡',
+        skipping: '⚡',
+    };
+    const insights = (analysisUi.insights || []).map((insight) => ({
+        icon: insightIcons[insight.type] || '•',
+        text: insight.text,
+    }));
+    const cutoffAvailable = Boolean(cutoff.available);
+    const cutoffMin = cutoff.range_min ?? cutoff.cutoff ?? null;
+    const cutoffMax = cutoff.range_max ?? cutoff.cutoff ?? null;
+    const cutoffRangeText = cutoffAvailable && cutoffMin !== null && cutoffMax !== null
+        ? `Expected Cutoff: ${cutoffMin} - ${cutoffMax}`
+        : 'Cutoff data is not available yet';
+    const scorePercent = Math.max(0, Math.min(100, (safeScore / totalMarks) * 100));
+    const cutoffReference = Number(cutoff.cutoff ?? cutoffMin ?? 0);
+    const cutoffStartPercent = cutoffAvailable && cutoffMin !== null ? Math.max(0, Math.min(100, (Number(cutoffMin) / totalMarks) * 100)) : null;
+    const cutoffEndPercent = cutoffAvailable && cutoffMax !== null ? Math.max(0, Math.min(100, (Number(cutoffMax) / totalMarks) * 100)) : null;
+    const scoreGap = Math.max(0, Number(cutoff.gap || (cutoffReference ? cutoffReference - safeScore : 0)));
+    const belowText = cutoffAvailable
+        ? (safeScore >= cutoffReference ? 'Aap cutoff line ke upar ho.' : `Aap ${scoreGap} marks cutoff se neeche ho.`)
+        : 'Result analysis weakness system ke hisaab se dikhaya gaya hai.';
+    const clearText = cutoffAvailable
+        ? (safeScore >= cutoffReference ? 'Aap clear karne ki strong position me ho.' : (scoreGap <= 10 ? 'Bas thoda aur push chahiye.' : 'Ab weak topics par kaam karna hoga.'))
+        : `Overall weakness: ${Number(attempt?.analysis?.overall_mock_weakness ?? 0).toFixed(2)}`;
+
+    return {
+        headline: analysisUi.headline || 'You need improvement',
+        scoreText: `${safeScore} / ${totalMarks}`,
+        rankText: attempt?.rank ? `#${attempt.rank}` : 'Not published',
+        percentileText: attempt?.percentile ? `${attempt.percentile}%` : 'Not published',
+        accuracyText: `${safeAccuracy}%`,
+        attempted,
+        correct,
+        incorrect,
+        unattempted,
+        cutoffRangeText: 'Expected Cutoff: 95 – 105',
+        legacyBelowText: belowText,
+        legacyClearText: clearText,
+        scorePercent,
+        cutoffAvailable,
+        cutoffStartPercent,
+        cutoffEndPercent,
+        sections,
+        weakTopics,
+        legacyInsights: [
+            { icon: '↗', title: 'Focus on: Algebra Formulas', subtitle: 'Revise →' },
+        ],
+        resolvedCutoffRangeText: cutoffRangeText,
+        belowText,
+        clearText,
+        insights,
+        nextSteps,
+        askAiLines,
     };
 }
 
@@ -3662,26 +3960,45 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const [, setQuestionTick] = useState(0);
     const [remainingSeconds, setRemainingSeconds] = useState(() => Math.max(0, attempt.time_remaining_seconds || 0));
     const [warningText, setWarningText] = useState('');
+    const [draftSwitchCounts, setDraftSwitchCounts] = useState(() => Object.fromEntries((attempt.answers || []).map((item) => [item.id, Number(item.option_switch_count || 0)])));
+    const [draftAnswerChanged, setDraftAnswerChanged] = useState(() => Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.final_answer_changed)])));
+    const [draftRevisited, setDraftRevisited] = useState(() => Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.was_revisited)])));
     const questionEnteredAtRef = useRef(Date.now());
     const stripRefs = useRef(new Map());
     const stripContainerRef = useRef(null);
+    const reviewStripRefs = useRef(new Map());
+    const reviewStripContainerRef = useRef(null);
     const hiddenAtRef = useRef(null);
     const localViolationCountRef = useRef(Number(attempt.violation_count || 0));
     const [submittedTab, setSubmittedTab] = useState(submittedView);
     const [reviewAnswerId, setReviewAnswerId] = useState(() => attempt.answers?.[0]?.id || null);
+    const [reviewFilter, setReviewFilter] = useState('all');
     const [aiThinking, setAiThinking] = useState(false);
     const [aiTypedText, setAiTypedText] = useState('');
+    const [resultAiOpen, setResultAiOpen] = useState(false);
+    const [resultAiThinking, setResultAiThinking] = useState(false);
+    const [resultAiTypedText, setResultAiTypedText] = useState('');
     const reviewScrollRef = useRef(null);
     const aiTypingTimerRef = useRef(null);
+    const resultAiTimerRef = useRef(null);
+    const visitedAnswerIdsRef = useRef(new Set());
 
     useEffect(() => {
         setDraftSelections(Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
+        setDraftSwitchCounts(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Number(item.option_switch_count || 0)])));
+        setDraftAnswerChanged(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.final_answer_changed)])));
+        setDraftRevisited(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.was_revisited)])));
         setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
         localViolationCountRef.current = Number(attempt.violation_count || 0);
         setSubmittedTab(submittedView || 'result');
+        setReviewFilter('all');
         setReviewAnswerId((current) => current && attempt.answers?.some((item) => item.id === current) ? current : (attempt.answers?.[0]?.id || null));
         setAiThinking(false);
         setAiTypedText('');
+        setResultAiOpen(false);
+        setResultAiThinking(false);
+        setResultAiTypedText('');
+        visitedAnswerIdsRef.current = new Set();
         if (!attempt.answers?.some((item) => item.id === currentAnswerId)) {
             const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
             setCurrentAnswerId(firstPending?.id || attempt.answers?.[0]?.id || null);
@@ -3692,6 +4009,9 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
         if (aiTypingTimerRef.current) {
             window.clearInterval(aiTypingTimerRef.current);
         }
+        if (resultAiTimerRef.current) {
+            window.clearInterval(resultAiTimerRef.current);
+        }
     }, []);
 
     useEffect(() => {
@@ -3699,6 +4019,19 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
         setQuestionTick(0);
         const timer = window.setInterval(() => setQuestionTick((current) => current + 1), 1000);
         return () => window.clearInterval(timer);
+    }, [currentAnswerId]);
+
+    useEffect(() => {
+        if (!currentAnswerId) {
+            return;
+        }
+
+        if (visitedAnswerIdsRef.current.has(currentAnswerId)) {
+            setDraftRevisited((previous) => ({ ...previous, [currentAnswerId]: true }));
+            return;
+        }
+
+        visitedAnswerIdsRef.current.add(currentAnswerId);
     }, [currentAnswerId]);
 
     useEffect(() => {
@@ -3743,6 +4076,41 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
         const clampedLeft = Math.min(Math.max(0, targetLeft), maxScrollLeft);
         container.scrollTo({ left: clampedLeft, behavior: 'smooth' });
     }, [currentAnswerId]);
+
+    useEffect(() => {
+        const container = reviewStripContainerRef.current;
+        const currentNode = reviewStripRefs.current.get(reviewAnswerId);
+
+        if (!container || !currentNode) {
+            return;
+        }
+
+        const filteredAnswers = (attempt.answers || []).filter((answer) => {
+            const state = getCompletedReviewState(answer);
+            if (reviewFilter === 'correct') return state === 'correct';
+            if (reviewFilter === 'wrong') return state === 'wrong';
+            if (reviewFilter === 'unattempted') return state === 'fifth_option' || state === 'skipped';
+            return true;
+        });
+        const reviewAnswers = filteredAnswers.length ? filteredAnswers : (attempt.answers || []);
+        const totalQuestions = reviewAnswers.length || 0;
+        const currentIndex = reviewAnswers.findIndex((item) => item.id === reviewAnswerId);
+        const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+
+        if (currentIndex <= 2) {
+            container.scrollTo({ left: 0, behavior: 'smooth' });
+            return;
+        }
+
+        if (currentIndex >= totalQuestions - 4) {
+            container.scrollTo({ left: maxScrollLeft, behavior: 'smooth' });
+            return;
+        }
+
+        const targetLeft = currentNode.offsetLeft - ((container.clientWidth - currentNode.offsetWidth) / 2);
+        const clampedLeft = Math.min(Math.max(0, targetLeft), maxScrollLeft);
+        container.scrollTo({ left: clampedLeft, behavior: 'smooth' });
+    }, [reviewAnswerId, attempt.answers, reviewFilter]);
 
     useEffect(() => {
         if (attempt.status === 'submitted') return undefined;
@@ -3790,15 +4158,25 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
 
     const persistCurrent = async ({ nextAnswerId = null, markForReview = false, openSummary = false, clearSelection = false } = {}) => {
         if (!current) return;
+        const existingSelection = draftSelections[current.id] ?? current.selected_option_id ?? null;
         const selectedOptionId = clearSelection ? null : (draftSelections[current.id] ?? null);
+        const clearTriggeredChange = clearSelection && existingSelection !== null;
+        const optionSwitchCount = Number(draftSwitchCounts[current.id] ?? current.option_switch_count ?? 0) + (clearTriggeredChange ? 1 : 0);
+        const finalAnswerChanged = Boolean(draftAnswerChanged[current.id] ?? current.final_answer_changed) || clearTriggeredChange;
+        const wasRevisited = Boolean(draftRevisited[current.id] ?? current.was_revisited);
         onAnswer({
             answer_id: current.id,
             selected_option_id: selectedOptionId,
             mark_for_review: markForReview,
             time_spent_seconds: questionSeconds,
+            option_switch_count: optionSwitchCount,
+            final_answer_changed: finalAnswerChanged,
+            was_revisited: wasRevisited,
         });
         if (clearSelection) {
             setDraftSelections((previous) => ({ ...previous, [current.id]: null }));
+            setDraftSwitchCounts((previous) => ({ ...previous, [current.id]: optionSwitchCount }));
+            setDraftAnswerChanged((previous) => ({ ...previous, [current.id]: finalAnswerChanged }));
         }
         if (nextAnswerId) {
             setCurrentAnswerId(nextAnswerId);
@@ -3814,8 +4192,42 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
         persistCurrent({ nextAnswerId: answerId, markForReview: current.is_marked_for_review });
     };
 
-    const reviewCurrent = attempt.answers?.find((item) => item.id === reviewAnswerId) || attempt.answers?.[0] || null;
-    const reviewIndex = attempt.answers?.findIndex((item) => item.id === reviewCurrent?.id) ?? 0;
+    const handleSelectOption = (optionId) => {
+        if (!current) return;
+
+        const previousSelected = draftSelections[current.id] ?? current.selected_option_id ?? null;
+        if (String(previousSelected ?? '') === String(optionId ?? '')) {
+            return;
+        }
+
+        setDraftSelections((previous) => ({ ...previous, [current.id]: optionId }));
+
+        if (previousSelected !== null) {
+            setDraftSwitchCounts((previous) => ({
+                ...previous,
+                [current.id]: Number(previous[current.id] ?? current.option_switch_count ?? 0) + 1,
+            }));
+            setDraftAnswerChanged((previous) => ({ ...previous, [current.id]: true }));
+        }
+    };
+
+    const filteredReviewAnswers = (attempt.answers || []).filter((answer) => {
+        const state = getCompletedReviewState(answer);
+        if (reviewFilter === 'correct') return state === 'correct';
+        if (reviewFilter === 'wrong') return state === 'wrong';
+        if (reviewFilter === 'unattempted') return state === 'fifth_option' || state === 'skipped';
+        return true;
+    });
+    const reviewPool = filteredReviewAnswers.length ? filteredReviewAnswers : (attempt.answers || []);
+    const reviewCurrent = reviewPool.find((item) => item.id === reviewAnswerId) || reviewPool[0] || null;
+    const reviewIndex = reviewPool.findIndex((item) => item.id === reviewCurrent?.id) ?? 0;
+
+    useEffect(() => {
+        if (!reviewPool.length) return;
+        if (!reviewPool.some((item) => item.id === reviewAnswerId)) {
+            setReviewAnswerId(reviewPool[0].id);
+        }
+    }, [reviewAnswerId, reviewPool]);
     const triggerAiExplain = () => {
         const explanation = reviewCurrent?.question?.explanation?.trim() || 'Stored explanation is not available for this question yet.';
 
@@ -3843,62 +4255,154 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
         }, 1500);
     };
 
+    const triggerResultAiExplain = () => {
+        const resultSummary = buildMockResultSummary(attempt);
+        const lines = resultSummary.askAiLines || [];
+        if (!lines.length) {
+            return;
+        }
+
+        if (resultAiTimerRef.current) {
+            window.clearInterval(resultAiTimerRef.current);
+        }
+
+        setResultAiOpen(true);
+        setResultAiThinking(true);
+        setResultAiTypedText('');
+
+        window.setTimeout(() => {
+            setResultAiThinking(false);
+            const fullText = lines.join('\n\n');
+            let cursor = 0;
+            resultAiTimerRef.current = window.setInterval(() => {
+                cursor += 2;
+                setResultAiTypedText(fullText.slice(0, cursor));
+
+                if (cursor >= fullText.length) {
+                    window.clearInterval(resultAiTimerRef.current);
+                    resultAiTimerRef.current = null;
+                }
+            }, 45);
+        }, 1500);
+    };
+
     if (attempt.status === 'submitted' && submittedTab === 'explanation' && reviewCurrent) {
         return (
             <FullscreenPlayer title="Mock Explanation" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
-                <div ref={reviewScrollRef} className="space-y-4">
-                    <div className="flex items-center justify-between gap-3 rounded-[28px] border px-4 py-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
-                        <div>
-                            <p className="text-xs uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Explanation Review</p>
-                            <h2 className="mt-1 text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>Question {reviewIndex + 1} of {attempt.answers.length}</h2>
-                        </div>
-                        <button type="button" onClick={() => setSubmittedTab('result')} className="secondary-cta justify-center">Analyse Result</button>
-                    </div>
-                    <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
-                        <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{reviewCurrent.question.question_text}</h3>
-                        <div className="mt-5 space-y-3">
-                            {reviewCurrent.question.options.map((option) => {
-                                const tone = getReviewOptionTone(option, reviewCurrent, isLightTheme);
-                                return (
-                                    <div key={option.id} className="flex items-center gap-2.5 rounded-[20px] border-0 px-4 py-2" style={{ background: tone.background }}>
-                                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold" style={{ background: tone.badgeBackground, color: tone.color }}>{option.option_key}</span>
-                                        <span className="flex-1 text-sm leading-5" style={{ color: tone.color }}>{option.option_text}</span>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                        <div className="mt-4 flex justify-start">
-                            <button
-                                type="button"
-                                onClick={triggerAiExplain}
-                                className="rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
-                                style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
-                            >
-                                Explain with AI
-                            </button>
-                        </div>
-                        {aiThinking ? (
-                            <div className="mt-4 inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}>
-                                <Sparkles className="h-4 w-4 animate-pulse" />
-                                AI is Thinking...
+                <div className="space-y-4">
+                    <div ref={reviewScrollRef} className="max-h-[calc(100vh-14rem)] space-y-4 overflow-y-auto pr-1">
+                        <div className="rounded-[28px] border px-4 py-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="flex-1">
+                                    <p className="text-xs uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Explanation Review</p>
+                                    <h2 className="mt-1 text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>Question {reviewIndex + 1} of {reviewPool.length}</h2>
+                                </div>
+                                <button type="button" onClick={() => setSubmittedTab('result')} className="secondary-cta justify-center">Analyse Result</button>
                             </div>
-                        ) : null}
-                        {aiTypedText ? (
-                            <div className="mt-4 rounded-2xl border p-4 text-sm leading-7" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-main)' }}>
-                                {aiTypedText}
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                {[
+                                    ['all', 'All'],
+                                    ['correct', 'Correct'],
+                                    ['wrong', 'Wrong'],
+                                    ['unattempted', 'Unattempt'],
+                                ].map(([value, label]) => {
+                                    const active = reviewFilter === value;
+                                    return (
+                                        <button
+                                            key={value}
+                                            type="button"
+                                            onClick={() => { setReviewFilter(value); setAiTypedText(''); setAiThinking(false); }}
+                                            className="rounded-full border px-3 py-1.5 text-xs font-semibold transition duration-100 active:scale-[0.97]"
+                                            style={{
+                                                background: active ? 'var(--surface)' : 'transparent',
+                                                borderColor: active ? 'var(--border-strong)' : 'var(--border)',
+                                                color: active ? 'var(--text-strong)' : 'var(--text-soft)',
+                                            }}
+                                        >
+                                            {label}
+                                        </button>
+                                    );
+                                })}
                             </div>
-                        ) : null}
+                        </div>
+                        <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
+                            <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{reviewCurrent.question.question_text}</h3>
+                            <div className="mt-5 space-y-3">
+                                {reviewCurrent.question.options.map((option) => {
+                                    const tone = getReviewOptionTone(option, reviewCurrent, isLightTheme);
+                                    return (
+                                        <div key={option.id} className="flex items-center gap-2.5 rounded-[20px] border-0 px-4 py-2" style={{ background: tone.background }}>
+                                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold" style={{ background: tone.badgeBackground, color: tone.color }}>{option.option_key}</span>
+                                            <span className="flex-1 text-sm leading-5" style={{ color: tone.color }}>{option.option_text}</span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <div className="mt-4 flex justify-start">
+                                <button
+                                    type="button"
+                                    onClick={triggerAiExplain}
+                                    className="rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
+                                    style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
+                                >
+                                    Explain with AI
+                                </button>
+                            </div>
+                            {aiThinking ? (
+                                <div className="mt-4 inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}>
+                                    <Sparkles className="h-4 w-4 animate-pulse" />
+                                    AI is Thinking...
+                                </div>
+                            ) : null}
+                            {aiTypedText ? (
+                                <div className="mt-4 rounded-2xl border p-4 text-sm leading-7" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-main)' }}>
+                                    {aiTypedText}
+                                </div>
+                            ) : null}
+                        </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        <button type="button" disabled={reviewIndex <= 0} onClick={() => { setReviewAnswerId(attempt.answers[Math.max(0, reviewIndex - 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="secondary-cta justify-center disabled:opacity-40">Previous</button>
-                        <button type="button" disabled={reviewIndex >= attempt.answers.length - 1} onClick={() => { setReviewAnswerId(attempt.answers[Math.min(attempt.answers.length - 1, reviewIndex + 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="primary-cta justify-center disabled:opacity-40">Next Question</button>
+                    <div className="sticky bottom-0 space-y-3 rounded-[28px] border p-3 backdrop-blur-xl" style={{ background: 'color-mix(in srgb, var(--panel-strong) 92%, transparent)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
+                        <div className="grid grid-cols-2 gap-3">
+                            <button type="button" disabled={reviewIndex <= 0} onClick={() => { setReviewAnswerId(reviewPool[Math.max(0, reviewIndex - 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="secondary-cta justify-center disabled:opacity-40">Previous</button>
+                            <button type="button" disabled={reviewIndex >= reviewPool.length - 1} onClick={() => { setReviewAnswerId(reviewPool[Math.min(reviewPool.length - 1, reviewIndex + 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }} className="primary-cta justify-center disabled:opacity-40">Next Question</button>
+                        </div>
+                        <div ref={reviewStripContainerRef} className="no-scrollbar overflow-x-auto">
+                            <div className="flex min-w-full items-center gap-2 pb-1">
+                                {reviewPool.map((answer) => {
+                                    const state = getCompletedReviewState(answer);
+                                    const isCurrent = answer.id === reviewCurrent.id;
+                                    const answerIndex = (attempt.answers || []).findIndex((item) => item.id === answer.id);
+                                    return (
+                                        <button
+                                            key={answer.id}
+                                            type="button"
+                                            ref={(node) => {
+                                                if (node) reviewStripRefs.current.set(answer.id, node);
+                                            }}
+                                            onClick={() => { setReviewAnswerId(answer.id); setAiTypedText(''); setAiThinking(false); }}
+                                            className={clsx(
+                                                'flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-sm font-semibold transition duration-150',
+                                                isCurrent && 'scale-110',
+                                                state === 'correct' && 'border-emerald-300/70 bg-emerald-400 text-slate-950',
+                                                state === 'wrong' && 'border-rose-300/70 bg-rose-400 text-slate-950',
+                                                state === 'attempted' && 'border-sky-300/60 bg-sky-400 text-slate-950',
+                                                state === 'fifth_option' && 'border-slate-500/40 bg-slate-700/50 text-slate-200',
+                                                state === 'skipped' && 'border-orange-300/70 bg-orange-400 text-slate-950',
+                                            )}
+                                        >
+                                            {answerIndex + 1}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
                     </div>
                 </div>
             </FullscreenPlayer>
         );
     }
 
-    if (attempt.status === 'submitted') {
+    if (attempt.status === 'submitted__legacy_web_old') {
         return (
             <FullscreenPlayer title="Mock Result" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
                 <div className="space-y-4">
@@ -3932,6 +4436,101 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                         </button>
                     </div>
                     <button type="button" onClick={onClose} className="primary-cta w-full justify-center">Close Result</button>
+                </div>
+            </FullscreenPlayer>
+        );
+    }
+
+    if (attempt.status === 'submitted') {
+        const resultSummary = buildMockResultSummary(attempt);
+        return (
+            <FullscreenPlayer title="Mock Result" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
+                <div className="space-y-4">
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <div className="flex items-center gap-2 text-[16px] font-bold text-[#9a5a1d]">
+                            <CircleAlert className="h-4 w-4" />
+                            <span>{resultSummary.headline}</span>
+                        </div>
+                        <div className="mt-4 flex flex-wrap justify-between">
+                            {[
+                                ['Score', resultSummary.scoreText],
+                                ['Rank', resultSummary.rankText],
+                                ['Percentile', resultSummary.percentileText],
+                                ['Accuracy', resultSummary.accuracyText],
+                            ].map(([label, value]) => (
+                                <div key={label} className="mb-3 flex h-[70px] w-[48%] flex-col justify-center rounded-xl border border-[#e9edf5] bg-[#f7f9fc] px-3">
+                                    <p className="text-[12px] text-[#6b7280]">{label}</p>
+                                    <p className="mt-1 text-[20px] font-bold text-[#111827]">{value}</p>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <div className="flex items-center justify-between gap-2 text-[#374151]">
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#16a34a]">✔</span><span className="text-[12px]">Attempted: {resultSummary.attempted}</span></div>
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#16a34a]">✔</span><span className="text-[12px]">Correct: {resultSummary.correct}</span></div>
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#dc2626]">✖</span><span className="text-[12px]">Incorrect: {resultSummary.incorrect}</span></div>
+                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#6b7280]">○</span><span className="text-[12px]">Unattempted: {resultSummary.unattempted}</span></div>
+                        </div>
+                    </div>
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <p className="text-[14px] font-semibold text-[#111827]">{resultSummary.resolvedCutoffRangeText || resultSummary.cutoffRangeText}</p>
+                        <div className="relative mt-4 h-6">
+                            <div className="absolute left-0 right-0 top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-[#e5e7eb]"></div>
+                            <div className="absolute top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-[#93c5fd]" style={{ left: `${resultSummary.cutoffStartPercent}%`, width: `${resultSummary.cutoffEndPercent - resultSummary.cutoffStartPercent}%` }}></div>
+                            <div className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-[#1d4ed8] shadow" style={{ left: `calc(${resultSummary.scorePercent}% - 6px)` }}></div>
+                        </div>
+                        <p className="mt-3 text-[14px] text-[#374151]">{resultSummary.belowText}</p>
+                        <p className="mt-1 text-[14px] font-semibold text-[#111827]">{resultSummary.clearText}</p>
+                    </div>
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <div className="space-y-4">
+                            {resultSummary.sections.map((section) => (
+                                <div key={section.name} className="flex items-center justify-between gap-3">
+                                    <div>
+                                        <p className="text-[16px] font-semibold text-[#111827]">{section.name}</p>
+                                        <p className="mt-1 text-[14px] text-[#4b5563]">{section.score} / {section.total}</p>
+                                    </div>
+                                    <div className="w-[60%]">
+                                        <div className="h-2 rounded-md bg-[#e5e7eb]">
+                                            <div className="h-2 rounded-md bg-[#2563eb]" style={{ width: `${(section.score / section.total) * 100}%` }}></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <p className="text-[20px] font-bold text-[#111827]">AI Insights</p>
+                        <div className="mt-4 space-y-4">
+                            {resultSummary.insights.map((insight, index) => (
+                                <div key={`${insight.title}-${index}`} className="flex items-start gap-3 rounded-xl border border-[#f1e6d7] bg-[#fffaf2] px-3 py-3">
+                                    <div className="mt-1 flex h-6 w-6 items-center justify-center rounded-full bg-[#f7d9a7] text-[12px] font-bold text-[#9a5a1d]">{insight.icon}</div>
+                                    <div>
+                                        <p className="text-[16px] font-semibold text-[#111827]">{insight.title}</p>
+                                        {index === 3 ? (
+                                            <button type="button" onClick={() => setSubmittedTab('explanation')} className="mt-1 text-[14px] font-semibold text-[#9a5a1d]">{insight.subtitle}</button>
+                                        ) : (
+                                            <p className="mt-1 text-[14px] text-[#4b5563]">{insight.subtitle}</p>
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <button type="button" onClick={() => setSubmittedTab('explanation')} className="flex h-12 w-full items-center justify-center rounded-xl bg-[#1f3b73] text-[14px] font-semibold text-white">Practice Weak Areas</button>
+                        <div className="mt-3 grid grid-cols-2 gap-3">
+                            <button type="button" onClick={() => setSubmittedTab('explanation')} className="flex h-12 items-center justify-center rounded-xl border border-[#dbe2ec] bg-white text-[14px] font-semibold text-[#1f2937]">View Solutions</button>
+                            <button type="button" onClick={onReattempt} className="flex h-12 items-center justify-center rounded-xl border border-[#dbe2ec] bg-white text-[14px] font-semibold text-[#1f2937]">Retry Mock</button>
+                        </div>
+                        <button type="button" onClick={onClose} className="mt-3 flex h-12 w-full items-center justify-center rounded-xl border border-[#dbe2ec] bg-white text-[14px] font-semibold text-[#1f2937]">Go to Tests</button>
+                    </div>
                 </div>
             </FullscreenPlayer>
         );
@@ -4022,7 +4621,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                     {current.question.options.map((option) => {
                                         const selected = (draftSelections[current.id] ?? current.selected_option_id ?? null) === option.id;
                                         return (
-                                            <button key={option.id} type="button" onClick={() => setDraftSelections((previous) => ({ ...previous, [current.id]: option.id }))} className={clsx('flex w-full items-center gap-2.5 rounded-[20px] border-0 px-4 py-2 text-left transition duration-100 active:scale-[0.98]', selected ? 'shadow-[0_0_0_4px_rgba(56,189,248,0.08)]' : 'hover:bg-white/8')} style={{ background: selected ? 'rgba(56,189,248,0.12)' : 'var(--surface)' }}>
+                                            <button key={option.id} type="button" onClick={() => handleSelectOption(option.id)} className={clsx('flex w-full items-center gap-2.5 rounded-[20px] border-0 px-4 py-2 text-left transition duration-100 active:scale-[0.98]', selected ? 'shadow-[0_0_0_4px_rgba(56,189,248,0.08)]' : 'hover:bg-white/8')} style={{ background: selected ? 'rgba(56,189,248,0.12)' : 'var(--surface)' }}>
                                                 <span className={clsx('flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold', selected ? 'text-sky-100' : '')} style={{ background: selected ? 'rgba(56,189,248,0.2)' : 'var(--surface-soft)', color: selected ? undefined : 'var(--text-soft)' }}>{option.option_key}</span>
                                                 <span className="flex-1 text-sm leading-5" style={{ color: selected ? 'var(--text-strong)' : 'var(--text-main)' }}>{option.option_text}</span>
                                             </button>

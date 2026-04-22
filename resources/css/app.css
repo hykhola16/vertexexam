@@ -194,6 +194,113 @@
         @apply bg-violet-500/15 text-violet-200;
     }
 
+    .full-mock-list .mock-card {
+        width: 100%;
+        max-width: 420px;
+        background: #ffffff;
+        border-radius: 20px;
+        padding: 20px;
+        box-sizing: border-box;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        border: none;
+        transition: all 0.2s ease;
+    }
+
+    .full-mock-list .mock-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.08);
+        border-color: transparent;
+    }
+
+    .full-mock-list .mock-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .full-mock-list .mock-title {
+        font-size: 18px;
+        font-weight: 600;
+        color: #111;
+    }
+
+    .full-mock-list .mock-badge {
+        padding: 6px 14px;
+        border-radius: 999px;
+        font-size: 12px;
+        background: #f3e0d4;
+        color: #a35a2a;
+        white-space: nowrap;
+    }
+
+    .full-mock-list .mock-info {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        color: #555;
+        font-size: 14px;
+    }
+
+    .full-mock-list .info-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .full-mock-list .icon {
+        width: 16px;
+        height: 16px;
+    }
+
+    .full-mock-list .divider {
+        width: 1px;
+        height: 18px;
+        background: #ddd;
+    }
+
+    .full-mock-list .mock-actions {
+        display: flex;
+        gap: 10px;
+        width: 100%;
+    }
+
+    .full-mock-list .mock-actions button {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    .full-mock-list .btn {
+        border-radius: 999px;
+        padding: 12px 10px;
+        font-size: 13px;
+        cursor: pointer;
+        border: none;
+        white-space: nowrap;
+        transition: all 0.2s ease;
+    }
+
+    .full-mock-list .btn.primary {
+        background: #ff6a00;
+        color: white;
+    }
+
+    .full-mock-list .btn.primary:hover {
+        background: #e85d00;
+    }
+
+    .full-mock-list .btn.secondary {
+        background: #f4f4f4;
+        color: #333;
+    }
+
+    .full-mock-list .btn.secondary:hover {
+        background: #eaeaea;
+    }
+
     .campaign-banner {
         @apply rounded-[32px] px-5 py-5;
         border: 1px solid color-mix(in srgb, #22c55e 16%, var(--border));
@@ -217,10 +324,13 @@
         @apply space-y-3;
     }
 
-    .home-banner-track,
-    .home-stats-strip {
+    .home-banner-track {
         @apply flex gap-3 overflow-x-auto;
         scroll-snap-type: x mandatory;
+    }
+
+    .home-stats-strip {
+        @apply grid grid-cols-4 gap-3;
     }
 
     .home-banner-card {
@@ -389,11 +499,10 @@
     }
 
     .home-stat-card {
-        @apply relative min-w-[120px] overflow-hidden rounded-[22px] px-4 py-3;
+        @apply relative min-w-0 overflow-hidden rounded-[22px] px-3 py-3;
         border: 1px solid var(--border-strong);
         background: var(--surface);
         box-shadow: 0 14px 32px color-mix(in srgb, var(--bg-primary) 12%, transparent);
-        scroll-snap-align: start;
     }
 
     .home-stat-card__icon-wrap {
@@ -407,11 +516,11 @@
     }
 
     .home-stat-card__label {
-        @apply mt-2 text-[11px] font-medium;
+        @apply mt-2 text-[10px] font-medium leading-4;
     }
 
     .home-stat-card__value {
-        @apply mt-1 text-sm font-semibold;
+        @apply mt-1 text-[13px] font-semibold leading-5;
     }
 
     .home-stat-card__shine {

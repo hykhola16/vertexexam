@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\MockAttempt;
 use App\Models\MockAttemptAnswer;
 use App\Models\MockTest;
+use App\Models\QuestionOption;
 use App\Models\User;
 use Illuminate\Validation\ValidationException;
 
@@ -25,6 +26,10 @@ class MockService
                     'is_marked_for_review',
                     'is_bookmarked',
                     'time_spent_seconds',
+                    'option_switch_count',
+                    'final_answer_changed',
+                    'changed_answer_corrected',
+                    'was_revisited',
                     'position',
                 ])
                 ->orderBy('position'),
@@ -32,7 +37,9 @@ class MockService
                 'id',
                 'subject_id',
                 'topic_id',
+                'difficulty',
                 'question_text',
+                'metadata',
                 ...($isReviewMode ? ['explanation'] : []),
             ]),
             'answers.question.options' => fn ($query) => $query
@@ -95,6 +102,11 @@ class MockService
 
     public function load(MockAttempt $attempt): MockAttempt
     {
+        if ($attempt->status === 'submitted' && ! $this->hasWeaknessAnalysis($attempt)) {
+            $this->refreshSubmittedAttempt($attempt->fresh());
+            $attempt = $attempt->fresh();
+        }
+
         $attempt = $this->loadAttemptPayload($attempt);
 
         if (in_array($attempt->status, ['in_progress', 'paused'], true) && $attempt->time_remaining_seconds <= 0) {
@@ -119,16 +131,42 @@ class MockService
         $answer = $attempt->answers()->whereKey($payload['answer_id'])->firstOrFail();
         $question = $answer->question()->with('options')->firstOrFail();
         $selected = $question->options->firstWhere('id', $payload['selected_option_id'] ?? null);
+        $previousSelectedOption = $question->options->firstWhere('id', $answer->selected_option_id);
+        $hasSelectionChange = $answer->selected_option_id !== null
+            && (int) $answer->selected_option_id !== (int) ($selected?->id ?? 0);
+        $isSkipSelection = $this->isSkipSelection($selected);
+        $changedAnswerCorrected = (bool) $answer->changed_answer_corrected
+            || (
+                $hasSelectionChange
+                && $previousSelectedOption
+                && ! (bool) $previousSelectedOption->is_correct
+                && ! $this->isSkipSelection($previousSelectedOption)
+                && $selected
+                && (bool) $selected->is_correct
+            );
+        $hadPreviousInteraction = $answer->time_spent_seconds > 0
+            || $answer->selected_option_id !== null
+            || $answer->is_marked_for_review
+            || $answer->is_bookmarked;
 
         $answer->update([
             'selected_option_id' => $selected?->id,
-            'is_correct' => $selected?->is_correct,
+            'is_correct' => ($selected && ! $isSkipSelection) ? (bool) $selected->is_correct : null,
             'is_marked_for_review' => (bool) ($payload['mark_for_review'] ?? false),
             'is_bookmarked' => (bool) ($payload['bookmark'] ?? false),
             'time_spent_seconds' => (int) ($payload['time_spent_seconds'] ?? 0),
+            'option_switch_count' => max(
+                (int) ($payload['option_switch_count'] ?? $answer->option_switch_count ?? 0),
+                (int) $answer->option_switch_count + ($hasSelectionChange ? 1 : 0)
+            ),
+            'final_answer_changed' => (bool) ($payload['final_answer_changed'] ?? false) || (bool) $answer->final_answer_changed || $hasSelectionChange,
+            'changed_answer_corrected' => $changedAnswerCorrected,
+            'was_revisited' => (bool) ($payload['was_revisited'] ?? false) || (bool) $answer->was_revisited || $hadPreviousInteraction,
         ]);
 
-        app(RevisionService::class)->syncFromAnswer($attempt->user, $question, (bool) $selected?->is_correct, 'mock_error');
+        if (! $isSkipSelection) {
+            app(RevisionService::class)->syncFromAnswer($attempt->user, $question, (bool) $selected?->is_correct, 'mock_error');
+        }
         app(RevisionService::class)->toggleBookmark($attempt->user, $question, (bool) ($payload['bookmark'] ?? false));
 
         return $this->load($attempt->fresh());
@@ -200,47 +238,95 @@ class MockService
 
     public function submit(MockAttempt $attempt): MockAttempt
     {
-        $attempt = $attempt->loadMissing('answers.question.subject', 'answers.question.topic', 'mockTest.exam');
+        $attempt = $attempt->loadMissing('answers.question.subject', 'answers.question.topic.subject', 'answers.question.options', 'answers.selectedOption', 'mockTest.exam');
 
         if ($attempt->status === 'submitted') {
             return $attempt;
         }
 
-        $answers = $attempt->answers()->with('question.subject', 'question.topic')->get();
-        $correct = $answers->where('is_correct', true)->count();
-        $wrong = $answers->where('is_correct', false)->count();
-        $skipped = $answers->whereNull('selected_option_id')->count();
+        $compiled = $this->compileSubmittedAttempt($attempt);
+
+        $attempt->update([
+            'status' => 'submitted',
+            'score' => $compiled['score'],
+            'accuracy' => $compiled['accuracy'],
+            'correct_count' => $compiled['correct_count'],
+            'wrong_count' => $compiled['wrong_count'],
+            'skipped_count' => $compiled['skipped_count'],
+            'time_spent_seconds' => $attempt->elapsed_seconds,
+            'submitted_at' => now(),
+            'analysis' => $compiled['analysis'],
+        ]);
+
+        return $this->load($attempt->fresh());
+    }
+
+    protected function refreshSubmittedAttempt(MockAttempt $attempt): void
+    {
+        $attempt = $attempt->loadMissing('answers.question.subject', 'answers.question.topic.subject', 'answers.question.options', 'answers.selectedOption', 'mockTest.exam');
+        $compiled = $this->compileSubmittedAttempt($attempt);
+
+        $attempt->update([
+            'score' => $compiled['score'],
+            'accuracy' => $compiled['accuracy'],
+            'correct_count' => $compiled['correct_count'],
+            'wrong_count' => $compiled['wrong_count'],
+            'skipped_count' => $compiled['skipped_count'],
+            'analysis' => $compiled['analysis'],
+        ]);
+    }
+
+    protected function compileSubmittedAttempt(MockAttempt $attempt): array
+    {
+        $answers = $attempt->answers;
+        $correct = $answers->filter(fn (MockAttemptAnswer $answer) => $this->isAttemptedAnswer($answer) && (bool) $answer->is_correct)->count();
+        $wrong = $answers->filter(fn (MockAttemptAnswer $answer) => $this->isAttemptedAnswer($answer) && $answer->is_correct === false)->count();
+        $skipped = $answers->filter(fn (MockAttemptAnswer $answer) => ! $this->isAttemptedAnswer($answer))->count();
         $total = max(1, $answers->count());
         $meta = $attempt->mockTest?->meta ?? [];
         $markPerQuestion = (float) ($meta['mark_per_question'] ?? 4);
         $negativeMark = (float) ($meta['negative_mark'] ?? 1);
-        $score = (int) round(($correct * $markPerQuestion) - ($wrong * $negativeMark));
-        $accuracy = round(($correct / $total) * 100, 1);
 
-        $weakAreas = $answers
-            ->where('is_correct', false)
-            ->groupBy(fn ($answer) => $answer->question?->topic?->name ?? 'General')
-            ->map->count()
-            ->sortDesc()
-            ->take(3)
-            ->toArray();
-
-        $attempt->update([
-            'status' => 'submitted',
-            'score' => $score,
-            'accuracy' => $accuracy,
+        return [
+            'score' => (int) round(($correct * $markPerQuestion) - ($wrong * $negativeMark)),
+            'accuracy' => round(($correct / $total) * 100, 1),
             'correct_count' => $correct,
             'wrong_count' => $wrong,
             'skipped_count' => $skipped,
-            'time_spent_seconds' => $attempt->elapsed_seconds,
-            'submitted_at' => now(),
-            'analysis' => [
-                'weak_areas' => $weakAreas,
-                'careless_mistakes' => $wrong > 0 ? max(1, (int) floor($wrong / 3)) : 0,
-                'speed_flag' => $answers->avg('time_spent_seconds') > 65 ? 'Improve speed' : 'Speed is stable',
-            ],
-        ]);
+            'analysis' => app(WeaknessDetectionService::class)->analyze($attempt),
+        ];
+    }
 
-        return $this->load($attempt->fresh());
+    protected function hasWeaknessAnalysis(MockAttempt $attempt): bool
+    {
+        $analysis = $attempt->analysis;
+
+        return is_array($analysis)
+            && array_key_exists('topics', $analysis)
+            && array_key_exists('ui', $analysis);
+    }
+
+    protected function isAttemptedAnswer(MockAttemptAnswer $answer): bool
+    {
+        if ($answer->selected_option_id === null) {
+            return false;
+        }
+
+        $selectedOption = $answer->selectedOption ?: $answer->question?->options?->firstWhere('id', $answer->selected_option_id);
+
+        return ! $this->isSkipSelection($selectedOption);
+    }
+
+    protected function isSkipSelection(?QuestionOption $selectedOption): bool
+    {
+        if (! $selectedOption) {
+            return false;
+        }
+
+        return in_array(
+            (string) $selectedOption->option_key,
+            (array) config('weakness_detection.SKIP_OPTION_KEYS', ['E']),
+            true
+        );
     }
 }

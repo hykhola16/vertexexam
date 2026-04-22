@@ -18,6 +18,10 @@ class MockAttemptAnswer extends Model
         'is_marked_for_review',
         'is_bookmarked',
         'time_spent_seconds',
+        'option_switch_count',
+        'final_answer_changed',
+        'changed_answer_corrected',
+        'was_revisited',
         'position',
     ];
 
@@ -27,6 +31,10 @@ class MockAttemptAnswer extends Model
             'is_correct' => 'boolean',
             'is_marked_for_review' => 'boolean',
             'is_bookmarked' => 'boolean',
+            'option_switch_count' => 'integer',
+            'final_answer_changed' => 'boolean',
+            'changed_answer_corrected' => 'boolean',
+            'was_revisited' => 'boolean',
         ];
     }
 

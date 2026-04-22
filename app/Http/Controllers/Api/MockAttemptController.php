@@ -33,6 +33,9 @@ class MockAttemptController extends Controller
             'mark_for_review' => ['nullable', 'boolean'],
             'bookmark' => ['nullable', 'boolean'],
             'time_spent_seconds' => ['nullable', 'integer', 'min:0'],
+            'option_switch_count' => ['nullable', 'integer', 'min:0'],
+            'final_answer_changed' => ['nullable', 'boolean'],
+            'was_revisited' => ['nullable', 'boolean'],
         ]);
 
         return response()->json($mockService->answer($mockAttempt, $payload));
