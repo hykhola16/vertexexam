@@ -4,6 +4,8 @@
         <div class="admin-chip-tile admin-card"><strong>{{ $stats['topics_using_default_ideal'] }}</strong><span class="muted">Topics still at default ideal {{ $defaultIdeal }}</span></div>
         <div class="admin-chip-tile admin-card"><strong>{{ $stats['questions_missing_expected_time'] }}</strong><span class="muted">Questions using expected-time fallback</span></div>
         <div class="admin-chip-tile admin-card"><strong>{{ $stats['sectional_mocks_missing_generated_type'] }}</strong><span class="muted">Sectional mocks missing generated_type</span></div>
+        <div class="admin-chip-tile admin-card"><strong>{{ $stats['coverage_rows_without_last_practice'] }}</strong><span class="muted">Coverage rows with no practice date</span></div>
+        <div class="admin-chip-tile admin-card"><strong>{{ $stats['coverage_rows_with_practice_data'] }}</strong><span class="muted">Coverage rows with practice history</span></div>
     </div>
 
     <div class="grid gap-6 lg:grid-cols-2" style="margin-top:18px;">

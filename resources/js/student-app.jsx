@@ -83,6 +83,7 @@ import {
     startMock,
     startPractice,
     submitMock,
+    sendAiMessage,
     toggleCommunityUpvote,
     toggleSolved,
     updateStudentPassword,
@@ -868,15 +869,101 @@ function getInitials(name = '') {
         .join('') || 'VE';
 }
 
+function getSafeViniErrorMessage(error) {
+    const candidate = error?.response?.data?.message || error?.message || '';
+    const text = String(candidate || '').trim();
+
+    if (!text) {
+        return 'Vini is unavailable right now. Please try again.';
+    }
+
+    const noisySignals = ['sqlstate', 'exception', 'stack trace', 'insert into', 'connection:', '<!doctype', '<html'];
+    const lowered = text.toLowerCase();
+
+    if (noisySignals.some((signal) => lowered.includes(signal)) || text.length > 240) {
+        return 'Vini is unavailable right now. Please try again.';
+    }
+
+    return text;
+}
+
 function AppScaffold(props) {
     const location = useLocation();
     const navigate = useNavigate();
     const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, mockAttempt, setMockAttempt, mockSubmittedView, setMockSubmittedView, onMockAnswer, onOpenSubmittedAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
     const community = useCommunityStore(setNotice);
     const [mockIntro, setMockIntro] = useState(null);
+    const [viniOpen, setViniOpen] = useState(false);
+    const [viniDraft, setViniDraft] = useState('');
+    const [viniSending, setViniSending] = useState(false);
+    const [viniMessages, setViniMessages] = useState([]);
 
     const unreadCount = bootstrap.notifications?.length ?? 0;
     const ThemeIcon = theme === 'light' ? Moon : Sun;
+
+    const runCoachAction = async (actionType, payload = {}) => {
+        const normalized = String(actionType || '');
+
+        if (normalized.includes('practice_resume') && payload?.session_id) {
+            await onAction(async () => setPracticeSession(await loadSession(payload.session_id)));
+            navigate('/practice');
+            return;
+        }
+
+        if (normalized.includes('revision')) {
+            navigate('/revision');
+            return;
+        }
+
+        if (normalized.includes('mock')) {
+            navigate('/mock?view=full');
+            return;
+        }
+
+        navigate('/practice');
+    };
+
+    const handleSendViniMessage = async () => {
+        const message = viniDraft.trim();
+        if (!message || viniSending) {
+            return;
+        }
+
+        const userMessage = {
+            id: `user-${Date.now()}`,
+            role: 'user',
+            text: message,
+        };
+
+        setViniMessages((current) => [...current, userMessage]);
+        setViniDraft('');
+        setViniSending(true);
+
+        try {
+            const response = await sendAiMessage({ message });
+            setViniMessages((current) => [
+                ...current,
+                {
+                    id: `assistant-${Date.now()}`,
+                    role: 'assistant',
+                    text: response?.answer || 'Vini could not answer right now.',
+                    source: response?.source || 'unknown',
+                },
+            ]);
+        } catch (error) {
+            setViniMessages((current) => [
+                ...current,
+                {
+                    id: `assistant-error-${Date.now()}`,
+                    role: 'assistant',
+                    text: getSafeViniErrorMessage(error),
+                    source: 'error',
+                },
+            ]);
+        } finally {
+            setViniSending(false);
+        }
+    };
 
     return (
         <div className="student-shell min-h-screen pb-28" data-theme-mode={theme}>
@@ -912,7 +999,7 @@ function AppScaffold(props) {
                 )}
 
                 <Routes>
-                    <Route path="/" element={<HomePage bootstrap={bootstrap} navigate={navigate} theme={theme} onToggleTheme={onToggleTheme} />} />
+                    <Route path="/" element={<HomePage bootstrap={bootstrap} navigate={navigate} onCoachAction={runCoachAction} theme={theme} onToggleTheme={onToggleTheme} />} />
                     <Route path="/practice" element={
                         <PracticePage
                             bootstrap={bootstrap}
@@ -984,6 +1071,33 @@ function AppScaffold(props) {
 
             <BottomNav currentPath={location.pathname} />
 
+            <div className="pointer-events-none fixed bottom-[5.4rem] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 px-1">
+                <div className="flex justify-end">
+                    <button
+                        type="button"
+                        onClick={() => setViniOpen(true)}
+                        className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-orange-400/30 bg-orange-500 px-4 py-3 text-sm font-semibold text-white shadow-xl shadow-orange-500/30"
+                    >
+                        <MessageSquare className="h-4 w-4" />
+                        <span>Ask Vini</span>
+                    </button>
+                </div>
+            </div>
+
+            {viniOpen && (
+                <ViniChatModal
+                    open={viniOpen}
+                    onClose={() => setViniOpen(false)}
+                    draft={viniDraft}
+                    onDraftChange={setViniDraft}
+                    onSend={handleSendViniMessage}
+                    sending={viniSending}
+                    messages={viniMessages}
+                    coachPrompt={bootstrap?.coach?.listen_prompt}
+                    theme={theme}
+                />
+            )}
+
             {practiceSession && (
                 <PracticePlayer
                     session={practiceSession}
@@ -1046,6 +1160,10 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
     const accuracy = bootstrap.overview.accuracy || 0;
     const streak = bootstrap.overview.streak || 0;
     const studyHours = bootstrap.overview.study_hours || 0;
+    const coachHeadline = resolveCoachHeadline(bootstrap, 'Improve with a focused session');
+    const coachSummary = resolveCoachSummary(bootstrap, 'Focus on the topic that will move your score fastest.');
+    const coachCtaLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
+    const coachActionPath = derivePath(resolveCoachActionType(bootstrap, 'mixed_practice'));
 
     const actionCards = [
         { 
@@ -1271,10 +1389,10 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
                 <div className="home-improve-card">
                     <div>
                         <p className="home-improve-card__eyebrow">Your next move</p>
-                        <h2 className="home-improve-card__title">Improve with a focused session</h2>
-                        <p className="home-improve-card__text">{bootstrap.recommendation?.reason || 'Focus on the topic that will move your score fastest.'}</p>
+                        <h2 className="home-improve-card__title">{coachHeadline}</h2>
+                        <p className="home-improve-card__text">{coachSummary}</p>
                     </div>
-                    <button onClick={() => navigate(bootstrap.recommendation ? derivePath(bootstrap.recommendation.action_type) : '/practice')} className="home-improve-card__cta">Improve Now</button>
+                    <button onClick={() => navigate(coachActionPath)} className="home-improve-card__cta">{coachCtaLabel}</button>
                 </div>
             </div>
 
@@ -1321,13 +1439,20 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
     );
 }
 
-function HomePage({ bootstrap, navigate }) {
+function HomePage({ bootstrap, navigate, onCoachAction }) {
     const [bannerIndex, setBannerIndex] = useState(0);
     const [bannerPaused, setBannerPaused] = useState(false);
     const homeUi = bootstrap.ui?.home || {};
     const overview = bootstrap.overview || {};
     const readiness = bootstrap.readiness || {};
     const recommendation = bootstrap.recommendation || {};
+    const coach = resolveCoach(bootstrap);
+    const coachHeadline = resolveCoachHeadline(bootstrap, 'Let\'s improve your score');
+    const coachSummary = resolveCoachSummary(bootstrap, 'Target your weak area with guided mentor practice.');
+    const coachWhySummary = resolveCoachWhySummary(bootstrap);
+    const coachWeeklyReview = resolveCoachWeeklyReview(bootstrap);
+    const coachActionType = resolveCoachActionType(bootstrap, recommendation.action_type || 'mixed_practice');
+    const coachPrimaryLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
     const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
         ? homeUi.banners
         : homeBannerCards;
@@ -1342,7 +1467,14 @@ function HomePage({ bootstrap, navigate }) {
     ];
     const categoryIcons = [Layers3, BadgeInfo, Gauge, ClipboardCheck];
 
-    const openHomeMentor = () => navigate('/practice');
+    const openHomeMentor = () => {
+        if (onCoachAction) {
+            onCoachAction(coachActionType, resolveCoach(bootstrap)?.primary_cta?.payload || recommendation.payload || {});
+            return;
+        }
+
+        navigate(derivePath(coachActionType));
+    };
     const openHomeMock = () => navigate('/mock?view=full');
 
     const handleBannerPress = (banner) => {
@@ -1351,8 +1483,23 @@ function HomePage({ bootstrap, navigate }) {
             return;
         }
 
+        if (banner?.action_type === 'practice_resume' && banner?.payload?.session_id) {
+            onCoachAction?.(banner.action_type, banner.payload);
+            return;
+        }
+
+        if (String(banner?.action_type || '').includes('revision')) {
+            navigate('/revision');
+            return;
+        }
+
         if (banner?.action_type === 'mock_center' || banner?.action_type === 'mock') {
             openHomeMock();
+            return;
+        }
+
+        if (onCoachAction && banner?.action_type) {
+            onCoachAction(banner.action_type, banner.payload || {});
             return;
         }
 
@@ -1456,9 +1603,27 @@ function HomePage({ bootstrap, navigate }) {
 
             <button type="button" className="home-action-card home-action-card--mentor" onClick={openHomeMentor}>
                 <div className="max-w-[66%]">
-                    <h3 className="home-action-card__title">Let&apos;s improve your score</h3>
-                    <p className="home-action-card__subtitle">{recommendation.reason || 'Target your weak area with guided mentor practice.'}</p>
-                    <span className="home-action-card__button">Improve Now</span>
+                    <h3 className="home-action-card__title">{coachHeadline}</h3>
+                    <p className="home-action-card__subtitle">{coachSummary}</p>
+                    {coach && coachWhySummary && coachWhySummary !== coachSummary ? <p className="home-action-card__subtitle mt-2 opacity-90">{coachWhySummary}</p> : null}
+                    {coachWeeklyReview ? (
+                        <div className="mt-3 rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur">
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/70">{coachWeeklyReview.headline || 'Weekly review preview'}</p>
+                            <p className="home-action-card__subtitle mt-2">{coachWeeklyReview.summary}</p>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                {[
+                                    coachWeeklyReview.consistency_label,
+                                    coachWeeklyReview.focus_label,
+                                    coachWeeklyReview.readiness_band,
+                                ].filter(Boolean).map((item) => (
+                                    <span key={item} className="rounded-full border border-white/15 px-3 py-1 text-[11px] font-semibold text-white/85">
+                                        {item}
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+                    ) : null}
+                    <span className="home-action-card__button">{coachPrimaryLabel}</span>
                 </div>
                 <div className="home-action-card__visual">
                     <div className="home-action-card__panel home-action-card__panel--back" />
@@ -1600,9 +1765,10 @@ function PracticePage({ bootstrap, busy, onStart }) {
                             <h3 className="mentor-mini-card__title">{card.title}</h3>
                             <p className="mentor-mini-card__desc">{card.description}</p>
                             <p className="mentor-mini-card__meta">{card.meta}</p>
+                            {card.note ? <p className="mentor-mini-card__meta">{card.note}</p> : null}
                             <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || !card.payload}
                                 onClick={() => card.payload && onStart(card.payload)}
                                 className={clsx('mentor-button mentor-button--secondary', `mentor-button--${card.tone}`)}
                             >
@@ -1740,8 +1906,33 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
             <article className="subject-mentor__action subject-mentor__action--coverage">
                 <div className="subject-mentor__action-head">
                     <div>
+                        <h3 className="subject-mentor__action-title">New Coverage</h3>
+                        <p className="subject-mentor__action-desc">{detail.discovery_label || 'New or lightly covered topics'}</p>
+                    </div>
+                    <div className="subject-mentor__action-icon">
+                        <Sparkles className="h-4 w-4" />
+                    </div>
+                </div>
+                <div className="subject-mentor__action-meta">
+                    <span>Suggested by AI</span>
+                    <span>{detail.discovery_meta || 'Start new or lightly covered topics'}</span>
+                </div>
+                <p className="subject-mentor__action-note">{detail.discoverySystem || 'Start with the topics you have not covered enough yet.'}</p>
+                <button
+                    type="button"
+                    disabled={busy || !detail.discovery_payload}
+                    onClick={() => detail.discovery_payload && onStart(detail.discovery_payload)}
+                    className="subject-mentor__action-button subject-mentor__action-button--coverage"
+                >
+                    Start New Topics
+                </button>
+            </article>
+
+            <article className="subject-mentor__action subject-mentor__action--coverage">
+                <div className="subject-mentor__action-head">
+                    <div>
                         <h3 className="subject-mentor__action-title">Coverage Gap</h3>
-                        <p className="subject-mentor__action-desc">Mixed forgotten topics</p>
+                        <p className="subject-mentor__action-desc">{detail.coverage_label || 'Mixed forgotten topics'}</p>
                     </div>
                     <div className="subject-mentor__action-icon">
                         <CircleAlert className="h-4 w-4" />
@@ -1749,12 +1940,12 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
                 </div>
                 <div className="subject-mentor__action-meta">
                     <span>Suggested by AI</span>
-                    <span>Why this?</span>
+                    <span>{detail.coverage_meta || 'Why this?'}</span>
                 </div>
                 <p className="subject-mentor__action-note">{detail.coverageSystem}</p>
                 <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !detail.coverage_payload}
                     onClick={() => detail.coverage_payload && onStart(detail.coverage_payload)}
                     className="subject-mentor__action-button subject-mentor__action-button--coverage"
                 >
@@ -3647,6 +3838,87 @@ function PlanBadge({ plan }) {
     );
 }
 
+function ViniChatModal({ open, onClose, draft, onDraftChange, onSend, sending, messages, coachPrompt, theme = 'dark' }) {
+    if (!open) {
+        return null;
+    }
+
+    const isLight = theme === 'light';
+
+    return (
+        <div className={clsx('fixed inset-0 z-50 flex items-end justify-center px-3 py-4 backdrop-blur-sm', isLight ? 'bg-slate-950/35' : 'bg-slate-950/70')} onClick={onClose}>
+            <div className={clsx('flex h-[78vh] w-full max-w-md flex-col overflow-hidden rounded-[30px] shadow-2xl', isLight ? 'border border-slate-200 bg-white shadow-slate-900/20' : 'border border-white/10 bg-slate-950 shadow-black/50')} onClick={(event) => event.stopPropagation()}>
+                <div className={clsx('flex items-center justify-between px-5 py-4', isLight ? 'border-b border-slate-200' : 'border-b border-white/10')}>
+                    <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-orange-200">Vini AI</p>
+                        <h3 className={clsx('mt-1 text-lg font-semibold', isLight ? 'text-slate-900' : 'text-white')}>Exam Mentor</h3>
+                    </div>
+                    <button type="button" onClick={onClose} className={clsx('inline-flex h-11 w-11 items-center justify-center rounded-2xl border', isLight ? 'border-slate-200 bg-slate-100 text-slate-700' : 'border-white/10 bg-white/10 text-white')}>
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+
+                <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+                    {messages.length === 0 ? (
+                        <div className={clsx('rounded-3xl border p-4', isLight ? 'border-slate-200 bg-slate-50' : 'border-white/10 bg-white/5')}>
+                            <p className={clsx('text-sm font-medium', isLight ? 'text-slate-900' : 'text-white')}>Poocho jo bhi exam, topic, mock analysis, formula, ya current affairs se related ho.</p>
+                            {coachPrompt ? <p className={clsx('mt-2 text-xs leading-5', isLight ? 'text-slate-500' : 'text-slate-300')}>{coachPrompt}</p> : null}
+                        </div>
+                    ) : null}
+
+                    {messages.map((item) => (
+                        <div key={item.id} className={clsx('flex', item.role === 'user' ? 'justify-end' : 'justify-start')}>
+                            <div className={clsx(
+                                'max-w-[86%] rounded-3xl px-4 py-3 text-sm leading-6',
+                                item.role === 'user'
+                                    ? 'bg-orange-500 text-white'
+                                    : isLight
+                                        ? 'border border-slate-200 bg-slate-50 text-slate-900'
+                                        : 'border border-white/10 bg-white/5 text-slate-100'
+                            )}>
+                                <p>{item.text}</p>
+                                {item.role === 'assistant' && item.source ? (
+                                    <span className={clsx('mt-2 inline-flex rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em]', isLight ? 'border-slate-200 text-slate-500' : 'border-white/10 text-slate-300')}>
+                                        {labelize(item.source)}
+                                    </span>
+                                ) : null}
+                            </div>
+                        </div>
+                    ))}
+
+                    {sending ? (
+                        <div className="flex justify-start">
+                            <div className={clsx('max-w-[86%] rounded-3xl border px-4 py-3 text-sm', isLight ? 'border-slate-200 bg-slate-50 text-slate-700' : 'border-white/10 bg-white/5 text-slate-200')}>
+                                Vini is thinking...
+                            </div>
+                        </div>
+                    ) : null}
+                </div>
+
+                <div className={clsx('px-4 py-4', isLight ? 'border-t border-slate-200' : 'border-t border-white/10')}>
+                    <div className="flex items-end gap-3">
+                        <textarea
+                            rows={2}
+                            value={draft}
+                            onChange={(event) => onDraftChange(event.target.value)}
+                            placeholder="Ask Vini about a topic, current affairs, mock mistake, ya formula..."
+                            className={clsx('min-h-[52px] flex-1 resize-none rounded-2xl border px-4 py-3 text-sm outline-none', isLight ? 'border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400' : 'border-white/10 bg-white/5 text-white placeholder:text-slate-400')}
+                        />
+                        <button
+                            type="button"
+                            onClick={onSend}
+                            disabled={sending || !draft.trim()}
+                            className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500 text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            <Send className="h-4 w-4" />
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 function BottomNav({ currentPath }) {
     const normalizedPath = currentPath === '/progress' ? '/community' : currentPath;
     return (
@@ -3696,6 +3968,36 @@ function labelize(value) {
 
 function humanizePlan(plan) {
     return plan === 'premium' ? 'Premium' : plan === 'trial' ? 'Trial Access' : 'Free Mode';
+}
+
+function resolveCoach(bootstrap) {
+    const coach = bootstrap?.coach;
+
+    return coach && coach.enabled !== false ? coach : null;
+}
+
+function resolveCoachHeadline(bootstrap, fallback = 'Let\'s improve your score') {
+    return resolveCoach(bootstrap)?.headline || fallback;
+}
+
+function resolveCoachSummary(bootstrap, fallback = 'Target your weak area with guided mentor practice.') {
+    return resolveCoach(bootstrap)?.summary || bootstrap?.recommendation?.reason || fallback;
+}
+
+function resolveCoachWhySummary(bootstrap, fallback = '') {
+    return resolveCoach(bootstrap)?.why_summary || fallback;
+}
+
+function resolveCoachWeeklyReview(bootstrap) {
+    return resolveCoach(bootstrap)?.weekly_review_preview || null;
+}
+
+function resolveCoachActionType(bootstrap, fallback = 'mixed_practice') {
+    return resolveCoach(bootstrap)?.primary_cta?.action_type || bootstrap?.recommendation?.action_type || fallback;
+}
+
+function resolveCoachPrimaryLabel(bootstrap, fallback = 'Improve Now') {
+    return resolveCoach(bootstrap)?.primary_cta?.label || fallback;
 }
 
 function derivePath(actionType) {

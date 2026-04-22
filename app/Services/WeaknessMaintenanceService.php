@@ -19,6 +19,9 @@ class WeaknessMaintenanceService
             ->get();
 
         $processed = 0;
+        $topicPerformanceService = app(TopicPerformanceService::class);
+
+        $user->topicPerformances()->delete();
 
         foreach ($attempts as $attempt) {
             $analysis = is_array($attempt->analysis) && array_key_exists('topics', $attempt->analysis)
@@ -31,7 +34,10 @@ class WeaknessMaintenanceService
                 $attempt->update(['analysis' => $analysis]);
             }
 
-            app(TopicPerformanceService::class)->syncForAttempt($attempt->fresh(['mockTest', 'user']), $analysis);
+            $attempt = $attempt->fresh(['mockTest', 'user']);
+            if ($topicPerformanceService->contributesToLongitudinalAnalysis($attempt)) {
+                $topicPerformanceService->syncForAttempt($attempt, $analysis);
+            }
             $processed++;
         }
 

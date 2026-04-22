@@ -60,6 +60,13 @@ class PracticeService
             ? $query->inRandomOrder()->limit($guard['count'])->get()
             : $query->limit($guard['count'])->get();
 
+        if (! empty($payload['question_ids'])) {
+            $orderMap = array_flip(array_map('intval', $payload['question_ids']));
+            $questions = $questions
+                ->sortBy(fn (Question $question) => $orderMap[$question->id] ?? PHP_INT_MAX)
+                ->values();
+        }
+
         if ($questions->isEmpty()) {
             throw ValidationException::withMessages(['questions' => 'No questions available for the selected setup.']);
         }
@@ -123,6 +130,7 @@ class PracticeService
             'status' => 'completed',
             'completed_at' => now(),
         ]);
+        app(CoverageGapService::class)->syncUserTopicActivity($session->user()->firstOrFail());
 
         return $session->fresh('sessionQuestions.question.subject', 'sessionQuestions.question.topic');
     }

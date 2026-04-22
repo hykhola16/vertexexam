@@ -219,6 +219,35 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
   };
 }
 
+function resolveCoachPayload(bootstrap) {
+  const coach = bootstrap?.coach;
+  return coach && coach.enabled !== false ? coach : null;
+}
+
+function resolveCoachHeadline(bootstrap, fallback = "Let's improve your score") {
+  return resolveCoachPayload(bootstrap)?.headline || fallback;
+}
+
+function resolveCoachSummary(bootstrap, fallback = 'Target your weak area with guided mentor practice.') {
+  return resolveCoachPayload(bootstrap)?.summary || bootstrap?.recommendation?.reason || fallback;
+}
+
+function resolveCoachWhySummary(bootstrap, fallback = '') {
+  return resolveCoachPayload(bootstrap)?.why_summary || fallback;
+}
+
+function resolveCoachWeeklyReview(bootstrap) {
+  return resolveCoachPayload(bootstrap)?.weekly_review_preview || null;
+}
+
+function resolveCoachActionType(bootstrap, fallback = 'mixed_practice') {
+  return resolveCoachPayload(bootstrap)?.primary_cta?.action_type || bootstrap?.recommendation?.action_type || fallback;
+}
+
+function resolveCoachPrimaryLabel(bootstrap, fallback = 'Improve Now') {
+  return resolveCoachPayload(bootstrap)?.primary_cta?.label || fallback;
+}
+
 const ThemeContext = createContext(null);
 
 const palettes = {
@@ -307,6 +336,10 @@ export default function App() {
     imagePreview: '',
   });
   const [communityReplyBusy, setCommunityReplyBusy] = useState(false);
+  const [viniVisible, setViniVisible] = useState(false);
+  const [viniDraft, setViniDraft] = useState('');
+  const [viniSending, setViniSending] = useState(false);
+  const [viniMessages, setViniMessages] = useState([]);
 
   const palette = palettes[theme];
   const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
@@ -584,6 +617,50 @@ export default function App() {
       throw error;
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function sendViniMessage() {
+    const text = viniDraft.trim();
+    if (!text || viniSending) return;
+
+    const userMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      text,
+    };
+
+    setViniMessages((current) => [...current, userMessage]);
+    setViniDraft('');
+    setViniSending(true);
+
+    try {
+      const data = await fetchJson('/api/v1/ai/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message: text }),
+      });
+
+      setViniMessages((current) => [
+        ...current,
+        {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          text: data?.answer || 'Vini could not answer right now.',
+          source: data?.source || 'unknown',
+        },
+      ]);
+    } catch (error) {
+      setViniMessages((current) => [
+        ...current,
+        {
+          id: `assistant-error-${Date.now()}`,
+          role: 'assistant',
+          text: error.message || 'Vini is unavailable right now. Please try again.',
+          source: 'error',
+        },
+      ]);
+    } finally {
+      setViniSending(false);
     }
   }
 
@@ -978,6 +1055,13 @@ export default function App() {
     communityReplyDraft,
     setCommunityReplyDraft,
     communityReplyBusy,
+    viniVisible,
+    setViniVisible,
+    viniDraft,
+    setViniDraft,
+    viniSending,
+    viniMessages,
+    sendViniMessage,
     fetchCommunityFeed,
     loadMoreCommunity,
     openCommunityThread,
@@ -1053,6 +1137,13 @@ function AppBody({
   communityReplyDraft,
   setCommunityReplyDraft,
   communityReplyBusy,
+  viniVisible,
+  setViniVisible,
+  viniDraft,
+  setViniDraft,
+  viniSending,
+  viniMessages,
+  sendViniMessage,
   fetchCommunityFeed,
   loadMoreCommunity,
   openCommunityThread,
@@ -1085,6 +1176,13 @@ function AppBody({
   const overview = bootstrap?.overview || {};
   const readiness = bootstrap?.readiness || {};
   const recommendation = bootstrap?.recommendation || {};
+  const coach = resolveCoachPayload(bootstrap);
+  const coachHeadline = resolveCoachHeadline(bootstrap, "Let's improve your score");
+  const coachSummary = resolveCoachSummary(bootstrap, 'Target your weak area with guided mentor practice.');
+  const coachWhySummary = resolveCoachWhySummary(bootstrap);
+  const coachWeeklyReview = resolveCoachWeeklyReview(bootstrap);
+  const coachActionType = resolveCoachActionType(bootstrap, recommendation.action_type || 'mixed_practice');
+  const coachPrimaryLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
   const referral = bootstrap?.referral || {};
   const catalog = bootstrap?.catalog || {};
   const revisionQueue = bootstrap?.revision_queue || [];
@@ -1137,7 +1235,49 @@ function AppBody({
     setPracticeDetail(null);
     requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: practiceScrollY, animated: false }));
   };
-  const openHomeMentor = () => setScreen('practice');
+  const openHomeMentor = () => {
+    if (String(coachActionType).includes('mock')) {
+      openHomeMock();
+      return;
+    }
+
+    if (String(coachActionType).includes('profile')) {
+      setScreen('profile');
+      return;
+    }
+
+    setScreen('practice');
+  };
+  const runCoachAction = (actionType, payload = {}) => {
+    const normalized = String(actionType || '');
+
+    if (normalized.includes('practice_resume') && payload?.session_id) {
+      fetchJson(`/api/practice-sessions/${payload.session_id}`)
+        .then((data) => {
+          setPracticeSession(data);
+          setScreen('practice');
+        })
+        .catch((error) => setMessage(error.message || 'Practice session could not be resumed.'));
+      return;
+    }
+
+    if (normalized.includes('revision')) {
+      setScreen('practice');
+      return;
+    }
+
+    if (normalized.includes('mock')) {
+      openHomeMock();
+      return;
+    }
+
+    if (normalized.includes('profile')) {
+      setScreen('profile');
+      return;
+    }
+
+    setScreen('practice');
+  };
   const openHomeMock = () => {
     setScreen('mock');
     setMockView('full');
@@ -1150,6 +1290,14 @@ function AppBody({
     setToastMessage('Coming Soon');
   };
   const handleBannerPress = (banner) => {
+    if (banner.action_type === 'practice_resume' && banner.payload?.session_id) {
+      runCoachAction(banner.action_type, banner.payload);
+      return;
+    }
+    if (String(banner.action_type || '').includes('revision')) {
+      runCoachAction(banner.action_type, banner.payload);
+      return;
+    }
     if (banner.action_type === 'mock' && banner.payload?.mock_id) {
       startMock(banner.payload.mock_id);
       return;
@@ -1166,7 +1314,7 @@ function AppBody({
       openHomeMock();
       return;
     }
-    openHomeMentor();
+    runCoachAction(banner.action_type, banner.payload || {});
   };
   const handleMockItemAction = (item, action = null) => {
     if (item?.action_type === 'resume_mock' && item.payload?.attempt_id) {
@@ -1480,12 +1628,28 @@ function AppBody({
                 ))}
               </ScrollView>
 
-              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={openHomeMentor}>
+              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={() => runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
                 <View style={styles.homeActionCopy}>
-                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>Let&apos;s improve your score</Text>
-                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>{bootstrap.recommendation.reason || 'Target your weak area with guided mentor practice.'}</Text>
-                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={openHomeMentor}>
-                    <Text style={styles.homeActionButtonText}>Improve Now</Text>
+                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{coachHeadline}</Text>
+                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>{coachSummary}</Text>
+                  {coach && coachWhySummary && coachWhySummary !== coachSummary ? (
+                    <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle, { marginTop: 8 }]}>{coachWhySummary}</Text>
+                  ) : null}
+                  {coachWeeklyReview ? (
+                    <View style={[styles.homeCoachPreview, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                      <Text style={[styles.homeCoachPreviewLabel, { color: palette.textSoft }]}>{coachWeeklyReview.headline || 'Weekly review preview'}</Text>
+                      <Text style={[styles.homeCoachPreviewText, { color: palette.textStrong }]}>{coachWeeklyReview.summary}</Text>
+                      <View style={styles.homeCoachPreviewChipRow}>
+                        {[coachWeeklyReview.consistency_label, coachWeeklyReview.focus_label, coachWeeklyReview.readiness_band].filter(Boolean).map((item) => (
+                          <View key={item} style={[styles.homeCoachPreviewChip, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
+                            <Text style={[styles.homeCoachPreviewChipText, { color: palette.textStrong }]}>{item}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  ) : null}
+                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
+                    <Text style={styles.homeActionButtonText}>{coachPrimaryLabel}</Text>
                   </Pressable>
                 </View>
                 <View style={styles.homeActionVisual}>
@@ -1642,7 +1806,8 @@ function AppBody({
                         <Text style={[styles.mentorMiniTitle, themeStyles.mentorMiniTitle]}>{card.title}</Text>
                         <Text style={[styles.mentorMiniDesc, themeStyles.mentorMiniDesc]}>{card.description}</Text>
                         <Text style={[styles.mentorMiniMeta, themeStyles.mentorMiniMeta]}>{card.meta}</Text>
-                        <Pressable style={({ pressed }) => [styles.mentorSecondaryButton, getMentorMiniButtonToneStyle(card.tone), getButtonPressState(pressed)]} onPress={() => card.payload && startPractice(card.payload)}>
+                        {card.note ? <Text style={[styles.mentorMiniMeta, themeStyles.mentorMiniMeta]}>{card.note}</Text> : null}
+                        <Pressable disabled={!card.payload} style={({ pressed }) => [styles.mentorSecondaryButton, getMentorMiniButtonToneStyle(card.tone), !card.payload && { opacity: 0.45 }, getButtonPressState(pressed)]} onPress={() => card.payload && startPractice(card.payload)}>
                           <Text style={styles.mentorButtonToneText}>{card.cta}</Text>
                         </Pressable>
                       </Pressable>
@@ -1899,6 +2064,18 @@ function AppBody({
         })}
       </View>
 
+      <Pressable
+        style={({ pressed }) => [
+          styles.viniFab,
+          { bottom: Math.max(compactTabBar ? 86 : 92, insets.bottom ? insets.bottom + 82 : 92) },
+          getButtonPressState(pressed),
+        ]}
+        onPress={() => setViniVisible(true)}
+      >
+        <Ionicons name="chatbubble-ellipses-outline" size={18} color="#ffffff" />
+        <Text style={styles.viniFabText}>Ask Vini</Text>
+      </Pressable>
+
       <Modal visible={!!practiceSession} animationType="slide">
         <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
           <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}>
@@ -2076,6 +2253,19 @@ function AppBody({
           </View>
         </View>
       )}
+
+      <ViniChatModalNative
+        visible={viniVisible}
+        palette={palette}
+        themeStyles={themeStyles}
+        coachPrompt={bootstrap?.coach?.listen_prompt}
+        messages={viniMessages}
+        draft={viniDraft}
+        onDraftChange={setViniDraft}
+        onClose={() => setViniVisible(false)}
+        onSend={sendViniMessage}
+        sending={viniSending}
+      />
     </SafeAreaView>
   );
 }
@@ -2402,6 +2592,81 @@ function CommunityScreen({
         </KeyboardAvoidingView>
       </Modal>
     </View>
+  );
+}
+
+function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messages, draft, onDraftChange, onClose, onSend, sending }) {
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.viniSheetWrap}>
+          <View style={[styles.viniSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+            <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.viniEyebrow, { color: palette.accent }]}>Vini AI</Text>
+                <Text style={[styles.viniTitle, { color: palette.textStrong }]}>Exam Mentor</Text>
+              </View>
+              <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={onClose}>
+                <Ionicons name="close-outline" size={20} color={palette.textStrong} />
+              </Pressable>
+            </View>
+
+            <ScrollView style={styles.viniMessages} contentContainerStyle={styles.viniMessagesContent} showsVerticalScrollIndicator={false}>
+              {!messages.length ? (
+                <View style={[styles.viniIntroCard, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                  <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>Poocho jo bhi exam, topic, mock mistake, formula, ya current affairs se related ho.</Text>
+                  {!!coachPrompt && <Text style={[styles.viniIntroSubtext, { color: palette.textSoft }]}>{coachPrompt}</Text>}
+                </View>
+              ) : null}
+
+              {messages.map((item) => (
+                <View key={item.id} style={[styles.viniBubbleRow, item.role === 'user' ? styles.viniBubbleRowUser : styles.viniBubbleRowAssistant]}>
+                  <View style={[
+                    styles.viniBubble,
+                    item.role === 'user'
+                      ? styles.viniBubbleUser
+                      : [styles.viniBubbleAssistant, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }],
+                  ]}>
+                    <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
+                    {item.role === 'assistant' && item.source ? (
+                      <View style={[styles.viniSourceBadge, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
+                        <Text style={[styles.viniSourceBadgeText, { color: palette.textSoft }]}>{labelize(item.source)}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ))}
+
+              {sending ? (
+                <View style={styles.viniBubbleRow}>
+                  <View style={[styles.viniBubble, styles.viniBubbleAssistant, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                    <Text style={[styles.viniBubbleText, { color: palette.textStrong }]}>Vini is thinking...</Text>
+                  </View>
+                </View>
+              ) : null}
+            </ScrollView>
+
+            <View style={[styles.viniComposer, { borderTopColor: palette.borderStrong }]}>
+              <TextInput
+                style={[styles.viniInput, { color: palette.textStrong, backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}
+                placeholder="Ask Vini about a topic, current affairs, ya mock mistake..."
+                placeholderTextColor={palette.muted}
+                multiline
+                value={draft}
+                onChangeText={onDraftChange}
+              />
+              <Pressable
+                style={({ pressed }) => [styles.viniSendButton, { opacity: sending || !draft.trim() ? 0.55 : 1 }, getButtonPressState(pressed)]}
+                disabled={sending || !draft.trim()}
+                onPress={onSend}
+              >
+                <Ionicons name="send-outline" size={18} color="#ffffff" />
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -3156,8 +3421,32 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
       <View style={[styles.mentorDetailActionCard, themeStyles.mentorDetailActionCard, styles.mentorDetailActionCardCoverage]}>
         <View style={styles.mentorDetailActionHeader}>
           <View>
+            <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>New Coverage</Text>
+            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{detail.discovery_label || 'New or lightly covered topics'}</Text>
+          </View>
+          <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
+            <Ionicons name="sparkles-outline" size={18} color={palette.accent} />
+          </View>
+        </View>
+        <View style={styles.mentorDetailActionMeta}>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>{detail.discovery_meta || 'Start new or lightly covered topics'}</Text>
+        </View>
+        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>{detail.discoverySystem || 'Start with the topics you have not covered enough yet.'}</Text>
+        <Pressable
+          disabled={busy || !detail.discovery_payload}
+          style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, (!detail.discovery_payload || busy) && { opacity: 0.45 }, getButtonPressState(pressed)]}
+          onPress={() => detail.discovery_payload && onStart(detail.discovery_payload)}
+        >
+          <Text style={styles.mentorDetailActionButtonText}>Start New Topics</Text>
+        </Pressable>
+      </View>
+
+      <View style={[styles.mentorDetailActionCard, themeStyles.mentorDetailActionCard, styles.mentorDetailActionCardCoverage]}>
+        <View style={styles.mentorDetailActionHeader}>
+          <View>
             <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>Coverage Gap</Text>
-            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>Mixed forgotten topics</Text>
+            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{detail.coverage_label || 'Mixed forgotten topics'}</Text>
           </View>
           <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
             <Ionicons name="alert-circle-outline" size={18} color={palette.accent} />
@@ -3165,12 +3454,12 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
         </View>
         <View style={styles.mentorDetailActionMeta}>
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
-          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Why this?</Text>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>{detail.coverage_meta || 'Why this?'}</Text>
         </View>
         <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>{detail.coverageSystem}</Text>
         <Pressable
-          disabled={busy}
-          style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, getButtonPressState(pressed)]}
+          disabled={busy || !detail.coverage_payload}
+          style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, (!detail.coverage_payload || busy) && { opacity: 0.45 }, getButtonPressState(pressed)]}
           onPress={() => detail.coverage_payload && onStart(detail.coverage_payload)}
         >
           <Text style={styles.mentorDetailActionButtonText}>Review Now</Text>
@@ -3524,6 +3813,10 @@ function getSubjectIconName(title = '') {
 
 function capitalize(value) {
   return `${value}`.charAt(0).toUpperCase() + `${value}`.slice(1);
+}
+
+function labelize(value) {
+  return `${value || ''}`.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 function getCardPressState(pressed) {
@@ -6276,6 +6569,40 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
+  homeCoachPreview: {
+    marginTop: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  homeCoachPreviewLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 1.2,
+  },
+  homeCoachPreviewText: {
+    marginTop: 6,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  homeCoachPreviewChipRow: {
+    marginTop: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  homeCoachPreviewChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  homeCoachPreviewChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
   homeActionButton: {
     marginTop: 12,
     alignSelf: 'flex-start',
@@ -7407,6 +7734,150 @@ const styles = StyleSheet.create({
   },
   tabLabelActive: {
     fontWeight: '700',
+  },
+  viniFab: {
+    position: 'absolute',
+    right: 14,
+    zIndex: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#f97316',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    shadowColor: '#f97316',
+    shadowOpacity: 0.28,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 8,
+  },
+  viniFabText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  viniOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  viniSheetWrap: {
+    maxHeight: '86%',
+  },
+  viniSheet: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  viniHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  viniEyebrow: {
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 1.2,
+  },
+  viniTitle: {
+    marginTop: 4,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  viniMessages: {
+    maxHeight: 460,
+  },
+  viniMessagesContent: {
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  viniIntroCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 14,
+  },
+  viniIntroText: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '700',
+  },
+  viniIntroSubtext: {
+    marginTop: 8,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  viniBubbleRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+  },
+  viniBubbleRowUser: {
+    justifyContent: 'flex-end',
+  },
+  viniBubbleRowAssistant: {
+    justifyContent: 'flex-start',
+  },
+  viniBubble: {
+    maxWidth: '86%',
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  viniBubbleUser: {
+    backgroundColor: '#f97316',
+  },
+  viniBubbleAssistant: {
+    borderWidth: 1,
+  },
+  viniBubbleText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  viniSourceBadge: {
+    marginTop: 10,
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  viniSourceBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  viniComposer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 10,
+    borderTopWidth: 1,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
+  viniInput: {
+    flex: 1,
+    minHeight: 52,
+    maxHeight: 112,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    textAlignVertical: 'top',
+  },
+  viniSendButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f97316',
   },
   actionRow: {
     borderRadius: 20,

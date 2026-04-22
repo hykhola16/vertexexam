@@ -1,0 +1,54 @@
+<?php
+
+namespace App\Services\Vini;
+
+use App\Models\User;
+use App\Models\WalletTransaction;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+
+class CreditService
+{
+    public function balance(User $user): int
+    {
+        return (int) WalletTransaction::query()
+            ->where('user_id', $user->id)
+            ->selectRaw("COALESCE(SUM(CASE WHEN direction = 'credit' THEN coins ELSE -coins END), 0) as balance")
+            ->value('balance');
+    }
+
+    public function chargeGemini(User $user, int $cost): WalletTransaction
+    {
+        return DB::transaction(function () use ($user, $cost) {
+            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $balance = $this->balance($user);
+
+            if ($balance < $cost) {
+                throw new RuntimeException('Insufficient AI credits.');
+            }
+
+            return WalletTransaction::query()->create([
+                'user_id' => $user->id,
+                'type' => 'vini_gemini',
+                'coins' => $cost,
+                'direction' => 'debit',
+                'reference_type' => 'vini_chat',
+                'reference_id' => null,
+                'description' => 'Vini live AI answer charge',
+            ]);
+        });
+    }
+
+    public function refundGemini(User $user, int $cost, WalletTransaction $charge, string $reason): WalletTransaction
+    {
+        return WalletTransaction::query()->create([
+            'user_id' => $user->id,
+            'type' => 'vini_gemini_refund',
+            'coins' => $cost,
+            'direction' => 'credit',
+            'reference_type' => 'wallet_transaction',
+            'reference_id' => $charge->id,
+            'description' => $reason,
+        ]);
+    }
+}

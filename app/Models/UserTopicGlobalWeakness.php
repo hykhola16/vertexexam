@@ -18,6 +18,8 @@ class UserTopicGlobalWeakness extends Model
         'evidence',
         'recency',
         'final_rank',
+        'last_practice_date',
+        'total_questions_practiced',
         'total_questions_seen',
         'observation_count',
         'meta',
@@ -31,6 +33,8 @@ class UserTopicGlobalWeakness extends Model
             'evidence' => 'float',
             'recency' => 'float',
             'final_rank' => 'float',
+            'last_practice_date' => 'datetime',
+            'total_questions_practiced' => 'integer',
             'meta' => 'array',
         ];
     }

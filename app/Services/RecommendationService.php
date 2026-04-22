@@ -7,6 +7,36 @@ use App\Models\User;
 
 class RecommendationService
 {
+    public function fromCoach(User $user, array $coach): array
+    {
+        return $this->persist($user, [
+            'title' => (string) ($coach['headline'] ?? 'Focused practice ready'),
+            'reason' => (string) ($coach['summary'] ?? 'Follow the next guided study action.'),
+            'action_type' => (string) data_get($coach, 'primary_cta.action_type', 'mixed_practice'),
+            'payload' => (array) data_get($coach, 'primary_cta.payload', []),
+        ]);
+    }
+
+    public function todayTargetFromCoach(array $coach, array $analytics = []): array
+    {
+        $progress = match ((string) ($coach['urgency_tone'] ?? 'steady')) {
+            'high' => 84,
+            'warm' => 72,
+            'steady' => 64,
+            default => min(100, (int) round(($analytics['attempted'] ?? 0) / 2)),
+        };
+
+        return [
+            'title' => 'Today\'s Focus',
+            'headline' => (string) ($coach['headline'] ?? 'Focused practice ready'),
+            'reason' => (string) ($coach['summary'] ?? 'Follow the next guided study action.'),
+            'progress' => $progress,
+            'cta' => (string) data_get($coach, 'primary_cta.label', 'Start Study'),
+            'action' => (string) data_get($coach, 'primary_cta.action_type', 'mixed_practice'),
+            'payload' => (array) data_get($coach, 'primary_cta.payload', []),
+        ];
+    }
+
     public function nextStep(User $user): array
     {
         $ongoingSession = $user->practiceSessions()->where('status', 'in_progress')->latest()->first();

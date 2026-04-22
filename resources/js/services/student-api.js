@@ -106,3 +106,8 @@ export async function toggleSolved(doubtId) {
     const { data } = await axios.post('/api/mark-solved', { doubt_id: doubtId });
     return data;
 }
+
+export async function sendAiMessage(payload) {
+    const { data } = await axios.post('/api/v1/ai/chat', payload);
+    return data;
+}

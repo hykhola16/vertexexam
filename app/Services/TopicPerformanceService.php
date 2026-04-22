@@ -10,6 +10,33 @@ use Illuminate\Support\Arr;
 
 class TopicPerformanceService
 {
+    public function contributesToLongitudinalAnalysis(MockAttempt $attempt): bool
+    {
+        $attempt->loadMissing('mockTest', 'user');
+
+        if ($attempt->status !== 'submitted') {
+            return false;
+        }
+
+        $firstSubmittedAttemptId = MockAttempt::query()
+            ->where('user_id', $attempt->user_id)
+            ->where('mock_test_id', $attempt->mock_test_id)
+            ->where('status', 'submitted')
+            ->orderByRaw('CASE WHEN submitted_at IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('submitted_at')
+            ->orderBy('id')
+            ->value('id');
+
+        return (int) $firstSubmittedAttemptId === (int) $attempt->id;
+    }
+
+    public function removeForAttempt(MockAttempt $attempt): void
+    {
+        TopicPerformance::query()
+            ->where('mock_attempt_id', $attempt->id)
+            ->delete();
+    }
+
     public function syncForAttempt(MockAttempt $attempt, ?array $analysis = null): void
     {
         $analysis = $analysis ?? $attempt->analysis;

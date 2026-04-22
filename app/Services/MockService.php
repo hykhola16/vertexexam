@@ -314,8 +314,15 @@ class MockService
 
     protected function hasWeaknessArtifacts(MockAttempt $attempt): bool
     {
-        return TopicPerformance::query()->where('mock_attempt_id', $attempt->id)->exists()
-            && UserTopicGlobalWeakness::query()->where('user_id', $attempt->user_id)->exists();
+        $topicPerformanceService = app(TopicPerformanceService::class);
+
+        if ($topicPerformanceService->contributesToLongitudinalAnalysis($attempt)) {
+            return TopicPerformance::query()->where('mock_attempt_id', $attempt->id)->exists()
+                && UserTopicGlobalWeakness::query()->where('user_id', $attempt->user_id)->exists();
+        }
+
+        return UserTopicGlobalWeakness::query()->where('user_id', $attempt->user_id)->exists()
+            || TopicPerformance::query()->where('user_id', $attempt->user_id)->exists();
     }
 
     protected function isAttemptedAnswer(MockAttemptAnswer $answer): bool
@@ -344,7 +351,14 @@ class MockService
 
     protected function syncWeaknessArtifacts(MockAttempt $attempt, array $analysis): void
     {
-        app(TopicPerformanceService::class)->syncForAttempt($attempt, $analysis);
+        $topicPerformanceService = app(TopicPerformanceService::class);
+
+        if ($topicPerformanceService->contributesToLongitudinalAnalysis($attempt)) {
+            $topicPerformanceService->syncForAttempt($attempt, $analysis);
+        } else {
+            $topicPerformanceService->removeForAttempt($attempt);
+        }
+
         app(GlobalWeaknessService::class)->computeForUser($attempt->user);
     }
 }

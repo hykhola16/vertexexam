@@ -20,6 +20,7 @@ class StudentDashboardService
         $analyticsService = app(AnalyticsService::class);
         $readinessService = app(ReadinessService::class);
         $recommendationService = app(RecommendationService::class);
+        $coachRecommendationService = app(CoachRecommendationService::class);
         $revisionService = app(RevisionService::class);
 
         $plan = $planService->syncUserPlan($user);
@@ -27,10 +28,25 @@ class StudentDashboardService
         $overview = $analyticsService->overview($user);
         $readiness = $readinessService->calculate($user);
         $subjectPerformance = collect($analyticsService->subjectPerformance($user));
-        $recommendation = $recommendationService->nextStep($user);
-        $target = $recommendationService->todayTarget($user);
         $trends = $analyticsService->trends($user);
         $revisionQueue = collect($revisionService->queue($user));
+        $ongoingSession = $user->practiceSessions()->where('status', 'in_progress')->latest()->first();
+        $coach = $coachRecommendationService->build($user, [
+            'plan' => $plan,
+            'rule' => $rule,
+            'overview' => $overview,
+            'readiness' => $readiness,
+            'subject_performance' => $subjectPerformance,
+            'revision_queue' => $revisionQueue,
+            'trends' => $trends,
+            'ongoing_session' => $ongoingSession,
+        ]);
+        $recommendation = $coach['enabled']
+            ? $recommendationService->fromCoach($user, $coach)
+            : $recommendationService->nextStep($user);
+        $target = $coach['enabled']
+            ? $recommendationService->todayTargetFromCoach($coach, $overview)
+            : $recommendationService->todayTarget($user);
 
         $exams = Exam::query()
             ->where('status', 'active')
@@ -130,11 +146,12 @@ class StudentDashboardService
             'today_target' => $target,
             'overview' => $overview,
             'readiness' => $readiness,
+            'coach' => $coach,
             'recommendation' => $recommendation,
             'subjects' => $subjectPerformance->values()->all(),
             'trends' => $trends,
             'revision_queue' => $revisionQueue->values()->all(),
-            'ongoing_session' => $user->practiceSessions()->where('status', 'in_progress')->latest()->first(),
+            'ongoing_session' => $ongoingSession,
             'latest_mock_attempt' => $user->mockAttempts()->latest()->first(),
             'mock_attempt_history' => $mockAttemptHistory->values()->all(),
             'notifications' => $user->notificationsFeed()->latest()->take(5)->get(['id', 'title', 'body', 'type', 'action_url']),
@@ -337,8 +354,8 @@ class StudentDashboardService
                 'cta' => 'Improve Now',
                 'tone' => 'orange',
                 'image_url' => null,
-                'action_type' => 'practice',
-                'payload' => $this->practicePayload($user, data_get($recommendation, 'payload.subject_id'), data_get($recommendation, 'payload.topic_id'), 'mixed', $this->practiceQuestionCount($user, 15)),
+                'action_type' => $recommendation['action_type'] ?? 'practice',
+                'payload' => $recommendation['payload'] ?? [],
             ],
             [
                 'id' => 'exam-banner',
@@ -389,36 +406,55 @@ class StudentDashboardService
 
     protected function buildMentorUi(Collection $catalogSubjects, Collection $subjectPerformance, array $recommendation, Collection $revisionQueue, User $user): array
     {
+        if ($user->topicGlobalWeaknesses()->doesntExist() && $user->mockAttempts()->where('status', 'submitted')->exists()) {
+            app(WeaknessMaintenanceService::class)->rebuildForUser($user->fresh());
+        } elseif (
+            $user->topicGlobalWeaknesses()->whereNotNull('last_practice_date')->doesntExist()
+            && ($user->topicPerformances()->exists() || $user->practiceSessions()->where('status', 'completed')->exists())
+        ) {
+            app(CoverageGapService::class)->syncUserTopicActivity($user->fresh());
+        }
+
         $toneCycle = ['blue', 'orange', 'green', 'violet'];
+        $coverageGapService = app(CoverageGapService::class);
+        $mentorPracticeService = app(MentorPracticeService::class);
         $weakest = $subjectPerformance->sortBy('accuracy')->first();
-        $heroSubject = $catalogSubjects->firstWhere('id', (int) data_get($recommendation, 'payload.subject_id'))
+        $heroRecommendation = $mentorPracticeService->weakestTopicRecommendation($user);
+        $heroTopicRow = $heroRecommendation['topic'];
+        $heroSubject = $catalogSubjects->firstWhere('id', (int) ($heroTopicRow?->topic?->subject_id ?? data_get($recommendation, 'payload.subject_id')))
             ?: ($weakest ? $catalogSubjects->firstWhere('id', (int) $weakest['id']) : null)
             ?: $catalogSubjects->first();
+        $heroPayload = $heroRecommendation['payload'];
+        $heroQuestionCount = (int) ($heroPayload['question_count'] ?? 4);
 
-        $heroTopic = collect($heroSubject['topics'] ?? [])->sortByDesc('questions_count')->first();
-        $heroQuestionCount = $this->practiceQuestionCount($user, 10);
-        $heroPayload = $this->practicePayload(
-            $user,
-            $heroSubject['id'] ?? null,
-            $heroTopic['id'] ?? null,
-            $heroTopic ? 'topic' : 'subject',
-            $heroQuestionCount
-        );
-
-        $coverageSubject = $catalogSubjects->firstWhere('id', (int) ($weakest['id'] ?? 0)) ?: $heroSubject;
-        $coverageTopic = collect($coverageSubject['topics'] ?? [])->sortByDesc('questions_count')->first();
+        $coverageGap = $coverageGapService->getCoverageGap($user);
+        $coveragePayload = $coverageGapService->buildPracticePayload($user, $coverageGap);
+        $coverageTopTopics = collect($coverageGap['top_topics'] ?? []);
+        $coverageTodayPack = collect($coverageGap['today_pack'] ?? []);
+        $discoveryLane = $coverageGapService->getDiscoveryLane($user);
+        $discoveryPayload = $coverageGapService->buildDiscoveryPayload($user, $discoveryLane);
+        $discoveryTopTopics = collect($discoveryLane['top_topics'] ?? []);
+        $discoveryTodayPack = collect($discoveryLane['today_pack'] ?? []);
+        $improvementSet = $mentorPracticeService->fullImprovementSet($user);
 
         $subjectCards = $catalogSubjects
             ->take(10)
             ->values()
-            ->map(function (array $subject, int $index) use ($subjectPerformance, $toneCycle, $user) {
+            ->map(function (array $subject, int $index) use ($subjectPerformance, $toneCycle, $user, $coverageGapService, $mentorPracticeService) {
                 $stats = $subjectPerformance->firstWhere('id', $subject['id']);
                 $accuracy = (float) ($stats['accuracy'] ?? 0);
                 $attempts = (int) ($stats['attempts'] ?? 0);
                 $avgTime = (float) ($stats['avg_time'] ?? 0);
                 $studyHours = round(($attempts * $avgTime) / 3600, 1);
-                $primaryTopic = collect($subject['topics'] ?? [])->sortByDesc('questions_count')->first();
-                $questionCount = $this->practiceQuestionCount($user, 10);
+                $subjectHero = $mentorPracticeService->weakestTopicRecommendation($user, (int) $subject['id']);
+                $questionCount = (int) data_get($subjectHero, 'payload.question_count', 4);
+                $subjectCoverage = $coverageGapService->getCoverageGap($user, (int) $subject['id']);
+                $subjectCoveragePayload = $coverageGapService->buildPracticePayload($user, $subjectCoverage, (int) $subject['id']);
+                $subjectTopTopics = collect($subjectCoverage['top_topics'] ?? []);
+                $subjectDiscovery = $coverageGapService->getDiscoveryLane($user, (int) $subject['id']);
+                $subjectDiscoveryPayload = $coverageGapService->buildDiscoveryPayload($user, $subjectDiscovery, (int) $subject['id']);
+                $subjectDiscoveryTopTopics = collect($subjectDiscovery['top_topics'] ?? []);
+                $subjectImprovement = $mentorPracticeService->fullImprovementSet($user, (int) $subject['id']);
 
                 return [
                     'title' => $subject['name'],
@@ -426,19 +462,23 @@ class StudentDashboardService
                     'tone' => $toneCycle[$index % count($toneCycle)],
                     'subject_id' => $subject['id'],
                     'subject_name' => $subject['name'],
-                    'topic_name' => $primaryTopic['name'] ?? 'Focused practice',
+                    'topic_name' => $subjectHero['label'] ?? 'Focused practice',
                     'readiness' => (int) round(max(25, min(98, $accuracy > 0 ? $accuracy : 48))),
-                    'readinessMeta' => $questionCount.' Questions | '.max(8, $questionCount - 1).' mins',
+                    'readinessMeta' => $questionCount.' Questions | Focused weakest topic',
                     'trendLabel' => $stats['mastery'] ?? 'Recovering',
                     'studyTime' => ($studyHours > 0 ? rtrim(rtrim(number_format($studyHours, 1), '0'), '.') : '0').' hrs',
-                    'heroMeta' => $questionCount.' Questions | '.max(8, $questionCount - 1).' mins',
-                    'coverageSystem' => $attempts > 0
-                        ? 'Repeated accuracy drop detected in recent attempts.'
-                        : 'Fresh subject, start with one focused pass.',
-                    'fullMeta' => $this->practiceQuestionCount($user, 20).' Questions | '.max(14, $this->practiceQuestionCount($user, 20)).' mins',
-                    'hero_payload' => $this->practicePayload($user, $subject['id'], $primaryTopic['id'] ?? null, $primaryTopic ? 'topic' : 'subject', $questionCount),
-                    'coverage_payload' => $this->practicePayload($user, $subject['id'], $primaryTopic['id'] ?? null, $primaryTopic ? 'topic' : 'subject', $questionCount),
-                    'improvement_payload' => $this->practicePayload($user, $subject['id'], null, 'mixed', $this->practiceQuestionCount($user, 20)),
+                    'heroMeta' => $subjectHero['meta'] ?? ($questionCount.' Questions | Weakest topic focus'),
+                    'discoverySystem' => $this->discoveryLaneNote($subjectDiscovery, $subject['name']),
+                    'coverageSystem' => $this->coverageGapNote($subjectCoverage, $subject['name']),
+                    'fullMeta' => $subjectImprovement['meta'] ?? '10 Questions | 4 coverage + 6 weak topics',
+                    'hero_payload' => $subjectHero['payload'],
+                    'discovery_payload' => $subjectDiscoveryPayload,
+                    'discovery_label' => $this->discoveryLaneLabel($subjectDiscoveryTopTopics),
+                    'discovery_meta' => $this->discoveryLaneMeta($subjectDiscoveryPayload, $subjectDiscoveryTopTopics),
+                    'coverage_payload' => $subjectCoveragePayload,
+                    'coverage_label' => $this->coverageGapLabel($subjectTopTopics),
+                    'coverage_meta' => $this->coverageGapMeta($subjectCoveragePayload, $subjectTopTopics),
+                    'improvement_payload' => $subjectImprovement['payload'],
                 ];
             })
             ->all();
@@ -449,31 +489,44 @@ class StudentDashboardService
                 'title' => 'AI Recommended',
                 'copy' => 'Based on your recent performance',
                 'subject' => $heroSubject['name'] ?? 'General Practice',
-                'topic' => $heroTopic['name'] ?? 'Mixed Coverage',
-                'tag' => $weakest ? 'Weak Topic' : 'Next Best Step',
-                'meta' => $heroQuestionCount.' Questions | '.max(8, $heroQuestionCount - 1).' mins',
-                'progress' => max(22, min(92, (int) round($recommendation['payload']['count'] ?? data_get($weakest, 'accuracy', 56)))),
-                'reason' => $recommendation['reason'] ?? 'A guided practice burst will sharpen your score faster.',
+                'topic' => $heroTopicRow?->topic?->name ?? 'Weakest Topic',
+                'tag' => $heroTopicRow ? 'Weakest Topic' : 'Next Best Step',
+                'meta' => $heroRecommendation['meta'] ?? ($heroQuestionCount.' Questions | Weakest topic focus'),
+                'progress' => max(22, min(92, (int) round(($heroTopicRow?->final_rank ?? $recommendation['payload']['count'] ?? data_get($weakest, 'accuracy', 56))))),
+                'reason' => $heroTopicRow
+                    ? 'This topic is your highest-priority weak area based on the final global index.'
+                    : ($recommendation['reason'] ?? 'A guided practice burst will sharpen your score faster.'),
                 'payload' => $heroPayload,
             ],
             'mini_cards' => [
                 [
                     'eyebrow' => 'Suggested by AI',
+                    'title' => 'New Coverage',
+                    'description' => $this->discoveryLaneLabel($discoveryTodayPack),
+                    'meta' => $this->discoveryLaneMeta($discoveryPayload, $discoveryTopTopics),
+                    'cta' => $discoveryPayload ? 'Start New Topics' : 'All Topics Covered',
+                    'tone' => 'green',
+                    'payload' => $discoveryPayload,
+                    'note' => $this->discoveryLaneNote($discoveryLane),
+                ],
+                [
+                    'eyebrow' => 'Suggested by AI',
                     'title' => 'Coverage Gap',
-                    'description' => $coverageTopic['name'] ?? 'Reviewing missed topics',
-                    'meta' => $this->practiceQuestionCount($user, 10).' Questions | '.max(8, $this->practiceQuestionCount($user, 10) - 2).' mins',
-                    'cta' => 'Review Gaps',
+                    'description' => $this->coverageGapLabel($coverageTodayPack),
+                    'meta' => $this->coverageGapMeta($coveragePayload, $coverageTopTopics),
+                    'cta' => $coveragePayload ? 'Review Gaps' : 'No Gaps Yet',
                     'tone' => 'blue',
-                    'payload' => $this->practicePayload($user, $coverageSubject['id'] ?? null, $coverageTopic['id'] ?? null, $coverageTopic ? 'topic' : 'subject', $this->practiceQuestionCount($user, 10)),
+                    'payload' => $coveragePayload,
+                    'note' => $this->coverageGapNote($coverageGap),
                 ],
                 [
                     'eyebrow' => 'Suggested by AI',
                     'title' => 'Smart Practice Set',
-                    'description' => $revisionQueue->count() > 0 ? 'Mix revision and weak areas' : 'Improve overall score',
-                    'meta' => $this->practiceQuestionCount($user, 20).' Questions | '.max(15, $this->practiceQuestionCount($user, 20) + 5).' mins',
+                    'description' => $revisionQueue->count() > 0 ? '4 coverage + 6 weak topics' : '10 focused improvement questions',
+                    'meta' => $improvementSet['meta'] ?? '10 Questions | 4 coverage + 6 weak topics',
                     'cta' => 'Boost Score',
                     'tone' => 'violet',
-                    'payload' => $this->practicePayload($user, null, null, 'mixed', $this->practiceQuestionCount($user, 20)),
+                    'payload' => $improvementSet['payload'],
                 ],
             ],
             'subject_cards' => $subjectCards,
@@ -790,6 +843,123 @@ class StudentDashboardService
             'language' => $user->preferred_language ?: 'english',
             'explanation_mode' => 'smart',
         ];
+    }
+
+    protected function coverageGapLabel(Collection $topics): string
+    {
+        if ($topics->isEmpty()) {
+            return 'No revision gaps right now';
+        }
+
+        $names = $topics
+            ->pluck('topic_name')
+            ->filter()
+            ->take(2)
+            ->values();
+
+        if ($names->isEmpty()) {
+            return 'Top revision topics ready';
+        }
+
+        $remaining = max(0, $topics->count() - $names->count());
+
+        return $remaining > 0
+            ? $names->implode(', ').' +'.$remaining.' more'
+            : $names->implode(', ');
+    }
+
+    protected function coverageGapNote(array $coverageGap, ?string $scopeLabel = null): string
+    {
+        if (! empty($coverageGap['message'])) {
+            return (string) $coverageGap['message'];
+        }
+
+        $topTopics = collect($coverageGap['top_topics'] ?? []);
+        $first = $topTopics->first();
+        if (! $first) {
+            return 'Practice one mock or revision set first, then this pack will become more specific.';
+        }
+
+        $prefix = $scopeLabel ? $scopeLabel.' needs revision in' : 'Revision is due in';
+
+        return sprintf(
+            '%s %s after %d days. Pack covers %d revision topics.',
+            $prefix,
+            (string) ($first['topic_name'] ?? 'this topic'),
+            (int) ($first['days_since'] ?? 0),
+            max(1, $topTopics->count())
+        );
+    }
+
+    protected function coverageGapMeta(?array $payload, Collection $topics): string
+    {
+        if (! $payload) {
+            return 'No active revision gap pack';
+        }
+
+        return sprintf(
+            '%d Questions | Top %d topics',
+            (int) ($payload['question_count'] ?? data_get(config('coverage_gap'), 'question_pack.question_count', 20)),
+            max(1, $topics->count())
+        );
+    }
+
+    protected function discoveryLaneLabel(Collection $topics): string
+    {
+        if ($topics->isEmpty()) {
+            return 'All mapped topics are already covered enough';
+        }
+
+        $names = $topics
+            ->pluck('topic_name')
+            ->filter()
+            ->take(2)
+            ->values();
+
+        if ($names->isEmpty()) {
+            return 'New or under-covered topics ready';
+        }
+
+        $remaining = max(0, $topics->count() - $names->count());
+
+        return $remaining > 0
+            ? $names->implode(', ').' +'.$remaining.' more'
+            : $names->implode(', ');
+    }
+
+    protected function discoveryLaneNote(array $discoveryLane, ?string $scopeLabel = null): string
+    {
+        if (! empty($discoveryLane['message'])) {
+            return (string) $discoveryLane['message'];
+        }
+
+        $topTopics = collect($discoveryLane['top_topics'] ?? []);
+        $first = $topTopics->first();
+        if (! $first) {
+            return 'No fresh topic suggestions are needed right now.';
+        }
+
+        $prefix = $scopeLabel ? $scopeLabel.' still has new or lightly covered topics like' : 'New coverage is still pending in';
+
+        return sprintf(
+            '%s %s. Pack opens %d new or lightly covered topics first.',
+            $prefix,
+            (string) ($first['topic_name'] ?? 'this topic'),
+            max(1, $topTopics->count())
+        );
+    }
+
+    protected function discoveryLaneMeta(?array $payload, Collection $topics): string
+    {
+        if (! $payload) {
+            return 'No new-topic pack needed';
+        }
+
+        return sprintf(
+            '%d Questions | Top %d new or lightly covered topics',
+            (int) ($payload['question_count'] ?? data_get(config('coverage_gap'), 'discovery.question_pack.question_count', 20)),
+            max(1, $topics->count())
+        );
     }
 
     protected function assetUrl(?string $path): ?string

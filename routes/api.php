@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\MockAttemptController;
 use App\Http\Controllers\Api\PracticeSessionController;
 use App\Http\Controllers\Api\StudentApiController;
+use App\Http\Controllers\Api\ViniChatController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/mobile/login', [AuthController::class, 'login']);
@@ -34,4 +35,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mock-attempts/{mockAttempt}/resume', [MockAttemptController::class, 'resume']);
     Route::post('/mock-attempts/{mockAttempt}/violation', [MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
+
+    Route::post('/v1/ai/chat', [ViniChatController::class, 'chat']);
 });

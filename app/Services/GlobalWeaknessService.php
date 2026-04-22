@@ -113,7 +113,14 @@ class GlobalWeaknessService
             ->whereNotIn('topic_id', $validTopicIds)
             ->delete();
 
-        return $results;
+        app(CoverageGapService::class)->syncUserTopicActivity($user);
+
+        return UserTopicGlobalWeakness::query()
+            ->with('topic.subject')
+            ->where('user_id', $user->id)
+            ->orderByDesc('final_rank')
+            ->orderByDesc('global_weakness')
+            ->get();
     }
 
     public function topWeakTopicsForUser(User $user, int $limit = 50): Collection
