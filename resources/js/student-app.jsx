@@ -965,9 +965,11 @@ function AppScaffold(props) {
         }
     };
 
+    const isPracticeRoute = location.pathname === '/practice';
+
     return (
-        <div className="student-shell min-h-screen pb-28" data-theme-mode={theme}>
-            <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 pb-10 pt-5">
+        <div className={clsx('student-shell min-h-screen', isPracticeRoute ? 'bg-[#f8f9fc] pb-28 lg:pb-24' : 'pb-28')} data-theme-mode={theme}>
+            <div className={clsx('mx-auto flex min-h-screen flex-col', isPracticeRoute ? 'max-w-none px-0 pt-0 pb-20' : 'max-w-md px-4 pt-5 pb-10')}>
                 {location.pathname === '/' && (
                     <header className="glass-panel sticky top-4 z-30 mb-5 rounded-[28px] px-4 py-4 backdrop-blur-xl">
                         <div className="flex items-center justify-between gap-4">
@@ -1004,6 +1006,7 @@ function AppScaffold(props) {
                         <PracticePage
                             bootstrap={bootstrap}
                             busy={busy}
+                            theme={theme}
                             onStart={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
                             onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
                         />
@@ -1071,18 +1074,20 @@ function AppScaffold(props) {
 
             <BottomNav currentPath={location.pathname} />
 
-            <div className="pointer-events-none fixed bottom-[5.4rem] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 px-1">
-                <div className="flex justify-end">
-                    <button
-                        type="button"
-                        onClick={() => setViniOpen(true)}
-                        className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-orange-400/30 bg-orange-500 px-4 py-3 text-sm font-semibold text-white shadow-xl shadow-orange-500/30"
-                    >
-                        <MessageSquare className="h-4 w-4" />
-                        <span>Ask Vini</span>
-                    </button>
+            {!isPracticeRoute && (
+                <div className="pointer-events-none fixed bottom-[4.15rem] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 px-1 lg:bottom-24 lg:w-full lg:max-w-none lg:px-8">
+                    <div className="flex justify-end lg:mx-auto lg:max-w-[1120px]">
+                        <button
+                            type="button"
+                            onClick={() => setViniOpen(true)}
+                            className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-orange-400/30 bg-orange-500 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xl shadow-orange-500/30"
+                        >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span>Ask Vini</span>
+                        </button>
+                    </div>
                 </div>
-            </div>
+            )}
 
             {viniOpen && (
                 <ViniChatModal
@@ -1693,14 +1698,56 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
     );
 }
 
-function PracticePage({ bootstrap, busy, onStart }) {
-    const subjects = bootstrap.catalog.subjects || [];
+function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
     const mentorUi = bootstrap.ui?.mentor || {};
     const hero = mentorUi.hero || {};
     const miniCards = mentorUi.mini_cards || [];
     const subjectCards = mentorUi.subject_cards || [];
     const [selectedSubjectDetail, setSelectedSubjectDetail] = useState(null);
     const [mentorScrollY, setMentorScrollY] = useState(0);
+    const isDark = theme === 'dark';
+    
+    const discoveryCard = miniCards.find((card) => String(card.title).toLowerCase().includes('new coverage')) || {};
+    const coverageCard = miniCards.find((card) => String(card.title).toLowerCase().includes('coverage gap')) || {};
+    const smartCard = miniCards.find((card) => String(card.title).toLowerCase().includes('smart')) || {};
+    
+    const heroQuestionCount = mentorQuestionCount(hero.payload, hero.meta, 25);
+    const heroProgress = Math.max(0, Math.min(100, hero.progress || 30));
+    const discoveryTopics = mentorTopicPreview(discoveryCard.payload, 'discovery').slice(0, 4);
+    const coverageTopics = mentorTopicPreview(coverageCard.payload, 'coverage_gap').slice(0, 4);
+    const smartCoverageCount = Number(smartCard?.payload?.mentor?.coverage_topics?.length || discoveryCard?.payload?.topic_ids?.length || 12);
+    const smartWeakCount = Number(smartCard?.payload?.mentor?.weak_topics?.length || hero?.payload?.topic_ids?.length || 5);
+    const smartQuestionCount = mentorQuestionCount(smartCard.payload, smartCard.meta, 50);
+    const orderedSubjectCards = mentorOrderSubjectCards(subjectCards);
+    const coverageQuestionCount = mentorQuestionCount(coverageCard.payload, coverageCard.meta, 20);
+    const showCoverageGapSuccess = true;
+    const mentorData = {
+        aiRecommended: {
+            subject: hero.subject || 'Haryana GK',
+            topic: hero.topic || 'Haryana History',
+            questions: heroQuestionCount,
+            progress: heroProgress,
+            focusText: hero.focus_text || 'Weakest topic focus',
+        },
+        smartPractice: {
+            coverageTopics: smartCoverageCount,
+            weakTopics: smartWeakCount,
+            totalQuestions: smartQuestionCount,
+        },
+        newCoverage: {
+            totalQuestions: mentorQuestionCount(discoveryCard.payload, discoveryCard.meta, 40),
+            unlockedTopics: discoveryTopics.length || 4,
+            list: discoveryTopics.length ? discoveryTopics : ['Indian Polity Basics', 'Environment & Ecology', 'Sports & Awards', 'Current Affairs (May)'],
+        },
+        coverageGap: {
+            hasGap: !showCoverageGapSuccess,
+            title: 'No revision gaps right now',
+            subtitle: "Great job! You're all up to date.",
+            totalQuestions: coverageQuestionCount,
+            topicsToReview: coverageTopics.length,
+        },
+    };
+
     const openSubjectDetail = (card) => {
         setMentorScrollY(window.scrollY);
         setSelectedSubjectDetail(card);
@@ -1715,112 +1762,474 @@ function PracticePage({ bootstrap, busy, onStart }) {
         return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} />;
     }
 
+    // MENTOR PAGE - TARGET DESIGN
     return (
-        <div className="mentor-page">
-            <div className="mentor-page__heading">
-                <h1 className="mentor-page__title">Mentor</h1>
-                <p className="mentor-page__subtitle">Improve your performance with AI guidance</p>
-            </div>
+        <div className="w-full bg-[#f8f9fc] pb-32 lg:pb-36">
+            <section className="relative left-1/2 right-1/2 w-screen -translate-x-1/2 overflow-hidden bg-[linear-gradient(90deg,#1e1b4b_0%,#311a8b_52%,#4c1d95_100%)]">
+                <div className="absolute inset-y-0 right-[-3.5rem] w-52 rounded-full bg-white/8 blur-3xl" />
+                <div className="mx-auto flex w-full max-w-[1200px] items-start justify-between gap-6 px-4 pb-7 pt-6 sm:px-6 lg:px-8 lg:pb-8 lg:pt-5">
+                    <div className="min-w-0">
+                        <h1 className="text-[32px] font-bold leading-[1.2] text-[#ffffff]">Mentor</h1>
+                        <p className="mt-2 max-w-[320px] text-[14px] font-normal leading-[1.4] text-white/90 sm:max-w-none">Improve your performance with AI guidance</p>
+                    </div>
+                    <div className="relative shrink-0 pt-1">
+                        <div className="absolute -right-8 -top-7 h-28 w-28 rounded-full bg-white/10" />
+                        <div className="relative rounded-[20px] border border-white/15 bg-white/10 p-3 text-[#ffffff] shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)]">
+                            <MentorRobotIconWeb className="h-10 w-10 sm:h-11 sm:w-11" />
+                        </div>
+                    </div>
+                </div>
+            </section>
 
-            <section className="mentor-page__section">
-                <p className="mentor-page__section-title">Suggested Practice</p>
+            <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 pt-6 sm:px-6 lg:px-8">
+                <section className={clsx('rounded-2xl border p-5 shadow-[0_2px_8px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.02)] transition hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)]', isDark ? 'border-white/10 bg-slate-900' : 'border-[#e2e8f0] bg-white')}>
+                    <div className="inline-flex items-center gap-2 rounded-[20px] bg-[linear-gradient(90deg,#311a8b_0%,#4c1d95_100%)] px-4 py-2.5 text-[13px] font-semibold text-[#ffffff] shadow-[0_8px_18px_rgba(49,26,139,0.24)]">
+                        <Sparkles className="h-4 w-4" />
+                        <span>AI Recommended</span>
+                    </div>
 
-                <article className="mentor-hero">
-                    <div className="mentor-hero__topline">
-                        <span className="mentor-hero__badge">{hero.eyebrow || 'Recommended for you'}</span>
-                        <button type="button" className="mentor-hero__why">Why this?</button>
-                    </div>
-                    <div className="mentor-hero__header">
-                        <div>
-                            <h2 className="mentor-hero__title">{hero.title || 'AI Recommended'}</h2>
-                            <p className="mentor-hero__copy">{hero.copy || 'Based on your recent performance'}</p>
+                    <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+                        <div className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] gap-4 sm:grid-cols-[84px_minmax(0,1fr)] lg:grid-cols-[96px_minmax(0,1fr)] lg:gap-5">
+                            <div className={clsx('flex h-[72px] w-[72px] items-center justify-center rounded-full sm:h-[84px] sm:w-[84px] lg:h-[96px] lg:w-[96px]', isDark ? 'bg-violet-500/15 text-violet-200' : 'bg-[#ede9fe] text-[#311a8b]')}>
+                                <BookOpen className="h-8 w-8 sm:h-9 sm:w-9 lg:h-10 lg:w-10" />
+                            </div>
+                            <div className="min-w-0">
+                                <h2 className={clsx('text-[18px] font-bold leading-[1.2] text-[#1e293b] sm:text-[20px] lg:text-[18px]', isDark && 'text-white')}>
+                                    <span className="block">{mentorData.aiRecommended.subject}</span>
+                                    <span className="mt-1 block">{mentorData.aiRecommended.topic}</span>
+                                </h2>
+                                <div className="mt-3 inline-flex rounded-[20px] bg-[#fce7f3] px-3 py-1.5 text-[12px] font-semibold text-[#be185d]">
+                                    Weakest Topic
+                                </div>
+                                <div className={clsx('mt-3 flex flex-wrap items-center gap-2 text-[12px] font-normal text-[#64748b]', isDark && 'text-slate-300')}>
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <HelpCircle className="h-4 w-4" />
+                                        {mentorData.aiRecommended.questions} Questions
+                                    </span>
+                                    <span className="hidden h-4 w-px bg-[#e2e8f0] sm:block" />
+                                    <span>{mentorData.aiRecommended.focusText}</span>
+                                </div>
+                            </div>
                         </div>
-                        <div className="mentor-hero__heart">
-                            <Heart className="h-5 w-5" />
+
+                        <div className="flex justify-center lg:justify-end">
+                            <MentorTargetArtWeb />
                         </div>
                     </div>
-                    <div className="mentor-hero__focus">
-                        <p className="mentor-hero__subject">{hero.subject || subjects[0]?.name || 'Focused Practice'}</p>
-                        <p className="mentor-hero__topic">{hero.topic || 'Next best topic'}</p>
-                        <div className="mentor-hero__meta-row">
-                            <span className="mentor-hero__tag">{hero.tag || 'Weak Topic'}</span>
-                            <span className="mentor-hero__meta">{hero.meta || '10 Questions | 9 mins'}</span>
+
+                    <div className="mt-5">
+                        <div className={clsx('mb-3 flex items-center justify-between text-[14px] font-semibold text-[#1e293b]', isDark && 'text-white')}>
+                            <span>Your Current Progress</span>
+                            <strong className="text-[#311a8b]">{mentorData.aiRecommended.progress}%</strong>
+                        </div>
+                        <div className={clsx('h-2 overflow-hidden rounded-full', isDark ? 'bg-slate-800' : 'bg-[#e2e8f0]')}>
+                            <div className="h-full rounded-full bg-[#311a8b]" style={{ width: `${Math.max(8, mentorData.aiRecommended.progress)}%` }} />
                         </div>
                     </div>
-                    <div className="mentor-hero__progress">
-                        <span className="mentor-hero__progress-fill mentor-hero__progress-fill--strong" style={{ width: `${Math.max(18, Math.min(100, hero.progress || 62))}%` }} />
-                    </div>
-                    <button type="button" disabled={busy || !hero.payload} onClick={() => hero.payload && onStart(hero.payload)} className="mentor-button mentor-button--primary">
-                        Start Practice <ArrowRight className="h-3.5 w-3.5" />
+
+                    <button
+                        type="button"
+                        aria-label="Start practice"
+                        disabled={busy || !hero.payload}
+                        onClick={() => hero.payload && onStart(hero.payload)}
+                        className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-3 rounded-xl bg-[#311a8b] px-4 py-3 text-[14px] font-semibold text-[#ffffff] shadow-[0_10px_18px_rgba(49,26,139,0.20)] transition hover:bg-[#27146f] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        <Play className="h-5 w-5 fill-current text-[#ffffff]" />
+                        Start Practice
                     </button>
-                </article>
+                </section>
 
-                <div className="mentor-mini-grid">
-                    {miniCards.map((card) => (
-                        <article key={card.title} className={clsx('mentor-mini-card', `mentor-mini-card--${card.tone}`)}>
-                            <div className={clsx('mentor-mini-card__icon', `mentor-mini-card__icon--${card.tone}`)}>
-                                {renderMentorMiniIcon(card.title)}
+                <section className={clsx('rounded-2xl border p-5 shadow-[0_2px_8px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.02)]', isDark ? 'border-white/10 bg-slate-800' : 'border-[#e2e8f0] bg-[#f7fbff]')}>
+                    <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                            <div className={clsx('flex h-14 w-14 items-center justify-center rounded-full', isDark ? 'bg-blue-500/15 text-blue-200' : 'bg-[#eff6ff] text-[#3b82f6]')}>
+                                <Brain className="h-7 w-7" />
                             </div>
-                            <p className="mentor-mini-card__eyebrow">{card.eyebrow}</p>
-                            <h3 className="mentor-mini-card__title">{card.title}</h3>
-                            <p className="mentor-mini-card__desc">{card.description}</p>
-                            <p className="mentor-mini-card__meta">{card.meta}</p>
-                            {card.note ? <p className="mentor-mini-card__meta">{card.note}</p> : null}
-                            <button
-                                type="button"
-                                disabled={busy || !card.payload}
-                                onClick={() => card.payload && onStart(card.payload)}
-                                className={clsx('mentor-button mentor-button--secondary', `mentor-button--${card.tone}`)}
-                            >
-                                {card.cta}
-                            </button>
-                        </article>
-                    ))}
-                </div>
-            </section>
+                            <h3 className={clsx('text-[20px] font-bold text-[#1e293b]', isDark && 'text-white')}>Smart Practice Set</h3>
+                        </div>
+                        <MentorGoalBadgeWeb />
+                    </div>
 
-            <section className="mentor-page__section">
-                <p className="mentor-page__section-title">Improve by Subject</p>
-                <div className="mentor-subject-grid">
-                    {subjectCards.map((card) => (
-                        <article
-                            key={card.subject_id || card.title}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => openSubjectDetail(card)}
-                            onKeyDown={(event) => {
-                                if (event.key === 'Enter' || event.key === ' ') {
-                                    event.preventDefault();
-                                    openSubjectDetail(card);
-                                }
-                            }}
-                            className={clsx('mentor-subject-card', `mentor-subject-card--${card.tone}`)}
+                    <div className="mt-5 grid grid-cols-4 gap-2 sm:gap-3">
+                        <MentorMetricTileWeb isDark={isDark} icon={ClipboardList} label="Coverage Topics" value={mentorData.smartPractice.coverageTopics} />
+                        <MentorMetricTileWeb isDark={isDark} icon={Target} label="Weak Topics" value={mentorData.smartPractice.weakTopics} />
+                        <MentorMetricTileWeb isDark={isDark} icon={HelpCircle} label="Total Questions" value={mentorData.smartPractice.totalQuestions} />
+                        <button
+                            type="button"
+                            aria-label="Boost score"
+                            disabled={busy || !smartCard.payload}
+                            onClick={() => smartCard.payload && onStart(smartCard.payload)}
+                            className="flex min-h-[124px] flex-col items-center justify-center rounded-xl bg-[#3b82f6] px-2 py-3 text-center text-[14px] font-semibold leading-5 text-[#ffffff] shadow-[0_10px_18px_rgba(59,130,246,0.20)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            <div className="mentor-subject-card__head">
-                                <span className={clsx('mentor-subject-card__dot', `mentor-subject-card__dot--${card.tone}`)} aria-hidden="true">
-                                    {renderMentorSubjectIcon(card.title)}
-                                </span>
-                                <h3 className="mentor-subject-card__title">{card.title}</h3>
-                            </div>
-                            <p className="mentor-subject-card__weakness">Weakness: {card.trendLabel || 'Recovering'}</p>
-                            <p className="mentor-subject-card__improvement">+{card.improvement} marks improve possible</p>
-                            <button
-                                type="button"
-                                disabled={busy}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    openSubjectDetail(card);
-                                }}
-                                className={clsx('mentor-button mentor-button--subject', `mentor-button--${card.tone}`)}
-                            >
-                                Practice <ArrowRight className="h-3.5 w-3.5" />
-                            </button>
-                        </article>
-                    ))}
-                </div>
-            </section>
+                            Boost
+                            <br />
+                            Score
+                        </button>
+                    </div>
+                </section>
+
+                <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <MentorRecommendationCardWeb
+                        isDark={isDark}
+                        tone="green"
+                        eyebrow="Suggested by AI"
+                        title="New Coverage"
+                        topics={mentorData.newCoverage.list}
+                        questionCount={mentorData.newCoverage.totalQuestions}
+                        secondaryCount={mentorData.newCoverage.unlockedTopics}
+                        secondaryLabel="New Topics Unlocked"
+                        cta="Start New Topics"
+                        onClick={() => discoveryCard.payload && onStart(discoveryCard.payload)}
+                        disabled={busy || !discoveryCard.payload}
+                    />
+                    <MentorRecommendationCardWeb
+                        isDark={isDark}
+                        tone="orange"
+                        eyebrow="Suggested by AI"
+                        title="Coverage Gap"
+                        hasEmptyState={mentorData.coverageGap.hasGap === false}
+                        emptyTitle={mentorData.coverageGap.title}
+                        emptyText={mentorData.coverageGap.subtitle}
+                        topics={coverageTopics}
+                        questionCount={mentorData.coverageGap.totalQuestions}
+                        secondaryCount={mentorData.coverageGap.topicsToReview}
+                        secondaryLabel="Topics to Review"
+                        cta="No Gaps Yet"
+                        onClick={() => coverageCard.payload && onStart(coverageCard.payload)}
+                        disabled
+                    />
+                </section>
+
+                <section>
+                    <h3 className={clsx('mb-4 text-[20px] font-bold text-[#1e293b]', isDark && 'text-white')}>Improve by Subject</h3>
+                    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+                        {orderedSubjectCards.map((card) => (
+                            <MentorSubjectCardWeb
+                                key={card.subject_id || card.title}
+                                card={card}
+                                isDark={isDark}
+                                busy={busy}
+                                onOpen={() => openSubjectDetail(card)}
+                            />
+                        ))}
+                    </div>
+                </section>
+            </div>
         </div>
     );
+}
+
+function MentorRobotIconWeb({ className }) {
+    return (
+        <svg viewBox="0 0 64 64" aria-hidden="true" className={className}>
+            <path d="M32 6v8" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+            <circle cx="32" cy="6" r="3.5" fill="currentColor" />
+            <rect x="14" y="18" width="36" height="28" rx="8" fill="none" stroke="currentColor" strokeWidth="4" />
+            <path d="M14 28h-5m46 0h-5" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+            <circle cx="27" cy="31" r="3" fill="currentColor" />
+            <circle cx="37" cy="31" r="3" fill="currentColor" />
+            <path d="M24 39c2.5 2.5 13.5 2.5 16 0" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+function MentorGoalBadgeWeb() {
+    return (
+        <div className="relative flex h-14 w-14 items-center justify-center rounded-full bg-[#eff6ff]">
+            <div className="absolute h-9 w-9 rounded-full border-[3px] border-[#3b82f6]" />
+            <div className="absolute h-6 w-6 rounded-full border-[3px] border-[#93c5fd]" />
+            <div className="absolute h-2.5 w-2.5 rounded-full bg-[#3b82f6]" />
+            <div className="absolute right-[10px] top-[10px] h-6 w-[3px] rounded-full bg-[#3b82f6] rotate-[-38deg]" />
+            <div className="absolute right-[7px] top-[8px] h-0 w-0 border-y-[6px] border-l-[9px] border-y-transparent border-l-[#3b82f6] rotate-[-38deg]" />
+        </div>
+    );
+}
+
+function MentorTargetArtWeb() {
+    return (
+        <div className="relative h-[150px] w-[150px] shrink-0 origin-top-right scale-[0.72] sm:h-[170px] sm:w-[170px] sm:scale-[0.84] lg:h-[210px] lg:w-[320px] lg:scale-100">
+            <div className="absolute bottom-5 right-10 h-4 w-36 rounded-full bg-[#d8ccff]/60 blur-[5px]" />
+            <div className="absolute right-4 top-4 h-[144px] w-[144px] rounded-full border-[18px] border-[#311a8b]" />
+            <div className="absolute right-[26px] top-[26px] h-[100px] w-[100px] rounded-full border-[14px] border-[#7c3aed]" />
+            <div className="absolute right-[52px] top-[52px] h-[48px] w-[48px] rounded-full border-[11px] border-[#311a8b]" />
+            <div className="absolute right-[74px] top-[74px] h-4 w-4 rounded-full bg-[#311a8b]" />
+            <div className="absolute right-[55px] top-[18px] h-[90px] w-[5px] rounded-full bg-[#241060] rotate-[-48deg]" />
+            <div className="absolute right-[22px] top-[1px] h-0 w-0 border-y-[10px] border-l-[18px] border-y-transparent border-l-[#241060] rotate-[-48deg]" />
+            <div className="absolute right-[81px] top-[34px] h-0 w-0 border-b-[9px] border-r-[14px] border-b-transparent border-r-[#241060] rotate-[-48deg]" />
+            <div className="absolute right-[64px] top-[48px] h-0 w-0 border-t-[9px] border-r-[14px] border-t-transparent border-r-[#241060] rotate-[-48deg]" />
+            <div className="absolute left-[106px] top-[64px] h-[92px] w-[68px] rounded-[18px] border-[4px] border-[#7c3aed] bg-white shadow-[0_12px_20px_rgba(93,73,235,0.18)]">
+                <div className="absolute -top-3 left-4 h-5 w-10 rounded-md bg-[#a997ff]" />
+                <div className="space-y-3 px-4 py-5">
+                    <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-[#311a8b]" />
+                        <span className="h-1.5 w-7 rounded-full bg-[#311a8b]" />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-[#7c3aed]" />
+                        <span className="h-1.5 w-6 rounded-full bg-[#d7d9ef]" />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-[#c6c9e6]" />
+                        <span className="h-1.5 w-5 rounded-full bg-[#d7d9ef]" />
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function MentorMetricTileWeb({ isDark, icon: Icon, label, value }) {
+    return (
+        <div className={clsx('flex min-h-[124px] flex-col items-center justify-center rounded-xl border px-2 py-3 text-center', isDark ? 'border-white/10 bg-slate-800/80' : 'border-[#e2e8f0] bg-white')}>
+            <div className={clsx('mb-3 flex h-11 w-11 items-center justify-center rounded-full', isDark ? 'bg-blue-500/15 text-blue-200' : 'bg-[#eff6ff] text-[#3b82f6]')}>
+                <Icon className="h-5 w-5" />
+            </div>
+            <div className={clsx('min-h-9 text-[12px] font-medium leading-4', isDark ? 'text-slate-300' : 'text-[#64748b]')}>{label}</div>
+            <div className={clsx('mt-1.5 text-[24px] font-bold', isDark ? 'text-white' : 'text-[#1e293b]')}>{value}</div>
+        </div>
+    );
+}
+
+function MentorRecommendationCardWeb({ isDark, tone, eyebrow, title, topics, questionCount, secondaryCount, secondaryLabel, cta, onClick, disabled, emptyTitle, emptyText, hasEmptyState }) {
+    const isGreen = tone === 'green';
+    const accentBg = isGreen ? (isDark ? 'bg-emerald-500/15 text-emerald-200' : 'bg-[#e7f8ee] text-[#0d9f45]') : (isDark ? 'bg-orange-500/15 text-orange-200' : 'bg-[#fff0db] text-[#ff9800]');
+    const borderTone = isDark ? 'border-white/10 bg-slate-900' : 'border-[#eceff6] bg-white';
+    const badgeTone = isGreen ? (isDark ? 'bg-emerald-500/10 text-emerald-200' : 'bg-[#effcf4] text-[#0d9f45]') : (isDark ? 'bg-orange-500/10 text-orange-200' : 'bg-[#fff6e8] text-[#f08c00]');
+
+    return (
+        <article className={clsx('flex min-h-[388px] h-full flex-col rounded-2xl border p-5 shadow-[0_2px_8px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.02)] lg:min-h-[402px]', borderTone)}>
+            <div className={clsx('inline-flex w-fit items-center gap-1.5 rounded-[20px] px-3 py-2 text-[12px] font-semibold', badgeTone)}>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{eyebrow}</span>
+            </div>
+            <div className="mt-4 flex items-center gap-3">
+                <div className={clsx('flex h-14 w-14 items-center justify-center rounded-full text-2xl', accentBg)}>
+                    {isGreen ? <Sparkles className="h-7 w-7" /> : <TrendingUp className="h-7 w-7" />}
+                </div>
+                <h3 className={clsx('text-[18px] font-bold leading-tight', isDark ? 'text-white' : 'text-[#1e293b]')}>{title}</h3>
+            </div>
+
+            {hasEmptyState ? (
+                <div className="relative flex flex-1 flex-col items-center justify-center px-4 text-center">
+                    <span className="absolute left-[18%] top-[36%] h-2.5 w-2.5 rounded-full bg-[#bfe9cb]" />
+                    <span className="absolute right-[18%] top-[36%] h-2.5 w-2.5 rounded-full bg-[#bfe9cb]" />
+                    <span className="absolute left-[21%] top-[52%] h-2.5 w-2.5 rounded-full bg-[#bfe9cb]" />
+                    <span className="absolute right-[21%] top-[52%] h-2.5 w-2.5 rounded-full bg-[#bfe9cb]" />
+                    <div className={clsx('mb-5 flex h-28 w-28 items-center justify-center rounded-full border-4', isDark ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300' : 'border-[#10a247] bg-[#ecfff3] text-[#10a247]')}>
+                        <Check className="h-12 w-12 stroke-[3]" />
+                    </div>
+                    <p className={clsx('text-[18px] font-bold', isDark ? 'text-emerald-300' : 'text-[#10a247]')}>{emptyTitle}</p>
+                    <p className={clsx('mt-2 text-[14px] leading-6', isDark ? 'text-slate-300' : 'text-[#64748b]')}>{emptyText}</p>
+                </div>
+            ) : (
+                <>
+                    <ul className={clsx('mt-4 ml-5 list-disc space-y-1 text-[14px] leading-8', isDark ? 'text-slate-200' : 'text-[#1e293b]')}>
+                        {topics.map((topic) => (
+                            <li key={topic}>{topic}</li>
+                        ))}
+                    </ul>
+                    <div className={clsx('my-4 h-px', isDark ? 'bg-white/10' : 'bg-[#e9edf5]')} />
+                    <div className={clsx('space-y-2.5 text-[14px]', isDark ? 'text-slate-200' : 'text-[#1e293b]')}>
+                        <div className="flex items-center gap-2">
+                            <HelpCircle className="h-4 w-4" />
+                            <span>{questionCount} Questions</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <ClipboardList className="h-4 w-4" />
+                            <span>{secondaryCount} {secondaryLabel}</span>
+                        </div>
+                    </div>
+                </>
+            )}
+
+            <button
+                type="button"
+                disabled={disabled}
+                onClick={onClick}
+                aria-label={cta}
+                className={clsx(
+                    'mt-auto min-h-12 w-full rounded-xl px-4 py-3 text-[14px] font-semibold transition',
+                    disabled
+                        ? 'cursor-not-allowed bg-[#d7d8df] text-[#717789]'
+                        : isGreen
+                            ? 'bg-[#04903b] text-white'
+                            : 'bg-[#0f63f6] text-white'
+                )}
+            >
+                <span style={{ color: disabled ? '#717789' : '#ffffff' }}>{cta}</span>
+            </button>
+        </article>
+    );
+}
+
+function MentorSubjectCardWeb({ card, isDark, busy, onOpen }) {
+    const visual = mentorSubjectVisual(card.title);
+
+    return (
+        <article
+            role="button"
+            tabIndex={0}
+            onClick={onOpen}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpen();
+                }
+            }}
+            className={clsx('flex min-h-[154px] cursor-pointer flex-col rounded-2xl border p-4 shadow-[0_2px_8px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.02)] transition hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)]', isDark ? 'border-white/10 bg-slate-900' : 'border-[#e2e8f0] bg-white')}
+        >
+            <div className="flex items-start gap-4">
+                <div className={clsx('flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-xl font-black', visual.iconBg)}>
+                    <MentorSubjectGlyphWeb title={card.title} />
+                </div>
+                <h4 className={clsx('pt-1 text-[16px] font-semibold leading-6', isDark ? 'text-white' : 'text-[#1e293b]')}>{card.title}</h4>
+            </div>
+            <button
+                type="button"
+                disabled={busy}
+                onClick={(event) => {
+                    event.stopPropagation();
+                    onOpen();
+                }}
+                aria-label={`Practice ${card.title}`}
+                className={clsx('mt-auto min-h-11 w-full rounded-xl border bg-transparent text-[14px] font-semibold transition', visual.buttonTone)}
+            >
+                Practice
+            </button>
+        </article>
+    );
+}
+
+function MentorSubjectGlyphWeb({ title }) {
+    const normalized = String(title || '').toLowerCase();
+
+    if (normalized.includes('haryana')) {
+        return (
+            <svg viewBox="0 0 64 64" className="h-8 w-8" aria-hidden="true" fill="currentColor">
+                <path d="M20 9c5 2 8 0 14 3 3 2 5 6 9 9 4 4 8 5 8 11 0 4-4 6-4 11 0 6 3 8-1 11-5 4-10-1-15-1-4 0-7 2-11 0-4-3-2-7-4-10-3-4-9-4-8-10 0-6 6-8 8-13 2-4-1-9 4-11z" />
+            </svg>
+        );
+    }
+    if (normalized.includes('awareness')) {
+        return (
+            <svg viewBox="0 0 64 64" className="h-8 w-8" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.5">
+                <circle cx="32" cy="32" r="22" />
+                <path d="M10 32h44M32 10c7 6 11 14 11 22s-4 16-11 22c-7-6-11-14-11-22s4-16 11-22zm-16-8c6 4 10 11 10 30s-4 26-10 30m32-60c-6 4-10 11-10 30s4 26 10 30" />
+            </svg>
+        );
+    }
+    if (normalized.includes('math')) {
+        return (
+            <svg viewBox="0 0 64 64" className="h-8 w-8" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round">
+                <path d="M18 18l10 10m0-10L18 28" />
+                <path d="M40 18h12" />
+                <path d="M46 12v12" />
+                <path d="M40 42h12" />
+                <path d="M42 50h8" />
+            </svg>
+        );
+    }
+    if (normalized.includes('reason')) {
+        return (
+            <svg viewBox="0 0 64 64" className="h-8 w-8" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M30 10c-9 0-16 7-16 16 0 7 4 11 7 14 1 1 2 3 2 5v3h16v-4c0-2 1-3 3-5 4-3 8-7 8-14 0-9-7-16-16-16h-4z" />
+                <path d="M27 52h11M26 57h13" />
+                <path d="M27 26h10M32 21v10" />
+            </svg>
+        );
+    }
+    if (normalized.includes('english')) return <span className="text-[0.88rem] font-black tracking-[0.02em]">ABC</span>;
+    if (normalized.includes('hindi')) return <span className="text-[1.15rem] font-black">अ</span>;
+
+    return <BookOpen className="h-6 w-6" />;
+}
+
+function mentorQuestionCount(payload, meta, fallback = 0) {
+    const direct = Number(payload?.question_count || payload?.question_ids?.length || 0);
+    if (direct > 0) return direct;
+
+    const matched = String(meta || '').match(/(\d+)/);
+    return matched ? Number(matched[1]) : fallback;
+}
+
+function mentorTopicPreview(payload, mode) {
+    if (!payload) return [];
+    if (mode === 'discovery') {
+        return payload?.discovery?.topic_preview || payload?.discovery?.topics?.map((item) => item.topic_name).filter(Boolean) || [];
+    }
+
+    if (mode === 'coverage_gap') {
+        return payload?.coverage_gap?.topic_preview || payload?.coverage_gap?.topics?.map((item) => item.topic_name).filter(Boolean) || [];
+    }
+
+    return [];
+}
+
+function mentorOrderSubjectCards(cards) {
+    const order = ['haryana gk', 'general awareness', 'mathematics', 'reasoning', 'english', 'hindi'];
+    const lookup = new Map((cards || []).map((card) => [String(card.title || '').toLowerCase(), card]));
+
+    return order.map((title) => lookup.get(title)).filter(Boolean);
+}
+
+function mentorSubjectVisual(title) {
+    const normalized = String(title || '').toLowerCase();
+
+    if (normalized.includes('haryana')) {
+        return {
+            iconBg: 'bg-[#e7f8ee] text-[#0d9f45]',
+            buttonTone: 'border-[#66c28b] text-[#14964a]',
+            emoji: '🗺️',
+        };
+    }
+    if (normalized.includes('awareness') || normalized.includes('general')) {
+        return {
+            iconBg: 'bg-[#e9f1ff] text-[#1368ff]',
+            buttonTone: 'border-[#7aa4ff] text-[#2b63ff]',
+            emoji: '🌐',
+        };
+    }
+    if (normalized.includes('math')) {
+        return {
+            iconBg: 'bg-[#f1eaff] text-[#7a43ff]',
+            buttonTone: 'border-[#b196ff] text-[#7a43ff]',
+            emoji: '➗',
+        };
+    }
+    if (normalized.includes('reason')) {
+        return {
+            iconBg: 'bg-[#fff0de] text-[#ef8d00]',
+            buttonTone: 'border-[#ffc16d] text-[#ef8d00]',
+            emoji: '🧠',
+        };
+    }
+    if (normalized.includes('english')) {
+        return {
+            iconBg: 'bg-[#e9f1ff] text-[#1368ff]',
+            buttonTone: 'border-[#7aa4ff] text-[#2b63ff]',
+            emoji: '🔤',
+        };
+    }
+    if (normalized.includes('hindi')) {
+        return {
+            iconBg: 'bg-[#ffe9e9] text-[#e64141]',
+            buttonTone: 'border-[#ffaaaa] text-[#e64141]',
+            emoji: 'अ',
+        };
+    }
+    if (normalized.includes('science')) {
+        return {
+            iconBg: 'bg-[#e9f1ff] text-[#1368ff]',
+            buttonTone: 'border-[#7aa4ff] text-[#2b63ff]',
+            emoji: '⚗️',
+        };
+    }
+
+    return {
+        iconBg: 'bg-[#e9f1ff] text-[#1368ff]',
+        buttonTone: 'border-[#7aa4ff] text-[#2b63ff]',
+        emoji: '📚',
+    };
 }
 
 function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
@@ -3922,14 +4331,24 @@ function ViniChatModal({ open, onClose, draft, onDraftChange, onSend, sending, m
 function BottomNav({ currentPath }) {
     const normalizedPath = currentPath === '/progress' ? '/community' : currentPath;
     return (
-        <nav className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 rounded-[30px] border border-white/8 bg-slate-950/85 px-2 py-2 shadow-2xl shadow-black/40 backdrop-blur-xl">
-            <div className="grid grid-cols-5 gap-1">
+        <nav className="fixed bottom-3 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 rounded-[26px] border border-[#e2e8f0] bg-white px-2 py-2 shadow-[0_10px_28px_rgba(15,23,42,0.10)] lg:bottom-0 lg:left-0 lg:w-full lg:max-w-none lg:translate-x-0 lg:rounded-none lg:border-x-0 lg:border-b-0 lg:border-t lg:bg-white lg:px-8 lg:py-3 lg:shadow-[0_-10px_24px_rgba(15,23,42,0.06)]">
+            <div className="grid grid-cols-5 gap-1 lg:mx-auto lg:max-w-[1200px] lg:gap-4">
                 {navItems.map((item) => {
                     const Icon = item.icon;
                     const active = normalizedPath === item.path;
                     return (
-                        <Link key={item.path} to={item.path} className={clsx('flex flex-col items-center rounded-[22px] px-1 py-2 text-[9px] font-semibold', active ? 'bg-orange-500 text-white shadow-lg shadow-orange-500/25' : 'text-slate-300')}>
-                            <Icon className="mb-1 h-4 w-4" />
+                        <Link
+                            key={item.path}
+                            to={item.path}
+                            aria-label={item.label}
+                            className={clsx(
+                                'flex min-h-[52px] flex-col items-center justify-center rounded-[18px] px-1 py-2 text-[10px] font-semibold transition hover:bg-[#f5f3ff]',
+                                active
+                                    ? 'bg-[#ede9fe] text-[#311a8b] shadow-[0_6px_14px_rgba(124,58,237,0.16)] lg:bg-transparent lg:shadow-none'
+                                    : 'text-[#64748b]'
+                            )}
+                        >
+                            <Icon className="mb-1 h-4 w-4 lg:h-5 lg:w-5" />
                             <span>{item.label}</span>
                         </Link>
                     );

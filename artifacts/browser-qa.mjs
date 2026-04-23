@@ -78,7 +78,12 @@ async function main() {
       await studentPage.screenshot({ path: path.join(screenshotDir, 'student-home.png'), fullPage: true });
 
       await studentPage.goto('http://127.0.0.1:8000/app/practice');
-      await studentPage.waitForTimeout(4000);
+      await studentPage.waitForFunction(
+        () => document.body.innerText.includes('Mentor') && document.body.innerText.includes('Improve by Subject'),
+        {},
+        { timeout: 30000 }
+      );
+      await studentPage.waitForTimeout(1500);
       await studentPage.screenshot({ path: path.join(screenshotDir, 'student-practice.png'), fullPage: true });
       const startLocator = studentPage.locator('button').filter({ hasText: 'Start' }).first();
       if (await startLocator.count()) {

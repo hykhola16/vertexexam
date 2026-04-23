@@ -2,8 +2,10 @@
 import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
+  Animated,
   AppState,
   Dimensions,
+  Easing,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -21,9 +23,18 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop, SvgXml } from 'react-native-svg';
+import mentorTargetSvg from './assets/mentor-target-svg';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.9:8000';
+const normalizedMentorTargetSvg = mentorTargetSvg
+  .replace('<?xml version="1.0" encoding="UTF-8"?>\n', '')
+  .replace(
+    '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512">',
+    '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid meet">',
+  );
 
 const tabs = [
   ['home', 'Home', 'home-outline'],
@@ -35,7 +46,6 @@ const tabs = [
 
 const previousAttemptsData = [];
 const HOME_BANNER_GAP = 12;
-
 const fullMockData = [];
 
 const subjectMockGroups = {};
@@ -252,20 +262,20 @@ const ThemeContext = createContext(null);
 
 const palettes = {
   light: {
-    appBg: '#eef4fb',
+    appBg: '#F8F9FC',
     panel: '#ffffff',
-    panelSoft: '#f7f9fc',
-    panelAlt: '#eef3f9',
-    border: 'rgba(15,23,42,0.08)',
-    borderStrong: 'rgba(15,23,42,0.12)',
-    textStrong: '#0f1f32',
-    text: '#25384d',
-    textSoft: '#516377',
-    muted: '#7c8ea3',
-    accent: '#f97316',
-    accentSoft: 'rgba(249,115,22,0.14)',
+    panelSoft: '#F6F7FF',
+    panelAlt: '#EEF2FF',
+    border: '#E8ECF5',
+    borderStrong: '#E2E8F0',
+    textStrong: '#1E293B',
+    text: '#334155',
+    textSoft: '#64748B',
+    muted: '#94A3B8',
+    accent: '#311A8B',
+    accentSoft: '#EDE9FE',
     inverse: '#ffffff',
-    overlay: '#eef4fb',
+    overlay: '#F8F9FC',
     statusBar: 'dark',
   },
   dark: {
@@ -279,8 +289,8 @@ const palettes = {
     text: '#e2e8f0',
     textSoft: '#cbd5e1',
     muted: '#94a3b8',
-    accent: '#f97316',
-    accentSoft: 'rgba(249,115,22,0.18)',
+    accent: '#8B5CF6',
+    accentSoft: 'rgba(139,92,246,0.18)',
     inverse: '#ffffff',
     overlay: '#050b14',
     statusBar: 'light',
@@ -340,6 +350,7 @@ export default function App() {
   const [viniDraft, setViniDraft] = useState('');
   const [viniSending, setViniSending] = useState(false);
   const [viniMessages, setViniMessages] = useState([]);
+  const viniPulse = useRef(new Animated.Value(0)).current;
 
   const palette = palettes[theme];
   const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
@@ -353,6 +364,27 @@ export default function App() {
   useEffect(() => {
     mockAttemptRef.current = mockAttempt;
   }, [mockAttempt]);
+
+  useEffect(() => {
+    const animation = Animated.sequence([
+      Animated.timing(viniPulse, {
+        toValue: 1,
+        duration: 550,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(viniPulse, {
+        toValue: 0,
+        duration: 650,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+
+    animation.start();
+
+    return () => animation.stop();
+  }, [viniPulse]);
 
   async function fetchJson(path, options = {}, authToken = token) {
     const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
@@ -398,7 +430,7 @@ export default function App() {
         body: JSON.stringify(form),
       }, '');
       setToken(data.token);
-      setMessage('Connected to Vertex Exam backend.');
+      setMessage('');
       await refreshBootstrap(data.token);
     } catch (error) {
       setMessage(`${error.message}. API URL: ${API_BASE_URL}. Check EXPO_PUBLIC_API_URL and ensure your phone is on the same Wi-Fi as Laravel.`);
@@ -1061,6 +1093,7 @@ export default function App() {
     setViniDraft,
     viniSending,
     viniMessages,
+    viniPulse,
     sendViniMessage,
     fetchCommunityFeed,
     loadMoreCommunity,
@@ -1143,6 +1176,7 @@ function AppBody({
   setViniDraft,
   viniSending,
   viniMessages,
+  viniPulse,
   sendViniMessage,
   fetchCommunityFeed,
   loadMoreCommunity,
@@ -1155,6 +1189,12 @@ function AppBody({
 }) {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
+  const isSmallPhone = screenWidth < 360;
+  const isTablet = screenWidth >= 768;
+  const pageHorizontalPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
+  const pageSectionGap = isTablet ? 24 : 20;
+  const contentMaxWidth = isTablet ? 860 : screenWidth - (pageHorizontalPadding * 2);
+  const contentWidth = Math.min(screenWidth - (pageHorizontalPadding * 2), contentMaxWidth);
   const compactTabBar = screenWidth < 380;
   const { palette, theme, themeStyles, toggleTheme } = useThemeMode();
   const [mockView, setMockView] = useState('overview');
@@ -1196,6 +1236,38 @@ function AppBody({
   const resolvedMentorHero = mentorUi.hero || {};
   const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
   const resolvedMentorSubjectCards = Array.isArray(mentorUi.subject_cards) && mentorUi.subject_cards.length ? mentorUi.subject_cards : mentorSubjectCards;
+  const mentorDiscoveryCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('new coverage')) || {};
+  const mentorCoverageCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('coverage gap')) || {};
+  const mentorSmartCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('smart')) || {};
+  const mentorHeroQuestionCount = getMentorQuestionCount(resolvedMentorHero.payload, resolvedMentorHero.meta, 0);
+  const mentorDiscoveryTopics = getMentorTopicPreview(mentorDiscoveryCard.payload, 'discovery').slice(0, 4);
+  const mentorCoverageTopics = getMentorTopicPreview(mentorCoverageCard.payload, 'coverage_gap').slice(0, 4);
+  const mentorSmartCoverageCount = Number(mentorSmartCard?.payload?.mentor?.coverage_topics?.length || mentorDiscoveryCard?.payload?.topic_ids?.length || 0);
+  const mentorSmartWeakCount = Number(mentorSmartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
+  const mentorSmartQuestionCount = getMentorQuestionCount(mentorSmartCard.payload, mentorSmartCard.meta, 0);
+  const mentorCoverageQuestionCount = getMentorQuestionCount(mentorCoverageCard.payload, mentorCoverageCard.meta, 0);
+  const mentorShowCoverageGapSuccess = mentorCoverageTopics.length === 0 && mentorCoverageQuestionCount === 0;
+  const mentorSubjectSource = resolvedMentorSubjectCards.length
+    ? resolvedMentorSubjectCards
+    : (subjectSummaries || []).map((subject) => ({
+        subject_id: subject.id || subject.subject_id || subject.name,
+        title: subject.name || subject.title || '',
+        payload: subject.payload || null,
+        meta: subject.mastery || '',
+      })).filter((subject) => subject.title);
+  const orderedMentorSubjectCards = buildMentorDisplaySubjectCards(mentorSubjectSource);
+  const mentorHeroDisplayTitle = resolvedMentorHero.subject || resolvedMentorHero.title || recommendation.subject || recommendation.title || 'Recommended Practice';
+  const mentorHeroDisplayTopic = resolvedMentorHero.topic || resolvedMentorHero.subtopic || resolvedMentorHero.name || recommendation.topic || recommendation.action_label || 'Focus Area';
+  const mentorHeroDisplayTag = resolvedMentorHero.tag || 'Weakest Topic';
+  const mentorHeroFocusText = resolvedMentorHero.focus_text || resolvedMentorHero.reason || coachWhySummary || coachSummary || 'Target your weak area with guided practice.';
+  const mentorHeroProgress = Math.max(0, Math.min(100, Number(resolvedMentorHero.progress || overview.accuracy || 0)));
+  const mentorDiscoveryQuestionCount = getMentorQuestionCount(mentorDiscoveryCard.payload, mentorDiscoveryCard.meta, 0);
+  const mentorDiscoveryUnlockedCount = Number(
+    mentorDiscoveryCard?.payload?.discovery?.topics?.length
+    || mentorDiscoveryCard?.payload?.topic_ids?.length
+    || mentorDiscoveryTopics.length
+    || 0
+  );
   const resolvedPreviousAttempts = Array.isArray(mockCenterUi.previous_attempts) && mockCenterUi.previous_attempts.length ? mockCenterUi.previous_attempts : previousAttemptsData;
   const resolvedFullMocks = Array.isArray(mockCenterUi.full_mocks) && mockCenterUi.full_mocks.length ? mockCenterUi.full_mocks : fullMockData;
   const resolvedSubjectGroups = mockCenterUi.subject_groups && typeof mockCenterUi.subject_groups === 'object' && Object.keys(mockCenterUi.subject_groups).length ? mockCenterUi.subject_groups : subjectMockGroups;
@@ -1209,8 +1281,11 @@ function AppBody({
   const showSoonMessage = () => setToastMessage('Test attempt will be available soon');
   const isMockSubscreen = mockView !== 'overview';
   const mockViewLabel = getMockViewLabel(mockView);
-  const homeBannerWidth = Math.min(Dimensions.get('window').width - 32, 388);
+  const homeBannerWidth = Math.min(contentWidth, isTablet ? 520 : 388);
   const homeBannerSnapInterval = homeBannerWidth + HOME_BANNER_GAP;
+  const mockGridGap = 12;
+  const mockTypeColumns = isTablet ? 4 : 2;
+  const mockTypeCardWidth = Math.floor((contentWidth - (mockGridGap * (mockTypeColumns - 1))) / mockTypeColumns);
   const homeBannerCount = resolvedHomeBanners.length;
   const homePerformanceCards = [
     { icon: 'checkbox-outline', label: 'Accuracy', value: `${overview.accuracy || 0}%` },
@@ -1219,7 +1294,7 @@ function AppBody({
     { icon: 'trophy-outline', label: 'Mock Avg', value: `${overview.mock_average || 0}` },
   ];
   const appSubjects = catalog.subjects || [];
-  const heroPracticePayload = resolvedMentorHero.payload || null;
+  const heroPracticePayload = resolvedMentorHero.payload || mentorSmartCard.payload || mentorDiscoveryCard.payload || null;
   const isDarkTheme = theme === 'dark';
   const getMentorMiniToneStyle = (tone) => (!isDarkTheme ? styles[`mentorMiniCard${capitalize(tone)}`] : null);
   const getMentorMiniButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
@@ -1460,23 +1535,24 @@ function AppBody({
       <StatusBar style={palette.statusBar} />
 
       {screen === 'home' && (
-        <View style={[styles.header, themeStyles.header]}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.headerTitle, themeStyles.headerTitle]}>Hi, {bootstrap.user.name.split(' ')[0]} 👋</Text>
-            <Text style={[styles.headerSubtitle, themeStyles.headerSubtitle]}>Stay focused. Your next score jump starts today.</Text>
-          </View>
-          <View style={styles.headerActions}>
-            <Pressable style={[styles.iconButton, themeStyles.iconButton]}>
-              <Ionicons name="notifications-outline" size={18} color={palette.textStrong} />
-            </Pressable>
-            <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={() => setScreen('profile')}>
-              <Ionicons name="person-outline" size={18} color={palette.textStrong} />
-            </Pressable>
-            <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={toggleTheme}>
-              <Ionicons name={theme === 'dark' ? 'sunny-outline' : 'moon-outline'} size={18} color={palette.textStrong} />
-            </Pressable>
-          </View>
-        </View>
+        <AppPageBannerNative
+          title={`Hi, ${bootstrap.user.name.split(' ')[0]} 👋`}
+          subtitle="Stay focused, practice smartly"
+          tone="soft"
+          rightContent={(
+            <View style={styles.appPageBannerActionRow}>
+              <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, getButtonPressState(pressed)]}>
+                <Ionicons name="notifications-outline" size={18} color="#FFFFFF" />
+              </Pressable>
+              <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
+                <Ionicons name="person-outline" size={18} color="#FFFFFF" />
+              </Pressable>
+              <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, getButtonPressState(pressed)]} onPress={toggleTheme}>
+                <Ionicons name={theme === 'dark' ? 'sunny-outline' : 'moon-outline'} size={18} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          )}
+        />
       )}
 
       {!!message && (
@@ -1528,7 +1604,16 @@ function AppBody({
       {screen !== 'community' && (
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingHorizontal: pageHorizontalPadding,
+            gap: pageSectionGap,
+            width: '100%',
+            maxWidth: isTablet ? 860 : undefined,
+            alignSelf: 'center',
+          },
+        ]}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
         onScroll={(event) => {
@@ -1556,25 +1641,28 @@ function AppBody({
                   }}
                   contentContainerStyle={styles.homeBannerTrack}
                 >
-                  {resolvedHomeBanners.map((banner) => (
+                  {resolvedHomeBanners.map((banner) => {
+                    const bannerToneStyles = getHomeBannerToneStyles(theme, banner.tone || 'blue');
+                    return (
                     <Pressable
                       key={banner.id || banner.title}
                       style={({ pressed }) => [
                         styles.homeBannerCard,
                         styles[`homeBannerCard${capitalize(banner.tone || 'blue')}`],
+                        bannerToneStyles.card,
                         { width: homeBannerWidth },
                         getCardPressState(pressed),
                       ]}
                       onPress={() => handleBannerPress(banner)}
                     >
-                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbLarge]} />
-                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbSmall]} />
+                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbLarge, bannerToneStyles.orbLarge]} />
+                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbSmall, bannerToneStyles.orbSmall]} />
                       <View style={styles.homeBannerCopy}>
                         <Text style={[styles.homeBannerEyebrow, themeStyles.homeBannerEyebrow]}>{banner.eyebrow}</Text>
                         <Text style={[styles.homeBannerTitle, themeStyles.homeBannerTitle]}>{banner.title}</Text>
                         <Text style={[styles.homeBannerSubtitle, themeStyles.homeBannerSubtitle]}>{banner.subtitle}</Text>
-                        <View style={styles.homeBannerCta}>
-                          <Text style={styles.homeBannerCtaText}>{banner.cta}</Text>
+                        <View style={[styles.homeBannerCta, bannerToneStyles.cta]}>
+                          <Text style={[styles.homeBannerCtaText, bannerToneStyles.ctaText]}>{banner.cta}</Text>
                         </View>
                       </View>
                       <View style={[styles.homeBannerVisual, themeStyles.homeBannerVisual]}>
@@ -1593,7 +1681,7 @@ function AppBody({
                         </View>
                       </View>
                     </Pressable>
-                  ))}
+                  )})}
                 </ScrollView>
 
                 <View style={styles.homeBannerDots}>
@@ -1743,105 +1831,31 @@ function AppBody({
               />
             ) : (
               <>
-                <View style={styles.mentorHeading}>
-                  <Text style={[styles.mentorScreenTitle, themeStyles.mentorScreenTitle]}>Mentor</Text>
-                  <Text style={[styles.mentorScreenSubtitle, themeStyles.mentorScreenSubtitle]}>Improve your performance with AI guidance</Text>
-                </View>
-
-                <View style={styles.mentorSection}>
-                  <Text style={[styles.mentorSectionTitle, themeStyles.mentorSectionTitle]}>Suggested Practice</Text>
-
-                  <Pressable style={({ pressed }) => [styles.mentorHeroCard, themeStyles.mentorHeroCard, getCardPressState(pressed)]} onPress={() => heroPracticePayload && startPractice(heroPracticePayload)}>
-                    <View style={styles.mentorHeroTopline}>
-                      <View style={[styles.mentorHeroBadge, themeStyles.mentorHeroBadge]}>
-                        <Text style={[styles.mentorHeroBadgeText, themeStyles.mentorHeroBadgeText]}>{resolvedMentorHero.eyebrow || 'Recommended for you'}</Text>
-                      </View>
-                      <Text style={[styles.mentorWhyText, themeStyles.mentorWhyText]}>Why this?</Text>
-                    </View>
-
-                    <View style={styles.mentorHeroHeader}>
-                      <View style={styles.mentorHeroTextWrap}>
-                        <Text style={[styles.mentorHeroTitle, themeStyles.mentorHeroTitle]}>{resolvedMentorHero.title || 'AI Recommended'}</Text>
-                        <Text style={[styles.mentorHeroCopy, themeStyles.mentorHeroCopy]}>{resolvedMentorHero.copy || 'Based on your recent performance'}</Text>
-                      </View>
-                      <View style={[styles.mentorHeroHeart, themeStyles.mentorHeroHeart]}>
-                        <Ionicons name="heart-outline" size={20} color={palette.accent} />
-                      </View>
-                    </View>
-
-                    <View style={[styles.mentorHeroFocus, themeStyles.mentorHeroFocus]}>
-                      <Text style={[styles.mentorHeroSubject, themeStyles.mentorHeroSubject]}>{resolvedMentorHero.subject || 'Focused Practice'}</Text>
-                      <Text style={[styles.mentorHeroTopic, themeStyles.mentorHeroTopic]}>{resolvedMentorHero.topic || 'Next best topic'}</Text>
-                      <View style={styles.mentorHeroMetaRow}>
-                        <View style={[styles.mentorHeroTag, themeStyles.mentorHeroTag]}>
-                          <Text style={[styles.mentorHeroTagText, themeStyles.mentorHeroTagText]}>{resolvedMentorHero.tag || 'Weak Topic'}</Text>
-                        </View>
-                        <Text style={[styles.mentorHeroMeta, themeStyles.mentorHeroMeta]}>{resolvedMentorHero.meta || '10 Questions | 9 mins'}</Text>
-                      </View>
-                    </View>
-
-                    <View style={[styles.mentorProgressTrack, themeStyles.mentorProgressTrack]}>
-                      <View style={[styles.mentorProgressFill, themeStyles.mentorProgressFill, { width: `${Math.max(18, Math.min(100, resolvedMentorHero.progress || 62))}%` }]} />
-                    </View>
-
-                    <Pressable style={({ pressed }) => [styles.mentorPrimaryButton, themeStyles.mentorPrimaryButton, getButtonPressState(pressed)]} onPress={() => heroPracticePayload && startPractice(heroPracticePayload)}>
-                      <View style={styles.mentorButtonInline}>
-                        <Text style={[styles.mentorPrimaryButtonText, themeStyles.mentorPrimaryButtonText]}>Start Practice</Text>
-                        <Ionicons name="arrow-forward" size={14} color={palette.inverse} />
-                      </View>
-                    </Pressable>
-                  </Pressable>
-
-                  <View style={styles.mentorMiniGrid}>
-                    {resolvedMentorMiniCards.map((card) => (
-                      <Pressable
-                        key={card.title}
-                        style={({ pressed }) => [styles.mentorMiniCard, themeStyles.mentorMiniCard, getMentorMiniToneStyle(card.tone), getCardPressState(pressed)]}
-                        onPress={() => card.payload && startPractice(card.payload)}
-                      >
-                        <View style={[styles.mentorMiniIconWrap, getMentorMiniIconToneStyle(card.tone)]}>
-                          <Ionicons name={card.title?.toLowerCase().includes('coverage') ? 'alert-circle-outline' : 'sparkles-outline'} size={18} color="#fff" />
-                        </View>
-                        <Text style={[styles.mentorMiniEyebrow, themeStyles.mentorMiniEyebrow]}>{card.eyebrow}</Text>
-                        <Text style={[styles.mentorMiniTitle, themeStyles.mentorMiniTitle]}>{card.title}</Text>
-                        <Text style={[styles.mentorMiniDesc, themeStyles.mentorMiniDesc]}>{card.description}</Text>
-                        <Text style={[styles.mentorMiniMeta, themeStyles.mentorMiniMeta]}>{card.meta}</Text>
-                        {card.note ? <Text style={[styles.mentorMiniMeta, themeStyles.mentorMiniMeta]}>{card.note}</Text> : null}
-                        <Pressable disabled={!card.payload} style={({ pressed }) => [styles.mentorSecondaryButton, getMentorMiniButtonToneStyle(card.tone), !card.payload && { opacity: 0.45 }, getButtonPressState(pressed)]} onPress={() => card.payload && startPractice(card.payload)}>
-                          <Text style={styles.mentorButtonToneText}>{card.cta}</Text>
-                        </Pressable>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-
-                <View style={styles.mentorSection}>
-                  <Text style={[styles.mentorSectionTitle, themeStyles.mentorSectionTitle]}>Improve by Subject</Text>
-                  <View style={styles.mentorSubjectGrid}>
-                    {resolvedMentorSubjectCards.map((card) => (
-                      <Pressable
-                        key={card.subject_id || card.title}
-                        style={({ pressed }) => [styles.mentorSubjectCard, themeStyles.mentorSubjectCard, getMentorSubjectToneStyle(card.tone), getCardPressState(pressed)]}
-                        onPress={() => openPracticeDetail(card)}
-                      >
-                        <View style={styles.mentorSubjectHeader}>
-                          <View style={[styles.mentorSubjectDot, getMentorSubjectDotToneStyle(card.tone)]}>
-                            <Ionicons name={getSubjectIconName(card.title)} size={12} color="#fff" />
-                          </View>
-                          <Text style={[styles.mentorSubjectTitle, themeStyles.mentorSubjectTitle]}>{card.title}</Text>
-                        </View>
-                        <Text style={[styles.mentorSubjectWeakness, themeStyles.mentorSubjectWeakness]}>Weakness: {card.trendLabel || 'Recovering'}</Text>
-                        <Text style={[styles.mentorSubjectImprovement, themeStyles.mentorSubjectImprovement]}>+{card.improvement} marks improve possible</Text>
-                        <Pressable style={({ pressed }) => [styles.mentorSubjectButton, getMentorSubjectButtonToneStyle(card.tone), getButtonPressState(pressed)]} onPress={() => openPracticeDetail(card)}>
-                          <View style={styles.mentorButtonInline}>
-                            <Text style={styles.mentorButtonToneText}>Practice</Text>
-                            <Ionicons name="arrow-forward" size={12} color="#fff" />
-                          </View>
-                        </Pressable>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
+                <MentorScreenNative
+                  busy={busy}
+                  heroTitle={mentorHeroDisplayTitle}
+                  heroTopic={mentorHeroDisplayTopic}
+                  heroTag={mentorHeroDisplayTag}
+                  heroQuestionCount={mentorHeroQuestionCount}
+                  heroFocusText={mentorHeroFocusText}
+                  heroProgress={mentorHeroProgress}
+                  heroPayload={heroPracticePayload}
+                  smartCoverageCount={mentorSmartCoverageCount}
+                  smartWeakCount={mentorSmartWeakCount}
+                  smartQuestionCount={mentorSmartQuestionCount}
+                  smartPayload={mentorSmartCard.payload}
+                  discoveryTopics={mentorDiscoveryTopics}
+                  discoveryQuestionCount={mentorDiscoveryQuestionCount}
+                  discoveryUnlockedCount={mentorDiscoveryUnlockedCount}
+                  discoveryPayload={mentorDiscoveryCard.payload}
+                  coverageTopics={mentorCoverageTopics}
+                  coverageQuestionCount={mentorCoverageQuestionCount}
+                  showCoverageGapSuccess={mentorShowCoverageGapSuccess}
+                  coveragePayload={mentorCoverageCard.payload}
+                  subjectCards={orderedMentorSubjectCards}
+                  onStart={(payload) => payload && startPractice(payload)}
+                  onOpenSubject={openPracticeDetail}
+                />
               </>
             )}
           </>
@@ -1849,12 +1863,15 @@ function AppBody({
 
         {screen === 'mock' && (
           <>
-            <Text style={[styles.title, themeStyles.title]}>Mock Center</Text>
-            {isMockSubscreen ? (
-              <Text style={[styles.mockModeLabel, themeStyles.mockModeLabel]}>{mockViewLabel}</Text>
-            ) : (
-              <Text style={[styles.copy, themeStyles.copy]}>Pick the right test, track earlier attempts, and jump into the next mock.</Text>
-            )}
+            <AppPageBannerNative
+              title="Mock Center"
+              subtitle={isMockSubscreen ? mockViewLabel : 'Pick the right test and attempt.'}
+              tone="soft"
+              bleed
+              bleedInset={pageHorizontalPadding}
+              subtitleLines={1}
+              icon="clipboard-outline"
+            />
 
             <View style={styles.searchRow}>
               {isMockSubscreen && (
@@ -1886,7 +1903,7 @@ function AppBody({
                   <Text style={styles.liveTestSmall}>{resolvedFullMocks[0]?.difficulty ? `${resolvedFullMocks[0].difficulty} difficulty` : 'Real exam data is now wired here.'}</Text>
                   <Text style={styles.liveTestSmall}>{resolvedFullMocks[0]?.action_type === 'resume_mock' ? 'Resume your saved mock attempt from where you paused.' : resolvedFullMocks[0]?.action_type === 'mock' ? 'Start a real mock attempt from the live library.' : 'Publish mocks from admin to activate this section.'}</Text>
                   {resolvedFullMocks[0]?.action_type === 'resume_mock' ? (
-                    <View style={{ alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)' }}>
+                    <View style={{ alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.24)' }}>
                       <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1 }}>Paused • Resume Test</Text>
                     </View>
                   ) : null}
@@ -1896,11 +1913,11 @@ function AppBody({
                         <Text style={styles.registerButtonText}>Reattempt</Text>
                       </Pressable>
                       <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'result')}>
+                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'result')}>
                           <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
                         </Pressable>
-                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(217,70,239,0.18)', borderWidth: 1, borderColor: 'rgba(217,70,239,0.28)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'explanation')}>
-                          <Text style={{ color: '#f5d0fe', fontSize: 12, fontWeight: '700' }}>Explanation</Text>
+                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(196,181,253,0.2)', borderWidth: 1, borderColor: 'rgba(196,181,253,0.32)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'explanation')}>
+                          <Text style={{ color: '#F5F3FF', fontSize: 12, fontWeight: '700' }}>Explanation</Text>
                         </Pressable>
                       </View>
                     </View>
@@ -1913,12 +1930,12 @@ function AppBody({
 
                 <View style={styles.mockGrid}>
                   {[
-                    ['clipboard-outline', '#fdba74', 'Full Mock', '100 Qs | 90 mins', 'full'],
-                    ['book-outline', '#60a5fa', 'Subject', '30 Qs | 25 mins', 'subject'],
-                    ['layers-outline', '#c084fc', 'Topic', '10 Qs | 8 mins', 'topic'],
-                    ['time-outline', '#fbbf24', 'PYQ', 'Previous year Qs', 'pyq'],
+                    ['clipboard-outline', '#7C3AED', 'Full Mock', '100 Qs | 90 mins', 'full'],
+                    ['book-outline', '#3B82F6', 'Subject', '30 Qs | 25 mins', 'subject'],
+                    ['layers-outline', '#8B5CF6', 'Topic', '10 Qs | 8 mins', 'topic'],
+                    ['time-outline', '#14B8A6', 'PYQ', 'Previous year Qs', 'pyq'],
                   ].map(([icon, color, title, subtitle, viewKey]) => (
-                    <Pressable key={title} style={({ pressed }) => [styles.mockTypeCard, themeStyles.mockTypeCard, getCardPressState(pressed)]} onPress={() => setMockView(viewKey)}>
+                    <Pressable key={title} style={({ pressed }) => [styles.mockTypeCard, themeStyles.mockTypeCard, { width: mockTypeCardWidth }, getCardPressState(pressed)]} onPress={() => setMockView(viewKey)}>
                       <Ionicons name={icon} size={20} color={color} style={{ marginBottom: 8 }} />
                       <Text style={[styles.mockTypeTitle, themeStyles.mockTypeTitle]}>{title}</Text>
                       <Text style={[styles.mockTypeSubtitle, themeStyles.mockTypeSubtitle]}>{subtitle}</Text>
@@ -2046,14 +2063,13 @@ function AppBody({
                 }
               }}
             >
-              <Ionicons name={icon} size={18} color={active ? palette.inverse : palette.muted} />
+              <Ionicons name={icon} size={18} color={active ? '#311A8B' : palette.muted} />
               <Text
                 numberOfLines={1}
                 style={[
                   styles.tabLabel,
                   themeStyles.tabLabel,
                   active && styles.tabLabelActive,
-                  active && themeStyles.tabLabelActive,
                   compactTabBar && styles.tabLabelCompact,
                 ]}
               >
@@ -2064,17 +2080,45 @@ function AppBody({
         })}
       </View>
 
-      <Pressable
-        style={({ pressed }) => [
-          styles.viniFab,
-          { bottom: Math.max(compactTabBar ? 86 : 92, insets.bottom ? insets.bottom + 82 : 92) },
-          getButtonPressState(pressed),
-        ]}
-        onPress={() => setViniVisible(true)}
-      >
-        <Ionicons name="chatbubble-ellipses-outline" size={18} color="#ffffff" />
-        <Text style={styles.viniFabText}>Ask Vini</Text>
-      </Pressable>
+      {!practiceSession && (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[
+            styles.viniFabPulseWrap,
+            {
+              bottom: Math.max(compactTabBar ? 76 : 82, insets.bottom ? insets.bottom + 72 : 82),
+              transform: [{
+                translateY: -2,
+              }, {
+                scale: viniPulse.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [1, 1.04],
+                }),
+              }],
+            },
+          ]}
+        >
+          <Pressable
+            style={({ pressed }) => [
+              styles.viniFab,
+              getButtonPressState(pressed),
+            ]}
+            onPress={() => setViniVisible(true)}
+          >
+            <LinearGradient
+              colors={['#7C3AED', '#3B82F6', '#06B6D4']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.viniFabGradient}
+            />
+            <View pointerEvents="none" style={styles.viniFabHighlight} />
+            <View style={styles.viniFabContent}>
+              <Ionicons name="sparkles" size={18} color="#ffffff" />
+              <Text style={styles.viniFabText}>Ask Vini</Text>
+            </View>
+          </Pressable>
+        </Animated.View>
+      )}
 
       <Modal visible={!!practiceSession} animationType="slide">
         <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
@@ -2309,6 +2353,10 @@ function CommunityScreen({
   onToggleSolved,
   onSubmitReply,
 }) {
+  const { width: screenWidth } = useWindowDimensions();
+  const isSmallPhone = screenWidth < 360;
+  const isTablet = screenWidth >= 768;
+  const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
   const filteredTags = useMemo(() => communityTagOptions.filter((tag) => tag.toLowerCase().includes((composer.tagSearch || '').trim().toLowerCase())), [composer.tagSearch]);
 
   useEffect(() => {
@@ -2337,11 +2385,18 @@ function CommunityScreen({
   );
 
   return (
-    <View style={styles.communityScreen}>
-      <View style={styles.communityHeading}>
-        <Text style={[styles.title, themeStyles.title]}>Community</Text>
-        <Text style={[styles.copy, themeStyles.copy]}>Ask doubts, filter by subject, and keep track of solved discussions.</Text>
-      </View>
+    <View style={[styles.communityScreen, { paddingHorizontal: contentPadding, width: '100%', maxWidth: isTablet ? 860 : undefined, alignSelf: 'center' }]}>
+        <View style={styles.communityHeading}>
+          <AppPageBannerNative
+            title="Community"
+            subtitle="Ask doubt and keep track of discussions."
+            tone="soft"
+            bleed
+            bleedInset={contentPadding}
+            subtitleLines={1}
+            icon="people-outline"
+          />
+        </View>
 
       {thread ? (
         <View style={styles.communityBackRow}>
@@ -2671,7 +2726,11 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
 }
 
 function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onToast }) {
+  const { width: screenWidth } = useWindowDimensions();
   const { palette, themeStyles } = useThemeMode();
+  const isSmallPhone = screenWidth < 360;
+  const isTablet = screenWidth >= 768;
+  const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
   const initialState = profileStateDistricts[bootstrap.user.state] ? bootstrap.user.state : '';
   const initialDistrict = initialState && profileStateDistricts[initialState]?.includes(bootstrap.user.district || '')
     ? bootstrap.user.district
@@ -2794,6 +2853,15 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
   if (subScreen === 'edit') {
     return (
       <View style={styles.profileScreen}>
+        <AppPageBannerNative
+          title="Profile"
+          subtitle="Manage your account."
+          tone="soft"
+          bleed
+          bleedInset={contentPadding}
+          subtitleLines={1}
+          icon="person-outline"
+        />
         <View style={styles.profileSubHeader}>
           <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
             <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
@@ -2859,6 +2927,15 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
   if (subScreen === 'password') {
     return (
       <View style={styles.profileScreen}>
+        <AppPageBannerNative
+          title="Security"
+          subtitle="Manage your account."
+          tone="soft"
+          bleed
+          bleedInset={contentPadding}
+          subtitleLines={1}
+          icon="shield-checkmark-outline"
+        />
         <View style={styles.profileSubHeader}>
           <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
             <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
@@ -2890,6 +2967,15 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
 
   return (
     <View style={styles.profileScreen}>
+      <AppPageBannerNative
+        title="Profile"
+        subtitle="Manage your account."
+        tone="soft"
+        bleed
+        bleedInset={contentPadding}
+        subtitleLines={1}
+        icon="person-outline"
+      />
       <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
         <View style={styles.profileHeaderRow}>
           <ProfileAvatarNative avatarUrl={avatarPreview} name={bootstrap.user.name} onPress={pickProfileImage} palette={palette} />
@@ -3337,22 +3423,29 @@ function ActionRow({ label, icon, onPress }) {
 }
 
 function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
+  const { width: screenWidth } = useWindowDimensions();
   const { palette, themeStyles } = useThemeMode();
+  const isSmallPhone = screenWidth < 360;
+  const isTablet = screenWidth >= 768;
+  const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
   const readiness = Math.max(0, Math.min(detail.readiness || 0, 100));
   const primaryRotation = `${22 + ((Math.min(readiness, 50) / 50) * 180)}deg`;
   const secondaryRotation = `${202 + ((Math.max(readiness - 50, 0) / 50) * 180)}deg`;
 
   return (
     <View style={styles.mentorDetailScreen}>
+      <AppPageBannerNative
+        title={detail.title}
+        subtitle="Improve this subject with AI guidance"
+        tone="soft"
+        bleed
+        bleedInset={contentPadding}
+        icon="book-outline"
+      />
       <Pressable style={({ pressed }) => [styles.mentorDetailBack, themeStyles.mentorDetailBack, getButtonPressState(pressed)]} onPress={onBack}>
         <Ionicons name="arrow-back-outline" size={16} color={palette.textStrong} />
         <Text style={[styles.mentorDetailBackText, themeStyles.mentorDetailBackText]}>Back</Text>
       </Pressable>
-
-      <View style={styles.mentorDetailHeading}>
-        <Text style={[styles.mentorDetailTitle, themeStyles.mentorDetailTitle]}>{detail.title}</Text>
-        <Text style={[styles.mentorDetailSubtitle, themeStyles.mentorDetailSubtitle]}>Improve this subject with AI guidance</Text>
-      </View>
 
       <View style={styles.mentorInsightGrid}>
         <View style={[styles.mentorInsightCard, themeStyles.mentorInsightCard]}>
@@ -3495,6 +3588,33 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
 
 function MockResultScreen() {
   const { palette } = useThemeMode();
+  const { width: screenWidth } = useWindowDimensions();
+  const isSmallPhone = screenWidth < 360;
+  const isTablet = screenWidth >= 768;
+  const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
+  const contentWidth = Math.min(screenWidth - (contentPadding * 2), isTablet ? 860 : screenWidth - (contentPadding * 2));
+  const resultStatGap = 12;
+  const resultSummaryColumns = 2;
+  const resultSummaryWidth = Math.floor((contentWidth - (resultStatGap * (resultSummaryColumns - 1))) / resultSummaryColumns);
+  const sectionScoreColumns = isTablet ? 3 : 2;
+  const sectionScoreWidth = Math.floor((contentWidth - (resultStatGap * (sectionScoreColumns - 1))) / sectionScoreColumns);
+  const totalQuestions = 100;
+  const correctAnswers = 71;
+  const incorrectAnswers = 29;
+  const attemptedQuestions = correctAnswers + incorrectAnswers;
+  const unattemptedQuestions = Math.max(0, totalQuestions - attemptedQuestions);
+  const overviewMetrics = [
+    { label: 'Score', value: `${correctAnswers} / ${totalQuestions}` },
+    { label: 'Rank', value: '02' },
+    { label: 'Percentile', value: '92%' },
+    { label: 'Accuracy', value: '71%' },
+  ];
+  const questionMetrics = [
+    { label: 'Attempted', value: `${attemptedQuestions}` },
+    { label: 'Correct', value: `${correctAnswers}` },
+    { label: 'Incorrect', value: `${incorrectAnswers}` },
+    { label: 'Unattempted', value: `${unattemptedQuestions}` },
+  ];
   const sectionScores = [
     { title: 'Mathematics', score: '18 / 25', trend: '+3' },
     { title: 'Physics', score: '14 / 25', trend: '-2' },
@@ -3509,46 +3629,40 @@ function MockResultScreen() {
 
   return (
     <View style={styles.mockResultScreen}>
-      <View style={styles.mockResultHeader}>
-        <View>
-          <Text style={styles.mockResultTitle}>Full Mock 01</Text>
-          <Text style={styles.mockResultSubtitle}>Your score breakdown and next focus areas.</Text>
-        </View>
-        <View style={[styles.resultBadge, { backgroundColor: palette.accentSoft, borderColor: palette.accent }]}> 
-          <Text style={[styles.resultBadgeText, { color: palette.accent }]}>Rank 02</Text>
+      <AppPageBannerNative
+        title="Full Mock 01"
+        subtitle="Your score breakdown and next focus areas."
+        tone="soft"
+        bleed
+        bleedInset={contentPadding}
+        rightContent={(
+          <View style={styles.appPageBannerRankPillSoft}>
+            <Text style={styles.appPageBannerRankTextSoft}>Rank 02</Text>
+          </View>
+        )}
+      />
+
+      <View style={[styles.resultCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+        <Text style={[styles.resultSummaryTitle, { color: palette.textStrong }]}>Performance summary</Text>
+        <View style={styles.resultSummaryGrid}>
+          {overviewMetrics.map((item) => (
+            <View key={item.label} style={[styles.resultSummaryTile, { width: resultSummaryWidth, backgroundColor: palette.panelAlt, borderColor: palette.border }]}>
+              <Text style={[styles.resultSummaryLabel, { color: palette.textSoft }]}>{item.label}</Text>
+              <Text style={[styles.resultSummaryValue, { color: palette.textStrong }]}>{item.value}</Text>
+            </View>
+          ))}
         </View>
       </View>
 
-      <View style={[styles.resultCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}> 
-        <View style={styles.resultHeroRow}>
-          <View>
-            <Text style={styles.resultHeroLabel}>Score</Text>
-            <Text style={styles.resultHeroValue}>71</Text>
-            <Text style={styles.resultHeroMeta}>71 / 100</Text>
-          </View>
-          <View style={styles.resultHeroDetail}>
-            <Text style={styles.resultHeroDetailLabel}>Accuracy</Text>
-            <Text style={styles.resultHeroDetailValue}>71%</Text>
-          </View>
-        </View>
-
-        <View style={styles.resultHeroStats}>
-          <View style={[styles.resultStatItem, { backgroundColor: palette.panelAlt, borderColor: palette.border }]}> 
-            <Text style={styles.resultStatValue}>100</Text>
-            <Text style={styles.resultStatLabel}>Questions</Text>
-          </View>
-          <View style={[styles.resultStatItem, { backgroundColor: palette.panelAlt, borderColor: palette.border }]}> 
-            <Text style={styles.resultStatValue}>71</Text>
-            <Text style={styles.resultStatLabel}>Correct</Text>
-          </View>
-          <View style={[styles.resultStatItem, { backgroundColor: palette.panelAlt, borderColor: palette.border }]}> 
-            <Text style={styles.resultStatValue}>29</Text>
-            <Text style={styles.resultStatLabel}>Incorrect</Text>
-          </View>
-          <View style={[styles.resultStatItem, { backgroundColor: palette.panelAlt, borderColor: palette.border }]}> 
-            <Text style={styles.resultStatValue}>90</Text>
-            <Text style={styles.resultStatLabel}>Minutes</Text>
-          </View>
+      <View style={[styles.resultCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+        <Text style={[styles.resultSummaryTitle, { color: palette.textStrong }]}>Question summary</Text>
+        <View style={styles.resultSummaryGrid}>
+          {questionMetrics.map((item) => (
+            <View key={item.label} style={[styles.resultSummaryTile, { width: resultSummaryWidth, backgroundColor: palette.panelAlt, borderColor: palette.border }]}>
+              <Text style={[styles.resultSummaryLabel, { color: palette.textSoft }]}>{item.label}</Text>
+              <Text style={[styles.resultSummaryValue, { color: palette.textStrong }]}>{item.value}</Text>
+            </View>
+          ))}
         </View>
       </View>
 
@@ -3571,7 +3685,7 @@ function MockResultScreen() {
 
       <View style={styles.sectionScoreGrid}>
         {sectionScores.map((section) => (
-          <View key={section.title} style={[styles.sectionScoreCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}> 
+          <View key={section.title} style={[styles.sectionScoreCard, { width: sectionScoreWidth, backgroundColor: palette.panel, borderColor: palette.borderStrong }]}> 
             <View style={styles.sectionScoreMeta}>
               <Text style={[styles.sectionScoreTitle, { color: palette.textStrong }]}>{section.title}</Text>
               <Text style={[styles.sectionScoreTrend, { color: section.trend.startsWith('+') ? '#16a34a' : '#dc2626' }]}>{section.trend}</Text>
@@ -3811,12 +3925,596 @@ function getSubjectIconName(title = '') {
   return 'book-outline';
 }
 
+function getMentorQuestionCount(payload, meta, fallback = 0) {
+  const direct = Number(payload?.question_count || payload?.question_ids?.length || 0);
+  if (direct > 0) return direct;
+
+  const matched = `${meta || ''}`.match(/(\d+)/);
+  return matched ? Number(matched[1]) : fallback;
+}
+
+function getMentorTopicPreview(payload, mode) {
+  if (!payload) return [];
+
+  if (mode === 'discovery') {
+    return payload?.discovery?.topic_preview || payload?.discovery?.topics?.map((item) => item.topic_name).filter(Boolean) || [];
+  }
+
+  if (mode === 'coverage_gap') {
+    return payload?.coverage_gap?.topic_preview || payload?.coverage_gap?.topics?.map((item) => item.topic_name).filter(Boolean) || [];
+  }
+
+  return [];
+}
+
+function orderMentorSubjectCards(cards = []) {
+  const order = ['haryana gk', 'general awareness', 'mathematics', 'reasoning', 'english', 'hindi'];
+  const lookup = new Map((cards || []).map((card) => [`${card?.title || ''}`.toLowerCase(), card]));
+
+  return order.map((title) => lookup.get(title)).filter(Boolean);
+}
+
+function buildMentorDisplaySubjectCards(cards = []) {
+  const filtered = (cards || []).filter((card) => `${card?.title || ''}`.trim());
+  const ordered = orderMentorSubjectCards(filtered);
+  const used = new Set(ordered.map((card) => `${card?.subject_id || card?.title || ''}`));
+  const remaining = filtered.filter((card) => !used.has(`${card?.subject_id || card?.title || ''}`));
+  return [...ordered, ...remaining].slice(0, 6);
+}
+
+function getMentorSubjectVisual(title = '') {
+  const normalized = `${title}`.toLowerCase();
+
+  if (normalized.includes('haryana')) {
+    return {
+      iconName: 'map-outline',
+      iconBg: '#E7F8EE',
+      iconColor: '#0D9F45',
+      buttonBorder: '#44B86F',
+      buttonText: '#15954A',
+    };
+  }
+  if (normalized.includes('awareness')) {
+    return {
+      iconName: 'globe-outline',
+      iconBg: '#E9F1FF',
+      iconColor: '#1368FF',
+      buttonBorder: '#5B8FFF',
+      buttonText: '#245CFF',
+    };
+  }
+  if (normalized.includes('math')) {
+    return {
+      iconName: 'calculator-outline',
+      iconBg: '#F1EAFF',
+      iconColor: '#7A43FF',
+      buttonBorder: '#9C7DFF',
+      buttonText: '#6D3CFF',
+    };
+  }
+  if (normalized.includes('reason')) {
+    return {
+      iconName: 'bulb-outline',
+      iconBg: '#FFF0DB',
+      iconColor: '#FF9800',
+      buttonBorder: '#FFB24C',
+      buttonText: '#EF8800',
+    };
+  }
+  if (normalized.includes('english')) {
+    return {
+      iconName: 'book-outline',
+      iconBg: '#E9F1FF',
+      iconColor: '#1368FF',
+      buttonBorder: '#5B8FFF',
+      buttonText: '#245CFF',
+    };
+  }
+  if (normalized.includes('hindi')) {
+    return {
+      iconName: 'text-outline',
+      iconBg: '#FFE8E8',
+      iconColor: '#E53935',
+      buttonBorder: '#FF9A9A',
+      buttonText: '#DD3535',
+    };
+  }
+
+  return {
+    iconName: 'book-outline',
+    iconBg: '#E9F1FF',
+    iconColor: '#1368FF',
+    buttonBorder: '#5B8FFF',
+    buttonText: '#245CFF',
+  };
+}
+
+function MentorScreenNative({
+  busy,
+  heroTitle,
+  heroTopic,
+  heroTag,
+  heroQuestionCount,
+  heroFocusText,
+  heroProgress,
+  heroPayload,
+  smartCoverageCount,
+  smartWeakCount,
+  smartQuestionCount,
+  smartPayload,
+  discoveryTopics,
+  discoveryQuestionCount,
+  discoveryUnlockedCount,
+  discoveryPayload,
+  coverageTopics,
+  coverageQuestionCount,
+  showCoverageGapSuccess,
+  coveragePayload,
+  subjectCards,
+  onStart,
+  onOpenSubject,
+}) {
+  const { width: screenWidth } = useWindowDimensions();
+  const { theme, palette } = useThemeMode();
+  const isSmallPhone = screenWidth < 360;
+  const isTablet = screenWidth >= 768;
+  const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
+  const subjectGridGap = 12;
+  const subjectColumns = isTablet ? 3 : 2;
+  const subjectContentWidth = Math.min(screenWidth - (contentPadding * 2), isTablet ? 860 : screenWidth - (contentPadding * 2));
+  const subjectCardWidth = Math.floor((subjectContentWidth - (subjectGridGap * (subjectColumns - 1))) / subjectColumns);
+  const isDark = theme === 'dark';
+  const mentorCardSurface = isDark ? 'rgba(15,23,42,0.94)' : '#FFFFFF';
+  const mentorCardBorder = isDark ? 'rgba(148,163,184,0.18)' : '#E2E8F0';
+  const mentorMutedText = isDark ? '#CBD5E1' : '#64748B';
+  const mentorSoftText = isDark ? '#94A3B8' : '#64748B';
+  const mentorBookBg = isDark ? 'rgba(124,58,237,0.22)' : '#EDE9FE';
+  const mentorWeakBg = isDark ? 'rgba(190,24,93,0.18)' : '#FCE7F3';
+  const mentorProgressTrack = isDark ? 'rgba(148,163,184,0.22)' : '#E2E8F0';
+  const mentorSmartSurface = isDark ? 'rgba(17,24,39,0.96)' : '#F8FBFF';
+  const mentorMetricSurface = isDark ? 'rgba(30,41,59,0.94)' : '#FFFFFF';
+  const mentorMetricBorder = isDark ? 'rgba(148,163,184,0.16)' : '#E2E8F0';
+  const mentorMetricIconBg = isDark ? 'rgba(59,130,246,0.14)' : '#EFF6FF';
+  const mentorBoostBg = isDark ? '#2563EB' : '#3B82F6';
+  const mentorRecommendationPalette = {
+    surface: mentorCardSurface,
+    border: mentorCardBorder,
+    textStrong: palette.textStrong,
+    textMuted: mentorMutedText,
+  };
+  const safePrimaryTitle = heroTitle || 'Recommended Practice';
+  const safeSecondaryTitle = heroTopic && heroTopic !== heroTitle ? heroTopic : '';
+  const safeWeakLabel = heroTag || 'Weakest Topic';
+  const safeQuestionLabel = heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : '-- Questions';
+  const safeFocusText = heroFocusText || 'Weakest topic focus';
+  const safeProgressValue = Math.max(0, Math.min(100, Number(heroProgress || 0)));
+
+  return (
+    <View style={styles.mentorLiveScreen}>
+      <AppPageBannerNative
+        title="Mentor"
+        subtitle="Improve your performance with AI guidance"
+        tone="soft"
+        bleed
+        bleedInset={contentPadding}
+        rightContent={(
+          <View style={styles.appPageBannerIconWrapBold}>
+            <Ionicons name="hardware-chip-outline" size={24} color="#FFFFFF" />
+          </View>
+        )}
+      />
+
+      <View style={[styles.mentorLiveHeroCard, { backgroundColor: mentorCardSurface, borderColor: mentorCardBorder, shadowColor: isDark ? '#000000' : '#000000' }]}>
+        <View style={styles.mentorLiveBadge}>
+          <Ionicons name="sparkles" size={12} color="#FFFFFF" />
+          <Text style={styles.mentorLiveBadgeText}>AI Recommended</Text>
+        </View>
+
+        <View style={styles.mentorLiveHeroMainRow}>
+          <View style={styles.mentorLiveHeroLeftZone}>
+            <View style={[styles.mentorLiveBookCircle, { backgroundColor: mentorBookBg }]}>
+              <Ionicons name="book-outline" size={24} color="#7C3AED" />
+            </View>
+            <View style={styles.mentorLiveHeroCopy}>
+              <Text numberOfLines={2} style={[styles.mentorLiveHeroTitle, { color: palette.textStrong }]}>{safePrimaryTitle}</Text>
+              {safeSecondaryTitle ? (
+                <Text numberOfLines={2} style={[styles.mentorLiveHeroSubtitle, { color: mentorMutedText }]}>{safeSecondaryTitle}</Text>
+              ) : null}
+              <View style={[styles.mentorLiveWeakPill, { backgroundColor: mentorWeakBg }]}>
+                <Text numberOfLines={1} style={styles.mentorLiveWeakPillText}>{safeWeakLabel}</Text>
+              </View>
+            </View>
+            <View style={styles.mentorLiveMetaRow}>
+              <View style={styles.mentorLiveMetaItem}>
+                <Ionicons name="help-circle-outline" size={12} color={mentorSoftText} />
+                <Text style={[styles.mentorLiveMetaText, { color: mentorMutedText }]}>{safeQuestionLabel}</Text>
+              </View>
+              <Text style={[styles.mentorLiveMetaPipe, { color: mentorSoftText }]}>|</Text>
+              <Text style={[styles.mentorLiveMetaText, styles.mentorLiveMetaFlex, { color: mentorMutedText }]}>{safeFocusText}</Text>
+            </View>
+          </View>
+
+          <View style={styles.mentorLiveHeroRightZone}>
+            <MentorHeroArtNative />
+          </View>
+        </View>
+
+        <View style={styles.mentorLiveProgressWrap}>
+          <View style={styles.mentorLiveProgressHead}>
+            <Text style={[styles.mentorLiveProgressLabel, { color: mentorMutedText }]}>Your Current Progress</Text>
+            <Text style={styles.mentorLiveProgressValue}>{Math.round(safeProgressValue)}%</Text>
+          </View>
+          <View style={[styles.mentorLiveProgressTrack, { backgroundColor: mentorProgressTrack }]}>
+            <View style={[styles.mentorLiveProgressFill, { width: `${safeProgressValue}%` }]} />
+          </View>
+        </View>
+
+        <Pressable
+          disabled={busy || !heroPayload}
+          style={({ pressed }) => [styles.mentorLivePrimaryButton, (busy || !heroPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
+          onPress={() => onStart(heroPayload)}
+        >
+          <Ionicons name="play-circle" size={22} color="#FFFFFF" />
+          <Text style={styles.mentorLivePrimaryButtonText}>Start Practice</Text>
+        </Pressable>
+      </View>
+
+      <View style={[styles.mentorLiveSmartCard, { backgroundColor: mentorSmartSurface, borderColor: mentorCardBorder, shadowColor: isDark ? '#000000' : '#000000' }]}>
+        <View style={styles.mentorLiveSmartHead}>
+          <View style={styles.mentorLiveSmartTitleWrap}>
+            <View style={[styles.mentorLiveSmartIconCircle, { backgroundColor: mentorMetricIconBg }]}>
+              <Ionicons name="hardware-chip-outline" size={28} color="#3B82F6" />
+            </View>
+            <Text style={[styles.mentorLiveSectionTitle, { color: palette.textStrong }]}>Smart Practice Set</Text>
+          </View>
+          <View style={[styles.mentorLiveGoalCircle, { backgroundColor: mentorMetricIconBg }]}>
+            <MentorGoalBadgeNative />
+          </View>
+        </View>
+
+        <View style={styles.mentorLiveMetricsRow}>
+          <MentorMetricCardNative icon="clipboard-outline" label="Coverage Topics" value={smartCoverageCount || 0} compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
+          <MentorMetricCardNative icon="locate-outline" label="Weak Topics" value={smartWeakCount || 0} compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
+          <MentorMetricCardNative icon="help-circle-outline" label="Total Questions" value={smartQuestionCount || 0} compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
+          <Pressable
+            disabled={busy || !smartPayload}
+            style={({ pressed }) => [styles.mentorLiveBoostCard, { backgroundColor: mentorBoostBg }, (busy || !smartPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
+            onPress={() => onStart(smartPayload)}
+          >
+            <Text style={styles.mentorLiveBoostText}>Boost{'\n'}Score</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.mentorLiveRecommendationStack}>
+        <MentorRecommendationCardNative
+          tone="green"
+          eyebrow="Suggested by AI"
+          title="New Coverage"
+          topics={discoveryTopics}
+          questionCount={discoveryQuestionCount}
+          secondaryCount={discoveryUnlockedCount}
+          secondaryLabel="New Topics Unlocked"
+          cta="Start New Topics"
+          onPress={() => onStart(discoveryPayload)}
+          disabled={busy || !discoveryPayload}
+          palette={mentorRecommendationPalette}
+          emptyTitle={!discoveryTopics.length ? 'No new topics right now' : null}
+          emptyText={!discoveryTopics.length ? 'You are well covered for the moment. Check back after more activity.' : null}
+        />
+        <MentorRecommendationCardNative
+          tone="orange"
+          eyebrow="Suggested by AI"
+          title="Coverage Gap"
+          topics={coverageTopics}
+          questionCount={coverageQuestionCount}
+          secondaryCount={coverageTopics.length}
+          secondaryLabel="Topics to Review"
+          cta={showCoverageGapSuccess ? 'No Gaps Yet' : 'Review Gaps'}
+          onPress={() => onStart(coveragePayload)}
+          disabled={busy || !coveragePayload || showCoverageGapSuccess}
+          emptyTitle={showCoverageGapSuccess ? 'No revision gaps right now' : null}
+          emptyText={showCoverageGapSuccess ? "Great job! You're all up to date." : null}
+          palette={mentorRecommendationPalette}
+        />
+      </View>
+
+      <View style={styles.mentorLiveSubjectSection}>
+        <Text style={[styles.mentorLiveSubjectHeading, { color: palette.textStrong }]}>Improve by Subject</Text>
+        <View style={styles.mentorLiveSubjectGrid}>
+          {subjectCards.map((card) => (
+            <MentorSubjectCardNative
+              key={card.subject_id || card.title}
+              card={{ ...card, responsiveWidth: subjectCardWidth }}
+              onPress={() => onOpenSubject(card)}
+              palette={{ surface: mentorCardSurface, border: mentorCardBorder, textStrong: palette.textStrong }}
+            />
+          ))}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function capitalize(value) {
   return `${value}`.charAt(0).toUpperCase() + `${value}`.slice(1);
 }
 
 function labelize(value) {
   return `${value || ''}`.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function getHomeBannerToneStyles(theme, tone = 'blue') {
+  if (theme !== 'dark') {
+    return {
+      card: null,
+      cta: null,
+      ctaText: null,
+      orbLarge: null,
+      orbSmall: null,
+    };
+  }
+
+  const tones = {
+    blue: {
+      card: { backgroundColor: 'rgba(30,41,59,0.96)', borderColor: 'rgba(96,165,250,0.22)' },
+      cta: { backgroundColor: 'rgba(59,130,246,0.18)' },
+      ctaText: { color: '#BFDBFE' },
+      orbLarge: { backgroundColor: 'rgba(59,130,246,0.14)' },
+      orbSmall: { backgroundColor: 'rgba(147,197,253,0.12)' },
+    },
+    orange: {
+      card: { backgroundColor: 'rgba(49,26,139,0.9)', borderColor: 'rgba(196,181,253,0.22)' },
+      cta: { backgroundColor: 'rgba(168,85,247,0.18)' },
+      ctaText: { color: '#E9D5FF' },
+      orbLarge: { backgroundColor: 'rgba(168,85,247,0.14)' },
+      orbSmall: { backgroundColor: 'rgba(196,181,253,0.12)' },
+    },
+    violet: {
+      card: { backgroundColor: 'rgba(36,19,68,0.96)', borderColor: 'rgba(167,139,250,0.22)' },
+      cta: { backgroundColor: 'rgba(124,58,237,0.2)' },
+      ctaText: { color: '#DDD6FE' },
+      orbLarge: { backgroundColor: 'rgba(139,92,246,0.16)' },
+      orbSmall: { backgroundColor: 'rgba(196,181,253,0.12)' },
+    },
+    green: {
+      card: { backgroundColor: 'rgba(12,30,32,0.96)', borderColor: 'rgba(45,212,191,0.2)' },
+      cta: { backgroundColor: 'rgba(20,184,166,0.18)' },
+      ctaText: { color: '#99F6E4' },
+      orbLarge: { backgroundColor: 'rgba(20,184,166,0.14)' },
+      orbSmall: { backgroundColor: 'rgba(153,246,228,0.12)' },
+    },
+  };
+
+  return tones[tone] || tones.blue;
+}
+
+function MentorRobotBadgeNative() {
+  return (
+    <View style={styles.mentorRevampRobotGlyph}>
+      <View style={styles.mentorRevampRobotAntennaStem} />
+      <View style={styles.mentorRevampRobotAntennaDot} />
+      <View style={styles.mentorRevampRobotHead}>
+        <View style={styles.mentorRevampRobotEarLeft} />
+        <View style={styles.mentorRevampRobotEarRight} />
+        <View style={styles.mentorRevampRobotEyeRow}>
+          <View style={styles.mentorRevampRobotEye} />
+          <View style={styles.mentorRevampRobotEye} />
+        </View>
+        <View style={styles.mentorRevampRobotSmile} />
+      </View>
+    </View>
+  );
+}
+
+function MentorGoalBadgeNative() {
+  return (
+    <View style={styles.mentorRevampGoalGlyph}>
+      <View style={styles.mentorRevampGoalOuter} />
+      <View style={styles.mentorRevampGoalInner} />
+      <View style={styles.mentorRevampGoalCenter} />
+      <View style={styles.mentorRevampGoalArrowShaft} />
+      <View style={styles.mentorRevampGoalArrowHead} />
+    </View>
+  );
+}
+
+function AppPageBannerNative({ title, subtitle, icon = 'sparkles-outline', rightContent = null, tone = 'soft', bleed = false, bleedInset = 0, subtitleLines = 2 }) {
+  const gradientId = 'appPageBannerGradientMentor';
+  const titleColor = '#FFFFFF';
+  const subtitleColor = 'rgba(255,255,255,0.9)';
+  const iconWrapStyle = styles.appPageBannerIconWrapBold;
+  const iconColor = '#FFFFFF';
+
+  return (
+    <View style={[styles.appPageBanner, bleed && { marginHorizontal: -bleedInset }]}>
+      <Svg style={styles.appPageBannerGradient} width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <Defs>
+          <SvgLinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#1E1B4B" />
+            <Stop offset="100%" stopColor="#4C1D95" />
+          </SvgLinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradientId})`} />
+      </Svg>
+      <View style={styles.appPageBannerInner}>
+        <View style={styles.appPageBannerCopy}>
+          <Text style={[styles.appPageBannerTitle, { color: titleColor }]}>{title}</Text>
+          <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
+        </View>
+        {rightContent || (
+          <View style={iconWrapStyle}>
+            <Ionicons name={icon} size={24} color={iconColor} />
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function MentorHeroArtNative() {
+  return (
+    <View style={styles.mentorHeroArtWrap}>
+      {normalizedMentorTargetSvg ? (
+        <SvgXml xml={normalizedMentorTargetSvg} width={96} height={96} />
+      ) : (
+        <View style={styles.mentorHeroArtFallback}>
+          <View style={styles.mentorHeroShadow} />
+          <View style={styles.mentorHeroTargetOuter}>
+            <View style={styles.mentorHeroTargetMiddle}>
+              <View style={styles.mentorHeroTargetInner}>
+                <View style={styles.mentorHeroTargetCenter} />
+              </View>
+            </View>
+          </View>
+          <View style={styles.mentorHeroArrowShaft} />
+          <View style={styles.mentorHeroArrowHead} />
+          <View style={styles.mentorHeroArrowFeatherOne} />
+          <View style={styles.mentorHeroArrowFeatherTwo} />
+          <View style={styles.mentorHeroClipboard}>
+            <View style={styles.mentorHeroClipboardClip} />
+            <View style={styles.mentorHeroClipboardRow}>
+              <View style={styles.mentorHeroClipboardDotStrong} />
+              <View style={styles.mentorHeroClipboardLine} />
+            </View>
+            <View style={styles.mentorHeroClipboardRow}>
+              <View style={styles.mentorHeroClipboardDotSoft} />
+              <View style={styles.mentorHeroClipboardLineSoft} />
+            </View>
+            <View style={styles.mentorHeroClipboardRow}>
+              <View style={styles.mentorHeroClipboardDotSoft} />
+              <View style={styles.mentorHeroClipboardLineSoftShort} />
+            </View>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function MentorTargetArtNative() {
+  return (
+    <View style={styles.mentorRevampTargetArt}>
+      <View style={styles.mentorRevampTargetShadow} />
+      <View style={styles.mentorRevampTargetRingOuter} />
+      <View style={styles.mentorRevampTargetRingMid} />
+      <View style={styles.mentorRevampTargetRingInner} />
+      <View style={styles.mentorRevampTargetCenter} />
+      <View style={styles.mentorRevampTargetClipboard}>
+        <View style={styles.mentorRevampTargetClipTop} />
+        <View style={styles.mentorRevampTargetClipLineStrong} />
+        <View style={styles.mentorRevampTargetClipRow}>
+          <View style={styles.mentorRevampTargetClipDotStrong} />
+          <View style={styles.mentorRevampTargetClipLineStrong} />
+        </View>
+        <View style={styles.mentorRevampTargetClipRow}>
+          <View style={styles.mentorRevampTargetClipDotSoft} />
+          <View style={styles.mentorRevampTargetClipLineSoft} />
+        </View>
+        <View style={styles.mentorRevampTargetClipRow}>
+          <View style={styles.mentorRevampTargetClipDotSoft} />
+          <View style={styles.mentorRevampTargetClipLineSoftShort} />
+        </View>
+      </View>
+      <View style={styles.mentorRevampTargetArrowShaft} />
+      <View style={styles.mentorRevampTargetArrowHead} />
+      <View style={styles.mentorRevampTargetArrowFeatherTop} />
+      <View style={styles.mentorRevampTargetArrowFeatherBottom} />
+    </View>
+  );
+}
+
+function MentorMetricCardNative({ icon, label, value, compact = false, palette = null }) {
+  return (
+    <View style={[compact ? styles.mentorLiveMetricCard : styles.mentorRevampMetricCard, palette && compact ? { backgroundColor: palette.surface, borderColor: palette.border } : null]}>
+      <View style={[compact ? styles.mentorLiveMetricIconCircle : styles.mentorRevampMetricIconCircle, palette && compact ? { backgroundColor: palette.iconBg } : null]}>
+        <Ionicons name={icon} size={24} color="#1666FF" />
+      </View>
+      <Text style={[compact ? styles.mentorLiveMetricLabel : styles.mentorRevampMetricLabel, palette && compact ? { color: palette.textSoft } : null]}>{label}</Text>
+      <Text style={[compact ? styles.mentorLiveMetricValue : styles.mentorRevampMetricValue, palette && compact ? { color: palette.textStrong } : null]}>{value}</Text>
+    </View>
+  );
+}
+
+function MentorRecommendationCardNative({ tone, eyebrow, title, topics, questionCount, secondaryCount, secondaryLabel, cta, onPress, disabled, emptyTitle, emptyText, palette }) {
+  const isGreen = tone === 'green';
+  const accentColor = isGreen ? '#0D9F45' : '#FF9800';
+  const badgeBg = isGreen ? '#EFFCF4' : '#FFF6E8';
+  const iconBg = isGreen ? '#E7F8EE' : '#FFF0DB';
+  const buttonBg = disabled ? '#E2E3EA' : (isGreen ? '#0A9B41' : '#0F63F6');
+  const buttonText = disabled ? '#7C8294' : '#FFFFFF';
+
+  return (
+    <View style={[styles.mentorRevampRecommendationCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+      <View style={[styles.mentorRevampRecommendationBadge, { backgroundColor: badgeBg }]}>
+        <Ionicons name="sparkles-outline" size={12} color={accentColor} />
+        <Text style={[styles.mentorRevampRecommendationBadgeText, { color: accentColor }]}>{eyebrow}</Text>
+      </View>
+
+      <View style={styles.mentorRevampRecommendationTitleRow}>
+        <View style={[styles.mentorRevampRecommendationIconCircle, { backgroundColor: iconBg }]}>
+          <Ionicons name={isGreen ? 'sparkles-outline' : 'stats-chart-outline'} size={24} color={accentColor} />
+        </View>
+        <Text style={[styles.mentorRevampRecommendationTitle, { color: palette.textStrong }]}>{title}</Text>
+      </View>
+
+      {emptyTitle ? (
+        <View style={styles.mentorRevampEmptyState}>
+          <View style={styles.mentorRevampEmptyCheckCircle}>
+            <Ionicons name="checkmark" size={34} color="#12A24A" />
+          </View>
+          <Text style={styles.mentorRevampEmptyTitle}>{emptyTitle}</Text>
+          <Text style={[styles.mentorRevampEmptyText, { color: palette.textMuted }]}>{emptyText}</Text>
+        </View>
+      ) : (
+        <>
+          <View style={styles.mentorRevampTopicsList}>
+            {topics.map((topic) => (
+              <View key={topic} style={styles.mentorRevampTopicRow}>
+                <View style={[styles.mentorRevampTopicBullet, { backgroundColor: accentColor }]} />
+                <Text style={[styles.mentorRevampTopicText, { color: palette.textStrong }]}>{topic}</Text>
+              </View>
+            ))}
+          </View>
+          <View style={[styles.mentorRevampDivider, { backgroundColor: palette.border }]} />
+          <View style={styles.mentorRevampStatsStack}>
+            <View style={styles.mentorRevampStatLine}>
+              <Ionicons name="help-circle-outline" size={16} color={accentColor} />
+              <Text style={[styles.mentorRevampStatLineText, { color: palette.textStrong }]}>{questionCount} Questions</Text>
+            </View>
+            <View style={styles.mentorRevampStatLine}>
+              <Ionicons name="clipboard-outline" size={16} color={accentColor} />
+              <Text style={[styles.mentorRevampStatLineText, { color: palette.textStrong }]}>{secondaryCount} {secondaryLabel}</Text>
+            </View>
+          </View>
+        </>
+      )}
+
+      <Pressable disabled={disabled} style={({ pressed }) => [styles.mentorRevampRecommendationButton, { backgroundColor: buttonBg }, getButtonPressState(pressed)]} onPress={onPress}>
+        <Text style={[styles.mentorRevampRecommendationButtonText, { color: buttonText }]}>{cta}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function MentorSubjectCardNative({ card, onPress, palette }) {
+  const visual = getMentorSubjectVisual(card.title);
+
+  return (
+    <Pressable style={({ pressed }) => [styles.mentorRevampSubjectCard, { backgroundColor: palette.surface, borderColor: palette.border }, card.responsiveWidth ? { width: card.responsiveWidth } : null, getCardPressState(pressed)]} onPress={onPress}>
+      <View style={[styles.mentorRevampSubjectIconCircle, { backgroundColor: visual.iconBg }]}>
+        {visual.letter ? (
+          <Text style={[styles.mentorRevampSubjectLetter, visual.letter.length > 2 && styles.mentorRevampSubjectLetterWide, { color: visual.iconColor }]}>{visual.letter}</Text>
+        ) : (
+          <Ionicons name={visual.iconName} size={26} color={visual.iconColor} />
+        )}
+      </View>
+      <Text style={[styles.mentorRevampSubjectTitle, { color: palette.textStrong }]}>{card.title}</Text>
+      <View style={[styles.mentorRevampSubjectButton, { borderColor: visual.buttonBorder }]}>
+        <Text style={[styles.mentorRevampSubjectButtonText, { color: visual.buttonText }]}>Practice</Text>
+      </View>
+    </Pressable>
+  );
 }
 
 function getCardPressState(pressed) {
@@ -4086,6 +4784,13 @@ function MockIntroModalNative({ visible, mock, palette, onClose, onStart }) {
 }
 
 function MockExamModalNative({ visible, attempt, busy, submittedView = 'result', palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt }) {
+  const { width: screenWidth } = useWindowDimensions();
+  const isTablet = screenWidth >= 768;
+  const modalHorizontalPadding = isTablet ? 24 : 16;
+  const summaryGridGap = 12;
+  const summaryColumns = isTablet ? 4 : 2;
+  const summaryContentWidth = screenWidth - (modalHorizontalPadding * 2);
+  const summaryCardWidth = Math.floor((summaryContentWidth - (summaryGridGap * (summaryColumns - 1))) / summaryColumns);
   const [currentAnswerId, setCurrentAnswerId] = useState(null);
   const [draftSelections, setDraftSelections] = useState({});
   const [draftSwitchCounts, setDraftSwitchCounts] = useState({});
@@ -4516,14 +5221,14 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                         <Ionicons name="warning-outline" size={18} color="#9a5a1d" />
                         <Text style={{ fontSize: 16, fontWeight: '700', color: '#9a5a1d' }}>{resultSummary.headline}</Text>
                       </View>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 16 }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', gap: summaryGridGap, marginTop: 16 }}>
                         {[
                           ['Score', resultSummary.scoreText],
                           ['Rank', resultSummary.rankText],
                           ['Percentile', resultSummary.percentileText],
                           ['Accuracy', resultSummary.accuracyText],
                         ].map(([label, value]) => (
-                          <View key={label} style={{ width: '48%', height: 70, borderRadius: 12, padding: 12, marginBottom: 12, justifyContent: 'center', backgroundColor: '#f7f9fc', borderWidth: 1, borderColor: '#e9edf5' }}>
+                          <View key={label} style={{ width: summaryCardWidth, minHeight: 78, borderRadius: 12, padding: 12, justifyContent: 'space-between', backgroundColor: '#f7f9fc', borderWidth: 1, borderColor: '#e9edf5' }}>
                             <Text style={{ fontSize: 12, color: '#6b7280' }}>{label}</Text>
                             <Text style={{ marginTop: 4, fontSize: 20, fontWeight: '700', color: '#111827' }}>{value}</Text>
                           </View>
@@ -4532,11 +5237,18 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                     </View>
 
                     <View style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: 16, marginBottom: 16, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 24, shadowOffset: { width: 0, height: 8 }, elevation: 3 }}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                        <View style={{ width: '24%', flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={{ fontSize: 12, color: '#16a34a' }}>✔</Text><Text style={{ fontSize: 12, color: '#374151' }}>Attempted: {resultSummary.attempted}</Text></View>
-                        <View style={{ width: '24%', flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={{ fontSize: 12, color: '#16a34a' }}>✔</Text><Text style={{ fontSize: 12, color: '#374151' }}>Correct: {resultSummary.correct}</Text></View>
-                        <View style={{ width: '24%', flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={{ fontSize: 12, color: '#dc2626' }}>✖</Text><Text style={{ fontSize: 12, color: '#374151' }}>Incorrect: {resultSummary.incorrect}</Text></View>
-                        <View style={{ width: '24%', flexDirection: 'row', alignItems: 'center', gap: 4 }}><Text style={{ fontSize: 12, color: '#6b7280' }}>○</Text><Text style={{ fontSize: 12, color: '#374151' }}>Unattempted: {resultSummary.unattempted}</Text></View>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', gap: summaryGridGap }}>
+                        {[
+                          ['Attempted', resultSummary.attempted, '#1d4ed8'],
+                          ['Correct', resultSummary.correct, '#16a34a'],
+                          ['Incorrect', resultSummary.incorrect, '#dc2626'],
+                          ['Unattempted', resultSummary.unattempted, '#6b7280'],
+                        ].map(([label, value, accent]) => (
+                          <View key={label} style={{ width: summaryCardWidth, minHeight: 78, borderRadius: 12, padding: 12, justifyContent: 'space-between', backgroundColor: '#f7f9fc', borderWidth: 1, borderColor: '#e9edf5' }}>
+                            <Text style={{ fontSize: 12, color: '#6b7280' }}>{label}</Text>
+                            <Text style={{ marginTop: 4, fontSize: 20, fontWeight: '700', color: accent }}>{value}</Text>
+                          </View>
+                        ))}
                       </View>
                     </View>
 
@@ -4663,7 +5375,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                   ['Unattempted', summary.unattempted],
                   ['Time Taken', formatMockClockNative(summary.totalTimeTaken)],
                 ].map(([label, value]) => (
-                  <View key={label} style={{ width: '48%', borderRadius: 18, padding: 14, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border }}>
+                  <View key={label} style={{ width: summaryCardWidth, borderRadius: 18, padding: 14, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border }}>
                     <Text style={{ color: palette.textSoft, fontSize: 12 }}>{label}</Text>
                     <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '700', marginTop: 6 }}>{value}</Text>
                   </View>
@@ -5601,6 +6313,1297 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
+  mentorRevampScreen: {
+    gap: 24,
+  },
+  mentorRevampHeader: {
+    marginHorizontal: -16,
+    marginTop: -16,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 24,
+    backgroundColor: '#311A8B',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  mentorRevampHeaderGlowPrimary: {
+    position: 'absolute',
+    width: 160,
+    height: 160,
+    borderRadius: 80,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    top: -48,
+    left: -38,
+  },
+  mentorRevampHeaderGlowSecondary: {
+    position: 'absolute',
+    width: 168,
+    height: 168,
+    borderRadius: 84,
+    backgroundColor: 'rgba(124,58,237,0.18)',
+    top: -34,
+    right: -40,
+  },
+  mentorRevampHeaderRobotOrb: {
+    position: 'absolute',
+    width: 144,
+    height: 144,
+    borderRadius: 72,
+    backgroundColor: 'rgba(124,58,237,0.34)',
+    top: -18,
+    right: -26,
+  },
+  mentorRevampHeaderCopy: {
+    flex: 1,
+    paddingRight: 18,
+    zIndex: 1,
+  },
+  mentorRevampHeaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 31,
+    fontWeight: '800',
+    lineHeight: 35,
+  },
+  mentorRevampHeaderSubtitle: {
+    marginTop: 8,
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 15,
+    lineHeight: 21,
+    maxWidth: 220,
+  },
+  mentorRevampRobotWrap: {
+    width: 112,
+    height: 112,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+  },
+  mentorRevampRobotBadge: {
+    width: 66,
+    height: 66,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+  },
+  mentorRevampRobotGlyph: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    position: 'relative',
+  },
+  mentorRevampRobotAntennaStem: {
+    position: 'absolute',
+    top: 1,
+    width: 4,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+  },
+  mentorRevampRobotAntennaDot: {
+    position: 'absolute',
+    top: -1,
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+  },
+  mentorRevampRobotHead: {
+    width: 30,
+    height: 20,
+    borderRadius: 8,
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  mentorRevampRobotEarLeft: {
+    position: 'absolute',
+    left: -6,
+    width: 5,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FFFFFF',
+  },
+  mentorRevampRobotEarRight: {
+    position: 'absolute',
+    right: -6,
+    width: 5,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FFFFFF',
+  },
+  mentorRevampRobotEyeRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 1,
+  },
+  mentorRevampRobotEye: {
+    width: 4,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+  },
+  mentorRevampRobotSmile: {
+    marginTop: 4,
+    width: 12,
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+  },
+  mentorRevampCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    padding: 20,
+    shadowColor: '#2C3E78',
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 3,
+  },
+  mentorRevampAiBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 20,
+    backgroundColor: '#311A8B',
+  },
+  mentorRevampAiBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  mentorRevampPrimaryTop: {
+    marginTop: 16,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    alignItems: 'flex-start',
+  },
+  mentorRevampPrimaryLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 14,
+  },
+  mentorRevampBookCircle: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    backgroundColor: '#F1ECFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorRevampPrimaryInfo: {
+    flex: 1,
+    paddingTop: 4,
+  },
+  mentorRevampPrimarySubject: {
+    fontSize: 18,
+    fontWeight: '800',
+    lineHeight: 24,
+  },
+  mentorRevampPrimaryTopic: {
+    fontSize: 18,
+    fontWeight: '800',
+    lineHeight: 24,
+  },
+  mentorRevampWeakTag: {
+    marginTop: 10,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#FFE5EC',
+  },
+  mentorRevampWeakTagText: {
+    color: '#DF4D79',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  mentorRevampMetaRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  mentorRevampMetaInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  mentorRevampMetaText: {
+    color: '#6D7485',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  mentorRevampMetaDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: '#C6CEDE',
+  },
+  mentorRevampTargetArt: {
+    width: 150,
+    height: 138,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    marginTop: 4,
+  },
+  mentorRevampTargetShadow: {
+    position: 'absolute',
+    width: 96,
+    height: 14,
+    borderRadius: 999,
+    backgroundColor: 'rgba(201,187,255,0.42)',
+    bottom: 10,
+    right: 2,
+  },
+  mentorRevampTargetRingOuter: {
+    position: 'absolute',
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    borderWidth: 16,
+    borderColor: '#4A2CFF',
+    right: 4,
+    top: 6,
+  },
+  mentorRevampTargetRingMid: {
+    position: 'absolute',
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    borderWidth: 14,
+    borderColor: '#8B6BFF',
+    right: 19,
+    top: 21,
+  },
+  mentorRevampTargetRingInner: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 10,
+    borderColor: '#4A2CFF',
+    right: 38,
+    top: 40,
+  },
+  mentorRevampTargetCenter: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#3119D7',
+    position: 'absolute',
+    right: 54,
+    top: 56,
+  },
+  mentorRevampTargetClipboard: {
+    position: 'absolute',
+    left: 28,
+    bottom: 22,
+    width: 56,
+    height: 70,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 3,
+    borderColor: '#7B5CFF',
+    paddingTop: 12,
+    paddingHorizontal: 10,
+  },
+  mentorRevampTargetClipTop: {
+    position: 'absolute',
+    top: -4,
+    left: 14,
+    width: 24,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#A997FF',
+  },
+  mentorRevampTargetClipLineStrong: {
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#4A2CFF',
+    marginBottom: 8,
+  },
+  mentorRevampTargetClipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 7,
+  },
+  mentorRevampTargetClipDotStrong: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#4A2CFF',
+  },
+  mentorRevampTargetClipDotSoft: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#BFC5EB',
+  },
+  mentorRevampTargetClipLineSoft: {
+    flex: 1,
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#D7D9EF',
+  },
+  mentorRevampTargetClipLineSoftShort: {
+    width: 16,
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#D7D9EF',
+  },
+  mentorRevampTargetArrowShaft: {
+    position: 'absolute',
+    width: 82,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: '#22108C',
+    right: 14,
+    top: 22,
+    transform: [{ rotate: '-48deg' }],
+  },
+  mentorRevampTargetArrowHead: {
+    position: 'absolute',
+    width: 0,
+    height: 0,
+    borderTopWidth: 10,
+    borderBottomWidth: 10,
+    borderLeftWidth: 16,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+    borderLeftColor: '#22108C',
+    right: 1,
+    top: 4,
+    transform: [{ rotate: '-48deg' }],
+  },
+  mentorRevampTargetArrowFeatherTop: {
+    position: 'absolute',
+    width: 18,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: '#22108C',
+    right: 60,
+    top: 28,
+    transform: [{ rotate: '-112deg' }],
+  },
+  mentorRevampTargetArrowFeatherBottom: {
+    position: 'absolute',
+    width: 18,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: '#22108C',
+    right: 50,
+    top: 40,
+    transform: [{ rotate: '-18deg' }],
+  },
+  mentorRevampProgressWrap: {
+    marginTop: 14,
+  },
+  mentorRevampProgressHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  mentorRevampProgressLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  mentorRevampProgressValue: {
+    color: '#4A2CFF',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  mentorRevampProgressTrack: {
+    width: '100%',
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#E7EAF2',
+    overflow: 'hidden',
+  },
+  mentorRevampProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#4A2CFF',
+  },
+  mentorRevampPrimaryButton: {
+    marginTop: 16,
+    minHeight: 48,
+    borderRadius: 12,
+    backgroundColor: '#311A8B',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  mentorRevampPrimaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mentorRevampDisabledButton: {
+    opacity: 0.45,
+  },
+  mentorRevampSmartCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FBFF',
+    padding: 20,
+    shadowColor: '#2C3E78',
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 3,
+  },
+  mentorRevampSmartHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  mentorRevampSmartTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  mentorRevampSmartIconCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: '#EAF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorRevampSmartGoalCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#EAF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorRevampGoalGlyph: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  mentorRevampGoalOuter: {
+    position: 'absolute',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 3,
+    borderColor: '#1766FF',
+  },
+  mentorRevampGoalInner: {
+    position: 'absolute',
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 3,
+    borderColor: '#9DC2FF',
+  },
+  mentorRevampGoalCenter: {
+    width: 6,
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: '#1766FF',
+  },
+  mentorRevampGoalArrowShaft: {
+    position: 'absolute',
+    width: 18,
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#1766FF',
+    right: 3,
+    top: 6,
+    transform: [{ rotate: '-36deg' }],
+  },
+  mentorRevampGoalArrowHead: {
+    position: 'absolute',
+    width: 0,
+    height: 0,
+    borderTopWidth: 5,
+    borderBottomWidth: 5,
+    borderLeftWidth: 8,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
+    borderLeftColor: '#1766FF',
+    right: -2,
+    top: 2,
+    transform: [{ rotate: '-36deg' }],
+  },
+  mentorRevampSmartTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  mentorRevampMetricsGrid: {
+    marginTop: 14,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  mentorRevampMetricCard: {
+    width: '23%',
+    minWidth: 76,
+    minHeight: 112,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorRevampMetricIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#EEF5FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  mentorRevampMetricLabel: {
+    minHeight: 30,
+    color: '#6D7485',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+    lineHeight: 15,
+  },
+  mentorRevampMetricValue: {
+    marginTop: 4,
+    color: '#1D2538',
+    fontSize: 24,
+    fontWeight: '800',
+  },
+  mentorRevampBoostCard: {
+    width: '23%',
+    minWidth: 76,
+    minHeight: 112,
+    borderRadius: 12,
+    backgroundColor: '#3B82F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  mentorRevampBoostText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  mentorRevampDualGrid: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'stretch',
+  },
+  mentorRevampRecommendationCard: {
+    flex: 1,
+    minHeight: 360,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+    shadowColor: '#2C3E78',
+    shadowOpacity: 0.08,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  mentorRevampRecommendationBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  mentorRevampRecommendationBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  mentorRevampRecommendationTitleRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  mentorRevampRecommendationIconCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorRevampRecommendationTitle: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 24,
+  },
+  mentorRevampTopicsList: {
+    marginTop: 14,
+    gap: 8,
+  },
+  mentorRevampTopicRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  mentorRevampTopicBullet: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    marginTop: 7,
+  },
+  mentorRevampTopicText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  mentorRevampDivider: {
+    height: 1,
+    marginVertical: 12,
+  },
+  mentorRevampStatsStack: {
+    gap: 8,
+  },
+  mentorRevampStatLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  mentorRevampStatLineText: {
+    fontSize: 14,
+    lineHeight: 18,
+  },
+  mentorRevampRecommendationButton: {
+    marginTop: 'auto',
+    minHeight: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  mentorRevampRecommendationButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mentorRevampEmptyState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    position: 'relative',
+  },
+  mentorRevampEmptyDots: {
+    position: 'absolute',
+    width: 94,
+    height: 94,
+    borderRadius: 47,
+    borderWidth: 8,
+    borderColor: '#D8F1E1',
+    borderStyle: 'dotted',
+    opacity: 0.8,
+  },
+  mentorRevampEmptyCheckCircle: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    backgroundColor: '#EBFFF2',
+    borderWidth: 2,
+    borderColor: '#12A24A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  mentorRevampEmptyTitle: {
+    color: '#0D8C3E',
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 25,
+    textAlign: 'center',
+  },
+  mentorRevampEmptyText: {
+    marginTop: 8,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  mentorRevampSubjectSection: {
+    marginBottom: 8,
+  },
+  mentorRevampSubjectHeading: {
+    marginBottom: 12,
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  mentorRevampSubjectGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  mentorRevampSubjectCard: {
+    width: '48%',
+    minHeight: 148,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    shadowColor: '#2C3E78',
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  mentorRevampSubjectIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  mentorRevampSubjectLetter: {
+    fontSize: 23,
+    fontWeight: '800',
+    lineHeight: 24,
+  },
+  mentorRevampSubjectLetterWide: {
+    fontSize: 16,
+    lineHeight: 18,
+    letterSpacing: 0.4,
+  },
+  mentorRevampSubjectTitle: {
+    minHeight: 44,
+    fontSize: 16,
+    fontWeight: '700',
+    lineHeight: 20,
+  },
+  mentorRevampSubjectButton: {
+    marginTop: 'auto',
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorRevampSubjectButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+
+  mentorLiveScreen: {
+    gap: 24,
+  },
+  mentorLiveHeader: {
+    marginHorizontal: -16,
+    marginTop: -16,
+    position: 'relative',
+    overflow: 'hidden',
+    backgroundColor: '#311A8B',
+  },
+  mentorLiveHeaderGradient: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  mentorLiveHeaderInner: {
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  mentorLiveHeaderCopy: {
+    flex: 1,
+    paddingLeft: 2,
+    paddingRight: 14,
+  },
+  mentorLiveHeaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '700',
+    lineHeight: 24,
+  },
+  mentorLiveHeaderSubtitle: {
+    marginTop: 4,
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 12,
+    lineHeight: 17,
+    maxWidth: 210,
+  },
+  mentorLiveRobotBadge: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorLiveHeroCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    padding: 16,
+    marginVertical: 8,
+    shadowColor: '#000000',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  mentorLiveBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#7C3AED',
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  mentorLiveBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  mentorLiveHeroMainRow: {
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 20,
+  },
+  mentorLiveHeroLeftZone: {
+    flex: 1,
+    minWidth: 0,
+  },
+  mentorLiveHeroRightZone: {
+    width: 100,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-start',
+  },
+  mentorLiveBookCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#EDE9FE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  mentorLiveHeroCopy: {
+    minWidth: 0,
+  },
+  mentorLiveHeroTitle: {
+    color: '#1E293B',
+    fontSize: 20,
+    fontWeight: '700',
+    lineHeight: 24,
+  },
+  mentorLiveHeroSubtitle: {
+    marginTop: 4,
+    color: '#64748B',
+    fontSize: 14,
+    lineHeight: 18,
+  },
+  mentorLiveWeakPill: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    marginBottom: 8,
+    backgroundColor: '#FCE7F3',
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    maxWidth: '100%',
+  },
+  mentorLiveWeakPillText: {
+    color: '#BE185D',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  mentorLiveMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    rowGap: 6,
+    columnGap: 8,
+  },
+  mentorLiveMetaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  mentorLiveMetaText: {
+    color: '#64748B',
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  mentorLiveMetaPipe: {
+    color: '#94A3B8',
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  mentorLiveMetaFlex: {
+    flexShrink: 1,
+  },
+  mentorHeroArtWrap: {
+    width: 100,
+    height: 100,
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  mentorHeroArtFallback: {
+    width: '100%',
+    height: '100%',
+    position: 'relative',
+  },
+  mentorHeroShadow: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    width: 58,
+    height: 12,
+    borderRadius: 999,
+    backgroundColor: 'rgba(124,58,237,0.12)',
+  },
+  mentorHeroTargetOuter: {
+    position: 'absolute',
+    top: 6,
+    right: 4,
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    backgroundColor: '#C084FC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorHeroTargetMiddle: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#A855F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorHeroTargetInner: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#7E22CE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorHeroTargetCenter: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FFFFFF',
+  },
+  mentorHeroArrowShaft: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 46,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: '#7C3AED',
+    transform: [{ rotate: '-46deg' }],
+  },
+  mentorHeroArrowHead: {
+    position: 'absolute',
+    top: -6,
+    right: 0,
+    width: 0,
+    height: 0,
+    borderLeftWidth: 8,
+    borderRightWidth: 8,
+    borderBottomWidth: 14,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    borderBottomColor: '#7C3AED',
+    transform: [{ rotate: '44deg' }],
+  },
+  mentorHeroArrowFeatherOne: {
+    position: 'absolute',
+    top: 23,
+    right: 42,
+    width: 14,
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#7C3AED',
+    transform: [{ rotate: '-120deg' }],
+  },
+  mentorHeroArrowFeatherTwo: {
+    position: 'absolute',
+    top: 30,
+    right: 38,
+    width: 14,
+    height: 3,
+    borderRadius: 999,
+    backgroundColor: '#7C3AED',
+    transform: [{ rotate: '-18deg' }],
+  },
+  mentorHeroClipboard: {
+    position: 'absolute',
+    left: 6,
+    bottom: 10,
+    width: 28,
+    height: 34,
+    borderRadius: 4,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingTop: 9,
+    paddingHorizontal: 4,
+  },
+  mentorHeroClipboardClip: {
+    position: 'absolute',
+    top: -3,
+    left: 7,
+    width: 14,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#C4B5FD',
+  },
+  mentorHeroClipboardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+    gap: 3,
+  },
+  mentorHeroClipboardDotStrong: {
+    width: 4,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: '#7C3AED',
+  },
+  mentorHeroClipboardDotSoft: {
+    width: 4,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: '#CBD5E1',
+  },
+  mentorHeroClipboardLine: {
+    flex: 1,
+    height: 2,
+    borderRadius: 999,
+    backgroundColor: '#7C3AED',
+  },
+  mentorHeroClipboardLineSoft: {
+    flex: 1,
+    height: 2,
+    borderRadius: 999,
+    backgroundColor: '#CBD5E1',
+  },
+  mentorHeroClipboardLineSoftShort: {
+    width: 10,
+    height: 2,
+    borderRadius: 999,
+    backgroundColor: '#CBD5E1',
+  },
+  mentorLiveProgressWrap: {
+    marginTop: 18,
+  },
+  mentorLiveProgressHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  mentorLiveProgressLabel: {
+    color: '#1E293B',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  mentorLiveProgressValue: {
+    color: '#7C3AED',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  mentorLiveProgressTrack: {
+    width: '100%',
+    height: 8,
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: '#E2E8F0',
+  },
+  mentorLiveProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#7C3AED',
+  },
+  mentorLivePrimaryButton: {
+    marginTop: 18,
+    minHeight: 48,
+    borderRadius: 12,
+    backgroundColor: '#7C3AED',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  mentorLivePrimaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  mentorLiveDisabledButton: {
+    opacity: 0.45,
+  },
+  mentorLiveSmartCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FBFF',
+    padding: 16,
+    shadowColor: '#000000',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  mentorLiveSmartHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  mentorLiveSmartTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  mentorLiveSmartIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 999,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorLiveGoalCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 999,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorLiveSectionTitle: {
+    color: '#1E293B',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  mentorLiveMetricsRow: {
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mentorLiveMetricCard: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 116,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 6,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorLiveMetricIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  mentorLiveMetricLabel: {
+    minHeight: 32,
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '500',
+    textAlign: 'center',
+    lineHeight: 14,
+  },
+  mentorLiveMetricValue: {
+    marginTop: 4,
+    color: '#1E293B',
+    fontSize: 24,
+    fontWeight: '700',
+  },
+  mentorLiveBoostCard: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 116,
+    borderRadius: 12,
+    backgroundColor: '#3B82F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  mentorLiveBoostText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    lineHeight: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  mentorLiveRecommendationStack: {
+    gap: 16,
+  },
+  mentorLiveSubjectSection: {
+    marginBottom: 8,
+  },
+  mentorLiveSubjectHeading: {
+    color: '#1E293B',
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  mentorLiveSubjectGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+
   mentorHeader: {
     borderRadius: 26,
     borderWidth: 1,
@@ -6304,6 +8307,91 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 14,
   },
+  appPageBanner: {
+    marginBottom: 14,
+    overflow: 'hidden',
+    position: 'relative',
+    minHeight: 84,
+  },
+  appPageBannerGradient: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  appPageBannerInner: {
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 14,
+    minHeight: 84,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  appPageBannerCopy: {
+    flex: 1,
+    paddingLeft: 2,
+    paddingRight: 14,
+  },
+  appPageBannerTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    lineHeight: 24,
+  },
+  appPageBannerSubtitle: {
+    marginTop: 4,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  appPageBannerIconWrapBold: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPageBannerIconWrapSoft: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(76,29,149,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPageBannerActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  appPageBannerActionButtonSoft: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPageBannerRankPillSoft: {
+    minWidth: 74,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPageBannerRankTextSoft: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -6330,39 +8418,40 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingBottom: 120,
-    gap: 16,
+    paddingBottom: 136,
+    gap: 20,
   },
   homeScreen: {
-    gap: 16,
+    gap: 18,
   },
   homeBannerTrack: {
     gap: 12,
   },
   homeBannerCard: {
-    borderRadius: 26,
+    borderRadius: 24,
     borderWidth: 1,
-    padding: 16,
-    minHeight: 148,
+    padding: 18,
+    minHeight: 156,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
     elevation: 3,
   },
   homeBannerCardBlue: {
-    backgroundColor: '#dcecff',
+    backgroundColor: '#EEF2FF',
   },
   homeBannerCardOrange: {
-    backgroundColor: '#ffe3c3',
+    backgroundColor: '#F3E8FF',
   },
   homeBannerCardViolet: {
-    backgroundColor: '#e9e0ff',
+    backgroundColor: '#EDE9FE',
   },
   homeBannerCardGreen: {
-    backgroundColor: '#ddf7e7',
+    backgroundColor: '#ECFEFF',
   },
   homeBannerCopy: {
     flex: 1,
@@ -6396,7 +8485,7 @@ const styles = StyleSheet.create({
   homeBannerCtaText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#d66e12',
+    color: '#311A8B',
   },
   homeBannerVisual: {
     width: 88,
@@ -6498,6 +8587,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     overflow: 'hidden',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   homeStatIconWrap: {
     width: 38,
@@ -6552,10 +8646,10 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   homeActionCardMentor: {
-    backgroundColor: '#fff1dd',
+    backgroundColor: '#F5F3FF',
   },
   homeActionCardMock: {
-    backgroundColor: '#edf4ff',
+    backgroundColor: '#EEF2FF',
   },
   homeActionCopy: {
     flex: 1,
@@ -6774,10 +8868,10 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     padding: 16,
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
   },
   profileHeaderRow: {
     flexDirection: 'row',
@@ -7112,7 +9206,7 @@ const styles = StyleSheet.create({
     paddingBottom: 156,
   },
   communityCard: {
-    marginHorizontal: 16,
+    marginHorizontal: 10,
     marginBottom: 12,
     padding: 16,
     borderRadius: 12,
@@ -7424,7 +9518,7 @@ const styles = StyleSheet.create({
   },
   communityFab: {
     position: 'absolute',
-    right: 16,
+    left: 16,
     bottom: 92,
     width: 56,
     height: 56,
@@ -7722,7 +9816,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   tabButtonActive: {
-    backgroundColor: '#f97316',
+    backgroundColor: '#EDE9FE',
   },
   tabLabel: {
     fontSize: 10,
@@ -7734,27 +9828,53 @@ const styles = StyleSheet.create({
   },
   tabLabelActive: {
     fontWeight: '700',
+    color: '#311A8B',
   },
-  viniFab: {
+  viniFabPulseWrap: {
     position: 'absolute',
     right: 14,
     zIndex: 40,
+  },
+  viniFab: {
+    minHeight: 46,
+    minWidth: 114,
+    justifyContent: 'center',
+    backgroundColor: '#4C1D95',
+    overflow: 'hidden',
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    shadowColor: '#7C3AED',
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  viniFabGradient: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 999,
+  },
+  viniFabHighlight: {
+    position: 'absolute',
+    top: 3,
+    left: 4,
+    right: 4,
+    height: 20,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  viniFabContent: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#f97316',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    shadowColor: '#f97316',
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 8,
+    zIndex: 1,
   },
   viniFabText: {
     color: '#ffffff',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '800',
   },
   viniOverlay: {
@@ -7983,9 +10103,14 @@ const styles = StyleSheet.create({
   },
   liveTestCard: {
     borderRadius: 28,
-    padding: 18,
-    backgroundColor: '#f97316',
+    padding: 20,
+    backgroundColor: '#311A8B',
     marginBottom: 16,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 5,
   },
   liveTestHead: {
     flexDirection: 'row',
@@ -8029,7 +10154,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   registerButtonText: {
-    color: '#f97316',
+    color: '#311A8B',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -8041,10 +10166,15 @@ const styles = StyleSheet.create({
   },
   mockTypeCard: {
     width: '47%',
-    borderRadius: 22,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 14,
+    padding: 16,
     alignItems: 'flex-start',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 2,
   },
   mockTypeTitle: {
     fontSize: 13,
@@ -8069,6 +10199,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   attemptTitle: {
     fontSize: 14,
@@ -8119,9 +10254,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
+    padding: 14,
+    borderRadius: 16,
     borderWidth: 1,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   leftSection: {
     flexDirection: 'row',
@@ -8162,8 +10302,13 @@ const styles = StyleSheet.create({
   },
   unifiedTestCard: {
     padding: 14,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   unifiedCardTitle: {
     fontSize: 15,
@@ -8294,5 +10439,35 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  resultSummaryTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  resultSummaryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  resultSummaryTile: {
+    minHeight: 86,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    justifyContent: 'space-between',
+  },
+  resultSummaryLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  resultSummaryValue: {
+    marginTop: 10,
+    fontSize: 22,
+    fontWeight: '800',
+    lineHeight: 28,
   },
 });
