@@ -155,6 +155,46 @@ class MentorPracticeService
         ];
     }
 
+    public function trialWeakTopicSet(User $user, int $limit = 10, ?int $subjectId = null): array
+    {
+        $weakTopics = $this->weakTopicRows($user, $subjectId)->values();
+        $weakSlots = $this->topicSlots(
+            $weakTopics->map(fn (UserTopicGlobalWeakness $row) => [
+                'topic_id' => $row->topic_id,
+                'topic_name' => $row->topic?->name,
+                'subject_name' => $row->topic?->subject?->name,
+                'final_score' => (float) $row->final_rank,
+            ]),
+            max(1, min(4, $limit)),
+            'weak'
+        );
+        $questionIds = $this->questionIdsForTopicSlots($user, $weakSlots, $limit, $subjectId);
+
+        return [
+            'payload' => empty($questionIds) ? null : [
+                'exam_id' => $user->selected_exam_id,
+                'subject_id' => $subjectId,
+                'topic_id' => null,
+                'mode' => 'mentor_trial_weak_topics',
+                'question_count' => count($questionIds),
+                'difficulty' => null,
+                'timed' => false,
+                'language' => $user->preferred_language ?: 'english',
+                'explanation_mode' => 'smart',
+                'question_ids' => $questionIds,
+                'topic_ids' => $weakSlots->pluck('topic_id')->unique()->values()->all(),
+                'mentor' => [
+                    'kind' => 'trial_weak_topics',
+                    'coverage_topics' => [],
+                    'weak_topics' => $weakSlots->values()->all(),
+                ],
+            ],
+            'coverage_topics' => [],
+            'weak_topics' => $weakSlots->values()->all(),
+            'meta' => sprintf('%d Questions | Weak topic recovery', max(1, count($questionIds))),
+        ];
+    }
+
     protected function weakTopicRows(User $user, ?int $subjectId = null): Collection
     {
         return UserTopicGlobalWeakness::query()

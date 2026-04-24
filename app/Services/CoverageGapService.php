@@ -395,6 +395,11 @@ class CoverageGapService
         $daysSince = (int) floor($diffSeconds / 86400);
         $daysSince = max(0, $daysSince);
         $days = min($daysSince, (int) Arr::get($config, 'days_cap', 60));
+        $cooldownDays = max(0, (int) Arr::get($config, 'cooldown_days', 0));
+        if ($days < $cooldownDays) {
+            return null;
+        }
+
         $graceDays = max(1, (int) Arr::get($config, 'grace_days', 3));
         $graceFactor = $days >= $graceDays ? 1.0 : $this->safeDivide($days, $graceDays);
 

@@ -87,6 +87,7 @@ class StudentDashboardService
             ])
             ->values();
 
+        $diagnosticState = $this->buildDiagnosticState($user, $catalogSubjects);
         $mockLibrary = $this->buildMockLibrary($user, $catalogSubjects);
         $mockAttemptHistory = $this->buildMockAttemptHistory($user);
         $campaigns = $this->buildCampaigns();
@@ -158,17 +159,18 @@ class StudentDashboardService
             'mock_library' => $mockLibrary->values()->all(),
             'milestones' => $analyticsService->milestones($user),
             'campaigns' => $campaigns->values()->all(),
-            'pricing' => $plans,
-            'referral' => $referral,
-            'ui' => [
-                'home' => [
-                    'banners' => $this->buildHomeBanners($user, $campaigns, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $referral),
-                    'exam_categories' => $this->buildExamCategories($exams, $user->selected_exam_id),
+                'pricing' => $plans,
+                'referral' => $referral,
+                'ui' => [
+                    'home' => [
+                    'banners' => $this->buildHomeBanners($user, $campaigns, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $referral, $diagnosticState),
+                        'exam_categories' => $this->buildExamCategories($exams, $user->selected_exam_id),
+                    ],
+                'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $recommendation, $revisionQueue, $user, $diagnosticState),
+                'mock_center' => $this->buildMockCenterUi($user, $catalogSubjects, $mockLibrary, $mockAttemptHistory, $diagnosticState),
+                'trial_experience' => $this->buildTrialExperienceUi($user, $diagnosticState),
                 ],
-                'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $recommendation, $revisionQueue, $user),
-                'mock_center' => $this->buildMockCenterUi($user, $catalogSubjects, $mockLibrary, $mockAttemptHistory),
-            ],
-        ];
+            ];
     }
 
     protected function buildMockLibrary(User $user, Collection $catalogSubjects): Collection
@@ -305,8 +307,24 @@ class StudentDashboardService
             ->values();
     }
 
-    protected function buildHomeBanners(User $user, Collection $campaigns, array $recommendation, Collection $mockLibrary, ?Exam $selectedExam, Collection $catalogSubjects, array $referral): array
+    protected function buildHomeBanners(User $user, Collection $campaigns, array $recommendation, Collection $mockLibrary, ?Exam $selectedExam, Collection $catalogSubjects, array $referral, array $diagnosticState = []): array
     {
+        if (($diagnosticState['mentor_locked'] ?? false) && ! empty($diagnosticState['card'])) {
+            $diagnosticCard = $diagnosticState['card'];
+
+            return [[
+                'id' => 'diagnostic-banner',
+                'eyebrow' => 'Trial setup',
+                'title' => $diagnosticCard['title'],
+                'subtitle' => 'Complete this 40-minute baseline test to unlock Mentor guidance and your first weak-topic action plan.',
+                'cta' => $diagnosticCard['cta_label'] ?? 'Start Diagnostic',
+                'tone' => 'orange',
+                'image_url' => null,
+                'action_type' => $diagnosticCard['action_type'] ?? 'mock',
+                'payload' => $diagnosticCard['payload'] ?? [],
+            ]];
+        }
+
         $banners = $campaigns
             ->where('asset_type', 'banner')
             ->take(4)
@@ -331,7 +349,9 @@ class StudentDashboardService
             return $banners->all();
         }
 
-        $firstMock = $mockLibrary->first();
+        $firstMock = $mockLibrary
+            ->reject(fn (array $item) => ($item['generated_type'] ?? null) === 'diagnostic')
+            ->first() ?: $mockLibrary->first();
         $subjectCount = $catalogSubjects->count();
 
         return collect([
@@ -404,7 +424,7 @@ class StudentDashboardService
             ->all();
     }
 
-    protected function buildMentorUi(Collection $catalogSubjects, Collection $subjectPerformance, array $recommendation, Collection $revisionQueue, User $user): array
+    protected function buildMentorUi(Collection $catalogSubjects, Collection $subjectPerformance, array $recommendation, Collection $revisionQueue, User $user, array $diagnosticState = []): array
     {
         if ($user->topicGlobalWeaknesses()->doesntExist() && $user->mockAttempts()->where('status', 'submitted')->exists()) {
             app(WeaknessMaintenanceService::class)->rebuildForUser($user->fresh());
@@ -435,12 +455,15 @@ class StudentDashboardService
         $discoveryPayload = $coverageGapService->buildDiscoveryPayload($user, $discoveryLane);
         $discoveryTopTopics = collect($discoveryLane['top_topics'] ?? []);
         $discoveryTodayPack = collect($discoveryLane['today_pack'] ?? []);
-        $improvementSet = $mentorPracticeService->fullImprovementSet($user);
+        $trialUnlocked = $user->plan_type === 'trial' && ($diagnosticState['completed'] ?? false);
+        $improvementSet = $trialUnlocked
+            ? $mentorPracticeService->trialWeakTopicSet($user)
+            : $mentorPracticeService->fullImprovementSet($user);
 
         $subjectCards = $catalogSubjects
             ->take(10)
             ->values()
-            ->map(function (array $subject, int $index) use ($subjectPerformance, $toneCycle, $user, $coverageGapService, $mentorPracticeService) {
+            ->map(function (array $subject, int $index) use ($subjectPerformance, $toneCycle, $user, $coverageGapService, $mentorPracticeService, $trialUnlocked) {
                 $stats = $subjectPerformance->firstWhere('id', $subject['id']);
                 $accuracy = (float) ($stats['accuracy'] ?? 0);
                 $attempts = (int) ($stats['attempts'] ?? 0);
@@ -454,7 +477,9 @@ class StudentDashboardService
                 $subjectDiscovery = $coverageGapService->getDiscoveryLane($user, (int) $subject['id']);
                 $subjectDiscoveryPayload = $coverageGapService->buildDiscoveryPayload($user, $subjectDiscovery, (int) $subject['id']);
                 $subjectDiscoveryTopTopics = collect($subjectDiscovery['top_topics'] ?? []);
-                $subjectImprovement = $mentorPracticeService->fullImprovementSet($user, (int) $subject['id']);
+                $subjectImprovement = $trialUnlocked
+                    ? $mentorPracticeService->trialWeakTopicSet($user, 10, (int) $subject['id'])
+                    : $mentorPracticeService->fullImprovementSet($user, (int) $subject['id']);
 
                 return [
                     'title' => $subject['name'],
@@ -470,7 +495,7 @@ class StudentDashboardService
                     'heroMeta' => $subjectHero['meta'] ?? ($questionCount.' Questions | Weakest topic focus'),
                     'discoverySystem' => $this->discoveryLaneNote($subjectDiscovery, $subject['name']),
                     'coverageSystem' => $this->coverageGapNote($subjectCoverage, $subject['name']),
-                    'fullMeta' => $subjectImprovement['meta'] ?? '10 Questions | 4 coverage + 6 weak topics',
+                    'fullMeta' => $subjectImprovement['meta'] ?? ($trialUnlocked ? '10 Questions | Weak topic recovery' : '10 Questions | 4 coverage + 6 weak topics'),
                     'hero_payload' => $subjectHero['payload'],
                     'discovery_payload' => $subjectDiscoveryPayload,
                     'discovery_label' => $this->discoveryLaneLabel($subjectDiscoveryTopTopics),
@@ -522,8 +547,10 @@ class StudentDashboardService
                 [
                     'eyebrow' => 'Suggested by AI',
                     'title' => 'Smart Practice Set',
-                    'description' => $revisionQueue->count() > 0 ? '4 coverage + 6 weak topics' : '10 focused improvement questions',
-                    'meta' => $improvementSet['meta'] ?? '10 Questions | 4 coverage + 6 weak topics',
+                    'description' => $trialUnlocked
+                        ? '10 focused weak-topic questions'
+                        : ($revisionQueue->count() > 0 ? '4 coverage + 6 weak topics' : '10 focused improvement questions'),
+                    'meta' => $improvementSet['meta'] ?? ($trialUnlocked ? '10 Questions | Weak topic recovery' : '10 Questions | 4 coverage + 6 weak topics'),
                     'cta' => 'Boost Score',
                     'tone' => 'violet',
                     'payload' => $improvementSet['payload'],
@@ -533,7 +560,7 @@ class StudentDashboardService
         ];
     }
 
-    protected function buildMockCenterUi(User $user, Collection $catalogSubjects, Collection $mockLibrary, Collection $mockAttemptHistory): array
+    protected function buildMockCenterUi(User $user, Collection $catalogSubjects, Collection $mockLibrary, Collection $mockAttemptHistory, array $diagnosticState = []): array
     {
         $activeAttempts = MockAttempt::query()
             ->with('mockTest')
@@ -553,6 +580,7 @@ class StudentDashboardService
 
         $fullMocks = $mockLibrary
             ->where('category', 'full')
+            ->reject(fn (array $item) => ($item['generated_type'] ?? null) === 'diagnostic' && $user->plan_type !== 'trial')
             ->take(8)
             ->map(fn ($item) => [
                 'id' => $item['id'],
@@ -565,6 +593,13 @@ class StudentDashboardService
                 'attempt_status' => $item['attempt_status'] ?? null,
             ])
             ->values();
+
+        if ($user->plan_type === 'trial' && ! empty($diagnosticState['card'])) {
+            $diagnosticId = (int) ($diagnosticState['card']['id'] ?? 0);
+            $fullMocks = collect([$diagnosticState['card']])
+                ->merge($fullMocks->reject(fn (array $item) => (int) ($item['id'] ?? 0) === $diagnosticId))
+                ->values();
+        }
 
         $subjectGroups = $mockLibrary
             ->where('category', 'sectional')
@@ -843,6 +878,197 @@ class StudentDashboardService
             'language' => $user->preferred_language ?: 'english',
             'explanation_mode' => 'smart',
         ];
+    }
+
+    protected function buildTrialExperienceUi(User $user, array $diagnosticState): array
+    {
+        $isTrial = $user->plan_type === 'trial';
+        $mentorLocked = $isTrial && ! ($diagnosticState['completed'] ?? false);
+
+        return [
+            'enabled' => $isTrial,
+            'mentor_locked' => $mentorLocked,
+            'diagnostic_completed' => (bool) ($diagnosticState['completed'] ?? false),
+            'diagnostic_card' => $diagnosticState['card'] ?? null,
+            'mentor_lock' => [
+                'title' => 'Take Diagnostic Mock',
+                'subtitle' => 'Mentor unlocks after your diagnostic baseline. Finish all 40 questions to activate weak-topic guidance.',
+                'cta' => $mentorLocked
+                    ? (($diagnosticState['card']['cta_label'] ?? null) ?: 'Start Diagnostic')
+                    : 'Mentor Ready',
+            ],
+        ];
+    }
+
+    protected function buildDiagnosticState(User $user, Collection $catalogSubjects): array
+    {
+        if (! $user->selected_exam_id) {
+            return [
+                'completed' => false,
+                'mentor_locked' => $user->plan_type === 'trial',
+                'card' => null,
+            ];
+        }
+
+        $questionIds = $this->diagnosticQuestionIds($user, $catalogSubjects, 40);
+        if ($questionIds->isEmpty()) {
+            return [
+                'completed' => false,
+                'mentor_locked' => $user->plan_type === 'trial',
+                'card' => null,
+            ];
+        }
+
+        $mock = MockTest::query()->updateOrCreate(
+            ['slug' => 'diagnostic-exam-'.$user->selected_exam_id],
+            [
+                'exam_id' => $user->selected_exam_id,
+                'title' => 'Diagnostic Mock',
+                'category' => 'full',
+                'difficulty' => 'adaptive',
+                'duration_minutes' => 40,
+                'question_count' => $questionIds->count(),
+                'visibility_plan' => 'all',
+                'status' => 'active',
+                'labels' => ['Diagnostic', 'Trial'],
+                'instructions' => [
+                    'question_count' => $questionIds->count(),
+                    'duration_minutes' => 40,
+                    'options_per_question' => 5,
+                    'mark_per_question' => 1,
+                    'negative_mark' => 0,
+                ],
+                'meta' => [
+                    'generated' => true,
+                    'generated_type' => 'diagnostic',
+                    'diagnostic' => true,
+                    'force_all_answered' => true,
+                    'options_per_question' => 5,
+                    'mark_per_question' => 1,
+                    'negative_mark' => 0,
+                ],
+            ]
+        );
+
+        $mock->questions()->sync(
+            $questionIds
+                ->values()
+                ->mapWithKeys(fn ($questionId, $index) => [
+                    $questionId => ['position' => $index + 1],
+                ])
+                ->all()
+        );
+
+        $activeAttempt = MockAttempt::query()
+            ->where('user_id', $user->id)
+            ->where('mock_test_id', $mock->id)
+            ->whereIn('status', ['in_progress', 'paused'])
+            ->latest('id')
+            ->first();
+        $submittedAttempt = MockAttempt::query()
+            ->where('user_id', $user->id)
+            ->where('mock_test_id', $mock->id)
+            ->where('status', 'submitted')
+            ->latest('submitted_at')
+            ->latest('id')
+            ->first();
+        $isCompleted = $submittedAttempt
+            ? (((int) $submittedAttempt->correct_count + (int) $submittedAttempt->wrong_count) >= (int) $mock->question_count)
+            : false;
+
+        $actionType = $activeAttempt
+            ? 'resume_mock'
+            : (($submittedAttempt && $isCompleted) ? 'submitted_mock' : 'mock');
+
+        return [
+            'completed' => $isCompleted,
+            'mentor_locked' => $user->plan_type === 'trial' && ! $isCompleted,
+            'card' => [
+                'id' => $mock->id,
+                'title' => $mock->title,
+                'meta' => sprintf('%d Qs | %d mins', (int) $mock->question_count, (int) $mock->duration_minutes),
+                'difficulty' => 'Adaptive',
+                'action_type' => $actionType,
+                'payload' => [
+                    'mock_id' => $mock->id,
+                    'attempt_id' => $activeAttempt?->id,
+                    'submitted_attempt_id' => $submittedAttempt?->id,
+                ],
+                'cta_label' => $activeAttempt
+                    ? 'Resume Diagnostic'
+                    : (($submittedAttempt && ! $isCompleted) ? 'Retake Diagnostic' : ($isCompleted ? 'Review Diagnostic' : 'Start Diagnostic')),
+                'attempt_status' => $activeAttempt?->status ?? $submittedAttempt?->status,
+            ],
+        ];
+    }
+
+    protected function diagnosticQuestionIds(User $user, Collection $catalogSubjects, int $limit): Collection
+    {
+        $subjects = $catalogSubjects
+            ->filter(fn (array $subject) => (int) ($subject['questions_count'] ?? 0) > 0)
+            ->values();
+
+        if ($subjects->isEmpty()) {
+            return Question::query()
+                ->where('exam_id', $user->selected_exam_id)
+                ->where('is_active', true)
+                ->orderByDesc('id')
+                ->limit($limit)
+                ->pluck('id')
+                ->values();
+        }
+
+        $totalWeight = max(1, $subjects->sum(fn (array $subject) => (int) ($subject['questions_count'] ?? 0)));
+        $selectedIds = collect();
+        $quotas = [];
+
+        foreach ($subjects as $subject) {
+            $weight = (int) ($subject['questions_count'] ?? 0);
+            $quota = max(1, (int) floor(($weight / $totalWeight) * $limit));
+            $quotas[(int) $subject['id']] = $quota;
+        }
+
+        $allocated = array_sum($quotas);
+        while ($allocated < $limit) {
+            foreach ($subjects as $subject) {
+                $subjectId = (int) $subject['id'];
+                $quotas[$subjectId]++;
+                $allocated++;
+
+                if ($allocated >= $limit) {
+                    break;
+                }
+            }
+        }
+
+        foreach ($subjects as $subject) {
+            $subjectId = (int) $subject['id'];
+            $subjectQuestionIds = Question::query()
+                ->where('exam_id', $user->selected_exam_id)
+                ->where('subject_id', $subjectId)
+                ->where('is_active', true)
+                ->orderByDesc('is_pyq')
+                ->orderByDesc('id')
+                ->limit($quotas[$subjectId] ?? 0)
+                ->pluck('id');
+
+            $selectedIds = $selectedIds->merge($subjectQuestionIds);
+        }
+
+        if ($selectedIds->count() < $limit) {
+            $remainingIds = Question::query()
+                ->where('exam_id', $user->selected_exam_id)
+                ->where('is_active', true)
+                ->whereNotIn('id', $selectedIds->unique()->values())
+                ->orderByDesc('is_pyq')
+                ->orderByDesc('id')
+                ->limit($limit - $selectedIds->count())
+                ->pluck('id');
+
+            $selectedIds = $selectedIds->merge($remainingIds);
+        }
+
+        return $selectedIds->unique()->take($limit)->values();
     }
 
     protected function coverageGapLabel(Collection $topics): string

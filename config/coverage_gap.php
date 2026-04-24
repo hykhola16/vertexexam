@@ -2,6 +2,7 @@
 
 return [
     'days_cap' => 60,
+    'cooldown_days' => 2,
     'time_decay_days' => 5.0,
     'grace_days' => 3,
     'practice_divisor' => 40.0,

@@ -23,6 +23,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop, SvgXml } from 'react-native-svg';
@@ -1231,6 +1232,7 @@ function AppBody({
   const homeUi = bootstrap?.ui?.home || {};
   const mentorUi = bootstrap?.ui?.mentor || {};
   const mockCenterUi = bootstrap?.ui?.mock_center || {};
+  const trialExperience = bootstrap?.ui?.trial_experience || {};
   const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length ? homeUi.banners : homeBannerData;
   const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length ? homeUi.exam_categories : homeExamCategories;
   const resolvedMentorHero = mentorUi.hero || {};
@@ -1273,6 +1275,9 @@ function AppBody({
   const resolvedSubjectGroups = mockCenterUi.subject_groups && typeof mockCenterUi.subject_groups === 'object' && Object.keys(mockCenterUi.subject_groups).length ? mockCenterUi.subject_groups : subjectMockGroups;
   const resolvedTopicGroups = mockCenterUi.topic_groups && typeof mockCenterUi.topic_groups === 'object' && Object.keys(mockCenterUi.topic_groups).length ? mockCenterUi.topic_groups : topicMockGroups;
   const resolvedPyqMocks = Array.isArray(mockCenterUi.pyq_mocks) && mockCenterUi.pyq_mocks.length ? mockCenterUi.pyq_mocks : pyqData;
+  const diagnosticCard = trialExperience?.diagnostic_card || null;
+  const mentorLocked = Boolean(trialExperience?.mentor_locked && diagnosticCard);
+  const mentorLock = trialExperience?.mentor_lock || {};
   const revisionIds = revisionQueue.map((item) => item.question_id);
   const currentQuestion = practiceSession?.session_questions?.find((item) => item.id === practiceQuestionId)
     || practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped)
@@ -1371,6 +1376,16 @@ function AppBody({
     }
     if (String(banner.action_type || '').includes('revision')) {
       runCoachAction(banner.action_type, banner.payload);
+      return;
+    }
+    if (['mock', 'resume_mock', 'submitted_mock'].includes(banner.action_type || '')) {
+      handleMockItemAction({
+        action_type: banner.action_type,
+        payload: banner.payload || {},
+        cta_label: banner.cta,
+        title: banner.title,
+        meta: banner.subtitle,
+      });
       return;
     }
     if (banner.action_type === 'mock' && banner.payload?.mock_id) {
@@ -1716,14 +1731,18 @@ function AppBody({
                 ))}
               </ScrollView>
 
-              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={() => runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
+              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
                 <View style={styles.homeActionCopy}>
-                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{coachHeadline}</Text>
-                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>{coachSummary}</Text>
-                  {coach && coachWhySummary && coachWhySummary !== coachSummary ? (
+                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{mentorLocked ? (diagnosticCard?.title || 'Diagnostic Mock') : coachHeadline}</Text>
+                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>
+                    {mentorLocked
+                      ? 'Take this 40-minute baseline test to unlock Mentor and your first weak-topic plan.'
+                      : coachSummary}
+                  </Text>
+                  {!mentorLocked && coach && coachWhySummary && coachWhySummary !== coachSummary ? (
                     <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle, { marginTop: 8 }]}>{coachWhySummary}</Text>
                   ) : null}
-                  {coachWeeklyReview ? (
+                  {!mentorLocked && coachWeeklyReview ? (
                     <View style={[styles.homeCoachPreview, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
                       <Text style={[styles.homeCoachPreviewLabel, { color: palette.textSoft }]}>{coachWeeklyReview.headline || 'Weekly review preview'}</Text>
                       <Text style={[styles.homeCoachPreviewText, { color: palette.textStrong }]}>{coachWeeklyReview.summary}</Text>
@@ -1736,8 +1755,8 @@ function AppBody({
                       </View>
                     </View>
                   ) : null}
-                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
-                    <Text style={styles.homeActionButtonText}>{coachPrimaryLabel}</Text>
+                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
+                    <Text style={styles.homeActionButtonText}>{mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : coachPrimaryLabel}</Text>
                   </Pressable>
                 </View>
                 <View style={styles.homeActionVisual}>
@@ -1745,7 +1764,7 @@ function AppBody({
                   <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
                   <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
                     <View style={styles.homeActionPanelContent}>
-                      <Ionicons name="sparkles-outline" size={22} color={palette.accent} />
+                      <Ionicons name={mentorLocked ? 'clipboard-outline' : 'sparkles-outline'} size={22} color={palette.accent} />
                       <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
                       <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
                     </View>
@@ -1830,33 +1849,59 @@ function AppBody({
                 onStart={(payload) => payload && startPractice(payload)}
               />
             ) : (
-              <>
-                <MentorScreenNative
-                  busy={busy}
-                  heroTitle={mentorHeroDisplayTitle}
-                  heroTopic={mentorHeroDisplayTopic}
-                  heroTag={mentorHeroDisplayTag}
-                  heroQuestionCount={mentorHeroQuestionCount}
-                  heroFocusText={mentorHeroFocusText}
-                  heroProgress={mentorHeroProgress}
-                  heroPayload={heroPracticePayload}
-                  smartCoverageCount={mentorSmartCoverageCount}
-                  smartWeakCount={mentorSmartWeakCount}
-                  smartQuestionCount={mentorSmartQuestionCount}
-                  smartPayload={mentorSmartCard.payload}
-                  discoveryTopics={mentorDiscoveryTopics}
-                  discoveryQuestionCount={mentorDiscoveryQuestionCount}
-                  discoveryUnlockedCount={mentorDiscoveryUnlockedCount}
-                  discoveryPayload={mentorDiscoveryCard.payload}
-                  coverageTopics={mentorCoverageTopics}
-                  coverageQuestionCount={mentorCoverageQuestionCount}
-                  showCoverageGapSuccess={mentorShowCoverageGapSuccess}
-                  coveragePayload={mentorCoverageCard.payload}
-                  subjectCards={orderedMentorSubjectCards}
-                  onStart={(payload) => payload && startPractice(payload)}
-                  onOpenSubject={openPracticeDetail}
-                />
-              </>
+              <View style={{ position: 'relative' }}>
+                <View style={mentorLocked ? { opacity: 0.38 } : null} pointerEvents={mentorLocked ? 'none' : 'auto'}>
+                  <MentorScreenNative
+                    busy={busy}
+                    heroTitle={mentorHeroDisplayTitle}
+                    heroTopic={mentorHeroDisplayTopic}
+                    heroTag={mentorHeroDisplayTag}
+                    heroQuestionCount={mentorHeroQuestionCount}
+                    heroFocusText={mentorHeroFocusText}
+                    heroProgress={mentorHeroProgress}
+                    heroPayload={heroPracticePayload}
+                    smartCoverageCount={mentorSmartCoverageCount}
+                    smartWeakCount={mentorSmartWeakCount}
+                    smartQuestionCount={mentorSmartQuestionCount}
+                    smartPayload={mentorSmartCard.payload}
+                    discoveryTopics={mentorDiscoveryTopics}
+                    discoveryQuestionCount={mentorDiscoveryQuestionCount}
+                    discoveryUnlockedCount={mentorDiscoveryUnlockedCount}
+                    discoveryPayload={mentorDiscoveryCard.payload}
+                    coverageTopics={mentorCoverageTopics}
+                    coverageQuestionCount={mentorCoverageQuestionCount}
+                    showCoverageGapSuccess={mentorShowCoverageGapSuccess}
+                    coveragePayload={mentorCoverageCard.payload}
+                    subjectCards={orderedMentorSubjectCards}
+                    onStart={(payload) => payload && startPractice(payload)}
+                    onOpenSubject={openPracticeDetail}
+                  />
+                </View>
+                {mentorLocked && diagnosticCard ? (
+                  <View pointerEvents="box-none" style={{ position: 'absolute', inset: 0, justifyContent: 'flex-start', alignItems: 'center', paddingTop: 24, paddingHorizontal: 16, paddingBottom: 16 }}>
+                    <BlurView intensity={32} tint={theme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFillObject} />
+                    <View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: theme === 'dark' ? 'rgba(15,23,42,0.22)' : 'rgba(248,250,252,0.28)' }} />
+                    <View style={{ width: '100%', maxWidth: 420, borderRadius: 24, padding: 18, backgroundColor: 'rgba(255,255,255,0.92)', borderWidth: 1, borderColor: '#dbe4f0', shadowColor: '#0f172a', shadowOpacity: 0.14, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 5 }}>
+                      <View style={{ alignItems: 'center' }}>
+                        <View style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ede9fe' }}>
+                          <Ionicons name="lock-closed-outline" size={24} color="#311A8B" />
+                        </View>
+                        <Text style={{ marginTop: 14, fontSize: 22, fontWeight: '800', color: '#1e293b' }}>{mentorLock.title || 'Take Diagnostic Mock'}</Text>
+                        <Text style={{ marginTop: 8, fontSize: 14, lineHeight: 22, textAlign: 'center', color: '#64748b' }}>
+                          {mentorLock.subtitle || 'Mentor unlocks after your diagnostic baseline. Finish all 40 questions to activate weak-topic guidance.'}
+                        </Text>
+                      </View>
+                      <View style={{ marginTop: 16, borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#dbe4f0', backgroundColor: '#f8fafc' }}>
+                        <Text style={{ fontSize: 16, fontWeight: '700', color: '#1e293b' }}>{diagnosticCard.title}</Text>
+                        <Text style={{ marginTop: 4, fontSize: 13, color: '#64748b' }}>{diagnosticCard.meta}</Text>
+                      </View>
+                      <Pressable style={({ pressed }) => [{ marginTop: 16, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#311A8B' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(diagnosticCard)}>
+                        <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '800' }}>{mentorLock.cta || diagnosticCard.cta_label || 'Start Diagnostic'}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
             )}
           </>
         )}
@@ -4869,6 +4914,11 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
       setRemainingSeconds((current) => {
         if (current <= 1) {
           clearInterval(timer);
+          const remainingUnattempted = getProjectedUnattemptedCount();
+          if (requiresAllAnswers && remainingUnattempted > 0) {
+            setWarningText(`Diagnostic mock needs all questions answered. ${remainingUnattempted} question${remainingUnattempted === 1 ? '' : 's'} left.`);
+            return 0;
+          }
           setSummaryReason('Time is over. Review the summary and submit your test.');
           setSummaryOpen(true);
           return 0;
@@ -4877,7 +4927,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [attempt, visible, summaryOpen]);
+  }, [attempt, requiresAllAnswers, summaryOpen, visible]);
 
   useEffect(() => {
     if (!visible || !attempt || attempt.status === 'submitted') return undefined;
@@ -4988,6 +5038,17 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
   const summary = buildMockSummaryNative(attempt, draftSelections);
   const questionSeconds = current ? (Number(current.time_spent_seconds || 0) + Math.floor((Date.now() - questionEnteredAtRef.current) / 1000)) : 0;
   const timerColor = remainingSeconds <= 60 ? '#ef4444' : '#22c55e';
+  const requiresAllAnswers = Boolean(attempt?.mock_test?.meta?.force_all_answered || attempt?.mock_test?.meta?.diagnostic);
+
+  const getProjectedUnattemptedCount = (currentSelectionOverride = undefined) => {
+    return (attempt.answers || []).filter((answer) => {
+      const selected = answer.id === current?.id && typeof currentSelectionOverride !== 'undefined'
+        ? currentSelectionOverride
+        : (draftSelections[answer.id] ?? answer.selected_option_id ?? null);
+
+      return !selected || isSkipSelectionNative(answer, selected);
+    }).length;
+  };
 
   const persistCurrent = async ({ nextAnswerId = null, markForReview = false, openSummary: shouldOpenSummary = false, clearSelection = false } = {}) => {
     if (!current) return;
@@ -5014,6 +5075,21 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
       setCurrentAnswerId(nextAnswerId);
     }
     if (shouldOpenSummary) {
+      const projectedUnattempted = getProjectedUnattemptedCount(selectedOptionId);
+      if (requiresAllAnswers && projectedUnattempted > 0) {
+        const nextUnanswered = (attempt.answers || []).find((answer) => {
+          const selected = answer.id === current.id
+            ? selectedOptionId
+            : (draftSelections[answer.id] ?? answer.selected_option_id ?? null);
+
+          return !selected || isSkipSelectionNative(answer, selected);
+        });
+        setWarningText(`Diagnostic mock needs all questions answered. ${projectedUnattempted} question${projectedUnattempted === 1 ? '' : 's'} left.`);
+        if (nextUnanswered?.id) {
+          setCurrentAnswerId(nextUnanswered.id);
+        }
+        return;
+      }
       setSummaryReason('Review your test summary before final submission.');
       setSummaryOpen(true);
     }
@@ -5367,6 +5443,9 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                 <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.8 }}>Submission Summary</Text>
                 <Text style={{ color: palette.textStrong, fontSize: 24, fontWeight: '800', marginTop: 8 }}>{attempt.mock_test?.title || 'Mock Test'}</Text>
                 <Text style={{ color: palette.textSoft, fontSize: 14, lineHeight: 22, marginTop: 8 }}>{summaryReason}</Text>
+                {requiresAllAnswers && summary.unattempted > 0 ? (
+                  <Text style={{ marginTop: 10, fontSize: 14, fontWeight: '700', color: '#ef4444' }}>Answer all remaining questions to submit this diagnostic mock.</Text>
+                ) : null}
               </View>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between' }}>
                 {[
@@ -5394,7 +5473,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                 <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: summaryReason.startsWith('Time is over') || summaryReason.includes('submitted automatically') ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={summaryReason.startsWith('Time is over') || summaryReason.includes('submitted automatically')} onPress={() => setSummaryOpen(false)}>
                   <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '700' }}>Back</Text>
                 </Pressable>
-                <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent }, getButtonPressState(pressed)]} onPress={onSubmit}>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent, opacity: requiresAllAnswers && summary.unattempted > 0 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={requiresAllAnswers && summary.unattempted > 0} onPress={onSubmit}>
                   <Text style={{ color: palette.inverse, fontSize: 15, fontWeight: '700' }}>Submit Test</Text>
                 </Pressable>
               </View>

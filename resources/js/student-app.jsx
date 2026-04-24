@@ -18,6 +18,7 @@ import {
     CircleAlert,
     ClipboardCheck,
     Clock3,
+    Cpu,
     Crown,
     Filter,
     Flame,
@@ -898,8 +899,47 @@ function AppScaffold(props) {
     const [viniSending, setViniSending] = useState(false);
     const [viniMessages, setViniMessages] = useState([]);
 
-    const unreadCount = bootstrap.notifications?.length ?? 0;
-    const ThemeIcon = theme === 'light' ? Moon : Sun;
+    const runMockCardAction = async (item, action = null) => {
+        if (!item) {
+            setNotice('No live item is available for this section yet');
+            return;
+        }
+
+        if (item.action_type === 'resume_mock' && item.payload?.attempt_id) {
+            await onAction(async () => setMockAttempt(await resumeMock(item.payload.attempt_id)));
+            navigate('/mock?view=full');
+            return;
+        }
+
+        if (item.action_type === 'mock' && item.payload?.mock_id) {
+            setMockIntro(item);
+            navigate('/mock?view=full');
+            return;
+        }
+
+        if (item.action_type === 'submitted_mock' && item.payload?.submitted_attempt_id) {
+            if (action === 'reattempt' && item.payload?.mock_id) {
+                await onAction(async () => {
+                    setMockSubmittedView('result');
+                    setMockAttempt(await startMock(item.payload.mock_id));
+                });
+                navigate('/mock?view=full');
+                return;
+            }
+
+            await onOpenSubmittedAttempt(action === 'explanation' ? 'explanation' : 'result', item.payload.submitted_attempt_id);
+            navigate('/mock?view=full');
+            return;
+        }
+
+        if (item.action_type === 'practice' && item.payload) {
+            await onAction(async () => setPracticeSession(await startPractice(item.payload)));
+            navigate('/practice');
+            return;
+        }
+
+        setNotice('No live item is available for this section yet');
+    };
 
     const runCoachAction = async (actionType, payload = {}) => {
         const normalized = String(actionType || '');
@@ -911,12 +951,17 @@ function AppScaffold(props) {
         }
 
         if (normalized.includes('revision')) {
-            navigate('/revision');
+            navigate('/practice');
             return;
         }
 
         if (normalized.includes('mock')) {
             navigate('/mock?view=full');
+            return;
+        }
+
+        if (normalized.includes('profile')) {
+            navigate('/profile');
             return;
         }
 
@@ -969,30 +1014,7 @@ function AppScaffold(props) {
 
     return (
         <div className={clsx('student-shell min-h-screen', isPracticeRoute ? 'bg-[#f8f9fc] pb-28 lg:pb-24' : 'pb-28')} data-theme-mode={theme}>
-            <div className={clsx('mx-auto flex min-h-screen flex-col', isPracticeRoute ? 'max-w-none px-0 pt-0 pb-20' : 'max-w-md px-4 pt-5 pb-10')}>
-                {location.pathname === '/' && (
-                    <header className="glass-panel sticky top-4 z-30 mb-5 rounded-[28px] px-4 py-4 backdrop-blur-xl">
-                        <div className="flex items-center justify-between gap-4">
-                            <div className="min-w-0">
-                                <h1 className="text-lg font-semibold text-white">Hi, {bootstrap.user.name.split(' ')[0]} <span aria-hidden="true">{'\u{1F44B}'}</span></h1>
-                                <p className="mt-1 text-xs text-slate-300">Stay focused. Your next score jump starts today.</p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <button type="button" className="icon-badge">
-                                    <Bell className="h-4 w-4" />
-                                    {unreadCount > 0 && <span className="badge-dot">{unreadCount}</span>}
-                                </button>
-                                <button type="button" onClick={() => navigate('/profile')} className="icon-badge">
-                                    <UserRound className="h-4 w-4" />
-                                </button>
-                                <button type="button" onClick={onToggleTheme} className="icon-badge" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}>
-                                    <ThemeIcon className="h-4 w-4" />
-                                </button>
-                            </div>
-                        </div>
-                    </header>
-                )}
-
+            <div className={clsx('mx-auto flex min-h-screen flex-col', isPracticeRoute ? 'max-w-none px-0 pt-0 pb-20' : 'w-full max-w-[860px] px-4 pt-4 pb-10 sm:px-5')}>
                 {notice && (
                     <div className="mb-4 flex items-center justify-between rounded-2xl border border-orange-400/30 bg-orange-500/10 px-4 py-3 text-sm text-orange-100">
                         <span>{notice}</span>
@@ -1001,13 +1023,29 @@ function AppScaffold(props) {
                 )}
 
                 <Routes>
-                    <Route path="/" element={<HomePage bootstrap={bootstrap} navigate={navigate} onCoachAction={runCoachAction} theme={theme} onToggleTheme={onToggleTheme} />} />
+                    <Route path="/" element={
+                        <HomePage
+                            bootstrap={bootstrap}
+                            navigate={navigate}
+                            onCoachAction={runCoachAction}
+                            onMockCardAction={runMockCardAction}
+                            onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
+                            onStartMockId={(mockId) => onAction(async () => {
+                                setMockSubmittedView('result');
+                                setMockAttempt(await startMock(mockId));
+                            })}
+                            theme={theme}
+                            onToggleTheme={onToggleTheme}
+                            onShowNotice={setNotice}
+                        />
+                    } />
                     <Route path="/practice" element={
                         <PracticePage
                             bootstrap={bootstrap}
                             busy={busy}
                             theme={theme}
                             onStart={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
+                            onStartDiagnostic={() => runMockCardAction(bootstrap?.ui?.trial_experience?.diagnostic_card || null)}
                             onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
                         />
                     } />
@@ -1444,7 +1482,7 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
     );
 }
 
-function HomePage({ bootstrap, navigate, onCoachAction }) {
+function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStartPractice, onStartMockId, theme = 'light', onToggleTheme, onShowNotice }) {
     const [bannerIndex, setBannerIndex] = useState(0);
     const [bannerPaused, setBannerPaused] = useState(false);
     const homeUi = bootstrap.ui?.home || {};
@@ -1458,47 +1496,79 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
     const coachWeeklyReview = resolveCoachWeeklyReview(bootstrap);
     const coachActionType = resolveCoachActionType(bootstrap, recommendation.action_type || 'mixed_practice');
     const coachPrimaryLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
+    const trialExperience = bootstrap.ui?.trial_experience || {};
+    const diagnosticCard = trialExperience?.diagnostic_card || null;
+    const mentorLocked = Boolean(trialExperience?.mentor_locked && diagnosticCard);
     const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
         ? homeUi.banners
         : homeBannerCards;
     const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length
         ? homeUi.exam_categories
         : homeExamCategories;
+    const unreadCount = bootstrap.notifications?.length ?? 0;
+    const ThemeIcon = theme === 'light' ? Moon : Sun;
     const homePerformanceCards = [
-        { icon: CheckCircle2, label: 'Accuracy', value: `${overview.accuracy || 0}%` },
-        { icon: Sparkles, label: 'Readiness', value: `${readiness.score || 0}%` },
-        { icon: Flame, label: 'Streak', value: `${overview.streak || 0} Days` },
-        { icon: Trophy, label: 'Mock Avg', value: `${overview.mock_average || 0}` },
+        { icon: CheckCircle2, label: 'Accuracy', value: `${overview.accuracy || 0}%`, progress: Math.max(0, Math.min(100, Number(overview.accuracy || 0))) },
+        { icon: Sparkles, label: 'Readiness', value: `${readiness.score || 0}%`, progress: Math.max(0, Math.min(100, Number(readiness.score || 0))) },
+        { icon: Flame, label: 'Streak', value: `${overview.streak || 0} Days`, progress: Math.max(0, Math.min(100, Number(overview.streak || 0) * 10)) },
+        { icon: Trophy, label: 'Mock Avg', value: `${overview.mock_average || 0}`, progress: Math.max(0, Math.min(100, Number(overview.mock_average || 0))) },
     ];
     const categoryIcons = [Layers3, BadgeInfo, Gauge, ClipboardCheck];
 
+    const coachPayload = resolveCoach(bootstrap)?.primary_cta?.payload || recommendation.payload || {};
     const openHomeMentor = () => {
-        if (onCoachAction) {
-            onCoachAction(coachActionType, resolveCoach(bootstrap)?.primary_cta?.payload || recommendation.payload || {});
+        if (String(coachActionType).includes('mock')) {
+            openHomeMock();
             return;
         }
 
-        navigate(derivePath(coachActionType));
-    };
-    const openHomeMock = () => navigate('/mock?view=full');
-
-    const handleBannerPress = (banner) => {
-        if (banner?.action_type === 'profile') {
+        if (String(coachActionType).includes('profile')) {
             navigate('/profile');
             return;
         }
 
+        navigate('/practice');
+    };
+    const openHomeMock = () => navigate('/mock?view=full');
+
+    const handleBannerPress = (banner) => {
         if (banner?.action_type === 'practice_resume' && banner?.payload?.session_id) {
             onCoachAction?.(banner.action_type, banner.payload);
             return;
         }
 
         if (String(banner?.action_type || '').includes('revision')) {
-            navigate('/revision');
+            onCoachAction?.(banner.action_type, banner.payload || {});
             return;
         }
 
-        if (banner?.action_type === 'mock_center' || banner?.action_type === 'mock') {
+        if (['mock', 'resume_mock', 'submitted_mock'].includes(banner?.action_type) && onMockCardAction) {
+            onMockCardAction({
+                action_type: banner.action_type,
+                payload: banner.payload || {},
+                cta_label: banner.cta,
+                title: banner.title,
+                meta: banner.subtitle,
+            });
+            return;
+        }
+
+        if (banner?.action_type === 'mock' && banner?.payload?.mock_id && onStartMockId) {
+            onStartMockId(banner.payload.mock_id);
+            return;
+        }
+
+        if (banner?.action_type === 'practice' && banner?.payload && onStartPractice) {
+            onStartPractice(banner.payload);
+            return;
+        }
+
+        if (banner?.action_type === 'profile') {
+            navigate('/profile');
+            return;
+        }
+
+        if (banner?.action_type === 'mock_center') {
             openHomeMock();
             return;
         }
@@ -1517,7 +1587,7 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
             return;
         }
 
-        navigate('/mock');
+        onShowNotice?.('Coming Soon');
     };
 
     useEffect(() => {
@@ -1534,6 +1604,28 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
 
     return (
         <div className="space-y-4 pb-12">
+            <AppPageBannerWeb
+                title={`Hi, ${bootstrap.user.name.split(' ')[0]} \u{1F44B}`}
+                subtitle="Stay focused, practice smartly"
+                subtitleLines={1}
+                rightContent={(
+                    <div className="app-page-banner__action-row">
+                        <button type="button" className="app-page-banner__action-button relative">
+                            <Bell className="h-5 w-5" />
+                            {unreadCount > 0 ? (
+                                <span className="absolute right-2 top-2 inline-flex h-2.5 w-2.5 rounded-full bg-rose-400 ring-2 ring-[#312e81]" />
+                            ) : null}
+                        </button>
+                        <button type="button" onClick={() => navigate('/profile')} className="app-page-banner__action-button">
+                            <UserRound className="h-5 w-5" />
+                        </button>
+                        <button type="button" onClick={onToggleTheme} className="app-page-banner__action-button" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}>
+                            <ThemeIcon className="h-5 w-5" />
+                        </button>
+                    </div>
+                )}
+            />
+
             <div className="home-banner-shell">
                 <div
                     className="overflow-hidden rounded-[28px]"
@@ -1594,7 +1686,7 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
             </div>
 
             <div className="home-stats-strip">
-                {homePerformanceCards.map(({ icon: Icon, label, value }) => (
+                {homePerformanceCards.map(({ icon: Icon, label, value, progress }) => (
                     <div key={label} className="home-stat-card">
                         <span className="home-stat-card__shine" />
                         <div className="home-stat-card__icon-wrap">
@@ -1602,16 +1694,39 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
                         </div>
                         <p className="home-stat-card__label">{label}</p>
                         <p className="home-stat-card__value">{value}</p>
+                        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/55">
+                            <div className="h-full rounded-full bg-[linear-gradient(90deg,#1d4ed8_0%,#06b6d4_100%)]" style={{ width: `${progress}%` }} />
+                        </div>
                     </div>
                 ))}
             </div>
 
-            <button type="button" className="home-action-card home-action-card--mentor" onClick={openHomeMentor}>
+            <button
+                type="button"
+                className="home-action-card home-action-card--mentor"
+                onClick={() => {
+                    if (mentorLocked && diagnosticCard && onMockCardAction) {
+                        onMockCardAction(diagnosticCard);
+                        return;
+                    }
+
+                    if (onCoachAction) {
+                        onCoachAction(coachActionType, coachPayload);
+                        return;
+                    }
+
+                    openHomeMentor();
+                }}
+            >
                 <div className="max-w-[66%]">
-                    <h3 className="home-action-card__title">{coachHeadline}</h3>
-                    <p className="home-action-card__subtitle">{coachSummary}</p>
-                    {coach && coachWhySummary && coachWhySummary !== coachSummary ? <p className="home-action-card__subtitle mt-2 opacity-90">{coachWhySummary}</p> : null}
-                    {coachWeeklyReview ? (
+                    <h3 className="home-action-card__title">{mentorLocked ? (diagnosticCard?.title || 'Diagnostic Mock') : coachHeadline}</h3>
+                    <p className="home-action-card__subtitle">
+                        {mentorLocked
+                            ? 'Take this 40-minute baseline test to unlock Mentor and get your first weak-topic recommendation.'
+                            : coachSummary}
+                    </p>
+                    {!mentorLocked && coach && coachWhySummary && coachWhySummary !== coachSummary ? <p className="home-action-card__subtitle mt-2 opacity-90">{coachWhySummary}</p> : null}
+                    {!mentorLocked && coachWeeklyReview ? (
                         <div className="mt-3 rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur">
                             <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/70">{coachWeeklyReview.headline || 'Weekly review preview'}</p>
                             <p className="home-action-card__subtitle mt-2">{coachWeeklyReview.summary}</p>
@@ -1628,12 +1743,12 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
                             </div>
                         </div>
                     ) : null}
-                    <span className="home-action-card__button">{coachPrimaryLabel}</span>
+                    <span className="home-action-card__button">{mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : coachPrimaryLabel}</span>
                 </div>
                 <div className="home-action-card__visual">
                     <div className="home-action-card__panel home-action-card__panel--back" />
                     <div className="home-action-card__panel home-action-card__panel--front">
-                        <Sparkles className="home-action-card__icon" />
+                        {mentorLocked ? <ClipboardCheck className="home-action-card__icon" /> : <Sparkles className="home-action-card__icon" />}
                     </div>
                 </div>
             </button>
@@ -1698,36 +1813,63 @@ function HomePage({ bootstrap, navigate, onCoachAction }) {
     );
 }
 
-function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
+function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, theme = 'light' }) {
+    const recommendation = bootstrap.recommendation || {};
+    const overview = bootstrap.overview || {};
     const mentorUi = bootstrap.ui?.mentor || {};
-    const hero = mentorUi.hero || {};
-    const miniCards = mentorUi.mini_cards || [];
-    const subjectCards = mentorUi.subject_cards || [];
+    const trialExperience = bootstrap.ui?.trial_experience || {};
+    const resolvedMentorHero = mentorUi.hero || {};
+    const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
+    const resolvedMentorSubjectCards = Array.isArray(mentorUi.subject_cards) && mentorUi.subject_cards.length ? mentorUi.subject_cards : mentorSubjectCards;
     const [selectedSubjectDetail, setSelectedSubjectDetail] = useState(null);
     const [mentorScrollY, setMentorScrollY] = useState(0);
     const isDark = theme === 'dark';
-    
-    const discoveryCard = miniCards.find((card) => String(card.title).toLowerCase().includes('new coverage')) || {};
-    const coverageCard = miniCards.find((card) => String(card.title).toLowerCase().includes('coverage gap')) || {};
-    const smartCard = miniCards.find((card) => String(card.title).toLowerCase().includes('smart')) || {};
-    
-    const heroQuestionCount = mentorQuestionCount(hero.payload, hero.meta, 25);
-    const heroProgress = Math.max(0, Math.min(100, hero.progress || 30));
+    const mentorLocked = Boolean(trialExperience?.mentor_locked);
+    const diagnosticCard = trialExperience?.diagnostic_card || null;
+    const mentorLock = trialExperience?.mentor_lock || {};
+
+    const discoveryCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('new coverage')) || {};
+    const coverageCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('coverage gap')) || {};
+    const smartCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('smart')) || {};
+
+    const heroQuestionCount = mentorQuestionCount(resolvedMentorHero.payload, resolvedMentorHero.meta, 0);
     const discoveryTopics = mentorTopicPreview(discoveryCard.payload, 'discovery').slice(0, 4);
     const coverageTopics = mentorTopicPreview(coverageCard.payload, 'coverage_gap').slice(0, 4);
-    const smartCoverageCount = Number(smartCard?.payload?.mentor?.coverage_topics?.length || discoveryCard?.payload?.topic_ids?.length || 12);
-    const smartWeakCount = Number(smartCard?.payload?.mentor?.weak_topics?.length || hero?.payload?.topic_ids?.length || 5);
-    const smartQuestionCount = mentorQuestionCount(smartCard.payload, smartCard.meta, 50);
-    const orderedSubjectCards = mentorOrderSubjectCards(subjectCards);
-    const coverageQuestionCount = mentorQuestionCount(coverageCard.payload, coverageCard.meta, 20);
-    const showCoverageGapSuccess = true;
+    const smartCoverageCount = Number(smartCard?.payload?.mentor?.coverage_topics?.length || discoveryCard?.payload?.topic_ids?.length || 0);
+    const smartWeakCount = Number(smartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
+    const smartQuestionCount = mentorQuestionCount(smartCard.payload, smartCard.meta, 0);
+    const coverageQuestionCount = mentorQuestionCount(coverageCard.payload, coverageCard.meta, 0);
+    const showCoverageGapSuccess = coverageTopics.length === 0 && coverageQuestionCount === 0;
+    const discoveryQuestionCount = mentorQuestionCount(discoveryCard.payload, discoveryCard.meta, 0);
+    const discoveryUnlockedCount = Number(
+        discoveryCard?.payload?.discovery?.topics?.length
+        || discoveryCard?.payload?.topic_ids?.length
+        || discoveryTopics.length
+        || 0
+    );
+    const subjectSource = resolvedMentorSubjectCards.length
+        ? resolvedMentorSubjectCards
+        : (bootstrap.subjects || []).map((subject) => ({
+            subject_id: subject.id || subject.subject_id || subject.name,
+            title: subject.name || subject.title || '',
+            payload: subject.payload || null,
+            meta: subject.mastery || '',
+        })).filter((subject) => subject.title);
+    const orderedSubjectCards = buildMentorDisplaySubjectCards(subjectSource);
+    const heroTitle = resolvedMentorHero.subject || resolvedMentorHero.title || recommendation.subject || recommendation.title || 'Recommended Practice';
+    const heroTopic = resolvedMentorHero.topic || resolvedMentorHero.subtopic || resolvedMentorHero.name || recommendation.topic || recommendation.action_label || 'Focus Area';
+    const heroTag = resolvedMentorHero.tag || 'Weakest Topic';
+    const heroFocusText = resolvedMentorHero.focus_text || resolvedMentorHero.reason || resolveCoachWhySummary(bootstrap) || resolveCoachSummary(bootstrap) || 'Target your weak area with guided practice.';
+    const heroProgress = Math.max(0, Math.min(100, Number(resolvedMentorHero.progress || overview.accuracy || 0)));
+    const heroPayload = resolvedMentorHero.payload || smartCard.payload || discoveryCard.payload || null;
     const mentorData = {
         aiRecommended: {
-            subject: hero.subject || 'Haryana GK',
-            topic: hero.topic || 'Haryana History',
+            subject: heroTitle,
+            topic: heroTopic,
             questions: heroQuestionCount,
             progress: heroProgress,
-            focusText: hero.focus_text || 'Weakest topic focus',
+            focusText: heroFocusText,
+            tag: heroTag,
         },
         smartPractice: {
             coverageTopics: smartCoverageCount,
@@ -1735,9 +1877,9 @@ function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
             totalQuestions: smartQuestionCount,
         },
         newCoverage: {
-            totalQuestions: mentorQuestionCount(discoveryCard.payload, discoveryCard.meta, 40),
-            unlockedTopics: discoveryTopics.length || 4,
-            list: discoveryTopics.length ? discoveryTopics : ['Indian Polity Basics', 'Environment & Ecology', 'Sports & Awards', 'Current Affairs (May)'],
+            totalQuestions: discoveryQuestionCount,
+            unlockedTopics: discoveryUnlockedCount,
+            list: discoveryTopics,
         },
         coverageGap: {
             hasGap: !showCoverageGapSuccess,
@@ -1764,24 +1906,19 @@ function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
 
     // MENTOR PAGE - TARGET DESIGN
     return (
-        <div className="w-full bg-[#f8f9fc] pb-32 lg:pb-36">
-            <section className="relative left-1/2 right-1/2 w-screen -translate-x-1/2 overflow-hidden bg-[linear-gradient(90deg,#1e1b4b_0%,#311a8b_52%,#4c1d95_100%)]">
-                <div className="absolute inset-y-0 right-[-3.5rem] w-52 rounded-full bg-white/8 blur-3xl" />
-                <div className="mx-auto flex w-full max-w-[1200px] items-start justify-between gap-6 px-4 pb-7 pt-6 sm:px-6 lg:px-8 lg:pb-8 lg:pt-5">
-                    <div className="min-w-0">
-                        <h1 className="text-[32px] font-bold leading-[1.2] text-[#ffffff]">Mentor</h1>
-                        <p className="mt-2 max-w-[320px] text-[14px] font-normal leading-[1.4] text-white/90 sm:max-w-none">Improve your performance with AI guidance</p>
-                    </div>
-                    <div className="relative shrink-0 pt-1">
-                        <div className="absolute -right-8 -top-7 h-28 w-28 rounded-full bg-white/10" />
-                        <div className="relative rounded-[20px] border border-white/15 bg-white/10 p-3 text-[#ffffff] shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)]">
-                            <MentorRobotIconWeb className="h-10 w-10 sm:h-11 sm:w-11" />
+        <div className="w-full bg-[#f8f9fc] pb-32">
+            <div className="relative mx-auto flex w-full max-w-[860px] flex-col gap-6 px-4 pt-4 sm:px-5">
+                <div className={clsx(mentorLocked && 'pointer-events-none select-none blur-[6px] saturate-75')}>
+                <AppPageBannerWeb
+                    title="Mentor"
+                    subtitle="Improve your performance with AI guidance"
+                    rightContent={(
+                        <div className="app-page-banner__icon-wrap">
+                            <Cpu className="h-6 w-6" />
                         </div>
-                    </div>
-                </div>
-            </section>
+                    )}
+                />
 
-            <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 pt-6 sm:px-6 lg:px-8">
                 <section className={clsx('rounded-2xl border p-5 shadow-[0_2px_8px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.02)] transition hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)]', isDark ? 'border-white/10 bg-slate-900' : 'border-[#e2e8f0] bg-white')}>
                     <div className="inline-flex items-center gap-2 rounded-[20px] bg-[linear-gradient(90deg,#311a8b_0%,#4c1d95_100%)] px-4 py-2.5 text-[13px] font-semibold text-[#ffffff] shadow-[0_8px_18px_rgba(49,26,139,0.24)]">
                         <Sparkles className="h-4 w-4" />
@@ -1799,7 +1936,7 @@ function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
                                     <span className="mt-1 block">{mentorData.aiRecommended.topic}</span>
                                 </h2>
                                 <div className="mt-3 inline-flex rounded-[20px] bg-[#fce7f3] px-3 py-1.5 text-[12px] font-semibold text-[#be185d]">
-                                    Weakest Topic
+                                    {mentorData.aiRecommended.tag}
                                 </div>
                                 <div className={clsx('mt-3 flex flex-wrap items-center gap-2 text-[12px] font-normal text-[#64748b]', isDark && 'text-slate-300')}>
                                     <span className="inline-flex items-center gap-1.5">
@@ -1823,15 +1960,15 @@ function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
                             <strong className="text-[#311a8b]">{mentorData.aiRecommended.progress}%</strong>
                         </div>
                         <div className={clsx('h-2 overflow-hidden rounded-full', isDark ? 'bg-slate-800' : 'bg-[#e2e8f0]')}>
-                            <div className="h-full rounded-full bg-[#311a8b]" style={{ width: `${Math.max(8, mentorData.aiRecommended.progress)}%` }} />
+                            <div className="h-full rounded-full bg-[#311a8b]" style={{ width: `${mentorData.aiRecommended.progress}%` }} />
                         </div>
                     </div>
 
                     <button
                         type="button"
                         aria-label="Start practice"
-                        disabled={busy || !hero.payload}
-                        onClick={() => hero.payload && onStart(hero.payload)}
+                        disabled={busy || !heroPayload}
+                        onClick={() => heroPayload && onStart(heroPayload)}
                         className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-3 rounded-xl bg-[#311a8b] px-4 py-3 text-[14px] font-semibold text-[#ffffff] shadow-[0_10px_18px_rgba(49,26,139,0.20)] transition hover:bg-[#27146f] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         <Play className="h-5 w-5 fill-current text-[#ffffff]" />
@@ -1881,6 +2018,9 @@ function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
                         cta="Start New Topics"
                         onClick={() => discoveryCard.payload && onStart(discoveryCard.payload)}
                         disabled={busy || !discoveryCard.payload}
+                        hasEmptyState={!mentorData.newCoverage.list.length}
+                        emptyTitle={!mentorData.newCoverage.list.length ? 'No new topics right now' : undefined}
+                        emptyText={!mentorData.newCoverage.list.length ? 'You are well covered for the moment. Check back after more activity.' : undefined}
                     />
                     <MentorRecommendationCardWeb
                         isDark={isDark}
@@ -1894,9 +2034,9 @@ function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
                         questionCount={mentorData.coverageGap.totalQuestions}
                         secondaryCount={mentorData.coverageGap.topicsToReview}
                         secondaryLabel="Topics to Review"
-                        cta="No Gaps Yet"
+                        cta={showCoverageGapSuccess ? 'No Gaps Yet' : 'Review Gaps'}
                         onClick={() => coverageCard.payload && onStart(coverageCard.payload)}
-                        disabled
+                        disabled={busy || !coverageCard.payload || showCoverageGapSuccess}
                     />
                 </section>
 
@@ -1914,6 +2054,39 @@ function PracticePage({ bootstrap, busy, onStart, theme = 'light' }) {
                         ))}
                     </div>
                 </section>
+                </div>
+                {mentorLocked && diagnosticCard ? (
+                    <div className="absolute inset-x-4 top-28 z-20 flex justify-center sm:inset-x-5">
+                        <div className="w-full max-w-[430px] rounded-[28px] border border-[#e2e8f0] bg-white/95 p-5 shadow-[0_20px_40px_rgba(15,23,42,0.16)] backdrop-blur">
+                            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#ede9fe] text-[#311a8b]">
+                                <Lock className="h-6 w-6" />
+                            </div>
+                            <h3 className="mt-4 text-center text-[22px] font-bold text-[#1e293b]">{mentorLock.title || 'Take Diagnostic Mock'}</h3>
+                            <p className="mt-2 text-center text-[14px] leading-6 text-[#64748b]">
+                                {mentorLock.subtitle || 'Mentor unlocks after your diagnostic baseline. Finish all 40 questions to activate weak-topic guidance.'}
+                            </p>
+                            <div className="mt-4 rounded-2xl border border-[#dbe4f0] bg-[#f8fafc] p-4">
+                                <div className="flex items-center justify-between gap-3">
+                                    <div>
+                                        <p className="text-[16px] font-semibold text-[#1e293b]">{diagnosticCard.title}</p>
+                                        <p className="mt-1 text-[13px] text-[#64748b]">{diagnosticCard.meta}</p>
+                                    </div>
+                                    <span className="rounded-full bg-[#fff0db] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#ef8d00]">
+                                        Unlock Mentor
+                                    </span>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => onStartDiagnostic?.()}
+                                className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-3 rounded-xl bg-[#311a8b] px-4 py-3 text-[14px] font-semibold text-white shadow-[0_10px_18px_rgba(49,26,139,0.20)] transition hover:bg-[#27146f]"
+                            >
+                                <ClipboardCheck className="h-5 w-5" />
+                                {mentorLock.cta || diagnosticCard.cta_label || 'Start Diagnostic'}
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
             </div>
         </div>
     );
@@ -1981,7 +2154,7 @@ function MentorTargetArtWeb() {
 function MentorMetricTileWeb({ isDark, icon: Icon, label, value }) {
     return (
         <div className={clsx('flex min-h-[124px] flex-col items-center justify-center rounded-xl border px-2 py-3 text-center', isDark ? 'border-white/10 bg-slate-800/80' : 'border-[#e2e8f0] bg-white')}>
-            <div className={clsx('mb-3 flex h-11 w-11 items-center justify-center rounded-full', isDark ? 'bg-blue-500/15 text-blue-200' : 'bg-[#eff6ff] text-[#3b82f6]')}>
+            <div className={clsx('mb-3 flex h-11 w-11 items-center justify-center rounded-full', isDark ? 'bg-blue-500/15 text-blue-200' : 'bg-[#eff6ff] text-[#1666ff]')}>
                 <Icon className="h-5 w-5" />
             </div>
             <div className={clsx('min-h-9 text-[12px] font-medium leading-4', isDark ? 'text-slate-300' : 'text-[#64748b]')}>{label}</div>
@@ -1992,12 +2165,13 @@ function MentorMetricTileWeb({ isDark, icon: Icon, label, value }) {
 
 function MentorRecommendationCardWeb({ isDark, tone, eyebrow, title, topics, questionCount, secondaryCount, secondaryLabel, cta, onClick, disabled, emptyTitle, emptyText, hasEmptyState }) {
     const isGreen = tone === 'green';
+    const accentColor = isGreen ? '#0D9F45' : '#FF9800';
     const accentBg = isGreen ? (isDark ? 'bg-emerald-500/15 text-emerald-200' : 'bg-[#e7f8ee] text-[#0d9f45]') : (isDark ? 'bg-orange-500/15 text-orange-200' : 'bg-[#fff0db] text-[#ff9800]');
-    const borderTone = isDark ? 'border-white/10 bg-slate-900' : 'border-[#eceff6] bg-white';
+    const borderTone = isDark ? 'border-white/10 bg-slate-900' : 'border-[#dbe4f0] bg-white';
     const badgeTone = isGreen ? (isDark ? 'bg-emerald-500/10 text-emerald-200' : 'bg-[#effcf4] text-[#0d9f45]') : (isDark ? 'bg-orange-500/10 text-orange-200' : 'bg-[#fff6e8] text-[#f08c00]');
 
     return (
-        <article className={clsx('flex min-h-[388px] h-full flex-col rounded-2xl border p-5 shadow-[0_2px_8px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.02)] lg:min-h-[402px]', borderTone)}>
+        <article className={clsx('flex min-h-[388px] h-full flex-col rounded-[20px] border p-5 shadow-[0_8px_24px_rgba(15,23,42,0.04)]', borderTone)}>
             <div className={clsx('inline-flex w-fit items-center gap-1.5 rounded-[20px] px-3 py-2 text-[12px] font-semibold', badgeTone)}>
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>{eyebrow}</span>
@@ -2023,19 +2197,22 @@ function MentorRecommendationCardWeb({ isDark, tone, eyebrow, title, topics, que
                 </div>
             ) : (
                 <>
-                    <ul className={clsx('mt-4 ml-5 list-disc space-y-1 text-[14px] leading-8', isDark ? 'text-slate-200' : 'text-[#1e293b]')}>
+                    <div className="mt-4 space-y-3">
                         {topics.map((topic) => (
-                            <li key={topic}>{topic}</li>
+                            <div key={topic} className="flex items-start gap-3">
+                                <span className="mt-[9px] h-2.5 w-2.5 rounded-full" style={{ backgroundColor: accentColor }} />
+                                <span className={clsx('text-[14px] leading-6', isDark ? 'text-slate-200' : 'text-[#1e293b]')}>{topic}</span>
+                            </div>
                         ))}
-                    </ul>
+                    </div>
                     <div className={clsx('my-4 h-px', isDark ? 'bg-white/10' : 'bg-[#e9edf5]')} />
                     <div className={clsx('space-y-2.5 text-[14px]', isDark ? 'text-slate-200' : 'text-[#1e293b]')}>
                         <div className="flex items-center gap-2">
-                            <HelpCircle className="h-4 w-4" />
+                            <HelpCircle className="h-4 w-4" style={{ color: accentColor }} />
                             <span>{questionCount} Questions</span>
                         </div>
                         <div className="flex items-center gap-2">
-                            <ClipboardList className="h-4 w-4" />
+                            <ClipboardList className="h-4 w-4" style={{ color: accentColor }} />
                             <span>{secondaryCount} {secondaryLabel}</span>
                         </div>
                     </div>
@@ -2076,7 +2253,7 @@ function MentorSubjectCardWeb({ card, isDark, busy, onOpen }) {
                     onOpen();
                 }
             }}
-            className={clsx('flex min-h-[154px] cursor-pointer flex-col rounded-2xl border p-4 shadow-[0_2px_8px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.02)] transition hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)]', isDark ? 'border-white/10 bg-slate-900' : 'border-[#e2e8f0] bg-white')}
+            className={clsx('flex min-h-[154px] cursor-pointer flex-col rounded-[20px] border p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)] transition hover:shadow-[0_12px_28px_rgba(15,23,42,0.08)]', isDark ? 'border-white/10 bg-slate-900' : 'border-[#dbe4f0] bg-white')}
         >
             <div className="flex items-start gap-4">
                 <div className={clsx('flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-xl font-black', visual.iconBg)}>
@@ -2084,18 +2261,20 @@ function MentorSubjectCardWeb({ card, isDark, busy, onOpen }) {
                 </div>
                 <h4 className={clsx('pt-1 text-[16px] font-semibold leading-6', isDark ? 'text-white' : 'text-[#1e293b]')}>{card.title}</h4>
             </div>
-            <button
-                type="button"
-                disabled={busy}
-                onClick={(event) => {
-                    event.stopPropagation();
-                    onOpen();
-                }}
-                aria-label={`Practice ${card.title}`}
-                className={clsx('mt-auto min-h-11 w-full rounded-xl border bg-transparent text-[14px] font-semibold transition', visual.buttonTone)}
-            >
-                Practice
-            </button>
+            <div className="mt-auto pt-4">
+                <button
+                    type="button"
+                    disabled={busy}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        onOpen();
+                    }}
+                    aria-label={`Practice ${card.title}`}
+                    className={clsx('inline-flex min-h-11 rounded-full border bg-transparent px-4 text-[14px] font-semibold transition', visual.buttonTone)}
+                >
+                    Practice
+                </button>
+            </div>
         </article>
     );
 }
@@ -2172,6 +2351,15 @@ function mentorOrderSubjectCards(cards) {
     return order.map((title) => lookup.get(title)).filter(Boolean);
 }
 
+function buildMentorDisplaySubjectCards(cards = []) {
+    const filtered = (cards || []).filter((card) => String(card?.title || '').trim());
+    const ordered = mentorOrderSubjectCards(filtered);
+    const used = new Set(ordered.map((card) => `${card?.subject_id || card?.title || ''}`));
+    const remaining = filtered.filter((card) => !used.has(`${card?.subject_id || card?.title || ''}`));
+
+    return [...ordered, ...remaining].slice(0, 6);
+}
+
 function mentorSubjectVisual(title) {
     const normalized = String(title || '').toLowerCase();
 
@@ -2237,15 +2425,16 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
 
     return (
         <div className="subject-mentor">
+            <AppPageBannerWeb
+                title={detail.title}
+                subtitle="Improve this subject with AI guidance"
+                icon={BookOpen}
+            />
+
             <button type="button" onClick={onBack} className="subject-mentor__back">
                 <ArrowLeft className="h-4 w-4" />
                 <span>Back</span>
             </button>
-
-            <div className="subject-mentor__heading">
-                <h1 className="subject-mentor__title">{detail.title}</h1>
-                <p className="subject-mentor__subtitle">Improve this subject with AI guidance</p>
-            </div>
 
             <div className="subject-mentor__insights">
                 <article className="subject-mentor__insight">
@@ -2392,6 +2581,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
 
 function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onReattemptMock }) {
     const location = useLocation();
+    const navigate = useNavigate();
     const [searchTerm, setSearchTerm] = useState('');
     const [mockView, setMockView] = useState('overview');
     const [subjectFilter, setSubjectFilter] = useState('All');
@@ -2428,7 +2618,7 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
     }, [location.search]);
 
     const isSubscreen = mockView !== 'overview';
-    const showSoonToast = () => setToast('No live item is available for this section yet.');
+    const showSoonToast = () => setToast('Test attempt will be available soon');
     const handleMockItemAction = (item, action = null) => {
         if (!item) {
             showSoonToast();
@@ -2464,56 +2654,54 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
     };
 
     return (
-        <div className="relative space-y-4 pb-20">
-            <div className="mb-2">
-                <h2 className="text-2xl font-bold text-white">Mock Center</h2>
-                {isSubscreen ? (
-                    <p className="mt-1 text-[1.05rem] font-medium text-slate-400">{getMockViewLabel(mockView)}</p>
-                ) : (
-                    <p className="mt-1 text-sm text-slate-400">Pick the right test, track earlier attempts, and jump into the next mock.</p>
-                )}
-            </div>
+        <div className="mock-screen relative space-y-4 pb-20">
+            <AppPageBannerWeb
+                title="Mock Center"
+                subtitle={isSubscreen ? getMockViewLabel(mockView) : 'Pick the right test and attempt.'}
+                subtitleLines={1}
+                icon={ClipboardCheck}
+            />
 
-            <div className="flex items-center gap-2">
+            <div className="mock-search-row">
                 {isSubscreen && (
                     <button
                         type="button"
                         onClick={() => {
-                            setMockView('overview');
                             setSearchTerm('');
+                            navigate('/mock');
                         }}
-                        className="inline-flex h-11 items-center gap-1 rounded-2xl border border-white/10 bg-white/5 px-3 text-sm font-medium text-white transition duration-100 hover:bg-white/10 active:scale-[0.97] active:opacity-90"
+                        className="mock-back-button"
                     >
                         <ChevronLeft className="h-4 w-4" />
                         <span>Back</span>
                     </button>
                 )}
-                <div className="relative flex-1">
+                <div className="mock-search-wrap">
                     <input
                         type="text"
                         placeholder="Search Tests..."
                         value={searchTerm}
                         onChange={(event) => setSearchTerm(event.target.value)}
-                        className="w-full rounded-3xl border border-white/10 bg-white/6 px-4 py-3 text-sm text-white placeholder-slate-400 outline-none transition duration-200 hover:bg-white/8 focus:border-orange-400/60 focus:ring-2 focus:ring-orange-500/20"
+                        className="mock-search-input"
                     />
-                    <Search className="absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <Search className="mock-search-icon" />
                 </div>
             </div>
 
             {!isSubscreen && (
                 <>
-                    <div className="rounded-[32px] bg-gradient-to-br from-orange-500 to-orange-600 p-4 shadow-2xl shadow-orange-500/20">
-                        <div className="mb-3 flex items-start justify-between gap-3">
-                            <h3 className="text-lg font-bold text-white">{fullMocks[0]?.title || 'Mock Library'}</h3>
-                            <span className="inline-flex rounded-full border border-white/50 bg-white/25 px-3 py-1 text-xs font-semibold text-white">
+                    <div className="mock-live-card">
+                        <div className="mock-live-card__head">
+                            <h3 className="mock-live-card__title">{fullMocks[0]?.title || 'Mock Library'}</h3>
+                            <span className="mock-live-card__badge">
                                 {fullMocks[0]?.action_type === 'resume_mock' ? 'PAUSED' : fullMocks.length > 0 ? 'READY' : 'BUILDING'}
                             </span>
                         </div>
-                        <p className="mb-1 text-sm text-white/90">{fullMocks[0]?.meta || 'Publish active mocks from admin to surface them here.'}</p>
-                        <p className="text-xs text-white/75">{fullMocks[0]?.difficulty ? `${fullMocks[0].difficulty} difficulty` : 'Student-ready library syncs from admin data.'}</p>
-                        <p className="mb-1 text-xs text-white/75">{fullMocks[0]?.action_type === 'resume_mock' ? 'Paused mock detected. Resume from your saved progress.' : fullMocks[0]?.action_type === 'mock' ? 'Based on your active mock library' : 'Real exam and topic data is wired here.'}</p>
+                        <p className="mock-live-card__meta">{fullMocks[0]?.meta || 'Active mocks from your admin library will appear here.'}</p>
+                        <p className="mock-live-card__small">{fullMocks[0]?.difficulty ? `${fullMocks[0].difficulty} difficulty` : 'Real exam data is now wired here.'}</p>
+                        <p className="mock-live-card__small">{fullMocks[0]?.action_type === 'resume_mock' ? 'Resume your saved mock attempt from where you paused.' : fullMocks[0]?.action_type === 'mock' ? 'Start a real mock attempt from the live library.' : 'Publish mocks from admin to activate this section.'}</p>
                         {fullMocks[0]?.action_type === 'resume_mock' && (
-                            <div className="mb-3 inline-flex rounded-full border border-white/35 bg-white/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-white">
+                            <div className="mock-live-card__status">
                                 Paused • Resume Test
                             </div>
                         )}
@@ -2522,58 +2710,58 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
                                 <button
                                     type="button"
                                     onClick={() => handleMockItemAction(fullMocks[0], 'reattempt')}
-                                    className="w-full rounded-2xl bg-white py-3 text-sm font-semibold text-orange-600 transition duration-100 hover:bg-white/90 active:scale-[0.97] active:opacity-90"
+                                    className="mock-live-card__primary"
                                 >
                                     Reattempt
                                 </button>
                                 <div className="grid grid-cols-2 gap-2">
-                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'result')} className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]" style={{ borderColor: 'rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.22)', color: '#ffffff' }}>Analyse Result</button>
-                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'explanation')} className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]" style={{ borderColor: 'rgba(250,232,255,0.55)', background: 'rgba(255,255,255,0.28)', color: '#ffffff' }}>Explanation</button>
+                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'result')} className="mock-live-card__secondary">Analyse Result</button>
+                                    <button type="button" onClick={() => handleMockItemAction(fullMocks[0], 'explanation')} className="mock-live-card__secondary mock-live-card__secondary--soft">Explanation</button>
                                 </div>
                             </div>
                         ) : (
                             <button
                                 type="button"
                                 onClick={() => handleMockItemAction(fullMocks[0])}
-                                className="w-full rounded-2xl bg-white py-3 text-sm font-semibold text-orange-600 transition duration-100 hover:bg-white/90 active:scale-[0.97] active:opacity-90"
+                                className="mock-live-card__primary"
                             >
                                 {fullMocks[0]?.cta_label || (fullMocks[0]?.action_type === 'resume_mock' ? 'Resume Test' : fullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library')}
                             </button>
                         )}
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="mock-type-grid">
                         {mockTypeOptions.map(({ id, label, subtitle, icon: Icon }) => (
                             <button
                                 key={id}
                                 type="button"
                                 onClick={() => {
-                                    setMockView(id);
                                     setSearchTerm('');
+                                    navigate(`/mock?view=${id}`);
                                 }}
-                                className="rounded-3xl border border-white/10 bg-white/5 p-3.5 text-left transition duration-100 hover:border-white/20 hover:bg-white/8 active:scale-[0.97] active:opacity-90"
+                                className="mock-type-card"
                             >
-                                <Icon className="mb-2 h-5 w-5 text-orange-300" />
-                                <p className="text-sm font-semibold text-white">{label}</p>
-                                <p className="mt-1 text-xs text-slate-400">{subtitle}</p>
+                                <Icon className="mb-2 h-5 w-5 text-[#7c3aed]" />
+                                <p className="mock-type-card__title">{label}</p>
+                                <p className="mock-type-card__subtitle">{subtitle}</p>
                             </button>
                         ))}
                     </div>
 
-                    <div className="px-4 pt-5">
+                    <div className="pt-3">
                         <div className="mb-3 flex items-center justify-between gap-3">
-                            <h3 className="text-base font-semibold text-white">Previous Attempts</h3>
+                            <h3 className="text-base font-semibold text-[#1e293b]">Previous Attempts</h3>
                             <button
                                 type="button"
                                 onClick={showSoonToast}
-                                className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition duration-100 hover:bg-white/8 active:scale-[0.97] active:opacity-90"
+                                className="rounded-full border border-[#dbe4f0] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e293b] transition duration-100 active:scale-[0.97] active:opacity-90"
                             >
                                 AI Analysis
                             </button>
                         </div>
                         <div className="space-y-2.5">
                             {previousAttempts.length === 0 && (
-                                <div className="rounded-xl border border-dashed border-white/10 bg-white/5 px-4 py-5 text-sm text-slate-300">
+                                <div className="rounded-xl border border-dashed border-[#dbe4f0] bg-white px-4 py-5 text-sm text-[#64748b]">
                                     No mock attempts yet. Start your first real mock from the library below.
                                 </div>
                             )}
@@ -2582,20 +2770,20 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
                                     type="button"
                                     key={attempt.id || attempt.title}
                                     onClick={() => handleMockItemAction(attempt)}
-                                    className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-3 text-left transition duration-100 hover:bg-white/8 active:scale-[0.97] active:opacity-90"
+                                    className="flex w-full items-center justify-between rounded-xl border border-[#dbe4f0] bg-white px-3 py-3 text-left shadow-[0_8px_24px_rgba(15,23,42,0.04)] transition duration-100 active:scale-[0.97] active:opacity-90"
                                 >
                                     <div className="flex items-center gap-2.5">
-                                        <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/6">
-                                            <ClipboardCheck className="h-4 w-4 text-white" />
+                                        <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#dbe4f0] bg-[#f8fafc]">
+                                            <ClipboardCheck className="h-4 w-4 text-[#1e293b]" />
                                         </div>
                                         <div className="flex flex-col">
-                                            <span className="text-sm font-semibold text-white">{attempt.title}</span>
-                                            <span className="text-xs text-slate-400">{attempt.date}</span>
+                                            <span className="text-sm font-semibold text-[#1e293b]">{attempt.title}</span>
+                                            <span className="text-xs text-[#64748b]">{attempt.date}</span>
                                         </div>
                                     </div>
                                     <div className="flex flex-col items-end">
-                                        <span className="text-sm font-semibold text-white">{attempt.score}</span>
-                                        <span className="text-xs text-slate-400">{attempt.trend}</span>
+                                        <span className="text-sm font-semibold text-[#1e293b]">{attempt.score}</span>
+                                        <span className="text-xs text-[#64748b]">{attempt.trend}</span>
                                     </div>
                                 </button>
                             ))}
@@ -2639,15 +2827,15 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
 
     if (mockView === 'full') {
         return (
-            <div className="full-mock-list px-4">
-                <div className="space-y-2.5">
-                    {filterItems(fullMocks).map((item) => (
-                        <FullMockCard key={item.title} item={item} onStart={onStart} />
-                    ))}
+                <div className="full-mock-list px-4">
+                    <div className="space-y-2.5">
+                        {filterItems(fullMocks).map((item) => (
+                            <MockActionCard key={item.title} item={item} onStart={onStart} />
+                        ))}
+                    </div>
                 </div>
-            </div>
-        );
-    }
+            );
+        }
 
     if (mockView === 'subject') {
         return (
@@ -2702,8 +2890,8 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
                         className={clsx(
                             'shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 active:scale-[0.97] active:opacity-90',
                             selected === tab
-                                ? 'border-white/20 bg-white/10 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/8'
+                                ? 'border-[#cfe1fb] bg-[#dbeafe] text-[#1e293b]'
+                                : 'border-[#dbe4f0] bg-white text-[#64748b]'
                         )}
                     >
                         {tab}
@@ -2714,7 +2902,7 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
             <div className="mt-3 space-y-3">
                 {renderedGroups.length ? renderedGroups.map(([group, items]) => (
                     <div key={group} className="space-y-2.5">
-                        <h3 className="text-sm font-semibold text-white">{group}</h3>
+                        <h3 className="text-sm font-semibold text-[#1e293b]">{group}</h3>
                         <div className="space-y-2.5">
                             {items.map((item) => (
                                 <MockActionCard key={`${group}-${item.title}`} item={item} onStart={onStart} />
@@ -2722,7 +2910,7 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
                         </div>
                     </div>
                 )) : (
-                    <div className="rounded-3xl border border-dashed border-white/10 bg-white/5 px-4 py-6 text-sm text-slate-300">
+                    <div className="rounded-3xl border border-dashed border-[#dbe4f0] bg-white px-4 py-6 text-sm text-[#64748b]">
                         No tests found for this search.
                     </div>
                 )}
@@ -2746,12 +2934,12 @@ function MockListCard({ item, onStart }) {
                     handleStart();
                 }
             }}
-            className="mock-card w-full cursor-pointer rounded-[14px] p-[14px] text-left transition duration-100 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-orange-500/30 active:scale-[0.97] active:opacity-90"
+            className="w-full cursor-pointer rounded-[18px] border border-[#dbe4f0] bg-white p-[14px] text-left shadow-[0_8px_24px_rgba(15,23,42,0.04)] transition duration-100 focus:outline-none focus:ring-2 focus:ring-sky-500/20 active:scale-[0.97] active:opacity-90"
         >
-            <p className="text-[15px] font-semibold text-white">{item.title}</p>
-            <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
-            {item.difficulty ? <p className="mt-1 text-sm text-slate-400">{item.difficulty}</p> : null}
-            {isPaused ? <div className="mt-2 inline-flex rounded-full border border-sky-300/30 bg-sky-400/12 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-100">Paused • Resume Test</div> : null}
+            <p className="text-[15px] font-semibold text-[#1e293b]">{item.title}</p>
+            <p className="mt-1.5 text-sm text-[#64748b]">{item.meta}</p>
+            {item.difficulty ? <p className="mt-1 text-sm text-[#94a3b8]">{item.difficulty}</p> : null}
+            {isPaused ? <div className="mt-2 inline-flex rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-700">Paused • Resume Test</div> : null}
             <div className="mt-2.5 flex justify-end">
                 <button
                     type="button"
@@ -2798,7 +2986,7 @@ function MockActionCard({ item, onStart }) {
                             event.stopPropagation();
                             handleStart('reattempt');
                         }}
-                        className="w-full rounded-2xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition duration-100 hover:bg-orange-400 active:scale-[0.97] active:brightness-110"
+                        className="w-full rounded-2xl bg-[#0f63f6] px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97]"
                     >
                         Reattempt
                     </button>
@@ -2810,7 +2998,7 @@ function MockActionCard({ item, onStart }) {
                                 handleStart('result');
                             }}
                             className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]"
-                            style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
+                            style={{ borderColor: '#dbe4f0', background: '#f8fafc', color: '#1e293b' }}
                         >
                             Analyse Result
                         </button>
@@ -2821,21 +3009,21 @@ function MockActionCard({ item, onStart }) {
                                 handleStart('explanation');
                             }}
                             className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]"
-                            style={{ borderColor: 'rgba(217,70,239,0.24)', background: 'rgba(217,70,239,0.12)', color: 'var(--text-strong)' }}
+                            style={{ borderColor: 'rgba(196,181,253,0.45)', background: '#f5f3ff', color: '#4c1d95' }}
                         >
                             Explanation
                         </button>
                     </div>
                 </div>
             ) : (
-                <div className="mt-2.5 flex justify-end">
+                <div className="mt-2.5">
                     <button
                         type="button"
                         onClick={(event) => {
                             event.stopPropagation();
                             handleStart();
                         }}
-                        className="rounded-2xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition duration-100 hover:bg-orange-400 active:scale-[0.97] active:brightness-110"
+                        className="w-full rounded-2xl bg-[#0f63f6] px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97]"
                     >
                         {item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}
                     </button>
@@ -2911,11 +3099,33 @@ function renderMentorSubjectIcon(title) {
     return <BookOpen className="h-3.5 w-3.5" />;
 }
 
+function AppPageBannerWeb({ title, subtitle, icon: Icon = Sparkles, rightContent = null, className = '', subtitleLines = 2 }) {
+    return (
+        <section className={clsx('app-page-banner', className)}>
+            <div className="app-page-banner__gradient" />
+            <div className="app-page-banner__inner">
+                <div className="app-page-banner__copy">
+                    <h1 className="app-page-banner__title">{title}</h1>
+                    <p className="app-page-banner__subtitle" style={{ WebkitLineClamp: subtitleLines }}>
+                        {subtitle}
+                    </p>
+                </div>
+                {rightContent || (
+                    <div className="app-page-banner__icon-wrap">
+                        <Icon className="h-6 w-6" />
+                    </div>
+                )}
+            </div>
+        </section>
+    );
+}
+
 function getMockViewLabel(mockView) {
     if (mockView === 'full') return 'Full Mock';
     if (mockView === 'subject') return 'Subject';
     if (mockView === 'topic') return 'Topic';
     if (mockView === 'pyq') return 'PYQ';
+    if (mockView === 'result') return 'Result Analysis';
     return '';
 }
 
@@ -2924,6 +3134,13 @@ function RevisionPage({ bootstrap, busy, onStartRevision }) {
 
     return (
         <div className="space-y-5">
+            <AppPageBannerWeb
+                title="Revision"
+                subtitle="Revisit the questions that need another look."
+                subtitleLines={1}
+                icon={RefreshCcw}
+            />
+
             <SectionCard title="Retention Engine" icon={RefreshCcw} actionLabel={busy ? 'Starting...' : 'Start Queue'} onAction={() => questionIds.length && onStartRevision(questionIds)}>
                 <div className="grid grid-cols-2 gap-3">
                     <MetricMini label="Due Today" value={bootstrap.revision_queue.length} />
@@ -2935,9 +3152,9 @@ function RevisionPage({ bootstrap, busy, onStartRevision }) {
 
             <div className="grid grid-cols-2 gap-3">
                 {revisionCategories.map(([label, key]) => (
-                    <div key={key} className="mode-card">
-                        <p className="text-sm font-semibold text-white">{label}</p>
-                        <p className="mt-2 text-2xl font-semibold text-orange-300">{bootstrap.revision_queue.filter((item) => item.source === key || item.status === key).length}</p>
+                    <div key={key} className="rounded-[20px] border border-[#dbe4f0] bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
+                        <p className="text-sm font-semibold text-[#1e293b]">{label}</p>
+                        <p className="mt-2 text-2xl font-semibold text-[#0f63f6]">{bootstrap.revision_queue.filter((item) => item.source === key || item.status === key).length}</p>
                     </div>
                 ))}
             </div>
@@ -2945,13 +3162,13 @@ function RevisionPage({ bootstrap, busy, onStartRevision }) {
             <SectionCard title="Smart Revision Queue" icon={History}>
                 <div className="space-y-3">
                     {bootstrap.revision_queue.map((item) => (
-                        <div key={item.id} className="rounded-2xl border border-white/8 bg-slate-950/40 p-4">
+                        <div key={item.id} className="rounded-2xl border border-[#dbe4f0] bg-[#f8fafc] p-4">
                             <div className="flex items-center justify-between gap-3">
                                 <div>
-                                    <p className="text-sm font-semibold text-white">{item.subject} • {item.topic}</p>
-                                    <p className="mt-1 text-xs text-slate-300">{labelize(item.source)} • {item.estimated_time}</p>
+                                    <p className="text-sm font-semibold text-[#1e293b]">{item.subject} • {item.topic}</p>
+                                    <p className="mt-1 text-xs text-[#64748b]">{labelize(item.source)} • {item.estimated_time}</p>
                                 </div>
-                                <span className="rounded-full bg-orange-500/15 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-orange-200">{item.due_at || 'Ready'}</span>
+                                <span className="rounded-full bg-[#dbeafe] px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-[#1d4ed8]">{item.due_at || 'Ready'}</span>
                             </div>
                         </div>
                     ))}
@@ -3023,10 +3240,13 @@ function CommunityPage({ community }) {
 
     return (
         <div className="community-screen">
-            <div className="community-heading">
-                <h1 className="community-heading__title">Community</h1>
-                <p className="community-heading__subtitle">Ask doubts, filter by subject, and keep track of solved discussions.</p>
-            </div>
+            <AppPageBannerWeb
+                title="Community"
+                subtitle="Ask doubt and keep track of discussions."
+                subtitleLines={1}
+                icon={UsersRound}
+                className="mb-1"
+            />
 
             {community.thread && (
                 <div className="community-backbar">
@@ -3540,6 +3760,17 @@ function ProfilePage({ bootstrap, busy, onSave, onChangePassword, onLogout }) {
 
     return (
         <div className="space-y-4 pb-24">
+            <AppPageBannerWeb
+                title="Profile"
+                subtitle="Manage your account."
+                subtitleLines={1}
+                rightContent={(
+                    <div className="rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-white backdrop-blur">
+                        {isPremium ? 'Premium' : 'Free'}
+                    </div>
+                )}
+            />
+
             <ProfileSurface>
                 <div className="flex items-start gap-4">
                     <ProfileAvatar avatarUrl={avatarPreview} name={bootstrap.user.name} editable onTrigger={() => avatarInputRef.current?.click()} />
@@ -3768,20 +3999,26 @@ function ProfileAvatar({ avatarUrl, name, editable = false, onTrigger }) {
 function ProfileSubScreen({ title, onBack, children, footer }) {
     return (
         <div className="space-y-4 pb-24">
+            <AppPageBannerWeb
+                title={title === 'Change Password' ? 'Security' : 'Profile'}
+                subtitle="Manage your account."
+                subtitleLines={1}
+                icon={title === 'Change Password' ? Lock : UserRound}
+            />
+
             <div className="flex items-center gap-3">
                 <button
                     type="button"
                     onClick={onBack}
-                    className="inline-flex h-10 items-center gap-2 rounded-[12px] border px-3 text-sm font-medium transition duration-150 active:scale-[0.98]"
-                    style={{ background: 'var(--panel)', borderColor: 'var(--border-strong)', color: 'var(--text-strong)', boxShadow: 'var(--shadow)' }}
+                    className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-[#dbe4f0] bg-white px-3 text-sm font-medium text-[#1e293b] shadow-[0_8px_24px_rgba(15,23,42,0.04)] transition duration-150 active:scale-[0.98]"
                 >
                     <ArrowLeft className="h-4 w-4" />
                     <span>Back</span>
                 </button>
-                <h2 className="text-[22px] font-bold" style={{ color: 'var(--text-strong)' }}>{title}</h2>
+                <h2 className="text-[22px] font-bold text-[#1e293b]">{title}</h2>
             </div>
 
-            <section className="space-y-4 rounded-[20px] border p-4" style={{ background: 'var(--panel)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
+            <section className="space-y-4 rounded-[20px] border border-[#dbe4f0] bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
                 {children}
             </section>
 
@@ -4166,16 +4403,16 @@ function FullscreenPlayer({ title, subtitle, onClose, children }) {
 
 function SectionCard({ title, icon: Icon, actionLabel, onAction, children }) {
     return (
-        <section className="glass-panel rounded-[30px] p-4">
+        <section className="rounded-[24px] border border-[#dbe4f0] bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                    <div className="icon-slab">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#eff6ff] text-[#1666ff]">
                         <Icon className="h-4 w-4" />
                     </div>
-                    <h2 className="text-base font-semibold text-white">{title}</h2>
+                    <h2 className="text-base font-semibold text-[#1e293b]">{title}</h2>
                 </div>
                 {actionLabel && (
-                    <button type="button" onClick={onAction} className="inline-flex items-center gap-2 rounded-full border border-white/8 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200">
+                    <button type="button" onClick={onAction} className="inline-flex items-center gap-2 rounded-full border border-[#dbe4f0] bg-[#f8fafc] px-3 py-2 text-xs font-medium text-[#1e293b]">
                         {actionLabel}
                     </button>
                 )}
@@ -4420,8 +4657,9 @@ function resolveCoachPrimaryLabel(bootstrap, fallback = 'Improve Now') {
 }
 
 function derivePath(actionType) {
-    if (String(actionType).includes('revision')) return '/revision';
-    if (String(actionType).includes('mock')) return '/mock';
+    if (String(actionType).includes('revision')) return '/practice';
+    if (String(actionType).includes('mock')) return '/mock?view=full';
+    if (String(actionType).includes('profile')) return '/profile';
     if (String(actionType).includes('subject') || String(actionType).includes('practice')) return '/practice';
     return '/practice';
 }
@@ -4600,18 +4838,13 @@ function buildMockResultSummary(attempt) {
         correct,
         incorrect,
         unattempted,
-        cutoffRangeText: 'Expected Cutoff: 95 – 105',
-        legacyBelowText: belowText,
-        legacyClearText: clearText,
+        cutoffRangeText,
         scorePercent,
         cutoffAvailable,
         cutoffStartPercent,
         cutoffEndPercent,
         sections,
         weakTopics,
-        legacyInsights: [
-            { icon: '↗', title: 'Focus on: Algebra Formulas', subtitle: 'Revise →' },
-        ],
         resolvedCutoffRangeText: cutoffRangeText,
         belowText,
         clearText,
@@ -4761,6 +4994,11 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             setRemainingSeconds((current) => {
                 if (current <= 1) {
                     window.clearInterval(timer);
+                    const remainingUnattempted = getProjectedUnattemptedCount();
+                    if (requiresAllAnswers && remainingUnattempted > 0) {
+                        setWarningText(`Diagnostic mock needs all questions answered. ${remainingUnattempted} question${remainingUnattempted === 1 ? '' : 's'} left.`);
+                        return 0;
+                    }
                     setSummaryReason('Time is over. Review the summary and submit your test.');
                     setSummaryOpen(true);
                     return 0;
@@ -4769,7 +5007,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             });
         }, 1000);
         return () => window.clearInterval(timer);
-    }, [attempt.status, summaryOpen]);
+    }, [attempt.status, requiresAllAnswers, summaryOpen]);
 
     useEffect(() => {
         const container = stripContainerRef.current;
@@ -4876,6 +5114,17 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
     const isLightTheme = theme === 'light';
     const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
+    const requiresAllAnswers = Boolean(attempt?.mock_test?.meta?.force_all_answered || attempt?.mock_test?.meta?.diagnostic);
+
+    const getProjectedUnattemptedCount = (currentSelectionOverride = undefined) => {
+        return (attempt.answers || []).filter((answer) => {
+            const selected = answer.id === current?.id && typeof currentSelectionOverride !== 'undefined'
+                ? currentSelectionOverride
+                : (draftSelections[answer.id] ?? answer.selected_option_id ?? null);
+
+            return !selected || isSkipSelection(answer, selected);
+        }).length;
+    };
 
     const persistCurrent = async ({ nextAnswerId = null, markForReview = false, openSummary = false, clearSelection = false } = {}) => {
         if (!current) return;
@@ -4903,6 +5152,21 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             setCurrentAnswerId(nextAnswerId);
         }
         if (openSummary) {
+            const projectedUnattempted = getProjectedUnattemptedCount(selectedOptionId);
+            if (requiresAllAnswers && projectedUnattempted > 0) {
+                const nextUnanswered = (attempt.answers || []).find((answer) => {
+                    const selected = answer.id === current.id
+                        ? selectedOptionId
+                        : (draftSelections[answer.id] ?? answer.selected_option_id ?? null);
+
+                    return !selected || isSkipSelection(answer, selected);
+                });
+                setWarningText(`Diagnostic mock needs all questions answered. ${projectedUnattempted} question${projectedUnattempted === 1 ? '' : 's'} left.`);
+                if (nextUnanswered?.id) {
+                    setCurrentAnswerId(nextUnanswered.id);
+                }
+                return;
+            }
             setSummaryReason('Review your test summary before final submission.');
             setSummaryOpen(true);
         }
@@ -5312,10 +5576,15 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                         <div className="mt-5 rounded-2xl border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
                             <p className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>Final check</p>
                             <p className="mt-2 text-sm leading-6" style={{ color: 'var(--text-soft)' }}>Once submitted, your answers will be locked and the result analysis screen will open immediately.</p>
+                            {requiresAllAnswers && summary.unattempted > 0 ? (
+                                <p className="mt-2 text-sm font-semibold text-rose-500">
+                                    Answer all remaining questions to submit this diagnostic mock.
+                                </p>
+                            ) : null}
                         </div>
                         <div className="mt-5 grid grid-cols-2 gap-3">
                             <button type="button" onClick={() => !summaryReason.startsWith('Time is over') && !summaryReason.includes('submitted automatically') && setSummaryOpen(false)} className="secondary-cta justify-center" disabled={summaryReason.startsWith('Time is over') || summaryReason.includes('submitted automatically')}>Back to Exam</button>
-                            <button type="button" onClick={onSubmit} disabled={busy} className="primary-cta justify-center">Submit Test</button>
+                            <button type="button" onClick={onSubmit} disabled={busy || (requiresAllAnswers && summary.unattempted > 0)} className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Submit Test</button>
                         </div>
                     </div>
                 ) : (
