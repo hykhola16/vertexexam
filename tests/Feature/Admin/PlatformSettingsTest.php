@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\WhatsApp\WhatsAppDiagnosticsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -232,6 +233,81 @@ class PlatformSettingsTest extends TestCase
         $page->assertOk();
         $page->assertSee('data-persisted-value="msg91-key"', false);
         $page->assertSee('data-persisted-value="VERTEX"', false);
+    }
+
+    public function test_admin_can_save_msg91_settings_from_current_form_payload_without_template_language(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+        ]);
+
+        $response = $this->actingAs($admin)->put(route('admin.settings.whatsapp.update'), [
+            'active_provider' => 'msg91',
+            'meta_graph_version' => 'v23.0',
+            'msg91_enabled' => '1',
+            'msg91_auth_key' => 'server-key',
+            'msg91_sender_id' => '919466496664',
+            'msg91_endpoint' => 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status', 'WhatsApp integration settings saved.');
+
+        $record = SystemSetting::query()
+            ->where('key', 'platform_settings.whatsapp')
+            ->first();
+
+        $this->assertNotNull($record);
+        $this->assertSame('msg91', data_get($record->value, 'active_provider'));
+        $this->assertTrue((bool) data_get($record->value, 'msg91_enabled'));
+        $this->assertSame('919466496664', data_get($record->value, 'msg91_sender_id'));
+        $this->assertSame('en_US', data_get($record->value, 'template_language'));
+    }
+
+    public function test_blank_msg91_auth_key_does_not_clear_existing_saved_value(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+        ]);
+
+        SystemSetting::query()->create([
+            'group' => 'platform_settings',
+            'key' => 'platform_settings.whatsapp',
+            'value' => [
+                'active_provider' => 'none',
+                'meta_enabled' => false,
+                'meta_access_token' => '',
+                'meta_phone_number_id' => '',
+                'meta_business_account_id' => '',
+                'meta_verify_token' => '',
+                'meta_graph_version' => 'v23.0',
+                'template_language' => 'en_US',
+                'meta_template_namespace' => '',
+                'msg91_enabled' => true,
+                'msg91_auth_key' => ['encrypted' => true, 'payload' => Crypt::encryptString('saved-key')],
+                'msg91_sender_id' => 'OLD-SENDER',
+                'msg91_template_id' => '',
+                'msg91_endpoint' => 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/',
+                'msg91_template_ids' => [],
+            ],
+        ]);
+
+        $response = $this->actingAs($admin)->put(route('admin.settings.whatsapp.update'), [
+            'active_provider' => 'msg91',
+            'meta_graph_version' => 'v23.0',
+            'msg91_enabled' => '1',
+            'msg91_auth_key' => '',
+            'msg91_sender_id' => 'NEW-SENDER',
+            'msg91_endpoint' => 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status', 'WhatsApp integration settings saved.');
+
+        $settings = app(\App\Services\PlatformSettingsService::class)->section('whatsapp');
+
+        $this->assertSame('saved-key', $settings['msg91_auth_key']);
+        $this->assertSame('NEW-SENDER', $settings['msg91_sender_id']);
     }
 
     public function test_admin_can_run_whatsapp_diagnostics_from_settings(): void

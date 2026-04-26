@@ -155,6 +155,8 @@ class SettingsController extends Controller
 
     public function updateWhatsapp(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
     {
+        $current = $platformSettings->section('whatsapp');
+
         $data = $request->validate([
             'active_provider' => ['required', Rule::in(['none', 'meta', 'msg91'])],
             'meta_enabled' => ['nullable', 'boolean'],
@@ -162,20 +164,27 @@ class SettingsController extends Controller
             'meta_phone_number_id' => ['nullable', 'string', 'max:120'],
             'meta_business_account_id' => ['nullable', 'string', 'max:120'],
             'meta_verify_token' => ['nullable', 'string', 'max:190'],
-            'meta_graph_version' => ['required', 'string', 'max:20'],
-            'template_language' => ['required', 'string', 'max:12'],
+            'meta_graph_version' => ['nullable', 'string', 'max:20'],
+            'template_language' => ['nullable', 'string', 'max:12'],
             'meta_template_namespace' => ['nullable', 'string', 'max:190'],
             'msg91_enabled' => ['nullable', 'boolean'],
             'msg91_auth_key' => ['nullable', 'string', 'max:255'],
             'msg91_sender_id' => ['nullable', 'string', 'max:120'],
             'msg91_template_id' => ['nullable', 'string', 'max:120'],
-            'msg91_endpoint' => ['required', 'url', 'max:255'],
+            'msg91_endpoint' => ['nullable', 'url', 'max:255'],
             'msg91_template_ids' => ['nullable', 'array'],
             'msg91_template_ids.*' => ['nullable', 'string', 'max:120'],
         ]);
 
         $data['meta_enabled'] = $request->boolean('meta_enabled');
         $data['msg91_enabled'] = $request->boolean('msg91_enabled');
+        $data['meta_graph_version'] = (string) ($data['meta_graph_version'] ?? $current['meta_graph_version']);
+        $data['template_language'] = (string) ($data['template_language'] ?? $current['template_language']);
+        $data['meta_template_namespace'] = $data['meta_template_namespace'] ?? $current['meta_template_namespace'];
+        $data['msg91_endpoint'] = (string) ($data['msg91_endpoint'] ?? $current['msg91_endpoint']);
+        $data['msg91_auth_key'] = filled($data['msg91_auth_key'] ?? null)
+            ? $data['msg91_auth_key']
+            : $current['msg91_auth_key'];
         $data['msg91_template_ids'] = array_replace(
             array_fill_keys(app(WhatsAppTemplateCatalog::class)->names(), ''),
             (array) ($data['msg91_template_ids'] ?? [])

@@ -418,6 +418,8 @@
         <form method="POST" action="{{ route('admin.settings.whatsapp.update') }}" class="space-y-5" style="margin-top:18px;">
             @csrf
             @method('PUT')
+            <input type="hidden" name="template_language" value="{{ old('template_language', $whatsapp['template_language']) }}">
+            <input type="hidden" name="meta_template_namespace" value="{{ old('meta_template_namespace', $whatsapp['meta_template_namespace']) }}">
 
             <label class="admin-filter-field" style="max-width:320px;">
                 <span>Active WhatsApp Provider</span>
