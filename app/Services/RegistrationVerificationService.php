@@ -175,8 +175,8 @@ class RegistrationVerificationService
             'verification_token' => $verification->public_token,
             'channel' => $verification->delivery_channel,
             'destination' => $verification->delivery_destination,
-            'resend_available_in_seconds' => max(0, now()->diffInSeconds($verification->resend_available_at ?? now(), false)),
-            'expires_in_seconds' => max(0, now()->diffInSeconds($verification->otp_expires_at, false)),
+            'resend_available_in_seconds' => $this->remainingWholeSeconds($verification->resend_available_at),
+            'expires_in_seconds' => $this->remainingWholeSeconds($verification->otp_expires_at),
             'registration' => [
                 'name' => $verification->name,
                 'email' => $verification->email,
@@ -294,6 +294,19 @@ class RegistrationVerificationService
     protected function generateOtp(): string
     {
         return str_pad((string) random_int(0, 999999), self::OTP_LENGTH, '0', STR_PAD_LEFT);
+    }
+
+    protected function remainingWholeSeconds(?\DateTimeInterface $target): int
+    {
+        if (! $target) {
+            return 0;
+        }
+
+        $seconds = now()->floatDiffInSeconds($target, false);
+
+        return $seconds > 0
+            ? (int) ceil($seconds)
+            : 0;
     }
 
     protected function ensureShortToken(RegistrationVerification $verification): void
