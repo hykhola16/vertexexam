@@ -15,7 +15,7 @@ Route::post('/mobile/register', [AuthController::class, 'register']);
 Route::post('/mobile/register/verify', [AuthController::class, 'verifyRegistration']);
 Route::post('/mobile/register/resend', [AuthController::class, 'resendRegistrationOtp']);
 
-Route::middleware('auth:sanctum,web')->group(function () {
+Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);
     Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
     Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
