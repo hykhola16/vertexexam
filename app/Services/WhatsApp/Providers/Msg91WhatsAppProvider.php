@@ -137,6 +137,7 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
     protected function mapTemplateVariables(string $templateName, array $variables, array $context = []): array
     {
         $payload = [];
+        $otpValue = null;
 
         if ($templateName === 'vertex_otp_register') {
             $variables = array_slice($variables, 0, 1, true);
@@ -148,17 +149,21 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                 continue;
             }
 
+            if ($templateName === 'vertex_otp_register' && $index === 1) {
+                $otpValue = (string) $value;
+            }
+
             $payload['body_'.$index] = [
                 'type' => 'text',
                 'value' => (string) $value,
             ];
         }
 
-        if ($templateName === 'vertex_otp_register' && ($verificationUrl = $this->registrationVerificationUrl($context))) {
+        if ($templateName === 'vertex_otp_register' && filled($otpValue)) {
             $payload['button_1'] = [
                 'subtype' => 'url',
                 'type' => 'text',
-                'value' => $verificationUrl,
+                'value' => $otpValue,
             ];
         }
 
@@ -268,23 +273,4 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         return substr($phone, 0, 2).str_repeat('*', max(4, $length - 4)).substr($phone, -2);
     }
 
-    protected function registrationVerificationUrl(array $context): ?string
-    {
-        $verificationUrl = trim((string) ($context['verification_url'] ?? ''));
-        if ($verificationUrl !== '') {
-            return $verificationUrl;
-        }
-
-        $buttonToken = trim((string) ($context['verification_button_token'] ?? ''));
-        if ($buttonToken !== '') {
-            return $buttonToken;
-        }
-
-        $verificationToken = trim((string) ($context['verification_token'] ?? ''));
-        if ($verificationToken === '') {
-            return null;
-        }
-
-        return $verificationToken;
-    }
 }
