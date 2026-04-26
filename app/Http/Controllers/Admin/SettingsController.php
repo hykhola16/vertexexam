@@ -3,24 +3,268 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\AdminSettingsTestMail;
 use App\Models\MockTest;
 use App\Models\PlanAccessRule;
 use App\Models\Question;
-use App\Models\SystemSetting;
 use App\Models\Topic;
 use App\Models\UserTopicGlobalWeakness;
+use App\Services\PlatformSettingsService;
+use App\Services\WhatsApp\WhatsAppDiagnosticsService;
+use App\Services\WhatsApp\WhatsAppManager;
+use App\Services\WhatsAppTemplateCatalog;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\Rule;
+use Throwable;
 
 class SettingsController extends Controller
 {
-    public function index(): View
+    public function index(PlatformSettingsService $platformSettings, WhatsAppTemplateCatalog $whatsAppTemplateCatalog): View
     {
+        $settingsSections = $platformSettings->all();
+
         return view('admin.settings.index', [
             'planRules' => PlanAccessRule::all(),
-            'settings' => SystemSetting::orderBy('group')->get(),
+            'settingsSections' => $settingsSections,
+            'brandingPreview' => $platformSettings->publicBranding(),
+            'whatsappTemplates' => $whatsAppTemplateCatalog->definitions(data_get($settingsSections, 'whatsapp.template_language', 'en_US')),
+            'whatsappDiagnostics' => session('whatsappDiagnostics'),
         ]);
+    }
+
+    public function updateBranding(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'website_name' => ['required', 'string', 'max:80'],
+            'website_title' => ['required', 'string', 'max:120'],
+            'website_tagline' => ['required', 'string', 'max:80'],
+            'website_meta_description' => ['required', 'string', 'max:255'],
+            'app_name' => ['required', 'string', 'max:80'],
+            'app_title' => ['required', 'string', 'max:120'],
+            'app_tagline' => ['required', 'string', 'max:255'],
+            'website_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:4096', 'dimensions:width=512,height=512'],
+            'app_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:4096', 'dimensions:width=512,height=512'],
+            'favicon' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,ico', 'max:4096', 'dimensions:width=512,height=512'],
+        ]);
+
+        $payload = collect($data)->except(['website_logo', 'app_logo', 'favicon'])->all();
+        $current = $platformSettings->section('branding');
+
+        $payload['website_logo_path'] = $request->hasFile('website_logo')
+            ? $platformSettings->storeImage($request->file('website_logo'), 'website-logo')
+            : $current['website_logo_path'];
+        $payload['app_logo_path'] = $request->hasFile('app_logo')
+            ? $platformSettings->storeImage($request->file('app_logo'), 'app-logo')
+            : $current['app_logo_path'];
+        $payload['favicon_path'] = $request->hasFile('favicon')
+            ? $platformSettings->storeImage($request->file('favicon'), 'favicon')
+            : $current['favicon_path'];
+
+        $platformSettings->save('branding', $payload);
+
+        return back()->with('status', 'Website and app branding saved.');
+    }
+
+    public function updateAi(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'active_provider' => ['required', Rule::in(['gemini', 'openai'])],
+            'live_ai_cost' => ['required', 'integer', 'min:0', 'max:100'],
+            'openai_api_key' => ['nullable', 'string', 'max:400'],
+            'openai_model' => ['required', 'string', 'max:120'],
+            'openai_endpoint' => ['required', 'url', 'max:255'],
+            'openai_timeout' => ['required', 'integer', 'min:5', 'max:120'],
+            'openai_temperature' => ['required', 'numeric', 'between:0,2'],
+            'openai_max_output_tokens' => ['required', 'integer', 'min:64', 'max:4096'],
+            'gemini_api_key' => ['nullable', 'string', 'max:400'],
+            'gemini_model' => ['required', 'string', 'max:120'],
+            'gemini_endpoint' => ['required', 'url', 'max:255'],
+            'gemini_timeout' => ['required', 'integer', 'min:5', 'max:120'],
+            'gemini_temperature' => ['required', 'numeric', 'between:0,2'],
+            'gemini_max_output_tokens' => ['required', 'integer', 'min:64', 'max:4096'],
+            'gemini_search_enabled' => ['nullable', 'boolean'],
+        ]);
+
+        $data['gemini_search_enabled'] = $request->boolean('gemini_search_enabled');
+
+        $platformSettings->save('ai', $data);
+
+        return back()->with('status', 'AI provider settings saved.');
+    }
+
+    public function updateSmtp(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'enabled' => ['nullable', 'boolean'],
+            'host' => ['nullable', 'string', 'max:120'],
+            'port' => ['required', 'integer', 'min:1', 'max:65535'],
+            'encryption' => ['nullable', Rule::in(['tls', 'ssl', ''])],
+            'username' => ['nullable', 'string', 'max:190'],
+            'password' => ['nullable', 'string', 'max:190'],
+            'from_name' => ['required', 'string', 'max:120'],
+            'from_address' => ['required', 'email', 'max:190'],
+            'timeout' => ['required', 'integer', 'min:5', 'max:120'],
+            'imap_enabled' => ['nullable', 'boolean'],
+            'imap_host' => ['nullable', 'string', 'max:120'],
+            'imap_port' => ['required', 'integer', 'min:1', 'max:65535'],
+            'imap_encryption' => ['nullable', Rule::in(['tls', 'ssl', ''])],
+            'imap_username' => ['nullable', 'string', 'max:190'],
+            'imap_password' => ['nullable', 'string', 'max:190'],
+            'imap_timeout' => ['required', 'integer', 'min:5', 'max:120'],
+        ]);
+
+        $data['enabled'] = $request->boolean('enabled');
+        $data['encryption'] = $data['encryption'] ?: '';
+        $data['imap_enabled'] = $request->boolean('imap_enabled');
+        $data['imap_encryption'] = $data['imap_encryption'] ?: '';
+
+        $platformSettings->save('smtp', $data);
+
+        return back()->with('status', 'Mail settings saved.');
+    }
+
+    public function sendTestMail(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'test_email' => ['required', 'email', 'max:190'],
+        ]);
+
+        try {
+            $platformSettings->applyRuntimeConfig();
+            $branding = $platformSettings->publicBranding();
+            $brandingSection = $platformSettings->section('branding');
+
+            Mail::to($data['test_email'])->send(new AdminSettingsTestMail(
+                $branding,
+                'This is a test email sent from the admin settings panel.',
+                $brandingSection['website_logo_path'] ?? null,
+            ));
+        } catch (Throwable $exception) {
+            return back()
+                ->withInput()
+                ->withErrors([
+                    'test_email' => $this->resolveSmtpErrorMessage($exception),
+                ]);
+        }
+
+        return back()->with('status', 'Test mail sent to '.$data['test_email'].'.');
+    }
+
+    public function updateWhatsapp(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'active_provider' => ['required', Rule::in(['none', 'meta', 'msg91'])],
+            'meta_enabled' => ['nullable', 'boolean'],
+            'meta_access_token' => ['nullable', 'string', 'max:255'],
+            'meta_phone_number_id' => ['nullable', 'string', 'max:120'],
+            'meta_business_account_id' => ['nullable', 'string', 'max:120'],
+            'meta_verify_token' => ['nullable', 'string', 'max:190'],
+            'meta_graph_version' => ['required', 'string', 'max:20'],
+            'template_language' => ['required', 'string', 'max:12'],
+            'meta_template_namespace' => ['nullable', 'string', 'max:190'],
+            'msg91_enabled' => ['nullable', 'boolean'],
+            'msg91_auth_key' => ['nullable', 'string', 'max:255'],
+            'msg91_sender_id' => ['nullable', 'string', 'max:120'],
+            'msg91_template_id' => ['nullable', 'string', 'max:120'],
+            'msg91_endpoint' => ['required', 'url', 'max:255'],
+            'msg91_template_ids' => ['nullable', 'array'],
+            'msg91_template_ids.*' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $data['meta_enabled'] = $request->boolean('meta_enabled');
+        $data['msg91_enabled'] = $request->boolean('msg91_enabled');
+        $data['msg91_template_ids'] = array_replace(
+            array_fill_keys(app(WhatsAppTemplateCatalog::class)->names(), ''),
+            (array) ($data['msg91_template_ids'] ?? [])
+        );
+
+        $platformSettings->save('whatsapp', $data);
+
+        return back()->with('status', 'WhatsApp integration settings saved.');
+    }
+
+    public function sendTestWhatsapp(Request $request, WhatsAppManager $whatsAppManager): RedirectResponse
+    {
+        $data = $request->validate([
+            'test_phone' => ['required', 'string', 'max:25'],
+            'template_name' => ['required', Rule::in(app(WhatsAppTemplateCatalog::class)->names())],
+            'template_bindings' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $bindings = $this->parseTemplateBindings($data['template_bindings'] ?? '[]');
+
+        if ($bindings === null) {
+            return back()
+                ->withInput()
+                ->withErrors(['template_bindings' => 'Template bindings must be valid JSON. Example: {"1":"Aman","2":"142","3":"200"}']);
+        }
+
+        $log = $whatsAppManager->sendTemplate(
+            $data['template_name'],
+            $data['test_phone'],
+            $bindings,
+            [
+                'event' => 'admin_test_send',
+            ],
+        );
+
+        return $log->status === 'sent'
+            ? back()->with('status', 'WhatsApp test template sent successfully.')
+            : back()->withErrors(['test_phone' => $log->error_message ?: 'WhatsApp test send failed.']);
+    }
+
+    public function diagnoseWhatsapp(Request $request, WhatsAppDiagnosticsService $diagnosticsService): RedirectResponse
+    {
+        $data = $request->validate([
+            'provider' => ['required', Rule::in(['msg91'])],
+        ]);
+
+        $diagnostics = $diagnosticsService->diagnose($data['provider']);
+
+        return redirect()
+            ->route('admin.settings.index')
+            ->with('status', 'WhatsApp diagnostics completed.')
+            ->with('whatsappDiagnostics', $diagnostics);
+    }
+
+    public function updatePayments(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'cashfree_enabled' => ['nullable', 'boolean'],
+            'cashfree_app_id' => ['nullable', 'string', 'max:190'],
+            'cashfree_secret_key' => ['nullable', 'string', 'max:255'],
+            'cashfree_environment' => ['required', Rule::in(['sandbox', 'live'])],
+            'cashfree_return_url' => ['nullable', 'url', 'max:255'],
+            'cashfree_notify_url' => ['nullable', 'url', 'max:255'],
+            'cashfree_webhook_secret' => ['nullable', 'string', 'max:255'],
+            'upgrade_mode' => ['required', Rule::in(['website_redirect'])],
+        ]);
+
+        $data['cashfree_enabled'] = $request->boolean('cashfree_enabled');
+
+        $platformSettings->save('payments', $data);
+
+        return back()->with('status', 'Cashfree website payment settings saved.');
+    }
+
+    public function updateOneSignal(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'enabled' => ['nullable', 'boolean'],
+            'app_id' => ['nullable', 'string', 'max:190'],
+            'rest_api_key' => ['nullable', 'string', 'max:255'],
+            'user_auth_key' => ['nullable', 'string', 'max:255'],
+            'android_channel_id' => ['nullable', 'string', 'max:190'],
+        ]);
+
+        $data['enabled'] = $request->boolean('enabled');
+
+        $platformSettings->save('onesignal', $data);
+
+        return back()->with('status', 'OneSignal settings saved.');
     }
 
     public function weaknessSystem(): View
@@ -156,5 +400,41 @@ class SettingsController extends Controller
         $planAccessRule->update($data);
 
         return back()->with('status', 'Plan rule updated.');
+    }
+
+    protected function resolveSmtpErrorMessage(Throwable $exception): string
+    {
+        $message = trim($exception->getMessage());
+
+        if (preg_match("/Peer certificate CN=`([^`]+)' did not match expected CN=`([^`]+)'/", $message, $matches) === 1) {
+            return sprintf(
+                'SMTP SSL certificate mismatch: the server presented certificate "%s" but your host is "%s". Use the provider SMTP host that matches the certificate, or switch to TLS on port 587 if your mail provider recommends that setup.',
+                $matches[1],
+                $matches[2],
+            );
+        }
+
+        if (str_contains(strtolower($message), 'connection could not be established')) {
+            return 'SMTP connection failed. Recheck host, port, encryption, username, and firewall rules, then try the test mail again.';
+        }
+
+        return 'SMTP test mail failed: '.$message;
+    }
+
+    protected function parseTemplateBindings(string $json): ?array
+    {
+        $trimmed = trim($json);
+
+        if ($trimmed === '') {
+            return [];
+        }
+
+        try {
+            $decoded = json_decode($trimmed, true, 512, JSON_THROW_ON_ERROR);
+
+            return is_array($decoded) ? $decoded : null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 }

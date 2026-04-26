@@ -2,30 +2,132 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Mail\RegistrationOtpMail;
+use App\Models\Exam;
+use App\Models\RegistrationVerification;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class RegistrationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_registration_screen_can_be_rendered(): void
+    public function test_registration_screen_can_be_rendered_with_exam_and_legal_links(): void
     {
+        $exam = $this->createExam();
+
         $response = $this->get('/register');
 
-        $response->assertStatus(200);
+        $response->assertOk();
+        $response->assertSee('Create your Vertex Exam account');
+        $response->assertSee($exam->name);
+        $response->assertSee(route('legal.terms'));
+        $response->assertSee(route('legal.privacy'));
     }
 
-    public function test_new_users_can_register(): void
+    public function test_registration_starts_otp_flow_and_falls_back_to_email_when_whatsapp_fails(): void
     {
+        Mail::fake();
+        $exam = $this->createExam();
+
         $response = $this->post('/register', [
             'name' => 'Test User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543210',
             'email' => 'test@example.com',
-            'password' => 'password',
-            'password_confirmation' => 'password',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => '1',
         ]);
 
-        $this->assertAuthenticated();
+        $verification = RegistrationVerification::query()->latest('id')->first();
+
+        $response->assertRedirect(route('register.verify', $verification->public_token));
+        $response->assertSessionHas('status', 'OTP sent to your email.');
+
+        $this->assertSame('email', $verification->delivery_channel);
+        $this->assertSame('test@example.com', $verification->delivery_destination);
+        $this->assertSame('+91', $verification->phone_country_code);
+        $this->assertNotNull($verification->otp_hash);
+        $this->assertNotNull($verification->otp_expires_at);
+
+        Mail::assertSent(RegistrationOtpMail::class, function (RegistrationOtpMail $mail) {
+            return $mail->hasTo('test@example.com');
+        });
+    }
+
+    public function test_verified_otp_creates_user_and_authenticates_them(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+
+        $this->post('/register', [
+            'name' => 'Test User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543210',
+            'email' => 'test@example.com',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => '1',
+        ]);
+
+        $verification = RegistrationVerification::query()->latest('id')->first();
+        $verification->forceFill([
+            'otp_hash' => Hash::make('123456'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        $response = $this->post(route('register.verify', $verification->public_token), [
+            'otp' => '123456',
+        ]);
+
         $response->assertRedirect(route('dashboard', absolute: false));
+        $this->assertAuthenticated();
+        $this->assertDatabaseHas('users', [
+            'email' => 'test@example.com',
+            'phone' => '9876543210',
+            'phone_country_code' => '+91',
+            'selected_exam_id' => $exam->id,
+        ]);
+        $this->assertSame('verified', $verification->fresh()->status);
+    }
+
+    public function test_resend_is_blocked_until_cooldown_ends(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+
+        $this->post('/register', [
+            'name' => 'Test User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543210',
+            'email' => 'test@example.com',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => '1',
+        ]);
+
+        $verification = RegistrationVerification::query()->latest('id')->first();
+
+        $response = $this->post(route('register.resend', $verification->public_token));
+
+        $response->assertSessionHasErrors('otp');
+        $this->assertStringContainsString(
+            'Please wait',
+            session('errors')->get('otp')[0]
+        );
+    }
+
+    protected function createExam(): Exam
+    {
+        return Exam::query()->create([
+            'name' => 'SSC CGL',
+            'slug' => 'ssc-cgl',
+            'code' => 'SSC-CGL',
+            'status' => 'active',
+        ]);
     }
 }

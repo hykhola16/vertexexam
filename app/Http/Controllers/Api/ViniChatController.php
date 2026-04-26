@@ -8,10 +8,10 @@ use App\Services\AnalyticsService;
 use App\Services\CoachRecommendationService;
 use App\Services\PlanService;
 use App\Services\ReadinessService;
+use App\Services\Vini\AiGatewayService;
 use App\Services\Vini\CacheService;
 use App\Services\Vini\ClassifierService;
 use App\Services\Vini\CreditService;
-use App\Services\Vini\GeminiService;
 use App\Services\Vini\KnowledgeBaseService;
 use App\Services\Vini\LogService;
 use App\Services\Vini\MemoryService;
@@ -32,7 +32,7 @@ class ViniChatController extends Controller
         RuleEngineService $rules,
         CacheService $cache,
         KnowledgeBaseService $knowledgeBase,
-        GeminiService $gemini,
+        AiGatewayService $aiGateway,
         CreditService $credits,
         LogService $logs,
         MemoryService $memoryService
@@ -115,7 +115,8 @@ class ViniChatController extends Controller
             return response()->json($response);
         }
 
-        $cost = max(0, (int) config('vini.credits.gemini_cost', 1));
+        $provider = $aiGateway->activeProvider();
+        $cost = max(0, (int) config('services.ai.live_cost', config('vini.credits.gemini_cost', 1)));
         if ($credits->balance($user) < $cost) {
             $response = $this->formatResponse($rules->noCreditsResponse(), $classification, $credits->balance($user));
             $logs->log($user, $normalized, $classification, $response, $this->logMeta($context));
@@ -123,21 +124,21 @@ class ViniChatController extends Controller
             return response()->json($response);
         }
 
-        $charge = $credits->chargeGemini($user, $cost);
+        $charge = $credits->chargeLiveAi($user, $cost, $provider);
 
         try {
-            $live = $gemini->generate($data['message'], array_merge($context, [
+            $live = $aiGateway->generate($data['message'], array_merge($context, [
                 'grounding' => $classification === 'current_affairs',
             ]), $classification);
             $cacheable = [
                 'answer' => $live['answer'],
-                'reason_code' => $live['reason_code'] ?? 'gemini_live',
+                'reason_code' => $live['reason_code'] ?? $provider.'_live',
                 'model' => $live['model'] ?? null,
                 'grounded' => (bool) ($live['grounded'] ?? false),
             ];
             $cache->put($cacheKey, $cacheable);
 
-            $response = $this->formatResponse(array_merge($cacheable, ['source' => 'gemini']), $classification, $credits->balance($user), false, $cost);
+            $response = $this->formatResponse(array_merge($cacheable, ['source' => $live['source'] ?? $provider]), $classification, $credits->balance($user), false, $cost);
             $logs->log($user, $normalized, $classification, $response, $this->logMeta($context, ['credits_charged' => $cost]));
             if ($this->shouldRemember($classification, $response)) {
                 $memoryService->remember($user, $memory, $normalized, $classification, $response, $context);
@@ -145,7 +146,7 @@ class ViniChatController extends Controller
 
             return response()->json($response);
         } catch (\Throwable $exception) {
-            $credits->refundGemini($user, $cost, $charge, 'Vini AI call failed, credits refunded');
+            $credits->refundLiveAi($user, $cost, $charge, 'Vini AI call failed, credits refunded', $provider);
 
             $fallback = $rules->failureFallback($classification);
             $response = $this->formatResponse($fallback, $classification, $credits->balance($user));

@@ -5,7 +5,9 @@ namespace App\Providers;
 use App\Models\Referral;
 use App\Models\ReferralReward;
 use App\Models\User;
+use App\Services\PlatformSettingsService;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
@@ -23,6 +25,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $platformSettings = app(PlatformSettingsService::class);
+        $platformSettings->applyRuntimeConfig();
+        View::share('platformBranding', $platformSettings->publicBranding());
+
         User::creating(function (User $user): void {
             if (! $user->referral_code) {
                 $user->referral_code = strtoupper(Str::random(8));

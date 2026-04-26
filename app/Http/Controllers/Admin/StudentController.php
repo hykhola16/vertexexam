@@ -7,6 +7,7 @@ use App\Models\Exam;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Support\PlanType;
+use App\Services\WhatsApp\WhatsAppManager;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -123,5 +124,24 @@ class StudentController extends Controller
         });
 
         return back()->with('status', $statusMessage);
+    }
+
+    public function sendWhatsAppNotice(Request $request, User $user, WhatsAppManager $whatsAppManager): RedirectResponse
+    {
+        $data = $request->validate([
+            'notice_title' => ['required', 'string', 'max:120'],
+        ]);
+
+        $log = $whatsAppManager->sendAdminNotice($user, $data['notice_title'], [
+            'sent_by_admin_id' => $request->user()?->id,
+        ]);
+
+        if (! $log || $log->status !== 'sent') {
+            return back()->withErrors([
+                'notice_title' => $log?->error_message ?: 'WhatsApp notice could not be sent.',
+            ]);
+        }
+
+        return back()->with('status', 'WhatsApp notice sent to student.');
     }
 }

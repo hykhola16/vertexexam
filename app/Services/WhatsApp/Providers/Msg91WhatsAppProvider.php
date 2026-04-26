@@ -1,0 +1,162 @@
+<?php
+
+namespace App\Services\WhatsApp\Providers;
+
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Throwable;
+
+class Msg91WhatsAppProvider implements WhatsAppProvider
+{
+    public function sendMessage(string $phone, string $templateName, array $variables, array $context = []): array
+    {
+        return $this->sendTemplate($phone, [
+            'name' => $templateName,
+            'language' => config('services.whatsapp.template_language', 'en_US'),
+        ], $variables, $context);
+    }
+
+    public function providerKey(): string
+    {
+        return 'msg91';
+    }
+
+    public function enabled(): bool
+    {
+        return (bool) config('services.whatsapp.msg91.enabled')
+            && filled($this->authKey())
+            && filled($this->integratedNumber());
+    }
+
+    public function sendTemplate(string $phone, array $template, array $bindings, array $context = []): array
+    {
+        if (! $this->enabled()) {
+            throw ValidationException::withMessages([
+                'whatsapp' => 'MSG91 WhatsApp provider is not fully configured.',
+            ]);
+        }
+
+        $mappedTemplateName = (string) (config('services.whatsapp.msg91.template_ids.'.$template['name'])
+            ?: $template['name']);
+        $endpoint = $this->endpoint();
+        $templateData = $this->mapTemplateVariables($bindings);
+
+        $payload = [
+            'integrated_number' => $this->integratedNumber(),
+            'content_type' => 'template',
+            'payload' => [[
+                'to' => $phone,
+                'type' => 'template',
+                'template' => [
+                    'name' => $mappedTemplateName,
+                    'language' => $template['language'] ?? config('services.whatsapp.template_language', 'en_US'),
+                    'data' => $templateData,
+                ],
+            ]],
+        ];
+
+        try {
+            $response = Http::withHeaders([
+                'Content-Type' => 'application/json',
+                'authkey' => $this->authKey(),
+            ])
+                ->acceptJson()
+                ->timeout($this->timeout())
+                ->post($endpoint, $payload);
+
+            $responseBody = $response->json();
+            $responseText = $response->body();
+
+            if (! $response->successful()) {
+                Log::warning('MSG91 WhatsApp request failed.', [
+                    'endpoint' => $endpoint,
+                    'template_name' => $mappedTemplateName,
+                    'phone' => $phone,
+                    'http_status' => $response->status(),
+                    'response_body' => $responseText,
+                    'context' => $context,
+                ]);
+
+                throw new RuntimeException(sprintf(
+                    'MSG91 request failed with status %s. Response: %s',
+                    $response->status(),
+                    $responseText !== '' ? $responseText : 'empty response body'
+                ));
+            }
+
+            Log::info('MSG91 WhatsApp request succeeded.', [
+                'endpoint' => $endpoint,
+                'template_name' => $mappedTemplateName,
+                'phone' => $phone,
+                'http_status' => $response->status(),
+                'context' => $context,
+            ]);
+
+            return [
+                'success' => true,
+                'request' => $payload,
+                'response' => is_array($responseBody) ? $responseBody : ['raw' => $responseText],
+                'message_id' => data_get($responseBody, 'data.0.message_id')
+                    ?: data_get($responseBody, 'messages.0.id')
+                    ?: data_get($responseBody, 'request_id'),
+            ];
+        } catch (Throwable $exception) {
+            Log::error('MSG91 WhatsApp transport exception.', [
+                'endpoint' => $endpoint,
+                'template_name' => $mappedTemplateName,
+                'phone' => $phone,
+                'exception_class' => $exception::class,
+                'message' => $exception->getMessage(),
+                'context' => $context,
+            ]);
+
+            throw $exception;
+        }
+    }
+
+    protected function mapTemplateVariables(array $variables): array
+    {
+        $payload = [];
+
+        foreach ($variables as $key => $value) {
+            $index = is_numeric($key) ? (int) $key : null;
+            if ($index === null || $index < 1) {
+                continue;
+            }
+
+            $payload['body_'.$index] = (string) $value;
+        }
+
+        ksort($payload);
+
+        return $payload;
+    }
+
+    protected function authKey(): string
+    {
+        return (string) (config('services.msg91.authkey')
+            ?: config('services.whatsapp.msg91.auth_key')
+            ?: '');
+    }
+
+    protected function integratedNumber(): string
+    {
+        return (string) (config('services.msg91.number')
+            ?: config('services.whatsapp.msg91.sender_id')
+            ?: '');
+    }
+
+    protected function endpoint(): string
+    {
+        return (string) (config('services.msg91.endpoint')
+            ?: config('services.whatsapp.msg91.endpoint')
+            ?: 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/');
+    }
+
+    protected function timeout(): int
+    {
+        return (int) (config('services.msg91.timeout') ?: 20);
+    }
+}

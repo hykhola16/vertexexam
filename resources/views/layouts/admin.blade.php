@@ -4,7 +4,10 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
-        <title>{{ $title ?? 'Vertex Exam Admin' }}</title>
+        <title>{{ $title ? $title.' | '.data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') : data_get($platformBranding ?? [], 'website_name', 'Vertex Exam').' Admin' }}</title>
+        @if (data_get($platformBranding ?? [], 'favicon_url'))
+            <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
+        @endif
         <script>
             (() => {
                 const savedTheme = localStorage.getItem('theme') || 'light';
@@ -35,8 +38,7 @@
                             ['route' => 'admin.community.index', 'label' => 'Community'],
                             ['route' => 'admin.pricing.index', 'label' => 'Pricing'],
                             ['route' => 'admin.referrals.index', 'label' => 'Referrals'],
-                            ['route' => 'admin.settings.index', 'label' => 'Engine Settings'],
-                            ['route' => 'admin.settings.weakness-system', 'label' => 'Weakness Review'],
+                            ['route' => 'admin.settings.index', 'label' => 'Settings'],
                         ];
                     @endphp
                     @foreach ($items as $item)

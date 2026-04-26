@@ -17,9 +17,9 @@ class CreditService
             ->value('balance');
     }
 
-    public function chargeGemini(User $user, int $cost): WalletTransaction
+    public function chargeLiveAi(User $user, int $cost, string $provider = 'ai'): WalletTransaction
     {
-        return DB::transaction(function () use ($user, $cost) {
+        return DB::transaction(function () use ($user, $cost, $provider) {
             User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $balance = $this->balance($user);
 
@@ -29,26 +29,36 @@ class CreditService
 
             return WalletTransaction::query()->create([
                 'user_id' => $user->id,
-                'type' => 'vini_gemini',
+                'type' => 'vini_'.strtolower($provider),
                 'coins' => $cost,
                 'direction' => 'debit',
                 'reference_type' => 'vini_chat',
                 'reference_id' => null,
-                'description' => 'Vini live AI answer charge',
+                'description' => 'Vini live AI answer charge ('.strtoupper($provider).')',
             ]);
         });
     }
 
-    public function refundGemini(User $user, int $cost, WalletTransaction $charge, string $reason): WalletTransaction
+    public function refundLiveAi(User $user, int $cost, WalletTransaction $charge, string $reason, string $provider = 'ai'): WalletTransaction
     {
         return WalletTransaction::query()->create([
             'user_id' => $user->id,
-            'type' => 'vini_gemini_refund',
+            'type' => 'vini_'.strtolower($provider).'_refund',
             'coins' => $cost,
             'direction' => 'credit',
             'reference_type' => 'wallet_transaction',
             'reference_id' => $charge->id,
             'description' => $reason,
         ]);
+    }
+
+    public function chargeGemini(User $user, int $cost): WalletTransaction
+    {
+        return $this->chargeLiveAi($user, $cost, 'gemini');
+    }
+
+    public function refundGemini(User $user, int $cost, WalletTransaction $charge, string $reason): WalletTransaction
+    {
+        return $this->refundLiveAi($user, $cost, $charge, $reason, 'gemini');
     }
 }

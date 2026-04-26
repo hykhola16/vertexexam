@@ -65,6 +65,20 @@
                     <div class="rounded-2xl border border-dashed border-white/10 px-4 py-6 text-sm text-slate-300">No paid subscriptions recorded yet.</div>
                 @endforelse
             </div>
+
+            <div class="mt-6 rounded-2xl border border-white/8 bg-white/5 p-5">
+                <p class="text-base font-semibold text-white">Send WhatsApp Notice</p>
+                <p class="mt-2 text-sm text-slate-300">Use the locked <code>vertex_admin_notice</code> utility template to send one operational update to this student.</p>
+
+                <form method="POST" action="{{ route('admin.students.whatsapp-notice', $student) }}" class="mt-4 space-y-4">
+                    @csrf
+                    <label class="admin-filter-field">
+                        <span>Notice Title</span>
+                        <input class="admin-input" type="text" name="notice_title" value="{{ old('notice_title') }}" placeholder="Mock center maintenance tonight" required>
+                    </label>
+                    <button class="secondary-cta">Send WhatsApp Notice</button>
+                </form>
+            </div>
         </section>
     </div>
 </x-layouts.admin>

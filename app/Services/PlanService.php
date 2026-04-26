@@ -3,12 +3,23 @@
 namespace App\Services;
 
 use App\Models\PlanAccessRule;
+use App\Models\MockTest;
 use App\Models\User;
 use App\Support\PlanType;
 use Carbon\Carbon;
+use Illuminate\Support\Str;
 
 class PlanService
 {
+    protected const TRIAL_MOCK_LIMITS = [
+        'full' => 2,
+        'pyq' => 2,
+        'subject' => 3,
+        'topic' => 6,
+    ];
+
+    protected const TRIAL_SAME_SUBJECT_SECTIONAL_LIMIT = 3;
+
     public function syncUserPlan(User $user): string
     {
         if ($user->premium_ends_at && $user->premium_ends_at->isFuture()) {
@@ -86,14 +97,11 @@ class PlanService
         }
 
         if ($plan === PlanType::TRIAL) {
-            $subjectUsage = $subjectId ? ($usage['subject_questions'][$subjectId] ?? 0) : 0;
-            $remaining = max(0, $rule->daily_subject_practice_limit - $subjectUsage);
-
             return [
-                'allowed' => $remaining > 0,
-                'count' => min($remaining, $requestedCount, 25),
+                'allowed' => true,
+                'count' => min($requestedCount, 60),
                 'difficulty' => $rule->hard_only ? 'hard' : null,
-                'message' => $remaining > 0 ? null : 'Trial practice cap reached for this subject.',
+                'message' => null,
             ];
         }
 
@@ -105,13 +113,24 @@ class PlanService
         ];
     }
 
-    public function guardMock(User $user): array
+    public function guardMock(User $user, ?MockTest $mockTest = null): array
     {
         $rule = $this->ruleFor($user);
         $usage = $this->mockUsage($user);
         $plan = $this->syncUserPlan($user);
 
         if ($plan === PlanType::FREE) {
+            if ($mockTest && app(FreeModeExperienceService::class)->appliesTo($user, $plan)) {
+                $classification = $this->classifyTrialMock($mockTest);
+
+                if (($classification['kind'] ?? null) !== 'full') {
+                    return [
+                        'allowed' => false,
+                        'message' => 'Free mode currently unlocks only one weekly full mock. Upgrade to access subject, topic, and PYQ tests.',
+                    ];
+                }
+            }
+
             $remaining = max(0, $rule->weekly_mock_limit - $usage['week']);
 
             return [
@@ -121,11 +140,58 @@ class PlanService
         }
 
         if ($plan === PlanType::TRIAL) {
-            $remaining = max(0, $rule->daily_mock_limit - $usage['today']);
+            if (! $mockTest) {
+                return [
+                    'allowed' => true,
+                    'message' => null,
+                ];
+            }
+
+            $classification = $this->classifyTrialMock($mockTest);
+            if (($classification['kind'] ?? null) === 'diagnostic') {
+                return [
+                    'allowed' => true,
+                    'message' => null,
+                ];
+            }
+
+            $kind = $classification['kind'] ?? null;
+            if (! $kind || ! array_key_exists($kind, self::TRIAL_MOCK_LIMITS)) {
+                return [
+                    'allowed' => true,
+                    'message' => null,
+                ];
+            }
+
+            $usageSnapshot = $this->trialMockUsage($user);
+            $kindLimit = self::TRIAL_MOCK_LIMITS[$kind];
+            $kindUsage = (int) ($usageSnapshot['by_kind'][$kind] ?? 0);
+
+            if ($kindUsage >= $kindLimit) {
+                return [
+                    'allowed' => false,
+                    'message' => $this->trialMockLimitMessage($kind, $kindLimit),
+                ];
+            }
+
+            $subjectId = $classification['subject_id'] ?? null;
+            if (
+                in_array($kind, ['subject', 'topic'], true)
+                && $subjectId
+                && (int) ($usageSnapshot['by_subject'][$subjectId] ?? 0) >= self::TRIAL_SAME_SUBJECT_SECTIONAL_LIMIT
+            ) {
+                return [
+                    'allowed' => false,
+                    'message' => sprintf(
+                        'Trial limit reached. You can attempt at most %d subject or topic tests from the same subject during your 2-day trial.',
+                        self::TRIAL_SAME_SUBJECT_SECTIONAL_LIMIT
+                    ),
+                ];
+            }
 
             return [
-                'allowed' => $remaining > 0,
-                'message' => $remaining > 0 ? null : 'Daily mock limit reached for the trial plan.',
+                'allowed' => true,
+                'message' => null,
             ];
         }
 
@@ -133,5 +199,104 @@ class PlanService
             'allowed' => true,
             'message' => null,
         ];
+    }
+
+    protected function trialMockUsage(User $user): array
+    {
+        $startsAt = $user->trial_started_at ?: $user->created_at ?: now()->subDays(2);
+        $endsAt = $user->trial_ends_at ?: $startsAt->copy()->addDays(2);
+
+        $attempts = $user->mockAttempts()
+            ->with('mockTest')
+            ->whereBetween('created_at', [$startsAt, $endsAt])
+            ->get();
+
+        $byKind = [];
+        $bySubject = [];
+
+        foreach ($attempts as $attempt) {
+            $classification = $this->classifyTrialMock($attempt->mockTest);
+            $kind = $classification['kind'] ?? null;
+
+            if (! $kind || $kind === 'diagnostic' || ! array_key_exists($kind, self::TRIAL_MOCK_LIMITS)) {
+                continue;
+            }
+
+            $byKind[$kind] = (int) ($byKind[$kind] ?? 0) + 1;
+
+            $subjectId = $classification['subject_id'] ?? null;
+            if ($subjectId && in_array($kind, ['subject', 'topic'], true)) {
+                $bySubject[$subjectId] = (int) ($bySubject[$subjectId] ?? 0) + 1;
+            }
+        }
+
+        return [
+            'by_kind' => $byKind,
+            'by_subject' => $bySubject,
+        ];
+    }
+
+    protected function classifyTrialMock(?MockTest $mockTest): array
+    {
+        if (! $mockTest) {
+            return [
+                'kind' => null,
+                'subject_id' => null,
+            ];
+        }
+
+        $meta = (array) ($mockTest->meta ?? []);
+        $generatedType = Str::lower((string) ($meta['generated_type'] ?? ''));
+        $subjectId = ! empty($meta['subject_id']) ? (int) $meta['subject_id'] : null;
+        $topicId = ! empty($meta['topic_id']) ? (int) $meta['topic_id'] : null;
+        $labels = collect($mockTest->labels ?? [])->map(fn ($label) => Str::lower((string) $label));
+        $title = Str::lower((string) $mockTest->title);
+        $description = Str::lower((string) ($meta['description'] ?? ''));
+
+        if (($meta['diagnostic'] ?? false) || $generatedType === 'diagnostic') {
+            return ['kind' => 'diagnostic', 'subject_id' => $subjectId];
+        }
+
+        if (
+            $generatedType === 'pyq'
+            || $labels->contains(fn ($label) => Str::contains($label, 'pyq'))
+            || Str::contains($title, 'pyq')
+            || Str::contains($description, 'pyq')
+        ) {
+            return ['kind' => 'pyq', 'subject_id' => $subjectId];
+        }
+
+        if ($mockTest->category === 'full') {
+            return ['kind' => 'full', 'subject_id' => $subjectId];
+        }
+
+        if ($topicId || $generatedType === 'topic') {
+            return ['kind' => 'topic', 'subject_id' => $subjectId];
+        }
+
+        if ($subjectId || $generatedType === 'subject' || $mockTest->category === 'sectional') {
+            return ['kind' => 'subject', 'subject_id' => $subjectId];
+        }
+
+        return [
+            'kind' => null,
+            'subject_id' => $subjectId,
+        ];
+    }
+
+    protected function trialMockLimitMessage(string $kind, int $limit): string
+    {
+        $labels = [
+            'full' => 'full mocks',
+            'pyq' => 'PYQ tests',
+            'subject' => 'subject tests',
+            'topic' => 'topic tests',
+        ];
+
+        return sprintf(
+            'Trial limit reached. You can attempt up to %d %s during your 2-day trial.',
+            $limit,
+            $labels[$kind] ?? 'tests'
+        );
     }
 }

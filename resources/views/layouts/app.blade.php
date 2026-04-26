@@ -5,7 +5,10 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
 
-        <title>{{ config('app.name', 'Laravel') }}</title>
+        <title>{{ data_get($platformBranding ?? [], 'website_title', config('app.name', 'Vertex Exam')) }}</title>
+        @if (data_get($platformBranding ?? [], 'favicon_url'))
+            <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
+        @endif
         <script>
             (() => {
                 const savedTheme = localStorage.getItem('theme') || 'light';

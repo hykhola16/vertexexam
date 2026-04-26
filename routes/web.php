@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminDashboardController;
+use App\Http\Controllers\Admin\AdminMailController;
+use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\CommunityController as AdminCommunityController;
 use App\Http\Controllers\Admin\ExamController;
 use App\Http\Controllers\Admin\PricingController;
@@ -8,9 +10,12 @@ use App\Http\Controllers\Admin\QuestionController;
 use App\Http\Controllers\Admin\QuestionImportController;
 use App\Http\Controllers\Admin\ReferralController;
 use App\Http\Controllers\Admin\SettingsController;
+use App\Http\Controllers\Admin\SystemAlertSettingController;
+use App\Http\Controllers\Admin\SystemHealthController;
 use App\Http\Controllers\Admin\StudentController;
 use App\Http\Controllers\Admin\MockManagerController;
 use App\Http\Controllers\Admin\TopicController;
+use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Student\StudentShellController;
 use Illuminate\Support\Facades\Route;
@@ -18,6 +23,21 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', function () {
     return view('welcome');
 });
+
+Route::get('/terms-and-conditions', [LegalPageController::class, 'terms'])->name('legal.terms');
+Route::get('/privacy-policy', [LegalPageController::class, 'privacy'])->name('legal.privacy');
+
+Route::get('/admin', function () {
+    $user = request()->user();
+
+    if (! $user) {
+        return redirect()->route('admin.login');
+    }
+
+    return $user->isAdmin()
+        ? redirect()->route('admin.dashboard')
+        : redirect()->route('student.app');
+})->name('admin.home');
 
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', function () {
@@ -38,7 +58,7 @@ Route::middleware('auth')->group(function () {
 });
 
 Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(function () {
-    Route::get('/', AdminDashboardController::class)->name('dashboard');
+    Route::get('/dashboard', AdminDashboardController::class)->name('dashboard');
     Route::get('/exams', [ExamController::class, 'index'])->name('exams.index');
     Route::post('/exams', [ExamController::class, 'store'])->name('exams.store');
     Route::put('/exams/{exam}', [ExamController::class, 'update'])->name('exams.update');
@@ -74,6 +94,13 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/students/{user}', [StudentController::class, 'show'])->name('students.show');
     Route::put('/students/{user}', [StudentController::class, 'update'])->name('students.update');
 
+    Route::get('/mail', [AdminMailController::class, 'index'])->name('mail.index');
+    Route::post('/mail', [AdminMailController::class, 'store'])->name('mail.store');
+    Route::post('/mail/{thread}/reply', [AdminMailController::class, 'reply'])->name('mail.reply');
+
+    Route::get('/notifications', [AdminNotificationController::class, 'index'])->name('notifications.index');
+    Route::post('/notifications', [AdminNotificationController::class, 'store'])->name('notifications.store');
+
     Route::get('/settings/weakness-system', [SettingsController::class, 'weaknessSystem'])->name('settings.weakness-system');
     Route::get('/community', [AdminCommunityController::class, 'index'])->name('community.index');
     Route::post('/community', [AdminCommunityController::class, 'store'])->name('community.store');
@@ -88,7 +115,26 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/referrals', [ReferralController::class, 'index'])->name('referrals.index');
 
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
+    Route::put('/settings/branding', [SettingsController::class, 'updateBranding'])->name('settings.branding.update');
+    Route::put('/settings/ai', [SettingsController::class, 'updateAi'])->name('settings.ai.update');
+    Route::put('/settings/smtp', [SettingsController::class, 'updateSmtp'])->name('settings.smtp.update');
+    Route::post('/settings/smtp/test-mail', [SettingsController::class, 'sendTestMail'])->name('settings.smtp.test-mail');
+    Route::put('/settings/whatsapp', [SettingsController::class, 'updateWhatsapp'])->name('settings.whatsapp.update');
+    Route::post('/settings/whatsapp/diagnose', [SettingsController::class, 'diagnoseWhatsapp'])->name('settings.whatsapp.diagnose');
+    Route::post('/settings/whatsapp/test-send', [SettingsController::class, 'sendTestWhatsapp'])->name('settings.whatsapp.test-send');
+    Route::put('/settings/payments', [SettingsController::class, 'updatePayments'])->name('settings.payments.update');
+    Route::put('/settings/onesignal', [SettingsController::class, 'updateOneSignal'])->name('settings.onesignal.update');
     Route::put('/settings/rules/{planAccessRule}', [SettingsController::class, 'updateRule'])->name('settings.rules.update');
+    Route::post('/students/{user}/whatsapp-notice', [StudentController::class, 'sendWhatsAppNotice'])->name('students.whatsapp-notice');
+});
+
+Route::middleware(['auth', 'admin', 'super_admin'])->prefix('admin/system-health')->name('admin.system-health.')->group(function () {
+    Route::get('/', [SystemHealthController::class, 'index'])->name('index');
+    Route::post('/refresh', [SystemHealthController::class, 'refresh'])->name('refresh');
+    Route::post('/test-email', [SystemHealthController::class, 'sendTestEmail'])->name('test-email');
+    Route::put('/alerts/{alert}/resolve', [SystemHealthController::class, 'resolve'])->name('alerts.resolve');
+    Route::get('/settings', [SystemAlertSettingController::class, 'edit'])->name('settings.edit');
+    Route::put('/settings', [SystemAlertSettingController::class, 'update'])->name('settings.update');
 });
 
 require __DIR__.'/auth.php';

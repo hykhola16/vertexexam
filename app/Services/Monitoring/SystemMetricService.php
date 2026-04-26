@@ -1,0 +1,342 @@
+<?php
+
+namespace App\Services\Monitoring;
+
+use App\Models\Subscription;
+use App\Models\ViniLog;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
+
+class SystemMetricService
+{
+    public function collect(?CarbonInterface $checkedAt = null): array
+    {
+        $checkedAt ??= now();
+
+        $cpuUsage = $this->cpuUsage();
+        $ramUsage = $this->ramUsage();
+        $diskUsage = $this->diskUsage();
+        $queue = $this->queueStatus($checkedAt);
+        $dbStatus = $this->databaseStatus();
+        $recentErrors = $this->recentApplicationErrors($checkedAt);
+        $paymentFailures = $this->recentPaymentFailures($checkedAt);
+        $aiFailures = $this->recentAiFailures($checkedAt);
+
+        return [
+            'cpu_usage' => $cpuUsage,
+            'ram_usage' => $ramUsage,
+            'disk_usage' => $diskUsage,
+            'queue_status' => $queue['status'],
+            'queue_meta' => $queue,
+            'db_status' => $dbStatus ? 'up' : 'down',
+            'recent_500_errors' => $recentErrors,
+            'payment_failures' => $paymentFailures,
+            'ai_api_failures' => $aiFailures,
+            'checked_at' => $checkedAt,
+        ];
+    }
+
+    public function cpuUsage(): ?float
+    {
+        try {
+            if (! $this->isLinux()) {
+                return null;
+            }
+
+            $loadAverages = sys_getloadavg();
+            $oneMinuteLoad = is_array($loadAverages) ? (float) ($loadAverages[0] ?? 0.0) : 0.0;
+            if ($oneMinuteLoad <= 0) {
+                $raw = @file_get_contents('/proc/loadavg');
+                $oneMinuteLoad = $raw !== false ? (float) explode(' ', trim($raw))[0] : 0.0;
+            }
+
+            $cores = $this->cpuCoreCount();
+            if ($cores <= 0) {
+                return null;
+            }
+
+            return round(min(100, ($oneMinuteLoad / $cores) * 100), 2);
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring could not determine CPU usage.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    public function ramUsage(): ?float
+    {
+        try {
+            if (! $this->isLinux()) {
+                return null;
+            }
+
+            $memInfo = @file('/proc/meminfo', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            if (! is_array($memInfo)) {
+                return null;
+            }
+
+            $values = [];
+            foreach ($memInfo as $line) {
+                [$key, $value] = array_pad(explode(':', $line, 2), 2, null);
+                if ($key === null || $value === null) {
+                    continue;
+                }
+
+                preg_match('/(\d+)/', $value, $matches);
+                $values[$key] = isset($matches[1]) ? (int) $matches[1] : null;
+            }
+
+            $total = (int) ($values['MemTotal'] ?? 0);
+            $available = (int) ($values['MemAvailable'] ?? 0);
+            if ($total <= 0 || $available < 0) {
+                return null;
+            }
+
+            return round((1 - ($available / $total)) * 100, 2);
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring could not determine RAM usage.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    public function diskUsage(): ?float
+    {
+        try {
+            $path = DIRECTORY_SEPARATOR === '\\' ? base_path() : '/';
+            $total = @disk_total_space($path);
+            $free = @disk_free_space($path);
+
+            if (! is_numeric($total) || ! is_numeric($free) || $total <= 0) {
+                return null;
+            }
+
+            return round((1 - ($free / $total)) * 100, 2);
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring could not determine disk usage.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    public function databaseStatus(): bool
+    {
+        try {
+            DB::connection()->getPdo();
+            DB::select('select 1');
+
+            return true;
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring database connectivity check failed.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
+    public function queueStatus(?CarbonInterface $checkedAt = null): array
+    {
+        $checkedAt ??= now();
+
+        try {
+            $recentFailed = Schema::hasTable('failed_jobs')
+                ? DB::table('failed_jobs')->where('failed_at', '>=', $checkedAt->copy()->subMinutes(15))->count()
+                : 0;
+
+            $pendingJobs = 0;
+            $stalePendingJobs = 0;
+            $oldestPendingMinutes = null;
+
+            if (Schema::hasTable('jobs')) {
+                $pendingJobs = DB::table('jobs')->count();
+                $staleThreshold = $checkedAt->copy()->subMinutes(5)->timestamp;
+                $stalePendingJobs = DB::table('jobs')
+                    ->where('available_at', '<=', $staleThreshold)
+                    ->count();
+
+                $oldestPendingTimestamp = DB::table('jobs')->min('available_at');
+                if ($oldestPendingTimestamp) {
+                    $oldestPendingMinutes = max(
+                        0,
+                        (int) floor(($checkedAt->timestamp - (int) $oldestPendingTimestamp) / 60)
+                    );
+                }
+            }
+
+            $status = 'healthy';
+            if ($recentFailed > 0 || $stalePendingJobs > 0) {
+                $status = 'stuck';
+            } elseif ($pendingJobs > 0) {
+                $status = 'busy';
+            }
+
+            return [
+                'status' => $status,
+                'recent_failed_jobs' => (int) $recentFailed,
+                'pending_jobs' => (int) $pendingJobs,
+                'stale_pending_jobs' => (int) $stalePendingJobs,
+                'oldest_pending_minutes' => $oldestPendingMinutes,
+            ];
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring queue status check failed.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return [
+                'status' => 'unknown',
+                'recent_failed_jobs' => 0,
+                'pending_jobs' => 0,
+                'stale_pending_jobs' => 0,
+                'oldest_pending_minutes' => null,
+            ];
+        }
+    }
+
+    public function recentApplicationErrors(?CarbonInterface $checkedAt = null): int
+    {
+        $checkedAt ??= now();
+
+        try {
+            $logPath = $this->latestLaravelLogPath();
+            if ($logPath === null || ! is_file($logPath)) {
+                return 0;
+            }
+
+            $size = filesize($logPath) ?: 0;
+            $tailBytes = min($size, 2 * 1024 * 1024);
+            $handle = @fopen($logPath, 'rb');
+            if (! $handle) {
+                return 0;
+            }
+
+            try {
+                if ($tailBytes > 0) {
+                    fseek($handle, -1 * $tailBytes, SEEK_END);
+                }
+                $chunk = stream_get_contents($handle) ?: '';
+            } finally {
+                fclose($handle);
+            }
+
+            $cutoff = $checkedAt->copy()->subMinutes(15);
+            $count = 0;
+
+            foreach (preg_split("/\r\n|\n|\r/", $chunk) ?: [] as $line) {
+                if (! preg_match('/^\[(?<timestamp>[^\]]+)\]\s+\w+\.(?<level>ERROR|CRITICAL|ALERT|EMERGENCY):/i', $line, $matches)) {
+                    continue;
+                }
+
+                try {
+                    $timestamp = Carbon::parse($matches['timestamp']);
+                } catch (Throwable) {
+                    continue;
+                }
+
+                if ($timestamp->lt($cutoff)) {
+                    continue;
+                }
+
+                $count++;
+            }
+
+            return $count;
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring application error scan failed.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return 0;
+        }
+    }
+
+    public function recentPaymentFailures(?CarbonInterface $checkedAt = null): int
+    {
+        $checkedAt ??= now();
+
+        try {
+            $cutoff = $checkedAt->copy()->subMinutes(15);
+
+            return Subscription::query()
+                ->where('created_at', '>=', $cutoff)
+                ->whereIn('status', ['failed', 'payment_failed', 'cancelled'])
+                ->count();
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring payment failure scan failed.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return 0;
+        }
+    }
+
+    public function recentAiFailures(?CarbonInterface $checkedAt = null): int
+    {
+        $checkedAt ??= now();
+
+        try {
+            if (! Schema::hasTable('vini_logs')) {
+                return 0;
+            }
+
+            return ViniLog::query()
+                ->where('created_at', '>=', $checkedAt->copy()->subMinutes(15))
+                ->get(['meta'])
+                ->filter(fn (ViniLog $log) => filled(data_get($log->meta, 'failure')))
+                ->count();
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring AI failure scan failed.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return 0;
+        }
+    }
+
+    protected function latestLaravelLogPath(): ?string
+    {
+        $paths = glob(storage_path('logs/laravel*.log')) ?: [];
+        if ($paths === []) {
+            return null;
+        }
+
+        usort($paths, fn (string $a, string $b) => (filemtime($b) ?: 0) <=> (filemtime($a) ?: 0));
+
+        return $paths[0] ?? null;
+    }
+
+    protected function cpuCoreCount(): int
+    {
+        if (! function_exists('shell_exec')) {
+            return 1;
+        }
+
+        $output = @shell_exec('nproc 2>/dev/null');
+        $cores = (int) trim((string) $output);
+
+        return $cores > 0 ? $cores : 1;
+    }
+
+    protected function isLinux(): bool
+    {
+        return PHP_OS_FAMILY === 'Linux';
+    }
+}

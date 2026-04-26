@@ -60,14 +60,14 @@
                     </div>
                 @endif
 
-                <div class="grid gap-4 lg:grid-cols-[1fr,1fr]">
-                    <div class="rounded-[22px] border border-white/8 bg-white/5 px-4 py-4">
+                <div class="grid gap-4 xl:grid-cols-[1fr,1fr]">
+                    <div class="min-w-0 rounded-[22px] border border-white/8 bg-white/5 px-4 py-4">
                         <p class="text-xs uppercase tracking-[0.24em] text-slate-300">JSON Example</p>
                         <pre class="mt-3 whitespace-pre-wrap break-words font-mono text-xs leading-6 text-slate-200">{{ $jsonExample }}</pre>
                     </div>
-                    <div class="rounded-[22px] border border-white/8 bg-white/5 px-4 py-4">
+                    <div class="min-w-0 rounded-[22px] border border-white/8 bg-white/5 px-4 py-4">
                         <p class="text-xs uppercase tracking-[0.24em] text-slate-300">CSV Header Example</p>
-                        <p class="mt-3 font-mono text-xs leading-6 text-slate-200">{{ $csvExample }}</p>
+                        <p class="mt-3 break-all font-mono text-xs leading-6 text-slate-200">{{ $csvExample }}</p>
                     </div>
                 </div>
 

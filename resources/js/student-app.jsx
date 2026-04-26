@@ -888,12 +888,36 @@ function getSafeViniErrorMessage(error) {
     return text;
 }
 
+function getActionErrorMessage(error, fallback = 'Something went wrong.') {
+    const directMessage = error?.response?.data?.message;
+    if (directMessage) {
+        return directMessage;
+    }
+
+    const errors = error?.response?.data?.errors;
+    if (errors && typeof errors === 'object') {
+        for (const value of Object.values(errors)) {
+            if (Array.isArray(value) && value[0]) {
+                return value[0];
+            }
+
+            if (typeof value === 'string' && value.trim()) {
+                return value;
+            }
+        }
+    }
+
+    return error?.message || fallback;
+}
+
 function AppScaffold(props) {
     const location = useLocation();
     const navigate = useNavigate();
     const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, mockAttempt, setMockAttempt, mockSubmittedView, setMockSubmittedView, onMockAnswer, onOpenSubmittedAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
     const community = useCommunityStore(setNotice);
     const [mockIntro, setMockIntro] = useState(null);
+    const [mockIntroBusy, setMockIntroBusy] = useState(false);
+    const [mockIntroError, setMockIntroError] = useState('');
     const [viniOpen, setViniOpen] = useState(false);
     const [viniDraft, setViniDraft] = useState('');
     const [viniSending, setViniSending] = useState(false);
@@ -912,6 +936,7 @@ function AppScaffold(props) {
         }
 
         if (item.action_type === 'mock' && item.payload?.mock_id) {
+            setMockIntroError('');
             setMockIntro(item);
             navigate('/mock?view=full');
             return;
@@ -1046,6 +1071,12 @@ function AppScaffold(props) {
                             theme={theme}
                             onStart={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
                             onStartDiagnostic={() => runMockCardAction(bootstrap?.ui?.trial_experience?.diagnostic_card || null)}
+                            onOpenUpgrade={(notice) => {
+                                if (notice) {
+                                    setNotice(notice);
+                                }
+                                navigate('/profile');
+                            }}
                             onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
                         />
                     } />
@@ -1057,6 +1088,12 @@ function AppScaffold(props) {
                             onResumeMock={(attemptId) => onAction(async () => setMockAttempt(await resumeMock(attemptId)))}
                             onOpenSubmittedAttempt={onOpenSubmittedAttempt}
                             onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
+                            onOpenUpgrade={(notice) => {
+                                if (notice) {
+                                    setNotice(notice);
+                                }
+                                navigate('/profile');
+                            }}
                             onReattemptMock={(item) => onAction(async () => {
                                 if (!item?.payload?.mock_id) {
                                     return;
@@ -1085,21 +1122,11 @@ function AppScaffold(props) {
                             bootstrap={bootstrap}
                             busy={busy}
                             onSave={async (payload) => {
-                                try {
-                                    await updateProfile(payload);
-                                    await onRefresh();
-                                } catch (error) {
-                                    setNotice(error?.response?.data?.message || error?.response?.data?.errors?.old_password?.[0] || error?.response?.data?.errors?.new_password?.[0] || 'Unable to update profile.');
-                                    throw error;
-                                }
+                                await updateProfile(payload);
+                                await onRefresh();
                             }}
                             onChangePassword={async (payload) => {
-                                try {
-                                    await updateStudentPassword(payload);
-                                } catch (error) {
-                                    setNotice(error?.response?.data?.message || error?.response?.data?.errors?.old_password?.[0] || error?.response?.data?.errors?.new_password?.[0] || 'Unable to update password.');
-                                    throw error;
-                                }
+                                await updateStudentPassword(payload);
                             }}
                             onLogout={async () => {
                                 await logoutStudent();
@@ -1185,12 +1212,27 @@ function AppScaffold(props) {
             {mockIntro && (
                 <MockIntroSheet
                     mock={mockIntro}
-                    onClose={() => setMockIntro(null)}
-                    onStart={() => onAction(async () => {
-                        setMockSubmittedView('result');
-                        setMockAttempt(await startMock(mockIntro.payload.mock_id));
+                    busy={busy || mockIntroBusy}
+                    errorText={mockIntroError}
+                    onClose={() => {
+                        setMockIntroError('');
                         setMockIntro(null);
-                    })}
+                    }}
+                    onStart={async () => {
+                        setMockIntroError('');
+                        setMockIntroBusy(true);
+
+                        try {
+                            setMockSubmittedView('result');
+                            setMockAttempt(await startMock(mockIntro.payload.mock_id));
+                            setMockIntro(null);
+                            await refreshBootstrap();
+                        } catch (error) {
+                            setMockIntroError(getActionErrorMessage(error, 'Unable to start this test.'));
+                        } finally {
+                            setMockIntroBusy(false);
+                        }
+                    }}
                 />
             )}
         </div>
@@ -1497,11 +1539,18 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const coachActionType = resolveCoachActionType(bootstrap, recommendation.action_type || 'mixed_practice');
     const coachPrimaryLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
     const trialExperience = bootstrap.ui?.trial_experience || {};
+    const freeModeExperience = bootstrap.ui?.free_mode_experience || {};
+    const freeModeEnabled = Boolean(freeModeExperience?.enabled);
+    const freeHome = freeModeExperience?.home || {};
+    const freeMock = freeModeExperience?.mock || {};
+    const freeHomeBanner = freeModeExperience?.home_banner || null;
     const diagnosticCard = trialExperience?.diagnostic_card || null;
     const mentorLocked = Boolean(trialExperience?.mentor_locked && diagnosticCard);
-    const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
-        ? homeUi.banners
-        : homeBannerCards;
+    const resolvedHomeBanners = freeModeEnabled && freeHomeBanner
+        ? [freeHomeBanner]
+        : (Array.isArray(homeUi.banners) && homeUi.banners.length
+            ? homeUi.banners
+            : homeBannerCards);
     const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length
         ? homeUi.exam_categories
         : homeExamCategories;
@@ -1516,6 +1565,28 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const categoryIcons = [Layers3, BadgeInfo, Gauge, ClipboardCheck];
 
     const coachPayload = resolveCoach(bootstrap)?.primary_cta?.payload || recommendation.payload || {};
+    const runFreeModeAction = (action = {}) => {
+        if (!action) {
+            return;
+        }
+
+        if (action.action_type === 'practice' && action.payload && onStartPractice) {
+            onStartPractice(action.payload);
+            return;
+        }
+
+        if (action.action_type === 'mock_center') {
+            openHomeMock();
+            return;
+        }
+
+        if (action.action_type === 'profile') {
+            if (action.payload?.notice) {
+                onShowNotice?.(action.payload.notice);
+            }
+            navigate('/profile');
+        }
+    };
     const openHomeMentor = () => {
         if (String(coachActionType).includes('mock')) {
             openHomeMock();
@@ -1701,63 +1772,108 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                 ))}
             </div>
 
-            <button
-                type="button"
-                className="home-action-card home-action-card--mentor"
-                onClick={() => {
-                    if (mentorLocked && diagnosticCard && onMockCardAction) {
-                        onMockCardAction(diagnosticCard);
-                        return;
-                    }
-
-                    if (onCoachAction) {
-                        onCoachAction(coachActionType, coachPayload);
-                        return;
-                    }
-
-                    openHomeMentor();
-                }}
-            >
-                <div className="max-w-[66%]">
-                    <h3 className="home-action-card__title">{mentorLocked ? (diagnosticCard?.title || 'Diagnostic Mock') : coachHeadline}</h3>
-                    <p className="home-action-card__subtitle">
-                        {mentorLocked
-                            ? 'Take this 40-minute baseline test to unlock Mentor and get your first weak-topic recommendation.'
-                            : coachSummary}
-                    </p>
-                    {!mentorLocked && coach && coachWhySummary && coachWhySummary !== coachSummary ? <p className="home-action-card__subtitle mt-2 opacity-90">{coachWhySummary}</p> : null}
-                    {!mentorLocked && coachWeeklyReview ? (
-                        <div className="mt-3 rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/70">{coachWeeklyReview.headline || 'Weekly review preview'}</p>
-                            <p className="home-action-card__subtitle mt-2">{coachWeeklyReview.summary}</p>
+            {freeModeEnabled ? (
+                <section className="home-action-card home-action-card--mentor">
+                    <div className="max-w-[72%]">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/70">{freeHome.eyebrow || 'Free Mode'}</p>
+                        <h3 className="home-action-card__title">{freeHome.title || 'Your trial has ended'}</h3>
+                        <p className="home-action-card__subtitle">{freeHome.subtitle}</p>
+                        {Array.isArray(freeHome.chips) && freeHome.chips.length ? (
                             <div className="mt-3 flex flex-wrap gap-2">
-                                {[
-                                    coachWeeklyReview.consistency_label,
-                                    coachWeeklyReview.focus_label,
-                                    coachWeeklyReview.readiness_band,
-                                ].filter(Boolean).map((item) => (
+                                {freeHome.chips.map((item) => (
                                     <span key={item} className="rounded-full border border-white/15 px-3 py-1 text-[11px] font-semibold text-white/85">
                                         {item}
                                     </span>
                                 ))}
                             </div>
+                        ) : null}
+                        <div className="mt-4 flex flex-wrap gap-3">
+                            <button
+                                type="button"
+                                onClick={() => runFreeModeAction(freeHome.primary_cta)}
+                                className="rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#1e293b] transition duration-150 active:scale-[0.98]"
+                            >
+                                {freeHome.primary_cta?.label || 'Start Free Practice'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => runFreeModeAction(freeHome.secondary_cta)}
+                                className="rounded-full border border-white/20 bg-white/10 px-4 py-2 text-[12px] font-semibold text-white transition duration-150 active:scale-[0.98]"
+                            >
+                                {freeHome.secondary_cta?.label || 'Upgrade to Premium'}
+                            </button>
                         </div>
-                    ) : null}
-                    <span className="home-action-card__button">{mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : coachPrimaryLabel}</span>
-                </div>
-                <div className="home-action-card__visual">
-                    <div className="home-action-card__panel home-action-card__panel--back" />
-                    <div className="home-action-card__panel home-action-card__panel--front">
-                        {mentorLocked ? <ClipboardCheck className="home-action-card__icon" /> : <Sparkles className="home-action-card__icon" />}
                     </div>
-                </div>
-            </button>
+                    <div className="home-action-card__visual">
+                        <div className="home-action-card__panel home-action-card__panel--back" />
+                        <div className="home-action-card__panel home-action-card__panel--front">
+                            <Lock className="home-action-card__icon" />
+                        </div>
+                    </div>
+                </section>
+            ) : (
+                <button
+                    type="button"
+                    className="home-action-card home-action-card--mentor"
+                    onClick={() => {
+                        if (mentorLocked && diagnosticCard && onMockCardAction) {
+                            onMockCardAction(diagnosticCard);
+                            return;
+                        }
+
+                        if (onCoachAction) {
+                            onCoachAction(coachActionType, coachPayload);
+                            return;
+                        }
+
+                        openHomeMentor();
+                    }}
+                >
+                    <div className="max-w-[66%]">
+                        <h3 className="home-action-card__title">{mentorLocked ? (diagnosticCard?.title || 'Diagnostic Mock') : coachHeadline}</h3>
+                        <p className="home-action-card__subtitle">
+                            {mentorLocked
+                                ? 'Take this 40-minute baseline test to unlock Mentor and get your first weak-topic recommendation.'
+                                : coachSummary}
+                        </p>
+                        {!mentorLocked && coach && coachWhySummary && coachWhySummary !== coachSummary ? <p className="home-action-card__subtitle mt-2 opacity-90">{coachWhySummary}</p> : null}
+                        {!mentorLocked && coachWeeklyReview ? (
+                            <div className="mt-3 rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur">
+                                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white/70">{coachWeeklyReview.headline || 'Weekly review preview'}</p>
+                                <p className="home-action-card__subtitle mt-2">{coachWeeklyReview.summary}</p>
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                    {[
+                                        coachWeeklyReview.consistency_label,
+                                        coachWeeklyReview.focus_label,
+                                        coachWeeklyReview.readiness_band,
+                                    ].filter(Boolean).map((item) => (
+                                        <span key={item} className="rounded-full border border-white/15 px-3 py-1 text-[11px] font-semibold text-white/85">
+                                            {item}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        ) : null}
+                        <span className="home-action-card__button">{mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : coachPrimaryLabel}</span>
+                    </div>
+                    <div className="home-action-card__visual">
+                        <div className="home-action-card__panel home-action-card__panel--back" />
+                        <div className="home-action-card__panel home-action-card__panel--front">
+                            {mentorLocked ? <ClipboardCheck className="home-action-card__icon" /> : <Sparkles className="home-action-card__icon" />}
+                        </div>
+                    </div>
+                </button>
+            )}
 
             <button type="button" className="home-action-card home-action-card--mock" onClick={openHomeMock}>
                 <div className="max-w-[66%]">
-                    <h3 className="home-action-card__title">Full Mock Test</h3>
-                    <p className="home-action-card__subtitle">100 Qs | 90 mins</p>
-                    <span className="home-action-card__button">Start Mock</span>
+                    <h3 className="home-action-card__title">{freeModeEnabled ? 'Weekly Full Mock' : 'Full Mock Test'}</h3>
+                    <p className="home-action-card__subtitle">
+                        {freeModeEnabled
+                            ? (freeMock.limit_note || '1 weekly full mock available in free mode.')
+                            : '100 Qs | 90 mins'}
+                    </p>
+                    <span className="home-action-card__button">{freeModeEnabled ? 'Open Mock Center' : 'Start Mock'}</span>
                 </div>
                 <div className="home-action-card__visual">
                     <div className="home-action-card__panel home-action-card__panel--back" />
@@ -1813,11 +1929,14 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     );
 }
 
-function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, theme = 'light' }) {
+function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgrade, theme = 'light' }) {
     const recommendation = bootstrap.recommendation || {};
     const overview = bootstrap.overview || {};
     const mentorUi = bootstrap.ui?.mentor || {};
     const trialExperience = bootstrap.ui?.trial_experience || {};
+    const freeModeExperience = bootstrap.ui?.free_mode_experience || {};
+    const freeModeEnabled = Boolean(freeModeExperience?.enabled);
+    const freeMentor = freeModeExperience?.mentor || {};
     const resolvedMentorHero = mentorUi.hero || {};
     const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
     const resolvedMentorSubjectCards = Array.isArray(mentorUi.subject_cards) && mentorUi.subject_cards.length ? mentorUi.subject_cards : mentorSubjectCards;
@@ -1902,6 +2021,72 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, theme = 'li
 
     if (selectedSubjectDetail) {
         return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} />;
+    }
+
+    if (freeModeEnabled) {
+        return (
+            <div className="w-full bg-[#f8f9fc] pb-32">
+                <div className="relative mx-auto flex w-full max-w-[860px] flex-col gap-6 px-4 pt-4 sm:px-5">
+                    <AppPageBannerWeb
+                        title="Mentor"
+                        subtitle="Premium AI guidance is locked in Free Mode"
+                        rightContent={(
+                            <div className="app-page-banner__icon-wrap">
+                                <Lock className="h-6 w-6" />
+                            </div>
+                        )}
+                    />
+
+                    <section className="rounded-[28px] border border-[#dbe4f0] bg-white p-6 shadow-[0_14px_34px_rgba(15,23,42,0.08)]">
+                        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#ede9fe] text-[#311a8b]">
+                            <Lock className="h-7 w-7" />
+                        </div>
+                        <h2 className="mt-5 text-center text-[28px] font-bold text-[#1e293b]">{freeMentor.title || 'AI Mentor is available in Premium'}</h2>
+                        <p className="mx-auto mt-3 max-w-[620px] text-center text-[15px] leading-7 text-[#64748b]">
+                            {freeMentor.subtitle || 'Upgrade to unlock weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.'}
+                        </p>
+
+                        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                            {(freeMentor.benefits || []).map((item) => (
+                                <div key={item} className="flex items-start gap-3 rounded-2xl border border-[#e7edf6] bg-[#f8fafc] px-4 py-4">
+                                    <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#eff6ff] text-[#2563eb]">
+                                        <Sparkles className="h-4 w-4" />
+                                    </div>
+                                    <p className="text-[14px] leading-6 text-[#1e293b]">{item}</p>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+                            <button
+                                type="button"
+                                onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
+                                className="inline-flex min-h-12 flex-1 items-center justify-center gap-3 rounded-xl bg-[#311a8b] px-4 py-3 text-[14px] font-semibold text-white shadow-[0_10px_18px_rgba(49,26,139,0.20)] transition hover:bg-[#27146f]"
+                            >
+                                <Crown className="h-5 w-5" />
+                                {freeMentor.primary_cta?.label || 'Upgrade to Premium'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                    if (freeMentor.secondary_cta?.action_type === 'practice' && freeMentor.secondary_cta?.payload) {
+                                        onStart(freeMentor.secondary_cta.payload);
+                                        return;
+                                    }
+
+                                    onOpenUpgrade?.(freeModeExperience.upgrade_notice);
+                                }}
+                                className="inline-flex min-h-12 flex-1 items-center justify-center gap-3 rounded-xl border border-[#dbe4f0] bg-white px-4 py-3 text-[14px] font-semibold text-[#1e293b] transition hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                <Play className="h-5 w-5" />
+                                {freeMentor.secondary_cta?.label || 'Go to Free Practice'}
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        );
     }
 
     // MENTOR PAGE - TARGET DESIGN
@@ -2579,7 +2764,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
     );
 }
 
-function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onReattemptMock }) {
+function MockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onOpenUpgrade, onReattemptMock }) {
     const location = useLocation();
     const navigate = useNavigate();
     const [searchTerm, setSearchTerm] = useState('');
@@ -2588,6 +2773,9 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
     const [topicFilter, setTopicFilter] = useState('All');
     const [toast, setToast] = useState('');
     const mockUi = bootstrap.ui?.mock_center || {};
+    const freeModeExperience = bootstrap.ui?.free_mode_experience || {};
+    const freeModeEnabled = Boolean(freeModeExperience?.enabled);
+    const freeMockExperience = freeModeExperience?.mock || {};
     const fullMocks = mockUi.full_mocks || [];
     const previousAttempts = mockUi.previous_attempts || [];
     const subjectGroups = mockUi.subject_groups || {};
@@ -2618,7 +2806,10 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
     }, [location.search]);
 
     const isSubscreen = mockView !== 'overview';
+    const lockedMockViews = freeMockExperience?.locked_views || [];
+    const isLockedFreeView = freeModeEnabled && lockedMockViews.includes(mockView);
     const showSoonToast = () => setToast('Test attempt will be available soon');
+    const showFreeModeLock = () => setToast(freeMockExperience.locked_message || 'This test type is locked in free mode.');
     const handleMockItemAction = (item, action = null) => {
         if (!item) {
             showSoonToast();
@@ -2661,6 +2852,26 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
                 subtitleLines={1}
                 icon={ClipboardCheck}
             />
+
+            {freeModeEnabled ? (
+                <div className="mx-4 rounded-[24px] border border-[#dbe4f0] bg-white p-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#2563eb]">Free Mode</p>
+                    <h3 className="mt-2 text-[22px] font-bold text-[#1e293b]">{freeMockExperience.title || '1 weekly full mock stays active'}</h3>
+                    <p className="mt-2 text-[14px] leading-6 text-[#64748b]">{freeMockExperience.subtitle}</p>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                        <span className="rounded-full bg-[#eff6ff] px-3 py-1.5 text-[11px] font-semibold text-[#2563eb]">
+                            {freeMockExperience.limit_note || '1 weekly full mock available'}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
+                            className="rounded-full border border-[#dbe4f0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1e293b] transition duration-150 active:scale-[0.98]"
+                        >
+                            {freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}
+                        </button>
+                    </div>
+                </div>
+            ) : null}
 
             <div className="mock-search-row">
                 {isSubscreen && (
@@ -2736,14 +2947,22 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
                                 key={id}
                                 type="button"
                                 onClick={() => {
+                                    if (freeModeEnabled && id !== (freeMockExperience.allowed_view || 'full')) {
+                                        showFreeModeLock();
+                                        return;
+                                    }
                                     setSearchTerm('');
                                     navigate(`/mock?view=${id}`);
                                 }}
-                                className="mock-type-card"
+                                className={clsx('mock-type-card', freeModeEnabled && id !== (freeMockExperience.allowed_view || 'full') && 'opacity-70')}
                             >
                                 <Icon className="mb-2 h-5 w-5 text-[#7c3aed]" />
                                 <p className="mock-type-card__title">{label}</p>
-                                <p className="mock-type-card__subtitle">{subtitle}</p>
+                                <p className="mock-type-card__subtitle">
+                                    {freeModeEnabled && id !== (freeMockExperience.allowed_view || 'full')
+                                        ? 'Premium only in Free Mode'
+                                        : subtitle}
+                                </p>
                             </button>
                         ))}
                     </div>
@@ -2793,19 +3012,49 @@ function MockPage({ bootstrap, onStart, onResumeMock, onOpenSubmittedAttempt, on
             )}
 
             {isSubscreen && (
-                <MockPageContent
-                    mockView={mockView}
-                    searchTerm={searchTerm}
-                    subjectFilter={subjectFilter}
-                    setSubjectFilter={setSubjectFilter}
-                    topicFilter={topicFilter}
-                    setTopicFilter={setTopicFilter}
-                    fullMocks={fullMocks}
-                    subjectGroups={subjectGroups}
-                    topicGroups={topicGroups}
-                    pyqMocks={pyqMocks}
-                    onStart={handleMockItemAction}
-                />
+                isLockedFreeView ? (
+                    <div className="px-4">
+                        <div className="rounded-[24px] border border-[#dbe4f0] bg-white p-6 text-center shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#ede9fe] text-[#311a8b]">
+                                <Lock className="h-6 w-6" />
+                            </div>
+                            <h3 className="mt-4 text-[22px] font-bold text-[#1e293b]">This test lane is locked in Free Mode</h3>
+                            <p className="mt-2 text-[14px] leading-6 text-[#64748b]">
+                                {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Upgrade to unlock them.'}
+                            </p>
+                            <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:justify-center">
+                                <button
+                                    type="button"
+                                    onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
+                                    className="rounded-xl bg-[#311a8b] px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
+                                >
+                                    {freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => navigate('/mock?view=full')}
+                                    className="rounded-xl border border-[#dbe4f0] bg-white px-5 py-3 text-[14px] font-semibold text-[#1e293b] transition duration-150 active:scale-[0.98]"
+                                >
+                                    Open Full Mock
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                ) : (
+                    <MockPageContent
+                        mockView={mockView}
+                        searchTerm={searchTerm}
+                        subjectFilter={subjectFilter}
+                        setSubjectFilter={setSubjectFilter}
+                        topicFilter={topicFilter}
+                        setTopicFilter={setTopicFilter}
+                        fullMocks={fullMocks}
+                        subjectGroups={subjectGroups}
+                        topicGroups={topicGroups}
+                        pyqMocks={pyqMocks}
+                        onStart={handleMockItemAction}
+                    />
+                )
             )}
 
             {toast && (
@@ -3640,9 +3889,13 @@ function ProfilePage({ bootstrap, busy, onSave, onChangePassword, onLogout }) {
             payload.append('avatar', avatarFile);
         }
 
-        await onSave(payload);
-        setNotice('Profile updated successfully.');
-        setScreen('main');
+        try {
+            await onSave(payload);
+            setNotice('Profile updated successfully.');
+            setScreen('main');
+        } catch (error) {
+            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.name?.[0] || error?.response?.data?.errors?.preferred_language?.[0] || 'Unable to update profile.');
+        }
     };
 
     const submitPassword = async () => {
@@ -3667,6 +3920,7 @@ function ProfilePage({ bootstrap, busy, onSave, onChangePassword, onLogout }) {
             setNotice('Password updated successfully.');
             setScreen('main');
         } catch (error) {
+            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.old_password?.[0] || error?.response?.data?.errors?.new_password?.[0] || 'Unable to update password.');
             setPasswordErrors((current) => ({
                 ...current,
                 old_password: error?.response?.data?.message || error?.response?.data?.errors?.old_password?.[0] || 'Unable to update password.',
@@ -4854,7 +5108,7 @@ function buildMockResultSummary(attempt) {
     };
 }
 
-function MockIntroSheet({ mock, onClose, onStart }) {
+function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }) {
     const [agreed, setAgreed] = useState(false);
     const instructions = mock.instruction_snapshot || {};
 
@@ -4893,9 +5147,15 @@ function MockIntroSheet({ mock, onClose, onStart }) {
                         <span className="text-sm leading-6" style={{ color: 'var(--text-main)' }}>I have carefully read the instructions and have understood them. I agree not to cheat or use unfair means in this exam.</span>
                     </label>
 
+                    {errorText ? (
+                        <p className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                            {errorText}
+                        </p>
+                    ) : null}
+
                     <div className="mt-5 grid grid-cols-2 gap-3">
-                        <button type="button" onClick={onClose} className="secondary-cta justify-center">Cancel</button>
-                        <button type="button" disabled={!agreed} onClick={onStart} className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Agree & Start</button>
+                        <button type="button" onClick={onClose} disabled={busy} className="secondary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
+                        <button type="button" disabled={!agreed || busy} onClick={onStart} className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Agree & Start</button>
                     </div>
                 </div>
             </div>

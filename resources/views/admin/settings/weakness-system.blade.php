@@ -34,7 +34,7 @@
                 @foreach ($parameterCards as $parameter)
                     <div class="rounded-2xl border border-white/8 bg-white/5 px-4 py-4">
                         <p class="text-sm font-semibold text-white">{{ $parameter['label'] }}</p>
-                        <pre class="mt-3 overflow-x-auto text-xs leading-6 text-slate-300">{{ $parameter['value'] }}</pre>
+                        <pre class="admin-safe-pre mt-3 text-xs leading-6 text-slate-300">{{ $parameter['value'] }}</pre>
                     </div>
                 @endforeach
             </div>

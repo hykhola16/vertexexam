@@ -1,11 +1,15 @@
 <?php
 
 use App\Models\User;
+use App\Models\WhatsAppLog;
 use App\Services\CoverageGapService;
 use App\Services\GlobalWeaknessService;
+use App\Services\WhatsApp\WhatsAppDiagnosticsService;
+use App\Services\WhatsApp\WhatsAppManager;
 use App\Services\WeaknessMaintenanceService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -153,3 +157,172 @@ Artisan::command('discovery-lane:report {user : User ID or email} {--subject=} {
         ));
     }
 })->purpose('Print top never-practiced discovery topics for a user');
+
+Artisan::command('whatsapp:reminders {--dry-run}', function () {
+    $dryRun = (bool) $this->option('dry-run');
+    $manager = app(WhatsAppManager::class);
+    $today = now()->startOfDay();
+    $sent = 0;
+    $skipped = 0;
+
+    $trialUsers = User::query()
+        ->where('role', 'student')
+        ->whereNotNull('phone')
+        ->whereNotNull('trial_ends_at')
+        ->whereDate('trial_ends_at', '>=', $today)
+        ->get();
+
+    foreach ($trialUsers as $user) {
+        $daysLeft = $today->diffInDays($user->trial_ends_at->copy()->startOfDay(), false);
+
+        if (! in_array($daysLeft, [1, 2], true)) {
+            continue;
+        }
+
+        $alreadySent = WhatsAppLog::query()
+            ->where('user_id', $user->id)
+            ->where('template_name', 'vertex_trial_ending')
+            ->whereDate('created_at', $today)
+            ->exists();
+
+        if ($alreadySent) {
+            $skipped++;
+            continue;
+        }
+
+        if ($dryRun) {
+            $this->line(sprintf('[DRY RUN] Trial reminder -> %s (%d day(s) left)', $user->email, $daysLeft));
+            $sent++;
+            continue;
+        }
+
+        $log = $manager->sendTrialEnding($user, $daysLeft);
+
+        $log?->status === 'sent' ? $sent++ : $skipped++;
+    }
+
+    $premiumUsers = User::query()
+        ->where('role', 'student')
+        ->whereNotNull('phone')
+        ->whereNotNull('premium_ends_at')
+        ->get();
+
+    foreach ($premiumUsers as $user) {
+        $daysLeft = $today->diffInDays($user->premium_ends_at->copy()->startOfDay(), false);
+
+        if (! in_array($daysLeft, [1, 3], true)) {
+            continue;
+        }
+
+        $alreadySent = WhatsAppLog::query()
+            ->where('user_id', $user->id)
+            ->where('template_name', 'vertex_plan_expiry')
+            ->whereDate('created_at', $today)
+            ->exists();
+
+        if ($alreadySent) {
+            $skipped++;
+            continue;
+        }
+
+        if ($dryRun) {
+            $this->line(sprintf('[DRY RUN] Plan expiry reminder -> %s (%d day(s) left)', $user->email, $daysLeft));
+            $sent++;
+            continue;
+        }
+
+        $log = $manager->sendPlanExpiry($user);
+
+        $log?->status === 'sent' ? $sent++ : $skipped++;
+    }
+
+    $this->info(sprintf('WhatsApp reminders complete. Sent/queued: %d | Skipped/failed: %d', $sent, $skipped));
+})->purpose('Send WhatsApp trial-ending and plan-expiry reminders');
+
+Artisan::command('whatsapp:diagnose {provider=msg91}', function (string $provider) {
+    $diagnostics = app(WhatsAppDiagnosticsService::class)->diagnose($provider);
+
+    $statusLabel = fn (bool $pass) => $pass ? 'PASS' : 'FAIL';
+
+    $this->line('WhatsApp Diagnostics');
+    $this->line('Provider: '.($diagnostics['active_provider'] ?: 'none'));
+    $this->line('Requested Provider: '.($diagnostics['provider_argument'] ?: 'none'));
+    $this->line('Endpoint: '.($diagnostics['endpoint'] ?: '(empty)'));
+    $this->line('Sender ID: '.($diagnostics['sender_id'] ?: '(empty)'));
+    $this->line('Auth Key: '.($diagnostics['auth_key'] ?: '(empty)'));
+    $this->newLine();
+
+    $this->line(sprintf(
+        'DNS (control.msg91.com): %s%s',
+        $statusLabel((bool) $diagnostics['dns']['pass']),
+        filled($diagnostics['dns']['error'] ?? null) ? ' | '.$diagnostics['dns']['error'] : ''
+    ));
+    if (! empty($diagnostics['dns']['records'])) {
+        $this->line('Resolved IPs: '.implode(', ', $diagnostics['dns']['records']));
+    }
+
+    $this->line(sprintf(
+        'cURL: %s | version=%s | ssl=%s%s',
+        $statusLabel((bool) $diagnostics['curl']['pass']),
+        $diagnostics['curl']['version'] ?: 'n/a',
+        $diagnostics['curl']['ssl_version'] ?: 'n/a',
+        filled($diagnostics['curl']['error'] ?? null) ? ' | '.$diagnostics['curl']['error'] : ''
+    ));
+    $this->line(sprintf(
+        'OpenSSL: %s | %s%s',
+        $statusLabel((bool) $diagnostics['openssl']['pass']),
+        $diagnostics['openssl']['version_text'] ?: 'version unavailable',
+        filled($diagnostics['openssl']['error'] ?? null) ? ' | '.$diagnostics['openssl']['error'] : ''
+    ));
+
+    $this->newLine();
+    $this->line(sprintf(
+        'Laravel Http timeout: connect=%ss total=%ss',
+        $diagnostics['timeouts']['connect_timeout_seconds'] ?? 'n/a',
+        $diagnostics['timeouts']['timeout_seconds'] ?? 'n/a'
+    ));
+
+    foreach ($diagnostics['targets'] as $label => $target) {
+        $prettyLabel = match ($label) {
+            'control_root' => 'control.msg91.com',
+            'api_root' => 'api.msg91.com',
+            default => 'configured endpoint',
+        };
+
+        $this->newLine();
+        $this->line('Target: '.$prettyLabel);
+        $this->line('URL: '.$target['url']);
+        $this->line(sprintf(
+            'TCP 443: %s%s',
+            $statusLabel((bool) ($target['tcp']['pass'] ?? false)),
+            filled($target['tcp']['error'] ?? null)
+                ? ' | '.$target['tcp']['error']
+                : ' | elapsed='.$target['tcp']['elapsed_ms'].'ms'
+        ));
+        $this->line(sprintf(
+            'HTTPS GET: %s%s',
+            $statusLabel((bool) ($target['https']['pass'] ?? false)),
+            filled($target['https']['error'] ?? null)
+                ? ' | '.$target['https']['error']
+                : ' | status='.($target['https']['http_status'] ?? 'n/a').' | elapsed='.($target['https']['elapsed_ms'] ?? 'n/a').'ms'
+        ));
+
+        if (filled($target['https']['exception_class'] ?? null)) {
+            $this->line('Exception Class: '.$target['https']['exception_class']);
+        }
+        if (filled($target['https']['curl_errno'] ?? null)) {
+            $this->line('cURL errno: '.$target['https']['curl_errno']);
+        }
+        if (filled($target['https']['http_status'] ?? null)) {
+            $this->line('HTTP status: '.$target['https']['http_status']);
+        }
+        if (filled($target['https']['response_body_preview'] ?? null)) {
+            $this->line('Response body: '.$target['https']['response_body_preview']);
+        }
+    }
+
+    $this->newLine();
+    $this->info('Final verdict: '.$diagnostics['final_verdict']);
+})->purpose('Diagnose Laravel-to-provider network connectivity for WhatsApp integrations');
+
+Schedule::command(\App\Console\Commands\CheckSystemHealthCommand::class)->everyMinute();

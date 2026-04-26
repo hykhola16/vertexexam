@@ -3,13 +3,17 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\MockAttemptController;
+use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
 use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\ViniChatController;
 use Illuminate\Support\Facades\Route;
 
+Route::get('/public/platform-config', PublicConfigController::class);
 Route::post('/mobile/login', [AuthController::class, 'login']);
 Route::post('/mobile/register', [AuthController::class, 'register']);
+Route::post('/mobile/register/verify', [AuthController::class, 'verifyRegistration']);
+Route::post('/mobile/register/resend', [AuthController::class, 'resendRegistrationOtp']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);

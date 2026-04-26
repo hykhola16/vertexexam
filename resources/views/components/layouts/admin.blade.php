@@ -4,44 +4,52 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
-        <title>{{ $title ?? 'Vertex Exam Admin' }}</title>
-        <script>
-            (() => {
-                const savedTheme = localStorage.getItem('theme') || 'light';
-                document.documentElement.setAttribute('data-theme', savedTheme);
-            })();
-        </script>
+        <title>{{ $title ? $title.' | '.data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') : data_get($platformBranding ?? [], 'website_name', 'Vertex Exam').' Admin' }}</title>
+        @if (data_get($platformBranding ?? [], 'favicon_url'))
+            <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
+        @endif
+        @include('partials.theme-script')
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
     <body class="admin-shell">
-        <div class="mx-auto flex min-h-screen max-w-[1500px] gap-6 px-4 py-4 lg:px-6">
-            <aside class="hidden w-72 shrink-0 rounded-[34px] border border-white/8 bg-slate-950/75 p-5 lg:block">
+        @php
+            $items = [
+                ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
+                ['route' => 'admin.exams.index', 'active' => 'admin.exams.*|admin.subjects.*', 'label' => 'Exam Management'],
+                ['route' => 'admin.topics.index', 'active' => 'admin.topics.*', 'label' => 'Topics'],
+                ['route' => 'admin.questions.index', 'active' => 'admin.questions.*', 'label' => 'Question Bank'],
+                ['route' => 'admin.mocks.index', 'active' => 'admin.mocks.*', 'label' => 'Mock Manager'],
+                ['route' => 'admin.question-imports.index', 'active' => 'admin.question-imports.*', 'label' => 'Bulk Question Upload'],
+                ['route' => 'admin.students.index', 'active' => 'admin.students.*', 'label' => 'Students'],
+                ['route' => 'admin.mail.index', 'active' => 'admin.mail.*', 'label' => 'Mail'],
+                ['route' => 'admin.notifications.index', 'active' => 'admin.notifications.*', 'label' => 'Notifications'],
+                ['route' => 'admin.community.index', 'active' => 'admin.community.*', 'label' => 'Community'],
+                ['route' => 'admin.pricing.index', 'active' => 'admin.pricing.*', 'label' => 'Pricing'],
+                ['route' => 'admin.referrals.index', 'active' => 'admin.referrals.*', 'label' => 'Referrals'],
+                ['route' => 'admin.settings.index', 'active' => 'admin.settings.*', 'label' => 'Settings'],
+            ];
+
+            if (request()->user()?->isSuperAdmin()) {
+                $items[] = ['route' => 'admin.system-health.index', 'active' => 'admin.system-health.*', 'label' => 'System Health'];
+            }
+        @endphp
+
+        <div class="admin-shell-frame mx-auto flex min-h-screen max-w-[1500px] gap-6 px-4 py-4 lg:px-6">
+            <aside class="admin-side-nav hidden w-72 shrink-0 rounded-[34px] border border-white/8 bg-slate-950/75 p-5 xl:block">
                 <div class="mb-8 flex items-center gap-3">
-                    <div class="brand-orb h-12 w-12">V</div>
+                    @if (data_get($platformBranding ?? [], 'website_logo_url'))
+                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-12 w-12 rounded-2xl object-cover">
+                    @else
+                        <div class="brand-orb h-12 w-12">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
+                    @endif
                     <div>
-                        <p class="text-xs uppercase tracking-[0.3em] text-orange-300/70">Vertex Exam</p>
+                        <p class="text-xs uppercase tracking-[0.3em] text-orange-300/70">{{ data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') }}</p>
                         <p class="text-lg font-semibold text-white">Admin Console</p>
                     </div>
                 </div>
 
                 <nav class="space-y-2 text-sm">
-                    @php
-                        $items = [
-                            ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
-                            ['route' => 'admin.exams.index', 'active' => 'admin.exams.*|admin.subjects.*', 'label' => 'Exam Management'],
-                            ['route' => 'admin.topics.index', 'active' => 'admin.topics.*', 'label' => 'Topics'],
-                            ['route' => 'admin.questions.index', 'active' => 'admin.questions.*', 'label' => 'Question Bank'],
-                            ['route' => 'admin.mocks.index', 'active' => 'admin.mocks.*', 'label' => 'Mock Manager'],
-                            ['route' => 'admin.question-imports.index', 'active' => 'admin.question-imports.*', 'label' => 'Bulk Question Upload'],
-                            ['route' => 'admin.students.index', 'active' => 'admin.students.*', 'label' => 'Students'],
-                            ['route' => 'admin.community.index', 'active' => 'admin.community.*', 'label' => 'Community'],
-                            ['route' => 'admin.pricing.index', 'active' => 'admin.pricing.*', 'label' => 'Pricing'],
-                            ['route' => 'admin.referrals.index', 'active' => 'admin.referrals.*', 'label' => 'Referrals'],
-                            ['route' => 'admin.settings.index', 'active' => 'admin.settings.*', 'label' => 'Engine Settings'],
-                            ['route' => 'admin.settings.weakness-system', 'active' => 'admin.settings.weakness-system', 'label' => 'Weakness Review'],
-                        ];
-                    @endphp
                     @foreach ($items as $item)
                         @php
                             $patterns = explode('|', $item['active']);
@@ -60,8 +68,39 @@
                 </nav>
             </aside>
 
-            <main class="flex-1">
-                <div class="admin-card mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <main class="admin-shell-main min-w-0 flex-1">
+                <div class="admin-top-nav admin-card mb-4 xl:hidden">
+                    <div class="mb-4 flex items-center gap-3">
+                        @if (data_get($platformBranding ?? [], 'website_logo_url'))
+                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-11 w-11 rounded-2xl object-cover">
+                        @else
+                            <div class="brand-orb h-11 w-11">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
+                        @endif
+                        <div class="min-w-0">
+                            <p class="text-xs uppercase tracking-[0.3em] text-orange-300/70">{{ data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') }}</p>
+                            <p class="truncate text-lg font-semibold text-white">Admin Console</p>
+                        </div>
+                    </div>
+                    <nav class="admin-top-nav__track">
+                        @foreach ($items as $item)
+                            @php
+                                $patterns = explode('|', $item['active']);
+                                $isActive = false;
+                                foreach ($patterns as $pattern) {
+                                    if (request()->routeIs($pattern)) {
+                                        $isActive = true;
+                                        break;
+                                    }
+                                }
+                            @endphp
+                            <a href="{{ route($item['route']) }}" class="admin-top-nav__link {{ $isActive ? 'admin-top-nav__link--active' : '' }}">
+                                {{ $item['label'] }}
+                            </a>
+                        @endforeach
+                    </nav>
+                </div>
+
+                <div class="admin-page-header admin-card mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div>
                         <p class="text-xs uppercase tracking-[0.28em] text-orange-300/70">{{ $eyebrow ?? 'Workspace' }}</p>
                         <h1 class="mt-2 text-3xl font-semibold text-white">{{ $heading ?? 'Admin' }}</h1>
@@ -69,7 +108,11 @@
                             <p class="mt-2 text-sm text-slate-300">{{ $subheading }}</p>
                         @endif
                     </div>
-                    <div class="flex items-center gap-3">
+                    <div class="admin-page-header__actions flex items-center gap-3">
+                        <button type="button" data-theme-toggle class="theme-toggle-btn">
+                            <span class="theme-toggle-btn__state" data-theme-toggle-state>Light</span>
+                            <span data-theme-toggle-label>Dark mode</span>
+                        </button>
                         <a href="{{ route('student.app') }}" class="secondary-cta">Open Student App</a>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf

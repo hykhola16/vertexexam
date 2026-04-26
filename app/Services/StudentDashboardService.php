@@ -22,9 +22,11 @@ class StudentDashboardService
         $recommendationService = app(RecommendationService::class);
         $coachRecommendationService = app(CoachRecommendationService::class);
         $revisionService = app(RevisionService::class);
+        $platformSettings = app(PlatformSettingsService::class);
 
         $plan = $planService->syncUserPlan($user);
         $rule = $planService->ruleFor($user);
+        $freeModeExperience = app(FreeModeExperienceService::class)->payload($user, $plan);
         $overview = $analyticsService->overview($user);
         $readiness = $readinessService->calculate($user);
         $subjectPerformance = collect($analyticsService->subjectPerformance($user));
@@ -159,18 +161,22 @@ class StudentDashboardService
             'mock_library' => $mockLibrary->values()->all(),
             'milestones' => $analyticsService->milestones($user),
             'campaigns' => $campaigns->values()->all(),
-                'pricing' => $plans,
-                'referral' => $referral,
-                'ui' => [
-                    'home' => [
+            'pricing' => $plans,
+            'referral' => $referral,
+            'platform' => [
+                'branding' => $platformSettings->publicBranding(),
+            ],
+            'ui' => [
+                'home' => [
                     'banners' => $this->buildHomeBanners($user, $campaigns, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $referral, $diagnosticState),
-                        'exam_categories' => $this->buildExamCategories($exams, $user->selected_exam_id),
-                    ],
+                    'exam_categories' => $this->buildExamCategories($exams, $user->selected_exam_id),
+                ],
                 'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $recommendation, $revisionQueue, $user, $diagnosticState),
                 'mock_center' => $this->buildMockCenterUi($user, $catalogSubjects, $mockLibrary, $mockAttemptHistory, $diagnosticState),
                 'trial_experience' => $this->buildTrialExperienceUi($user, $diagnosticState),
-                ],
-            ];
+                'free_mode_experience' => $freeModeExperience,
+            ],
+        ];
     }
 
     protected function buildMockLibrary(User $user, Collection $catalogSubjects): Collection
@@ -849,34 +855,6 @@ class StudentDashboardService
             ],
             'cta_label' => $activeAttempt ? 'Resume Test' : ($completedAttempt ? 'Reattempt' : 'Start Test'),
             'attempt_status' => $activeAttempt?->status ?? $completedAttempt?->status,
-        ];
-    }
-
-    protected function practiceQuestionCount(User $user, int $desired): int
-    {
-        if ($user->plan_type === 'free') {
-            return min($desired, 10);
-        }
-
-        if ($user->plan_type === 'trial') {
-            return min($desired, 25);
-        }
-
-        return min($desired, 50);
-    }
-
-    protected function practicePayload(User $user, ?int $subjectId, ?int $topicId, string $mode, int $questionCount): array
-    {
-        return [
-            'exam_id' => $user->selected_exam_id,
-            'subject_id' => $subjectId,
-            'topic_id' => $topicId,
-            'mode' => $mode,
-            'question_count' => $questionCount,
-            'difficulty' => $user->plan_type === 'trial' ? 'hard' : 'medium',
-            'timed' => false,
-            'language' => $user->preferred_language ?: 'english',
-            'explanation_mode' => 'smart',
         ];
     }
 

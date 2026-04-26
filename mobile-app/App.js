@@ -10,6 +10,7 @@ import {
   Image,
   KeyboardAvoidingView,
   LayoutAnimation,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -166,6 +167,20 @@ const mentorMiniCards = [];
 
 const mentorSubjectCards = [];
 
+const defaultPlatformBranding = {
+  website_name: 'Vertex Exam',
+  website_title: 'Vertex Exam | AI Guided Exam Prep',
+  website_tagline: 'AI Guided Prep',
+  website_meta_description: 'Vertex Exam helps aspirants move from diagnostic to guided practice, mocks, revision, and progress tracking across web and Android.',
+  website_logo_url: null,
+  app_name: 'Vertex Exam Mobile',
+  app_title: 'Login and test the student experience in Expo Go.',
+  app_tagline: 'Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with your real student account.',
+  app_logo_url: null,
+  favicon_url: null,
+  brand_initial: 'V',
+};
+
 function applyOptimisticMockAnswer(attempt, answerId, payload) {
   if (!attempt?.answers?.length) {
     return attempt;
@@ -305,6 +320,7 @@ function useThemeMode() {
 export default function App() {
   const [token, setToken] = useState('');
   const [bootstrap, setBootstrap] = useState(null);
+  const [publicBranding, setPublicBranding] = useState(defaultPlatformBranding);
   const [screen, setScreen] = useState('home');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -317,6 +333,33 @@ export default function App() {
   const [form, setForm] = useState({
     email: '',
     password: '',
+  });
+  const [authMode, setAuthMode] = useState('login');
+  const [registerForm, setRegisterForm] = useState({
+    name: '',
+    selected_exam_id: '',
+    country_code: '+91',
+    phone: '',
+    email: '',
+    referral_code: '',
+    password: '',
+    password_confirmation: '',
+    accepted_legal: false,
+  });
+  const [verificationForm, setVerificationForm] = useState({
+    otp: '',
+  });
+  const [registrationVerification, setRegistrationVerification] = useState(null);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [showRegisterPassword, setShowRegisterPassword] = useState(false);
+  const [showRegisterPasswordConfirmation, setShowRegisterPasswordConfirmation] = useState(false);
+  const [publicRegisterConfig, setPublicRegisterConfig] = useState({
+    exams: [],
+    default_country_code: '+91',
+    default_country_label: 'India (+91)',
+    terms_url: '',
+    privacy_url: '',
+    resend_cooldown_seconds: 30,
   });
   const [communityItems, setCommunityItems] = useState([]);
   const [communityPagination, setCommunityPagination] = useState({ currentPage: 1, nextPage: 1, hasMore: true, limit: 10 });
@@ -355,6 +398,7 @@ export default function App() {
 
   const palette = palettes[theme];
   const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
+  const currentBranding = bootstrap?.platform?.branding || publicBranding;
   const themeValue = useMemo(() => ({
     theme,
     palette,
@@ -411,11 +455,56 @@ export default function App() {
     return () => clearTimeout(timeout);
   }, [communityQuery]);
 
+  useEffect(() => {
+    let active = true;
+
+    async function loadPublicBranding() {
+      try {
+        const data = await fetchJson('/api/public/platform-config', {}, '');
+        if (active && data?.branding) {
+          setPublicBranding((current) => ({
+            ...current,
+            ...data.branding,
+          }));
+        }
+        if (active && data?.register) {
+          setPublicRegisterConfig({
+            exams: data.register.exams || [],
+            default_country_code: data.register.default_country_code || '+91',
+            default_country_label: data.register.default_country_label || 'India (+91)',
+            terms_url: data.register.terms_url || '',
+            privacy_url: data.register.privacy_url || '',
+            resend_cooldown_seconds: data.register.resend_cooldown_seconds || 30,
+          });
+          setRegisterForm((current) => ({
+            ...current,
+            country_code: current.country_code || data.register.default_country_code || '+91',
+            selected_exam_id: current.selected_exam_id || String(data.register.exams?.[0]?.id || ''),
+          }));
+        }
+      } catch {
+        // Keep the local fallback branding when the public config endpoint is unavailable.
+      }
+    }
+
+    loadPublicBranding();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   async function refreshBootstrap(authToken = token) {
     setBusy(true);
     try {
       const data = await fetchJson('/api/student/bootstrap', {}, authToken);
       setBootstrap(data);
+      if (data?.platform?.branding) {
+        setPublicBranding((current) => ({
+          ...current,
+          ...data.platform.branding,
+        }));
+      }
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -438,6 +527,135 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function startRegistration() {
+    setBusy(true);
+    try {
+      const payload = {
+        ...registerForm,
+        verification_token: registrationVerification?.verification_token || undefined,
+      };
+      const data = await fetchJson('/api/mobile/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }, '');
+      setRegisterForm((current) => ({
+        ...current,
+        name: data.verification?.registration?.name || current.name,
+        selected_exam_id: String(data.verification?.registration?.selected_exam_id || current.selected_exam_id || ''),
+        country_code: data.verification?.registration?.country_code || current.country_code || '+91',
+        phone: data.verification?.registration?.phone || current.phone,
+        email: data.verification?.registration?.email || current.email,
+        referral_code: data.verification?.registration?.referral_code || current.referral_code || '',
+        accepted_legal: true,
+      }));
+      setRegistrationVerification(data.verification);
+      setVerificationForm({ otp: '' });
+      setAuthMode('verify');
+      setMessage(`OTP sent to your ${data.verification.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${data.verification.destination}`);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyRegistrationOtp() {
+    if (!registrationVerification?.verification_token) {
+      setMessage('Registration session not found. Please start again.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/mobile/register/verify', {
+        method: 'POST',
+        body: JSON.stringify({
+          verification_token: registrationVerification.verification_token,
+          otp: verificationForm.otp,
+        }),
+      }, '');
+      setToken(data.token);
+      setRegistrationVerification(null);
+      setMessage('');
+      await refreshBootstrap(data.token);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resendRegistrationOtp() {
+    if (!registrationVerification?.verification_token) {
+      setMessage('Registration session not found. Please start again.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/mobile/register/resend', {
+        method: 'POST',
+        body: JSON.stringify({
+          verification_token: registrationVerification.verification_token,
+        }),
+      }, '');
+      setRegistrationVerification(data.verification);
+      setRegisterForm((current) => ({
+        ...current,
+        name: data.verification?.registration?.name || current.name,
+        selected_exam_id: String(data.verification?.registration?.selected_exam_id || current.selected_exam_id || ''),
+        country_code: data.verification?.registration?.country_code || current.country_code || '+91',
+        phone: data.verification?.registration?.phone || current.phone,
+        email: data.verification?.registration?.email || current.email,
+        referral_code: data.verification?.registration?.referral_code || current.referral_code || '',
+      }));
+      setMessage(`OTP resent to your ${data.verification.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${data.verification.destination}`);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (authMode !== 'verify' || !registrationVerification?.resend_available_in_seconds) {
+      return undefined;
+    }
+
+    const interval = setInterval(() => {
+      setRegistrationVerification((current) => {
+        if (!current) return current;
+        const next = Math.max(0, Number(current.resend_available_in_seconds || 0) - 1);
+        if (next === Number(current.resend_available_in_seconds || 0)) return current;
+        return {
+          ...current,
+          resend_available_in_seconds: next,
+        };
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [authMode, registrationVerification?.verification_token]);
+
+  function switchToRegisterMode(verification = registrationVerification) {
+    if (verification?.registration) {
+      setRegisterForm((current) => ({
+        ...current,
+        name: verification.registration.name || current.name,
+        selected_exam_id: String(verification.registration.selected_exam_id || current.selected_exam_id || ''),
+        country_code: verification.registration.country_code || current.country_code || '+91',
+        phone: verification.registration.phone || current.phone,
+        email: verification.registration.email || current.email,
+        referral_code: verification.registration.referral_code || current.referral_code || '',
+        accepted_legal: true,
+      }));
+    }
+
+    setAuthMode('register');
+    setVerificationForm({ otp: '' });
+    setMessage('');
   }
 
   async function startPractice(payload) {
@@ -606,14 +824,16 @@ export default function App() {
     if (!bootstrap) return;
     setBusy(true);
     try {
+      if (payload instanceof FormData && !payload.get('_method')) {
+        payload.append('_method', 'PUT');
+      }
+
       await fetchJson('/api/student/profile', {
-        method: 'PUT',
+        method: 'POST',
         body: payload,
       });
-      setMessage('Profile updated successfully.');
       await refreshBootstrap();
     } catch (error) {
-      setMessage(error.message);
       throw error;
     } finally {
       setBusy(false);
@@ -627,10 +847,8 @@ export default function App() {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-      setMessage(data.message || 'Password updated successfully.');
       return data;
     } catch (error) {
-      setMessage(error.message);
       throw error;
     } finally {
       setBusy(false);
@@ -1062,6 +1280,26 @@ export default function App() {
     logoutStudent,
     form,
     setForm,
+    authMode,
+    setAuthMode,
+    registerForm,
+    setRegisterForm,
+    verificationForm,
+    setVerificationForm,
+    registrationVerification,
+    setRegistrationVerification,
+    showLoginPassword,
+    setShowLoginPassword,
+    showRegisterPassword,
+    setShowRegisterPassword,
+    showRegisterPasswordConfirmation,
+    setShowRegisterPasswordConfirmation,
+    publicRegisterConfig,
+    currentBranding,
+    startRegistration,
+    verifyRegistrationOtp,
+    resendRegistrationOtp,
+    switchToRegisterMode,
     communityItems,
     communityPagination,
     communityLoading,
@@ -1143,6 +1381,26 @@ function AppBody({
   logoutStudent,
   form,
   setForm,
+  authMode,
+  setAuthMode,
+  registerForm,
+  setRegisterForm,
+  verificationForm,
+  setVerificationForm,
+  registrationVerification,
+  setRegistrationVerification,
+  showLoginPassword,
+  setShowLoginPassword,
+  showRegisterPassword,
+  setShowRegisterPassword,
+  showRegisterPasswordConfirmation,
+  setShowRegisterPasswordConfirmation,
+  publicRegisterConfig,
+  currentBranding,
+  startRegistration,
+  verifyRegistrationOtp,
+  resendRegistrationOtp,
+  switchToRegisterMode,
   screen,
   setScreen,
   communityItems,
@@ -1233,7 +1491,15 @@ function AppBody({
   const mentorUi = bootstrap?.ui?.mentor || {};
   const mockCenterUi = bootstrap?.ui?.mock_center || {};
   const trialExperience = bootstrap?.ui?.trial_experience || {};
-  const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length ? homeUi.banners : homeBannerData;
+  const freeModeExperience = bootstrap?.ui?.free_mode_experience || {};
+  const freeModeEnabled = Boolean(freeModeExperience?.enabled);
+  const freeHome = freeModeExperience?.home || {};
+  const freeMentor = freeModeExperience?.mentor || {};
+  const freeMockExperience = freeModeExperience?.mock || {};
+  const freeHomeBanner = freeModeExperience?.home_banner || null;
+  const resolvedHomeBanners = freeModeEnabled && freeHomeBanner
+    ? [freeHomeBanner]
+    : (Array.isArray(homeUi.banners) && homeUi.banners.length ? homeUi.banners : homeBannerData);
   const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length ? homeUi.exam_categories : homeExamCategories;
   const resolvedMentorHero = mentorUi.hero || {};
   const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
@@ -1278,6 +1544,8 @@ function AppBody({
   const diagnosticCard = trialExperience?.diagnostic_card || null;
   const mentorLocked = Boolean(trialExperience?.mentor_locked && diagnosticCard);
   const mentorLock = trialExperience?.mentor_lock || {};
+  const lockedMockViews = freeMockExperience?.locked_views || [];
+  const isLockedFreeMockView = freeModeEnabled && lockedMockViews.includes(mockView);
   const revisionIds = revisionQueue.map((item) => item.question_id);
   const currentQuestion = practiceSession?.session_questions?.find((item) => item.id === practiceQuestionId)
     || practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped)
@@ -1307,6 +1575,23 @@ function AppBody({
   const getMentorSubjectToneStyle = (tone) => (!isDarkTheme ? styles[`mentorSubjectCard${capitalize(tone)}`] : null);
   const getMentorSubjectButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
   const getMentorSubjectDotToneStyle = (tone) => styles[`mentorSubjectDot${capitalize(tone)}`];
+  const openUpgrade = (notice = freeModeExperience?.upgrade_notice || 'Upgrade plans are available in premium packs.') => {
+    setMessage(notice);
+    setScreen('profile');
+  };
+  const runFreeModeAction = (action = {}) => {
+    if (action?.action_type === 'practice' && action?.payload) {
+      startPractice(action.payload);
+      return;
+    }
+
+    if (action?.action_type === 'mock_center') {
+      openHomeMock();
+      return;
+    }
+
+    openUpgrade(action?.payload?.notice);
+  };
   const openPracticeDetail = (card) => {
     setPracticeDetail(card);
     requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: false }));
@@ -1509,37 +1794,242 @@ function AppBody({
       <SafeAreaView style={[styles.safeArea, themeStyles.safeArea]}>
         <StatusBar style={palette.statusBar} />
         {!token ? (
-          <View style={[styles.authShell, themeStyles.authShell]}>
-            <Text style={[styles.kicker, themeStyles.kicker]}>Vertex Exam Mobile</Text>
-            <Text style={[styles.title, themeStyles.title]}>Login and test the student experience in Expo Go.</Text>
-            <Text style={[styles.copy, themeStyles.copy]}>Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with your real student account.</Text>
+          <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+            <View style={[styles.authShell, themeStyles.authShell]}>
+              <View style={styles.authBrandLockup}>
+                {currentBranding?.app_logo_url ? (
+                  <Image source={{ uri: currentBranding.app_logo_url }} style={styles.authBrandImage} />
+                ) : (
+                  <View style={[styles.authBrandFallback, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                    <Text style={[styles.authBrandFallbackText, { color: palette.textStrong }]}>{currentBranding?.brand_initial || 'V'}</Text>
+                  </View>
+                )}
+                <View style={styles.authBrandCopy}>
+                  <Text style={[styles.kicker, themeStyles.kicker]}>{currentBranding?.app_name || defaultPlatformBranding.app_name}</Text>
+                  <Text style={[styles.title, themeStyles.title]}>{authMode === 'login' ? (currentBranding?.app_title || defaultPlatformBranding.app_title) : 'Create your account'}</Text>
+                </View>
+              </View>
+              <Text style={[styles.copy, themeStyles.copy]}>
+                {authMode === 'login'
+                  ? (currentBranding?.app_tagline || defaultPlatformBranding.app_tagline)
+                  : authMode === 'register'
+                    ? 'Enter your details, accept the legal terms, and verify the OTP sent to WhatsApp or email fallback.'
+                    : `Enter the OTP sent to your ${registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${registrationVerification?.destination || ''}`}
+              </Text>
 
-            <TextInput
-              style={[styles.input, themeStyles.input]}
-              autoCapitalize="none"
-              placeholder="Email"
-              placeholderTextColor={palette.muted}
-              value={form.email}
-              onChangeText={(email) => setForm((current) => ({ ...current, email }))}
-            />
-            <TextInput
-              style={[styles.input, themeStyles.input]}
-              secureTextEntry
-              placeholder="Password"
-              placeholderTextColor={palette.muted}
-              value={form.password}
-              onChangeText={(password) => setForm((current) => ({ ...current, password }))}
-            />
-            <Pressable style={styles.primaryButton} onPress={login}>
-              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Connect Mobile App</Text>}
-            </Pressable>
-            <Text style={[styles.infoText, themeStyles.infoText]}>Use the same student credentials that exist in your Laravel database.</Text>
-            {!!message && <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>}
-          </View>
+              {authMode === 'login' && (
+                <>
+                  <TextInput
+                    style={[styles.input, themeStyles.input]}
+                    autoCapitalize="none"
+                    placeholder="Email"
+                    placeholderTextColor={palette.muted}
+                    value={form.email}
+                    onChangeText={(email) => setForm((current) => ({ ...current, email }))}
+                  />
+                  <View style={styles.authPasswordWrap}>
+                    <TextInput
+                      style={[styles.input, themeStyles.input, styles.authPasswordInput]}
+                      secureTextEntry={!showLoginPassword}
+                      placeholder="Password"
+                      placeholderTextColor={palette.muted}
+                      value={form.password}
+                      onChangeText={(password) => setForm((current) => ({ ...current, password }))}
+                    />
+                    <Pressable style={styles.authPasswordToggle} onPress={() => setShowLoginPassword((current) => !current)}>
+                      <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showLoginPassword ? 'Hide' : 'Show'}</Text>
+                    </Pressable>
+                  </View>
+                  <Pressable style={styles.primaryButton} onPress={login}>
+                    {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Login</Text>}
+                  </Pressable>
+                  <Pressable
+                    style={[styles.secondaryButton, themeStyles.secondaryButton]}
+                    onPress={() => {
+                      setRegistrationVerification(null);
+                      setVerificationForm({ otp: '' });
+                      setAuthMode('register');
+                      setMessage('');
+                    }}
+                  >
+                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Create Account</Text>
+                  </Pressable>
+                  <Text style={[styles.infoText, themeStyles.infoText]}>Use your verified student credentials to continue.</Text>
+                </>
+              )}
+
+              {authMode === 'register' && (
+                <>
+                  <TextInput
+                    style={[styles.input, themeStyles.input]}
+                    placeholder="Full Name"
+                    placeholderTextColor={palette.muted}
+                    value={registerForm.name}
+                    onChangeText={(name) => setRegisterForm((current) => ({ ...current, name }))}
+                  />
+                  <View style={styles.authExamWrap}>
+                    <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 8 }]}>Choose Exam</Text>
+                    <View style={styles.authExamGrid}>
+                      {publicRegisterConfig.exams.map((exam) => {
+                        const active = String(registerForm.selected_exam_id) === String(exam.id);
+                        return (
+                          <Pressable
+                            key={exam.id}
+                            onPress={() => setRegisterForm((current) => ({ ...current, selected_exam_id: String(exam.id) }))}
+                            style={[
+                              styles.authExamChip,
+                              {
+                                backgroundColor: active ? palette.accentSoft : palette.panelSoft,
+                                borderColor: active ? palette.accent : palette.borderStrong,
+                              },
+                            ]}
+                          >
+                            <Text style={{ color: active ? palette.textStrong : palette.textSoft, fontSize: 12, fontWeight: '700' }}>{exam.name}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                  <View style={styles.authPhoneRow}>
+                    <View style={[styles.authCountryCodeChip, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                      <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '800' }}>
+                        {publicRegisterConfig.default_country_label || `India (${registerForm.country_code || '+91'})`}
+                      </Text>
+                    </View>
+                    <TextInput
+                      style={[styles.input, themeStyles.input, styles.authPhoneInput]}
+                      keyboardType="phone-pad"
+                      placeholder="WhatsApp Number"
+                      placeholderTextColor={palette.muted}
+                      value={registerForm.phone}
+                      onChangeText={(phone) => setRegisterForm((current) => ({ ...current, phone }))}
+                    />
+                  </View>
+                  <TextInput
+                    style={[styles.input, themeStyles.input]}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    placeholder="Email ID"
+                    placeholderTextColor={palette.muted}
+                    value={registerForm.email}
+                    onChangeText={(email) => setRegisterForm((current) => ({ ...current, email }))}
+                  />
+                  <TextInput
+                    style={[styles.input, themeStyles.input]}
+                    autoCapitalize="characters"
+                    placeholder="Referral Code (Optional)"
+                    placeholderTextColor={palette.muted}
+                    value={registerForm.referral_code || ''}
+                    onChangeText={(referral_code) => setRegisterForm((current) => ({ ...current, referral_code }))}
+                  />
+                  <View style={styles.authPasswordWrap}>
+                    <TextInput
+                      style={[styles.input, themeStyles.input, styles.authPasswordInput]}
+                      secureTextEntry={!showRegisterPassword}
+                      placeholder="Password"
+                      placeholderTextColor={palette.muted}
+                      value={registerForm.password}
+                      onChangeText={(password) => setRegisterForm((current) => ({ ...current, password }))}
+                    />
+                    <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPassword((current) => !current)}>
+                      <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showRegisterPassword ? 'Hide' : 'Show'}</Text>
+                    </Pressable>
+                  </View>
+                  <View style={styles.authPasswordWrap}>
+                    <TextInput
+                      style={[styles.input, themeStyles.input, styles.authPasswordInput]}
+                      secureTextEntry={!showRegisterPasswordConfirmation}
+                      placeholder="Re-enter Password"
+                      placeholderTextColor={palette.muted}
+                      value={registerForm.password_confirmation}
+                      onChangeText={(password_confirmation) => setRegisterForm((current) => ({ ...current, password_confirmation }))}
+                    />
+                    <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPasswordConfirmation((current) => !current)}>
+                      <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showRegisterPasswordConfirmation ? 'Hide' : 'Show'}</Text>
+                    </Pressable>
+                  </View>
+                  <Pressable
+                    style={[styles.authLegalCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                    onPress={() => setRegisterForm((current) => ({ ...current, accepted_legal: !current.accepted_legal }))}
+                  >
+                    <Ionicons
+                      name={registerForm.accepted_legal ? 'checkbox' : 'square-outline'}
+                      size={20}
+                      color={registerForm.accepted_legal ? palette.accent : palette.textSoft}
+                    />
+                    <Text style={[styles.authLegalText, { color: palette.textSoft }]}>
+                      I agree to the
+                      {' '}
+                      <Text style={{ color: palette.accent }} onPress={() => publicRegisterConfig.terms_url && Linking.openURL(publicRegisterConfig.terms_url)}>Terms & Conditions</Text>
+                      {' '}
+                      and
+                      {' '}
+                      <Text style={{ color: palette.accent }} onPress={() => publicRegisterConfig.privacy_url && Linking.openURL(publicRegisterConfig.privacy_url)}>Privacy Policy</Text>.
+                    </Text>
+                  </Pressable>
+                  <Pressable style={styles.primaryButton} onPress={startRegistration}>
+                    {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Send OTP</Text>}
+                  </Pressable>
+                  <Pressable
+                    style={[styles.secondaryButton, themeStyles.secondaryButton]}
+                    onPress={() => {
+                      setRegistrationVerification(null);
+                      setVerificationForm({ otp: '' });
+                      setAuthMode('login');
+                      setMessage('');
+                    }}
+                  >
+                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Back to Login</Text>
+                  </Pressable>
+                </>
+              )}
+
+              {authMode === 'verify' && (
+                <>
+                  <View style={[styles.authDeliveryCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}>
+                    <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 6 }]}>
+                      OTP sent to your {registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'}
+                    </Text>
+                    <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '800' }}>
+                      {registrationVerification?.destination || 'Destination unavailable'}
+                    </Text>
+                  </View>
+                  <TextInput
+                    style={[styles.input, themeStyles.input, styles.authOtpInput]}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    placeholder="Enter 6-digit OTP"
+                    placeholderTextColor={palette.muted}
+                    value={verificationForm.otp}
+                    onChangeText={(otp) => setVerificationForm({ otp })}
+                  />
+                  <Pressable style={styles.primaryButton} onPress={verifyRegistrationOtp}>
+                    {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Verify & Create Account</Text>}
+                  </Pressable>
+                  <Pressable
+                    style={[styles.secondaryButton, themeStyles.secondaryButton, registrationVerification?.resend_available_in_seconds > 0 ? { opacity: 0.5 } : null]}
+                    disabled={registrationVerification?.resend_available_in_seconds > 0}
+                    onPress={resendRegistrationOtp}
+                  >
+                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
+                      {registrationVerification?.resend_available_in_seconds > 0
+                        ? `Resend in ${registrationVerification.resend_available_in_seconds}s`
+                        : 'Resend OTP'}
+                    </Text>
+                  </Pressable>
+                  <Pressable style={[styles.secondaryButton, themeStyles.secondaryButton]} onPress={() => switchToRegisterMode()}>
+                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Edit Details</Text>
+                  </Pressable>
+                </>
+              )}
+
+              {!!message && <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>}
+            </View>
+          </ScrollView>
         ) : (
           <View style={styles.centered}>
             <ActivityIndicator color={palette.accent} />
-            <Text style={[styles.copy, themeStyles.copy]}>Loading your mobile dashboard...</Text>
+            <Text style={[styles.copy, themeStyles.copy]}>Loading your {currentBranding?.website_name || defaultPlatformBranding.website_name} dashboard...</Text>
           </View>
         )}
       </SafeAreaView>
@@ -1731,53 +2221,104 @@ function AppBody({
                 ))}
               </ScrollView>
 
-              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
-                <View style={styles.homeActionCopy}>
-                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{mentorLocked ? (diagnosticCard?.title || 'Diagnostic Mock') : coachHeadline}</Text>
-                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>
-                    {mentorLocked
-                      ? 'Take this 40-minute baseline test to unlock Mentor and your first weak-topic plan.'
-                      : coachSummary}
-                  </Text>
-                  {!mentorLocked && coach && coachWhySummary && coachWhySummary !== coachSummary ? (
-                    <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle, { marginTop: 8 }]}>{coachWhySummary}</Text>
-                  ) : null}
-                  {!mentorLocked && coachWeeklyReview ? (
-                    <View style={[styles.homeCoachPreview, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
-                      <Text style={[styles.homeCoachPreviewLabel, { color: palette.textSoft }]}>{coachWeeklyReview.headline || 'Weekly review preview'}</Text>
-                      <Text style={[styles.homeCoachPreviewText, { color: palette.textStrong }]}>{coachWeeklyReview.summary}</Text>
-                      <View style={styles.homeCoachPreviewChipRow}>
-                        {[coachWeeklyReview.consistency_label, coachWeeklyReview.focus_label, coachWeeklyReview.readiness_band].filter(Boolean).map((item) => (
+              {freeModeEnabled ? (
+                <View style={[styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard]}>
+                  <View style={styles.homeActionCopy}>
+                    <Text style={[styles.homeBannerEyebrow, themeStyles.homeBannerEyebrow]}>{freeHome.eyebrow || 'Free Mode'}</Text>
+                    <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{freeHome.title || 'Your trial has ended'}</Text>
+                    <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>{freeHome.subtitle}</Text>
+                    {!!freeHome?.chips?.length && (
+                      <View style={[styles.homeCoachPreviewChipRow, { marginTop: 12 }]}>
+                        {freeHome.chips.map((item) => (
                           <View key={item} style={[styles.homeCoachPreviewChip, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
                             <Text style={[styles.homeCoachPreviewChipText, { color: palette.textStrong }]}>{item}</Text>
                           </View>
                         ))}
                       </View>
+                    )}
+                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+                      <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => runFreeModeAction(freeHome.primary_cta)}>
+                        <Text style={styles.homeActionButtonText}>{freeHome.primary_cta?.label || 'Start Free Practice'}</Text>
+                      </Pressable>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.homeActionButton,
+                          {
+                            backgroundColor: 'rgba(255,255,255,0.12)',
+                            borderWidth: 1,
+                            borderColor: 'rgba(255,255,255,0.22)',
+                          },
+                          getButtonPressState(pressed),
+                        ]}
+                        onPress={() => runFreeModeAction(freeHome.secondary_cta)}
+                      >
+                        <Text style={styles.homeActionButtonText}>{freeHome.secondary_cta?.label || 'Upgrade to Premium'}</Text>
+                      </Pressable>
                     </View>
-                  ) : null}
-                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
-                    <Text style={styles.homeActionButtonText}>{mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : coachPrimaryLabel}</Text>
-                  </Pressable>
-                </View>
-                <View style={styles.homeActionVisual}>
-                  <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
-                  <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
-                  <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
-                    <View style={styles.homeActionPanelContent}>
-                      <Ionicons name={mentorLocked ? 'clipboard-outline' : 'sparkles-outline'} size={22} color={palette.accent} />
-                      <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
-                      <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
+                  </View>
+                  <View style={styles.homeActionVisual}>
+                    <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
+                    <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
+                    <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
+                      <View style={styles.homeActionPanelContent}>
+                        <Ionicons name="lock-closed-outline" size={22} color={palette.accent} />
+                        <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
+                        <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
+                      </View>
                     </View>
                   </View>
                 </View>
-              </Pressable>
+              ) : (
+                <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
+                  <View style={styles.homeActionCopy}>
+                    <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{mentorLocked ? (diagnosticCard?.title || 'Diagnostic Mock') : coachHeadline}</Text>
+                    <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>
+                      {mentorLocked
+                        ? 'Take this 40-minute baseline test to unlock Mentor and your first weak-topic plan.'
+                        : coachSummary}
+                    </Text>
+                    {!mentorLocked && coach && coachWhySummary && coachWhySummary !== coachSummary ? (
+                      <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle, { marginTop: 8 }]}>{coachWhySummary}</Text>
+                    ) : null}
+                    {!mentorLocked && coachWeeklyReview ? (
+                      <View style={[styles.homeCoachPreview, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                        <Text style={[styles.homeCoachPreviewLabel, { color: palette.textSoft }]}>{coachWeeklyReview.headline || 'Weekly review preview'}</Text>
+                        <Text style={[styles.homeCoachPreviewText, { color: palette.textStrong }]}>{coachWeeklyReview.summary}</Text>
+                        <View style={styles.homeCoachPreviewChipRow}>
+                          {[coachWeeklyReview.consistency_label, coachWeeklyReview.focus_label, coachWeeklyReview.readiness_band].filter(Boolean).map((item) => (
+                            <View key={item} style={[styles.homeCoachPreviewChip, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
+                              <Text style={[styles.homeCoachPreviewChipText, { color: palette.textStrong }]}>{item}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      </View>
+                    ) : null}
+                    <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
+                      <Text style={styles.homeActionButtonText}>{mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : coachPrimaryLabel}</Text>
+                    </Pressable>
+                  </View>
+                  <View style={styles.homeActionVisual}>
+                    <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
+                    <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
+                    <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
+                      <View style={styles.homeActionPanelContent}>
+                        <Ionicons name={mentorLocked ? 'clipboard-outline' : 'sparkles-outline'} size={22} color={palette.accent} />
+                        <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
+                        <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
+                      </View>
+                    </View>
+                  </View>
+                </Pressable>
+              )}
 
               <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMock, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={openHomeMock}>
                 <View style={styles.homeActionCopy}>
-                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>Full Mock Test</Text>
-                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>100 Qs | 90 mins</Text>
+                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{freeModeEnabled ? 'Weekly Full Mock' : 'Full Mock Test'}</Text>
+                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>
+                    {freeModeEnabled ? (freeMockExperience.limit_note || '1 weekly full mock available in free mode.') : '100 Qs | 90 mins'}
+                  </Text>
                   <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={openHomeMock}>
-                    <Text style={styles.homeActionButtonText}>Start Mock</Text>
+                    <Text style={styles.homeActionButtonText}>{freeModeEnabled ? 'Open Mock Center' : 'Start Mock'}</Text>
                   </Pressable>
                 </View>
                 <View style={styles.homeActionVisual}>
@@ -1848,6 +2389,75 @@ function AppBody({
                 onBack={closePracticeDetail}
                 onStart={(payload) => payload && startPractice(payload)}
               />
+            ) : freeModeEnabled ? (
+              <View style={{ position: 'relative' }}>
+                <AppPageBannerNative
+                  title="Mentor"
+                  subtitle="Premium AI guidance is locked in Free Mode"
+                  tone="soft"
+                  bleed
+                  bleedInset={pageHorizontalPadding}
+                  subtitleLines={1}
+                  icon="lock-closed-outline"
+                />
+                <View style={{
+                  borderRadius: 24,
+                  padding: 20,
+                  backgroundColor: palette.panel,
+                  borderWidth: 1,
+                  borderColor: palette.borderStrong,
+                  shadowColor: palette.textStrong,
+                  shadowOpacity: 0.08,
+                  shadowRadius: 18,
+                  shadowOffset: { width: 0, height: 10 },
+                  elevation: 3,
+                }}>
+                  <View style={{ alignItems: 'center' }}>
+                    <View style={{ width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ede9fe' }}>
+                      <Ionicons name="lock-closed-outline" size={24} color="#311A8B" />
+                    </View>
+                    <Text style={{ marginTop: 16, fontSize: 24, fontWeight: '800', textAlign: 'center', color: palette.textStrong }}>
+                      {freeMentor.title || 'AI Mentor is available in Premium'}
+                    </Text>
+                    <Text style={{ marginTop: 10, fontSize: 14, lineHeight: 22, textAlign: 'center', color: palette.textSoft }}>
+                      {freeMentor.subtitle || 'Upgrade to unlock weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.'}
+                    </Text>
+                  </View>
+                  <View style={{ marginTop: 18, gap: 10 }}>
+                    {(freeMentor.benefits || []).map((item) => (
+                      <View key={item} style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', padding: 14, borderRadius: 18, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.border }}>
+                        <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accentSoft }}>
+                          <Ionicons name="sparkles-outline" size={14} color={palette.accent} />
+                        </View>
+                        <Text style={{ flex: 1, color: palette.textStrong, fontSize: 14, lineHeight: 22 }}>{item}</Text>
+                      </View>
+                    ))}
+                  </View>
+                  <View style={{ marginTop: 18, gap: 10 }}>
+                    <Pressable style={({ pressed }) => [styles.primaryButton, getButtonPressState(pressed)]} onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}>
+                      <Text style={styles.primaryButtonText}>{freeMentor.primary_cta?.label || 'Upgrade to Premium'}</Text>
+                    </Pressable>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.secondaryButton,
+                        themeStyles.secondaryButton,
+                        getButtonPressState(pressed),
+                      ]}
+                      onPress={() => {
+                        if (freeMentor.secondary_cta?.action_type === 'practice' && freeMentor.secondary_cta?.payload) {
+                          startPractice(freeMentor.secondary_cta.payload);
+                          return;
+                        }
+                        openUpgrade(freeModeExperience?.upgrade_notice);
+                      }}
+                    >
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
+                        {freeMentor.secondary_cta?.label || 'Go to Free Practice'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
             ) : (
               <View style={{ position: 'relative' }}>
                 <View style={mentorLocked ? { opacity: 0.38 } : null} pointerEvents={mentorLocked ? 'none' : 'auto'}>
@@ -1918,6 +2528,47 @@ function AppBody({
               icon="clipboard-outline"
             />
 
+            {freeModeEnabled ? (
+              <View style={{
+                borderRadius: 22,
+                padding: 18,
+                backgroundColor: palette.panel,
+                borderWidth: 1,
+                borderColor: palette.borderStrong,
+                shadowColor: palette.textStrong,
+                shadowOpacity: 0.06,
+                shadowRadius: 16,
+                shadowOffset: { width: 0, height: 8 },
+                elevation: 2,
+              }}>
+                <Text style={{ color: '#2563eb', fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.4 }}>Free Mode</Text>
+                <Text style={{ marginTop: 8, color: palette.textStrong, fontSize: 22, fontWeight: '800' }}>
+                  {freeMockExperience.title || '1 weekly full mock stays active'}
+                </Text>
+                <Text style={{ marginTop: 8, color: palette.textSoft, fontSize: 14, lineHeight: 22 }}>
+                  {freeMockExperience.subtitle || 'Use your weekly full mock carefully. Subject, topic, and PYQ tests are locked in this experience.'}
+                </Text>
+                <View style={{ marginTop: 14, flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+                  <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: palette.accentSoft }}>
+                    <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '700' }}>{freeMockExperience.limit_note || '1 weekly full mock available'}</Text>
+                  </View>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.secondaryButton,
+                      themeStyles.secondaryButton,
+                      { marginTop: 0, paddingHorizontal: 16 },
+                      getButtonPressState(pressed),
+                    ]}
+                    onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}
+                  >
+                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
+                      {freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+
             <View style={styles.searchRow}>
               {isMockSubscreen && (
                 <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setMockView('overview')}>
@@ -1980,15 +2631,62 @@ function AppBody({
                     ['layers-outline', '#8B5CF6', 'Topic', '10 Qs | 8 mins', 'topic'],
                     ['time-outline', '#14B8A6', 'PYQ', 'Previous year Qs', 'pyq'],
                   ].map(([icon, color, title, subtitle, viewKey]) => (
-                    <Pressable key={title} style={({ pressed }) => [styles.mockTypeCard, themeStyles.mockTypeCard, { width: mockTypeCardWidth }, getCardPressState(pressed)]} onPress={() => setMockView(viewKey)}>
+                    <Pressable
+                      key={title}
+                      style={({ pressed }) => [
+                        styles.mockTypeCard,
+                        themeStyles.mockTypeCard,
+                        { width: mockTypeCardWidth, opacity: freeModeEnabled && viewKey !== (freeMockExperience.allowed_view || 'full') ? 0.68 : 1 },
+                        getCardPressState(pressed),
+                      ]}
+                      onPress={() => {
+                        if (freeModeEnabled && viewKey !== (freeMockExperience.allowed_view || 'full')) {
+                          setToastMessage(freeMockExperience.locked_message || 'This test type is locked in free mode.');
+                          return;
+                        }
+                        setMockView(viewKey);
+                      }}
+                    >
                       <Ionicons name={icon} size={20} color={color} style={{ marginBottom: 8 }} />
                       <Text style={[styles.mockTypeTitle, themeStyles.mockTypeTitle]}>{title}</Text>
-                      <Text style={[styles.mockTypeSubtitle, themeStyles.mockTypeSubtitle]}>{subtitle}</Text>
+                        <Text style={[styles.mockTypeSubtitle, themeStyles.mockTypeSubtitle]}>
+                        {freeModeEnabled && viewKey !== (freeMockExperience.allowed_view || 'full')
+                          ? 'Premium only in Free Mode'
+                          : subtitle}
+                      </Text>
                     </Pressable>
                   ))}
                 </View>
               </>
             )}
+            {isLockedFreeMockView ? (
+              <View style={{
+                borderRadius: 24,
+                padding: 20,
+                backgroundColor: palette.panel,
+                borderWidth: 1,
+                borderColor: palette.borderStrong,
+                alignItems: 'center',
+              }}>
+                <View style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ede9fe' }}>
+                  <Ionicons name="lock-closed-outline" size={24} color="#311A8B" />
+                </View>
+                <Text style={{ marginTop: 16, color: palette.textStrong, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
+                  This test lane is locked in Free Mode
+                </Text>
+                <Text style={{ marginTop: 8, color: palette.textSoft, fontSize: 14, lineHeight: 22, textAlign: 'center' }}>
+                  {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Upgrade to unlock them.'}
+                </Text>
+                <View style={{ width: '100%', marginTop: 18, gap: 10 }}>
+                  <Pressable style={({ pressed }) => [styles.primaryButton, getButtonPressState(pressed)]} onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}>
+                    <Text style={styles.primaryButtonText}>{freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}</Text>
+                  </Pressable>
+                  <Pressable style={({ pressed }) => [styles.secondaryButton, themeStyles.secondaryButton, getButtonPressState(pressed)]} onPress={() => setMockView('full')}>
+                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Open Full Mock</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
               <MockCenterContent
                 mockView={mockView}
                 subjectFilter={subjectFilter}
@@ -2003,6 +2701,7 @@ function AppBody({
                 onStartTest={handleMockItemAction}
                 onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
               />
+            )}
           </>
         )}
 
@@ -2302,6 +3001,7 @@ function AppBody({
         visible={!!mockIntro}
         mock={mockIntro}
         palette={palette}
+        currentBranding={currentBranding}
         themeStyles={themeStyles}
         onClose={() => setMockIntro(null)}
         onStart={() => {
@@ -2868,7 +3568,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
       setSubScreen('main');
       onToast('Profile updated successfully.');
     } catch (error) {
-      // handled upstream
+      onToast(error.message || 'Unable to update profile.');
     }
   };
 
@@ -2888,6 +3588,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
       setSubScreen('main');
       onToast('Password updated successfully.');
     } catch (error) {
+      onToast(error.message || 'Unable to update password.');
       setPasswordErrors((current) => ({
         ...current,
         old_password: error.message || 'Unable to update password.',
@@ -4755,7 +5456,7 @@ function buildMockResultSummaryNative(attempt) {
   };
 }
 
-function MockIntroModalNative({ visible, mock, palette, onClose, onStart }) {
+function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose, onStart }) {
   const [agreed, setAgreed] = useState(false);
 
   useEffect(() => {
@@ -4781,7 +5482,7 @@ function MockIntroModalNative({ visible, mock, palette, onClose, onStart }) {
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.8 }}>Exam Instructions</Text>
                   <Text style={{ color: palette.textStrong, fontSize: 24, fontWeight: '700', marginTop: 8 }}>{mock?.title || 'Mock Test'}</Text>
-                  <Text style={{ color: palette.textSoft, fontSize: 13, lineHeight: 20, marginTop: 8 }}>{mock?.exam || 'Vertex Exam mock test'} will begin after you confirm the rules below.</Text>
+                  <Text style={{ color: palette.textSoft, fontSize: 13, lineHeight: 20, marginTop: 8 }}>{mock?.exam || `${currentBranding?.website_name || defaultPlatformBranding.website_name} mock test`} will begin after you confirm the rules below.</Text>
                 </View>
                 <Pressable style={({ pressed }) => [{ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={onClose}>
                   <Ionicons name="close-outline" size={20} color={palette.textStrong} />
@@ -8367,6 +9068,104 @@ const styles = StyleSheet.create({
     padding: 24,
     justifyContent: 'center',
     gap: 14,
+  },
+  authBrandLockup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  authBrandCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  authBrandImage: {
+    width: 68,
+    height: 68,
+    borderRadius: 22,
+  },
+  authBrandFallback: {
+    width: 68,
+    height: 68,
+    borderRadius: 22,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authBrandFallbackText: {
+    fontSize: 24,
+    fontWeight: '800',
+  },
+  authPasswordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  authPasswordInput: {
+    paddingRight: 74,
+  },
+  authPasswordToggle: {
+    position: 'absolute',
+    right: 14,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
+  authExamWrap: {
+    gap: 2,
+  },
+  authExamGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  authExamChip: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    justifyContent: 'center',
+  },
+  authPhoneRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 10,
+  },
+  authCountryCodeChip: {
+    minWidth: 118,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authPhoneInput: {
+    flex: 1,
+  },
+  authLegalCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  authLegalText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  authDeliveryCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  authOtpInput: {
+    textAlign: 'center',
+    fontSize: 22,
+    letterSpacing: 8,
+    fontWeight: '700',
   },
   centered: {
     flex: 1,

@@ -25,10 +25,12 @@ class User extends Authenticatable
         'name',
         'email',
         'phone',
+        'phone_country_code',
         'state',
         'district',
         'avatar_url',
         'role',
+        'is_super_admin',
         'status',
         'selected_exam_id',
         'preferred_language',
@@ -64,6 +66,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'target_exam_date' => 'date',
+            'is_super_admin' => 'boolean',
             'trial_started_at' => 'datetime',
             'trial_ends_at' => 'datetime',
             'premium_ends_at' => 'datetime',
@@ -151,5 +154,10 @@ class User extends Authenticatable
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return $this->isAdmin() && (bool) $this->is_super_admin;
     }
 }

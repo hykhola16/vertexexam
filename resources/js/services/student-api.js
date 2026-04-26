@@ -6,10 +6,16 @@ export async function loadBootstrap() {
 }
 
 export async function updateProfile(payload) {
-    const config = payload instanceof FormData
-        ? { headers: { 'Content-Type': 'multipart/form-data' } }
-        : undefined;
-    const { data } = await axios.put('/api/student/profile', payload, config);
+    if (payload instanceof FormData) {
+        if (! payload.has('_method')) {
+            payload.append('_method', 'PUT');
+        }
+
+        const { data } = await axios.post('/api/student/profile', payload);
+        return data;
+    }
+
+    const { data } = await axios.put('/api/student/profile', payload);
     return data;
 }
 

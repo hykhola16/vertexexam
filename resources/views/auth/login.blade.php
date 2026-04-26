@@ -43,6 +43,9 @@
         @if (Route::has('password.request'))
             <a class="text-slate-300 hover:text-white" href="{{ route('password.request') }}">Forgot password?</a>
         @endif
-        <a class="text-orange-200 hover:text-orange-100" href="{{ route('register') }}">Create trial account</a>
+        <div class="flex items-center gap-4">
+            <a class="text-slate-300 hover:text-white" href="{{ route('admin.login') }}">Admin login</a>
+            <a class="text-orange-200 hover:text-orange-100" href="{{ route('register') }}">Create trial account</a>
+        </div>
     </div>
 </x-guest-layout>

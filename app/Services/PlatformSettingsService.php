@@ -1,0 +1,406 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\SystemSetting;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
+
+class PlatformSettingsService
+{
+    protected const GROUP = 'platform_settings';
+
+    protected const DEFAULTS = [
+        'branding' => [
+            'website_name' => 'Vertex Exam',
+            'website_title' => 'Vertex Exam | AI Guided Exam Prep',
+            'website_tagline' => 'AI Guided Prep',
+            'website_meta_description' => 'Vertex Exam helps aspirants move from diagnostic to guided practice, mocks, revision, and progress tracking across web and Android.',
+            'website_logo_path' => null,
+            'app_name' => 'Vertex Exam Mobile',
+            'app_title' => 'Login and test the student experience in Expo Go.',
+            'app_tagline' => 'Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with your real student account.',
+            'app_logo_path' => null,
+            'favicon_path' => null,
+        ],
+        'ai' => [
+            'active_provider' => 'gemini',
+            'live_ai_cost' => 1,
+            'openai_api_key' => '',
+            'openai_model' => 'gpt-4.1-mini',
+            'openai_endpoint' => 'https://api.openai.com/v1/chat/completions',
+            'openai_timeout' => 20,
+            'openai_temperature' => 0.2,
+            'openai_max_output_tokens' => 320,
+            'gemini_api_key' => '',
+            'gemini_model' => 'gemini-1.5-flash',
+            'gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
+            'gemini_timeout' => 15,
+            'gemini_temperature' => 0.2,
+            'gemini_max_output_tokens' => 320,
+            'gemini_search_enabled' => true,
+        ],
+        'smtp' => [
+            'enabled' => false,
+            'host' => '',
+            'port' => 587,
+            'encryption' => 'tls',
+            'username' => '',
+            'password' => '',
+            'from_name' => 'Vertex Exam',
+            'from_address' => 'noreply@vertexexam.ai',
+            'timeout' => 15,
+            'imap_enabled' => false,
+            'imap_host' => '',
+            'imap_port' => 993,
+            'imap_encryption' => 'ssl',
+            'imap_username' => '',
+            'imap_password' => '',
+            'imap_timeout' => 15,
+        ],
+        'whatsapp' => [
+            'active_provider' => 'none',
+            'meta_enabled' => false,
+            'meta_access_token' => '',
+            'meta_phone_number_id' => '',
+            'meta_business_account_id' => '',
+            'meta_verify_token' => '',
+            'meta_graph_version' => 'v23.0',
+            'template_language' => 'en_US',
+            'meta_template_namespace' => '',
+            'msg91_enabled' => false,
+            'msg91_auth_key' => '',
+            'msg91_sender_id' => '',
+            'msg91_template_id' => '',
+            'msg91_endpoint' => 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/',
+            'msg91_template_ids' => [
+                'vertex_otp_register' => '',
+                'vertex_result_ready' => '',
+                'vertex_trial_ending' => '',
+                'vertex_plan_expiry' => '',
+                'vertex_payment_success' => '',
+                'vertex_admin_notice' => '',
+            ],
+        ],
+        'payments' => [
+            'cashfree_enabled' => false,
+            'cashfree_app_id' => '',
+            'cashfree_secret_key' => '',
+            'cashfree_environment' => 'sandbox',
+            'cashfree_return_url' => '',
+            'cashfree_notify_url' => '',
+            'cashfree_webhook_secret' => '',
+            'upgrade_mode' => 'website_redirect',
+        ],
+        'onesignal' => [
+            'enabled' => false,
+            'app_id' => '',
+            'rest_api_key' => '',
+            'user_auth_key' => '',
+            'android_channel_id' => '',
+        ],
+    ];
+
+    protected const SECRET_FIELDS = [
+        'ai' => ['openai_api_key', 'gemini_api_key'],
+        'smtp' => ['username', 'password', 'imap_username', 'imap_password'],
+        'whatsapp' => ['meta_access_token', 'meta_verify_token', 'msg91_auth_key'],
+        'payments' => ['cashfree_app_id', 'cashfree_secret_key', 'cashfree_webhook_secret'],
+        'onesignal' => ['app_id', 'rest_api_key', 'user_auth_key'],
+    ];
+
+    protected ?array $sectionCache = null;
+
+    public function all(): array
+    {
+        return collect(array_keys(self::DEFAULTS))
+            ->mapWithKeys(fn (string $section) => [$section => $this->section($section)])
+            ->all();
+    }
+
+    public function section(string $section): array
+    {
+        if (! array_key_exists($section, self::DEFAULTS)) {
+            return [];
+        }
+
+        if ($this->sectionCache !== null && array_key_exists($section, $this->sectionCache)) {
+            return $this->sectionCache[$section];
+        }
+
+        $value = $this->readValue($section);
+        $resolved = array_merge(self::DEFAULTS[$section], Arr::only($value, array_keys(self::DEFAULTS[$section])));
+        $resolved = $this->normalizeSection($section, $resolved);
+
+        $this->sectionCache ??= [];
+        $this->sectionCache[$section] = $resolved;
+
+        return $resolved;
+    }
+
+    public function save(string $section, array $payload): array
+    {
+        if (! array_key_exists($section, self::DEFAULTS)) {
+            return [];
+        }
+
+        $current = $this->section($section);
+        $merged = array_merge($current, Arr::only($payload, array_keys(self::DEFAULTS[$section])));
+
+        $record = $this->recordFor($section) ?? new SystemSetting([
+            'group' => self::GROUP,
+            'key' => $this->recordKey($section),
+        ]);
+
+        $record->value = $this->encryptSecrets($section, $merged);
+        $record->save();
+
+        $this->sectionCache = null;
+
+        return $this->section($section);
+    }
+
+    public function storeImage(UploadedFile $file, string $prefix): string
+    {
+        $extension = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'png');
+
+        return $file->storeAs('platform-settings', $prefix.'-'.time().'.'.$extension, 'public');
+    }
+
+    public function publicBranding(): array
+    {
+        $branding = $this->section('branding');
+
+        return [
+            'website_name' => $branding['website_name'],
+            'website_title' => $branding['website_title'],
+            'website_tagline' => $branding['website_tagline'],
+            'website_meta_description' => $branding['website_meta_description'],
+            'website_logo_url' => $this->assetUrl($branding['website_logo_path']),
+            'app_name' => $branding['app_name'],
+            'app_title' => $branding['app_title'],
+            'app_tagline' => $branding['app_tagline'],
+            'app_logo_url' => $this->assetUrl($branding['app_logo_path']),
+            'favicon_url' => $this->assetUrl($branding['favicon_path']),
+            'brand_initial' => strtoupper(substr(trim((string) $branding['website_name']) ?: 'V', 0, 1)),
+        ];
+    }
+
+    public function applyRuntimeConfig(): void
+    {
+        $branding = $this->publicBranding();
+        $ai = $this->section('ai');
+        $smtp = $this->section('smtp');
+        $whatsapp = $this->section('whatsapp');
+        $payments = $this->section('payments');
+        $onesignal = $this->section('onesignal');
+        $whatsappCatalog = app(WhatsAppTemplateCatalog::class)->definitions($whatsapp['template_language'] ?: 'en_US');
+
+        config([
+            'app.name' => $branding['website_name'],
+            'services.platform.branding' => $branding,
+            'services.ai.active_provider' => $ai['active_provider'],
+            'services.ai.live_cost' => (int) $ai['live_ai_cost'],
+            'services.ai.openai' => [
+                'api_key' => $ai['openai_api_key'],
+                'model' => $ai['openai_model'],
+                'endpoint' => $ai['openai_endpoint'],
+                'timeout' => (int) $ai['openai_timeout'],
+                'temperature' => (float) $ai['openai_temperature'],
+                'max_output_tokens' => (int) $ai['openai_max_output_tokens'],
+            ],
+            'vini.gemini.enabled' => $ai['active_provider'] === 'gemini' && filled($ai['gemini_api_key']),
+            'vini.gemini.api_key' => $ai['gemini_api_key'],
+            'vini.gemini.model' => $ai['gemini_model'],
+            'vini.gemini.endpoint' => $ai['gemini_endpoint'],
+            'vini.gemini.timeout' => (int) $ai['gemini_timeout'],
+            'vini.gemini.temperature' => (float) $ai['gemini_temperature'],
+            'vini.gemini.max_output_tokens' => (int) $ai['gemini_max_output_tokens'],
+            'vini.gemini.current_affairs_search_enabled' => (bool) $ai['gemini_search_enabled'],
+            'vini.credits.gemini_cost' => (int) $ai['live_ai_cost'],
+            'services.whatsapp' => [
+                'active_provider' => $whatsapp['active_provider'],
+                'template_language' => $whatsapp['template_language'],
+                'meta_template_namespace' => $whatsapp['meta_template_namespace'],
+                'marketing_enabled' => false,
+                'templates' => $whatsappCatalog,
+                'meta' => [
+                    'enabled' => (bool) $whatsapp['meta_enabled'],
+                    'access_token' => $whatsapp['meta_access_token'],
+                    'phone_number_id' => $whatsapp['meta_phone_number_id'],
+                    'business_account_id' => $whatsapp['meta_business_account_id'],
+                    'verify_token' => $whatsapp['meta_verify_token'],
+                    'graph_version' => $whatsapp['meta_graph_version'],
+                ],
+                'msg91' => [
+                    'enabled' => (bool) $whatsapp['msg91_enabled'],
+                    'auth_key' => $whatsapp['msg91_auth_key'],
+                    'sender_id' => $whatsapp['msg91_sender_id'],
+                    'template_id' => $whatsapp['msg91_template_id'],
+                    'endpoint' => $whatsapp['msg91_endpoint'],
+                    'template_ids' => $whatsapp['msg91_template_ids'],
+                ],
+            ],
+            'services.msg91' => [
+                'authkey' => $whatsapp['msg91_auth_key'],
+                'number' => $whatsapp['msg91_sender_id'],
+                'endpoint' => $whatsapp['msg91_endpoint'],
+                'timeout' => 20,
+            ],
+            'services.cashfree' => [
+                'enabled' => (bool) $payments['cashfree_enabled'],
+                'app_id' => $payments['cashfree_app_id'],
+                'secret_key' => $payments['cashfree_secret_key'],
+                'environment' => $payments['cashfree_environment'],
+                'return_url' => $payments['cashfree_return_url'],
+                'notify_url' => $payments['cashfree_notify_url'],
+                'webhook_secret' => $payments['cashfree_webhook_secret'],
+                'upgrade_mode' => $payments['upgrade_mode'],
+            ],
+            'services.onesignal' => [
+                'enabled' => (bool) $onesignal['enabled'],
+                'app_id' => $onesignal['app_id'],
+                'rest_api_key' => $onesignal['rest_api_key'],
+                'user_auth_key' => $onesignal['user_auth_key'],
+                'android_channel_id' => $onesignal['android_channel_id'],
+            ],
+            'services.mailbox' => [
+                'incoming' => [
+                    'enabled' => (bool) $smtp['imap_enabled'],
+                    'host' => $smtp['imap_host'],
+                    'port' => (int) $smtp['imap_port'],
+                    'encryption' => $smtp['imap_encryption'] ?: null,
+                    'username' => $smtp['imap_username'] ?: null,
+                    'password' => $smtp['imap_password'] ?: null,
+                    'timeout' => (int) $smtp['imap_timeout'],
+                ],
+                'outgoing' => [
+                    'enabled' => (bool) $smtp['enabled'],
+                    'host' => $smtp['host'],
+                    'port' => (int) $smtp['port'],
+                    'encryption' => $smtp['encryption'] ?: null,
+                    'username' => $smtp['username'] ?: null,
+                    'password' => $smtp['password'] ?: null,
+                    'timeout' => (int) $smtp['timeout'],
+                    'from_name' => $smtp['from_name'] ?: $branding['website_name'],
+                    'from_address' => $smtp['from_address'] ?: 'noreply@vertexexam.ai',
+                ],
+            ],
+        ]);
+
+        if (! $smtp['enabled']) {
+            return;
+        }
+
+        config([
+            'mail.default' => 'smtp',
+            'mail.mailers.smtp.transport' => 'smtp',
+            'mail.mailers.smtp.scheme' => $smtp['encryption'] === 'ssl' ? 'smtps' : null,
+            'mail.mailers.smtp.host' => $smtp['host'],
+            'mail.mailers.smtp.port' => (int) $smtp['port'],
+            'mail.mailers.smtp.encryption' => $smtp['encryption'] ?: null,
+            'mail.mailers.smtp.username' => $smtp['username'] ?: null,
+            'mail.mailers.smtp.password' => $smtp['password'] ?: null,
+            'mail.mailers.smtp.timeout' => (int) $smtp['timeout'],
+            'mail.from.address' => $smtp['from_address'] ?: 'noreply@vertexexam.ai',
+            'mail.from.name' => $smtp['from_name'] ?: $branding['website_name'],
+        ]);
+    }
+
+    protected function readValue(string $section): array
+    {
+        try {
+            if (! Schema::hasTable('system_settings')) {
+                return [];
+            }
+
+            $record = $this->recordFor($section);
+            if (! $record || ! is_array($record->value)) {
+                return [];
+            }
+
+            return $this->decryptSecrets($section, $record->value);
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    protected function recordFor(string $section): ?SystemSetting
+    {
+        return SystemSetting::query()
+            ->where('key', $this->recordKey($section))
+            ->first();
+    }
+
+    protected function recordKey(string $section): string
+    {
+        return 'platform_settings.'.$section;
+    }
+
+    protected function encryptSecrets(string $section, array $payload): array
+    {
+        foreach (self::SECRET_FIELDS[$section] ?? [] as $field) {
+            $value = $payload[$field] ?? '';
+            $payload[$field] = $value === ''
+                ? ''
+                : ['encrypted' => true, 'payload' => Crypt::encryptString((string) $value)];
+        }
+
+        return $payload;
+    }
+
+    protected function decryptSecrets(string $section, array $payload): array
+    {
+        foreach (self::SECRET_FIELDS[$section] ?? [] as $field) {
+            $value = $payload[$field] ?? '';
+            if (! is_array($value) || ! ($value['encrypted'] ?? false) || ! isset($value['payload'])) {
+                continue;
+            }
+
+            try {
+                $payload[$field] = Crypt::decryptString((string) $value['payload']);
+            } catch (Throwable) {
+                $payload[$field] = '';
+            }
+        }
+
+        return $payload;
+    }
+
+    protected function assetUrl(?string $path): ?string
+    {
+        if (! $path) {
+            return null;
+        }
+
+        return asset('storage/'.$path);
+    }
+
+    protected function normalizeSection(string $section, array $resolved): array
+    {
+        if ($section !== 'whatsapp') {
+            return $resolved;
+        }
+
+        $templateIds = array_merge(
+            self::DEFAULTS['whatsapp']['msg91_template_ids'],
+            (array) ($resolved['msg91_template_ids'] ?? [])
+        );
+
+        if (
+            ($templateIds['vertex_otp_register'] ?? '') === ''
+            && filled($templateIds['vertex_otp_login'] ?? '')
+        ) {
+            $templateIds['vertex_otp_register'] = $templateIds['vertex_otp_login'];
+        }
+
+        unset($templateIds['vertex_otp_login']);
+
+        $resolved['msg91_template_ids'] = $templateIds;
+
+        return $resolved;
+    }
+}

@@ -67,12 +67,6 @@ class MockService
 
     public function start(User $user, MockTest $mockTest): MockAttempt
     {
-        $guard = app(PlanService::class)->guardMock($user);
-
-        if (! $guard['allowed']) {
-            throw ValidationException::withMessages(['plan' => $guard['message']]);
-        }
-
         $existing = MockAttempt::query()
             ->where('user_id', $user->id)
             ->where('mock_test_id', $mockTest->id)
@@ -82,6 +76,12 @@ class MockService
 
         if ($existing) {
             return $this->load($existing);
+        }
+
+        $guard = app(PlanService::class)->guardMock($user, $mockTest);
+
+        if (! $guard['allowed']) {
+            throw ValidationException::withMessages(['plan' => $guard['message']]);
         }
 
         $attempt = MockAttempt::create([
@@ -261,6 +261,12 @@ class MockService
         ]);
 
         $this->syncWeaknessArtifacts($attempt->fresh(['mockTest', 'user']), $compiled['analysis']);
+
+        try {
+            app(WhatsApp\WhatsAppManager::class)->sendResultReady($attempt->fresh(['mockTest', 'user']));
+        } catch (\Throwable) {
+            // Result availability should not fail just because WhatsApp delivery fails.
+        }
 
         return $this->load($attempt->fresh());
     }
