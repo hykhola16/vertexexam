@@ -57,6 +57,30 @@ Route::middleware('auth')->group(function () {
         ->name('student.app');
 });
 
+Route::prefix('student-api')->middleware(['force-json', 'auth'])->group(function () {
+    Route::get('/bootstrap', [\App\Http\Controllers\Api\StudentApiController::class, 'bootstrap']);
+    Route::put('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'updateProfile']);
+    Route::put('/password', [\App\Http\Controllers\Api\StudentApiController::class, 'updatePassword']);
+    Route::get('/doubts', [\App\Http\Controllers\Api\CommunityController::class, 'index']);
+    Route::post('/doubt', [\App\Http\Controllers\Api\CommunityController::class, 'store']);
+    Route::get('/doubt/{doubt}', [\App\Http\Controllers\Api\CommunityController::class, 'show']);
+    Route::post('/reply', [\App\Http\Controllers\Api\CommunityController::class, 'reply']);
+    Route::post('/upvote', [\App\Http\Controllers\Api\CommunityController::class, 'upvote']);
+    Route::post('/mark-solved', [\App\Http\Controllers\Api\CommunityController::class, 'markSolved']);
+    Route::post('/practice-sessions', [\App\Http\Controllers\Api\PracticeSessionController::class, 'store']);
+    Route::get('/practice-sessions/{practiceSession}', [\App\Http\Controllers\Api\PracticeSessionController::class, 'show']);
+    Route::post('/practice-sessions/{practiceSession}/answer', [\App\Http\Controllers\Api\PracticeSessionController::class, 'answer']);
+    Route::post('/practice-sessions/{practiceSession}/complete', [\App\Http\Controllers\Api\PracticeSessionController::class, 'complete']);
+    Route::post('/mock-tests/{mockTest}/start', [\App\Http\Controllers\Api\MockAttemptController::class, 'store']);
+    Route::get('/mock-attempts/{mockAttempt}', [\App\Http\Controllers\Api\MockAttemptController::class, 'show']);
+    Route::post('/mock-attempts/{mockAttempt}/answer', [\App\Http\Controllers\Api\MockAttemptController::class, 'answer']);
+    Route::post('/mock-attempts/{mockAttempt}/pause', [\App\Http\Controllers\Api\MockAttemptController::class, 'pause']);
+    Route::post('/mock-attempts/{mockAttempt}/resume', [\App\Http\Controllers\Api\MockAttemptController::class, 'resume']);
+    Route::post('/mock-attempts/{mockAttempt}/violation', [\App\Http\Controllers\Api\MockAttemptController::class, 'violation']);
+    Route::post('/mock-attempts/{mockAttempt}/submit', [\App\Http\Controllers\Api\MockAttemptController::class, 'submit']);
+    Route::post('/v1/ai/chat', [\App\Http\Controllers\Api\ViniChatController::class, 'chat']);
+});
+
 Route::post('/payments/cashfree/webhook', [BillingController::class, 'cashfreeWebhook'])->name('billing.cashfree.webhook');
 
 Route::middleware('auth')->group(function () {

@@ -1,7 +1,12 @@
 import axios from 'axios';
 
+const apiBase = document
+    .querySelector('meta[name="student-api-base"]')
+    ?.getAttribute('content')
+    ?.replace(/\/$/, '') || '/student-api';
+
 export async function loadBootstrap() {
-    const { data } = await axios.get('/api/student/bootstrap');
+    const { data } = await axios.get(`${apiBase}/bootstrap`);
     return data;
 }
 
@@ -11,16 +16,16 @@ export async function updateProfile(payload) {
             payload.append('_method', 'PUT');
         }
 
-        const { data } = await axios.post('/api/student/profile', payload);
+        const { data } = await axios.post(`${apiBase}/profile`, payload);
         return data;
     }
 
-    const { data } = await axios.put('/api/student/profile', payload);
+    const { data } = await axios.put(`${apiBase}/profile`, payload);
     return data;
 }
 
 export async function updateStudentPassword(payload) {
-    const { data } = await axios.put('/api/student/password', payload);
+    const { data } = await axios.put(`${apiBase}/password`, payload);
     return data;
 }
 
@@ -30,90 +35,90 @@ export async function logoutStudent() {
 }
 
 export async function startPractice(payload) {
-    const { data } = await axios.post('/api/practice-sessions', payload);
+    const { data } = await axios.post(`${apiBase}/practice-sessions`, payload);
     return data;
 }
 
 export async function answerPractice(sessionId, payload) {
-    const { data } = await axios.post(`/api/practice-sessions/${sessionId}/answer`, payload);
+    const { data } = await axios.post(`${apiBase}/practice-sessions/${sessionId}/answer`, payload);
     return data;
 }
 
 export async function completePractice(sessionId) {
-    const { data } = await axios.post(`/api/practice-sessions/${sessionId}/complete`);
+    const { data } = await axios.post(`${apiBase}/practice-sessions/${sessionId}/complete`);
     return data;
 }
 
 export async function startMock(mockId) {
-    const { data } = await axios.post(`/api/mock-tests/${mockId}/start`);
+    const { data } = await axios.post(`${apiBase}/mock-tests/${mockId}/start`);
     return data;
 }
 
 export async function loadMockAttempt(mockAttemptId) {
-    const { data } = await axios.get(`/api/mock-attempts/${mockAttemptId}`);
+    const { data } = await axios.get(`${apiBase}/mock-attempts/${mockAttemptId}`);
     return data;
 }
 
 export async function answerMock(mockAttemptId, payload) {
-    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/answer`, payload);
+    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/answer`, payload);
     return data;
 }
 
 export async function pauseMock(mockAttemptId) {
-    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/pause`);
+    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/pause`);
     return data;
 }
 
 export async function resumeMock(mockAttemptId) {
-    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/resume`);
+    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/resume`);
     return data;
 }
 
 export async function registerMockViolation(mockAttemptId) {
-    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/violation`);
+    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/violation`);
     return data;
 }
 
 export async function submitMock(mockAttemptId) {
-    const { data } = await axios.post(`/api/mock-attempts/${mockAttemptId}/submit`);
+    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/submit`);
     return data;
 }
 
 export async function loadDoubts(params = {}) {
-    const { data } = await axios.get('/api/doubts', { params });
+    const { data } = await axios.get(`${apiBase}/doubts`, { params });
     return data;
 }
 
 export async function createDoubt(payload) {
-    const { data } = await axios.post('/api/doubt', payload, {
+    const { data } = await axios.post(`${apiBase}/doubt`, payload, {
         headers: { 'Content-Type': 'multipart/form-data' },
     });
     return data;
 }
 
 export async function loadDoubtThread(doubtId, params = {}) {
-    const { data } = await axios.get(`/api/doubt/${doubtId}`, { params });
+    const { data } = await axios.get(`${apiBase}/doubt/${doubtId}`, { params });
     return data;
 }
 
 export async function createReply(payload) {
-    const { data } = await axios.post('/api/reply', payload, {
+    const { data } = await axios.post(`${apiBase}/reply`, payload, {
         headers: { 'Content-Type': 'multipart/form-data' },
     });
     return data;
 }
 
 export async function toggleCommunityUpvote(payload) {
-    const { data } = await axios.post('/api/upvote', payload);
+    const { data } = await axios.post(`${apiBase}/upvote`, payload);
     return data;
 }
 
 export async function toggleSolved(doubtId) {
-    const { data } = await axios.post('/api/mark-solved', { doubt_id: doubtId });
+    const { data } = await axios.post(`${apiBase}/mark-solved`, { doubt_id: doubtId });
     return data;
 }
 
 export async function sendAiMessage(payload) {
-    const { data } = await axios.post('/api/v1/ai/chat', payload);
+    const { data } = await axios.post(`${apiBase}/v1/ai/chat`, payload);
     return data;
 }
