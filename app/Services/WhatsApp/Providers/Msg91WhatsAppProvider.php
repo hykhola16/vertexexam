@@ -41,7 +41,7 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         $mappedTemplateName = (string) (config('services.whatsapp.msg91.template_ids.'.$template['name'])
             ?: $template['name']);
         $endpoint = $this->endpoint();
-        $templateComponents = $this->mapTemplateVariables((string) $template['name'], $bindings);
+        $templateComponents = $this->mapTemplateVariables((string) $template['name'], $bindings, $context);
 
         $payload = [
             'integrated_number' => $this->integratedNumber(),
@@ -134,7 +134,7 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         }
     }
 
-    protected function mapTemplateVariables(string $templateName, array $variables): array
+    protected function mapTemplateVariables(string $templateName, array $variables, array $context = []): array
     {
         $payload = [];
 
@@ -151,6 +151,14 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
             $payload['body_'.$index] = [
                 'type' => 'text',
                 'value' => (string) $value,
+            ];
+        }
+
+        if ($templateName === 'vertex_otp_register' && ($verificationUrl = $this->registrationVerificationUrl($context))) {
+            $payload['button_1'] = [
+                'subtype' => 'url',
+                'type' => 'text',
+                'value' => $verificationUrl,
             ];
         }
 
@@ -258,5 +266,20 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         }
 
         return substr($phone, 0, 2).str_repeat('*', max(4, $length - 4)).substr($phone, -2);
+    }
+
+    protected function registrationVerificationUrl(array $context): ?string
+    {
+        $verificationUrl = trim((string) ($context['verification_url'] ?? ''));
+        if ($verificationUrl !== '') {
+            return $verificationUrl;
+        }
+
+        $verificationToken = trim((string) ($context['verification_token'] ?? ''));
+        if ($verificationToken === '') {
+            return null;
+        }
+
+        return route('register.verify', ['token' => $verificationToken]);
     }
 }
