@@ -77,6 +77,7 @@ class RegistrationVerificationService
             'status' => 'pending',
             'verified_at' => null,
         ]);
+        $this->ensureShortToken($verification);
 
         [$channel, $destination] = $this->dispatchOtp($verification);
 
@@ -161,7 +162,10 @@ class RegistrationVerificationService
     public function fromToken(string $token): RegistrationVerification
     {
         return RegistrationVerification::query()
-            ->where('public_token', $token)
+            ->where(function ($query) use ($token) {
+                $query->where('public_token', $token)
+                    ->orWhere('meta->short_token', $token);
+            })
             ->firstOrFail();
     }
 
@@ -195,6 +199,7 @@ class RegistrationVerificationService
             [
             'event' => 'registration_otp',
             'verification_token' => $verification->public_token,
+            'verification_button_token' => $this->shortToken($verification),
             ],
         );
 
@@ -289,5 +294,26 @@ class RegistrationVerificationService
     protected function generateOtp(): string
     {
         return str_pad((string) random_int(0, 999999), self::OTP_LENGTH, '0', STR_PAD_LEFT);
+    }
+
+    protected function ensureShortToken(RegistrationVerification $verification): void
+    {
+        if ($this->shortToken($verification) !== null) {
+            return;
+        }
+
+        $meta = (array) ($verification->meta ?? []);
+
+        do {
+            $shortToken = Str::upper(Str::random(12));
+        } while (RegistrationVerification::query()->where('meta->short_token', $shortToken)->exists());
+
+        $meta['short_token'] = $shortToken;
+        $verification->meta = $meta;
+    }
+
+    protected function shortToken(RegistrationVerification $verification): ?string
+    {
+        return data_get($verification->meta ?? [], 'short_token');
     }
 }

@@ -275,11 +275,16 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
             return $verificationUrl;
         }
 
+        $buttonToken = trim((string) ($context['verification_button_token'] ?? ''));
+        if ($buttonToken !== '') {
+            return $buttonToken;
+        }
+
         $verificationToken = trim((string) ($context['verification_token'] ?? ''));
         if ($verificationToken === '') {
             return null;
         }
 
-        return route('register.verify', ['token' => $verificationToken]);
+        return $verificationToken;
     }
 }
