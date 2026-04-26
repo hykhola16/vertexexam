@@ -41,23 +41,38 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         $mappedTemplateName = (string) (config('services.whatsapp.msg91.template_ids.'.$template['name'])
             ?: $template['name']);
         $endpoint = $this->endpoint();
-        $templateData = $this->mapTemplateVariables($bindings);
+        $templateComponents = $this->mapTemplateVariables($mappedTemplateName, $bindings);
 
         $payload = [
             'integrated_number' => $this->integratedNumber(),
             'content_type' => 'template',
-            'payload' => [[
-                'to' => $phone,
+            'payload' => [
+                'messaging_product' => 'whatsapp',
                 'type' => 'template',
                 'template' => [
                     'name' => $mappedTemplateName,
-                    'language' => $template['language'] ?? config('services.whatsapp.template_language', 'en_US'),
-                    'data' => $templateData,
+                    'language' => [
+                        'code' => $this->languageCode($template),
+                        'policy' => 'deterministic',
+                    ],
+                    'namespace' => $this->namespace(),
+                    'to_and_components' => [[
+                        'to' => [$phone],
+                        'components' => $templateComponents,
+                    ]],
                 ],
-            ]],
+            ],
         ];
 
         try {
+            Log::info('MSG91 WhatsApp final payload prepared.', [
+                'endpoint' => $endpoint,
+                'template_name' => $mappedTemplateName,
+                'authkey' => $this->maskSecret($this->authKey()),
+                'payload' => $this->sanitizePayloadForLogs($payload),
+                'context' => $context,
+            ]);
+
             $response = Http::withHeaders([
                 'Content-Type' => 'application/json',
                 'authkey' => $this->authKey(),
@@ -73,9 +88,10 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                 Log::warning('MSG91 WhatsApp request failed.', [
                     'endpoint' => $endpoint,
                     'template_name' => $mappedTemplateName,
-                    'phone' => $phone,
+                    'phone' => $this->maskPhone($phone),
                     'http_status' => $response->status(),
                     'response_body' => $responseText,
+                    'payload' => $this->sanitizePayloadForLogs($payload),
                     'context' => $context,
                 ]);
 
@@ -89,7 +105,7 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
             Log::info('MSG91 WhatsApp request succeeded.', [
                 'endpoint' => $endpoint,
                 'template_name' => $mappedTemplateName,
-                'phone' => $phone,
+                'phone' => $this->maskPhone($phone),
                 'http_status' => $response->status(),
                 'context' => $context,
             ]);
@@ -106,9 +122,10 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
             Log::error('MSG91 WhatsApp transport exception.', [
                 'endpoint' => $endpoint,
                 'template_name' => $mappedTemplateName,
-                'phone' => $phone,
+                'phone' => $this->maskPhone($phone),
                 'exception_class' => $exception::class,
                 'message' => $exception->getMessage(),
+                'payload' => $this->sanitizePayloadForLogs($payload),
                 'context' => $context,
             ]);
 
@@ -116,9 +133,13 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         }
     }
 
-    protected function mapTemplateVariables(array $variables): array
+    protected function mapTemplateVariables(string $templateName, array $variables): array
     {
         $payload = [];
+
+        if ($templateName === 'vertex_otp_register') {
+            $variables = array_slice($variables, 0, 1, true);
+        }
 
         foreach ($variables as $key => $value) {
             $index = is_numeric($key) ? (int) $key : null;
@@ -126,7 +147,10 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                 continue;
             }
 
-            $payload['body_'.$index] = (string) $value;
+            $payload['body_'.$index] = [
+                'type' => 'text',
+                'value' => (string) $value,
+            ];
         }
 
         ksort($payload);
@@ -158,5 +182,57 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
     protected function timeout(): int
     {
         return (int) (config('services.msg91.timeout') ?: 20);
+    }
+
+    protected function namespace(): string
+    {
+        return (string) (config('services.whatsapp.msg91.namespace')
+            ?: config('services.whatsapp.meta_template_namespace')
+            ?: '');
+    }
+
+    protected function languageCode(array $template): string
+    {
+        $language = (string) ($template['language'] ?? config('services.whatsapp.template_language', 'en_US'));
+        $code = strtolower(strtok($language, '_') ?: 'en');
+
+        return $code !== '' ? $code : 'en';
+    }
+
+    protected function sanitizePayloadForLogs(array $payload): array
+    {
+        $sanitized = $payload;
+        $phones = data_get($sanitized, 'payload.template.to_and_components.0.to', []);
+
+        if (is_array($phones)) {
+            data_set($sanitized, 'payload.template.to_and_components.0.to', array_map(
+                fn ($phone) => $this->maskPhone((string) $phone),
+                $phones
+            ));
+        }
+
+        return $sanitized;
+    }
+
+    protected function maskSecret(string $secret): string
+    {
+        $length = strlen($secret);
+
+        if ($length <= 8) {
+            return str_repeat('*', max(4, $length));
+        }
+
+        return substr($secret, 0, 4).str_repeat('*', max(4, $length - 8)).substr($secret, -4);
+    }
+
+    protected function maskPhone(string $phone): string
+    {
+        $length = strlen($phone);
+
+        if ($length <= 4) {
+            return str_repeat('*', $length);
+        }
+
+        return substr($phone, 0, 2).str_repeat('*', max(4, $length - 4)).substr($phone, -2);
     }
 }

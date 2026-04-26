@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\SystemHealthController;
 use App\Http\Controllers\Admin\StudentController;
 use App\Http\Controllers\Admin\MockManagerController;
 use App\Http\Controllers\Admin\TopicController;
+use App\Http\Controllers\BillingController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Student\StudentShellController;
@@ -46,10 +47,17 @@ Route::middleware('auth')->group(function () {
             : redirect()->route('student.app');
     })->name('dashboard');
 
+    Route::get('/upgrade/plans', [BillingController::class, 'index'])->name('billing.plans');
+    Route::post('/payments/cashfree/orders', [BillingController::class, 'createCashfreeOrder'])->name('billing.cashfree.create');
+    Route::get('/payments/cashfree/checkout/{paymentOrder}', [BillingController::class, 'checkout'])->name('billing.cashfree.checkout');
+    Route::get('/payments/cashfree/return/{paymentOrder}', [BillingController::class, 'cashfreeReturn'])->name('billing.cashfree.return');
+
     Route::get('/app/{any?}', StudentShellController::class)
         ->where('any', '.*')
         ->name('student.app');
 });
+
+Route::post('/payments/cashfree/webhook', [BillingController::class, 'cashfreeWebhook'])->name('billing.cashfree.webhook');
 
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

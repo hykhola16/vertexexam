@@ -246,13 +246,15 @@ class SettingsController extends Controller
             'cashfree_app_id' => ['nullable', 'string', 'max:190'],
             'cashfree_secret_key' => ['nullable', 'string', 'max:255'],
             'cashfree_environment' => ['required', Rule::in(['sandbox', 'live'])],
-            'cashfree_return_url' => ['nullable', 'url', 'max:255'],
+            'cashfree_return_url' => ['nullable', 'string', 'max:255'],
             'cashfree_notify_url' => ['nullable', 'url', 'max:255'],
             'cashfree_webhook_secret' => ['nullable', 'string', 'max:255'],
             'upgrade_mode' => ['required', Rule::in(['website_redirect'])],
         ]);
 
         $data['cashfree_enabled'] = $request->boolean('cashfree_enabled');
+        $data['cashfree_return_url'] = trim((string) ($data['cashfree_return_url'] ?? '')) ?: url('/payments/cashfree/return/{payment_order_id}');
+        $data['cashfree_notify_url'] = trim((string) ($data['cashfree_notify_url'] ?? '')) ?: route('billing.cashfree.webhook');
 
         $platformSettings->save('payments', $data);
 

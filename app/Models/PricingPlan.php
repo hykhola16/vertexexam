@@ -44,4 +44,9 @@ class PricingPlan extends Model
     {
         return $this->hasMany(Subscription::class);
     }
+
+    public function paymentOrders(): HasMany
+    {
+        return $this->hasMany(PaymentOrder::class);
+    }
 }

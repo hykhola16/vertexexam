@@ -101,6 +101,11 @@ class User extends Authenticatable
         return $this->hasMany(Subscription::class);
     }
 
+    public function paymentOrders(): HasMany
+    {
+        return $this->hasMany(PaymentOrder::class);
+    }
+
     public function referrals(): HasMany
     {
         return $this->hasMany(Referral::class, 'referrer_id');

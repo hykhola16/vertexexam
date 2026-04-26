@@ -2,6 +2,7 @@
 
 namespace App\Services\Monitoring;
 
+use App\Models\PaymentOrder;
 use App\Models\Subscription;
 use App\Models\ViniLog;
 use Carbon\Carbon;
@@ -273,9 +274,9 @@ class SystemMetricService
         try {
             $cutoff = $checkedAt->copy()->subMinutes(15);
 
-            return Subscription::query()
+            return PaymentOrder::query()
                 ->where('created_at', '>=', $cutoff)
-                ->whereIn('status', ['failed', 'payment_failed', 'cancelled'])
+                ->whereIn('status', ['failed', 'payment_failed', 'cancelled', 'expired', 'user_dropped'])
                 ->count();
         } catch (Throwable $exception) {
             Log::warning('System monitoring payment failure scan failed.', [

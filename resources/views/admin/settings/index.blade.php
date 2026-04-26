@@ -695,11 +695,13 @@
             <div class="grid gap-4 md:grid-cols-2">
                 <label class="admin-filter-field">
                     <span>Return URL</span>
-                    <input class="admin-input" type="url" name="cashfree_return_url" value="{{ old('cashfree_return_url', $payments['cashfree_return_url']) }}">
+                    <input class="admin-input" type="text" name="cashfree_return_url" value="{{ old('cashfree_return_url', $payments['cashfree_return_url']) }}">
+                    <small class="mt-2 block text-xs text-slate-400">Recommended: {{ url('/payments/cashfree/return/{payment_order_id}') }}</small>
                 </label>
                 <label class="admin-filter-field">
                     <span>Notify / Webhook URL</span>
                     <input class="admin-input" type="url" name="cashfree_notify_url" value="{{ old('cashfree_notify_url', $payments['cashfree_notify_url']) }}">
+                    <small class="mt-2 block text-xs text-slate-400">Recommended: {{ route('billing.cashfree.webhook') }}</small>
                 </label>
             </div>
 

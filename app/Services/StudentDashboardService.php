@@ -105,6 +105,7 @@ class StudentDashboardService
                 'discount_price' => $planItem->discount_price,
                 'duration_days' => $planItem->duration_days,
                 'features' => $planItem->features ?? [],
+                'website_upgrade_url' => route('billing.plans', ['plan' => $planItem->id]),
             ])
             ->values();
 
