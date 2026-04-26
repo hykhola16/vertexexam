@@ -474,12 +474,26 @@
                     <div class="mt-4 space-y-4">
                         <label class="admin-filter-field">
                             <span>Auth Key</span>
-                            <input class="admin-input" type="password" name="msg91_auth_key" value="{{ old('msg91_auth_key', $whatsapp['msg91_auth_key']) }}">
+                            <input
+                                class="admin-input"
+                                type="password"
+                                name="msg91_auth_key"
+                                value="{{ old('msg91_auth_key', $whatsapp['msg91_auth_key']) }}"
+                                autocomplete="new-password"
+                                data-persisted-value="{{ old('msg91_auth_key', $whatsapp['msg91_auth_key']) }}"
+                            >
                         </label>
                         <div class="grid gap-4 md:grid-cols-2">
                             <label class="admin-filter-field">
                                 <span>Sender ID</span>
-                                <input class="admin-input" type="text" name="msg91_sender_id" value="{{ old('msg91_sender_id', $whatsapp['msg91_sender_id']) }}">
+                                <input
+                                    class="admin-input"
+                                    type="text"
+                                    name="msg91_sender_id"
+                                    value="{{ old('msg91_sender_id', $whatsapp['msg91_sender_id']) }}"
+                                    autocomplete="off"
+                                    data-persisted-value="{{ old('msg91_sender_id', $whatsapp['msg91_sender_id']) }}"
+                                >
                             </label>
                             <label class="admin-filter-field">
                                 <span>Template ID</span>
@@ -808,6 +822,14 @@
                 target.replaceWith(image);
                 image.id = targetId;
             });
+        });
+
+        document.querySelectorAll('[data-persisted-value]').forEach((input) => {
+            const persistedValue = input.dataset.persistedValue ?? '';
+
+            if (input.value === '' && persistedValue !== '') {
+                input.value = persistedValue;
+            }
         });
     </script>
 </x-layouts.admin>

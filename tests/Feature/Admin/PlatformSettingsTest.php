@@ -226,6 +226,12 @@ class PlatformSettingsTest extends TestCase
         $this->assertSame('v23.0', data_get($record->value, 'meta_graph_version'));
         $this->assertSame('MSG91-OTP', data_get($record->value, 'msg91_template_ids.vertex_otp_register'));
         $this->assertSame('', data_get($record->value, 'msg91_template_ids.vertex_payment_success'));
+
+        $page = $this->actingAs($admin)->get(route('admin.settings.index'));
+
+        $page->assertOk();
+        $page->assertSee('data-persisted-value="msg91-key"', false);
+        $page->assertSee('data-persisted-value="VERTEX"', false);
     }
 
     public function test_admin_can_run_whatsapp_diagnostics_from_settings(): void
