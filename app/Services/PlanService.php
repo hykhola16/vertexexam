@@ -20,6 +20,39 @@ class PlanService
 
     protected const TRIAL_SAME_SUBJECT_SECTIONAL_LIMIT = 3;
 
+    protected const DEFAULT_RULES = [
+        PlanType::TRIAL => [
+            'daily_mock_limit' => 1,
+            'weekly_mock_limit' => 7,
+            'daily_random_practice_limit' => 0,
+            'daily_subject_practice_limit' => 25,
+            'hard_only' => true,
+            'ai_enabled' => true,
+            'allowed_modes' => ['subject', 'mixed', 'timed', 'pyq'],
+            'ui_copy' => ['banner' => 'Trial unlocks real hard questions for 2 days.'],
+        ],
+        PlanType::FREE => [
+            'daily_mock_limit' => 0,
+            'weekly_mock_limit' => 1,
+            'daily_random_practice_limit' => 10,
+            'daily_subject_practice_limit' => 0,
+            'hard_only' => false,
+            'ai_enabled' => false,
+            'allowed_modes' => ['mixed'],
+            'ui_copy' => ['banner' => 'Free mode gives 10 daily random questions and one weekly mock.'],
+        ],
+        PlanType::PREMIUM => [
+            'daily_mock_limit' => 20,
+            'weekly_mock_limit' => 100,
+            'daily_random_practice_limit' => 250,
+            'daily_subject_practice_limit' => 250,
+            'hard_only' => false,
+            'ai_enabled' => true,
+            'allowed_modes' => ['subject', 'topic', 'weak_subject', 'mixed', 'timed', 'pyq'],
+            'ui_copy' => ['banner' => 'Premium unlocks full AI mentor, revision engine and analytics depth.'],
+        ],
+    ];
+
     public function syncUserPlan(User $user): string
     {
         if ($user->premium_ends_at && $user->premium_ends_at->isFuture()) {
@@ -48,9 +81,12 @@ class PlanService
 
     public function ruleFor(User $user): PlanAccessRule
     {
-        return PlanAccessRule::query()
-            ->where('plan_type', $this->syncUserPlan($user))
-            ->firstOrFail();
+        $planType = $this->syncUserPlan($user);
+
+        return PlanAccessRule::query()->firstOrCreate(
+            ['plan_type' => $planType],
+            $this->defaultRuleAttributes($planType)
+        );
     }
 
     public function practiceUsage(User $user): array
@@ -298,5 +334,10 @@ class PlanService
             $limit,
             $labels[$kind] ?? 'tests'
         );
+    }
+
+    protected function defaultRuleAttributes(string $planType): array
+    {
+        return self::DEFAULT_RULES[$planType] ?? self::DEFAULT_RULES[PlanType::TRIAL];
     }
 }
