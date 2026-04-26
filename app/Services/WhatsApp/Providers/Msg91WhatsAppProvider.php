@@ -41,7 +41,7 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         $mappedTemplateName = (string) (config('services.whatsapp.msg91.template_ids.'.$template['name'])
             ?: $template['name']);
         $endpoint = $this->endpoint();
-        $templateComponents = $this->mapTemplateVariables($mappedTemplateName, $bindings);
+        $templateComponents = $this->mapTemplateVariables((string) $template['name'], $bindings);
 
         $payload = [
             'integrated_number' => $this->integratedNumber(),
@@ -95,10 +95,11 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                     'context' => $context,
                 ]);
 
-                throw new RuntimeException(sprintf(
-                    'MSG91 request failed with status %s. Response: %s',
+                throw new RuntimeException($this->buildFailureMessage(
                     $response->status(),
-                    $responseText !== '' ? $responseText : 'empty response body'
+                    $responseText,
+                    (string) $template['name'],
+                    $mappedTemplateName
                 ));
             }
 
@@ -156,6 +157,29 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         ksort($payload);
 
         return $payload;
+    }
+
+    protected function buildFailureMessage(int $status, string $responseText, string $templateName, string $mappedTemplateName): string
+    {
+        $responseText = $responseText !== '' ? $responseText : 'empty response body';
+
+        if (
+            $templateName === 'vertex_otp_register'
+            && str_contains(strtolower($responseText), 'button at index 0 of type url requires a parameter')
+        ) {
+            return sprintf(
+                'MSG91 request failed with status %s. OTP template "%s" on MSG91 still appears to have a URL button. Use a button-free OTP template and map it under msg91_template_ids.vertex_otp_register. Response: %s',
+                $status,
+                $mappedTemplateName,
+                $responseText
+            );
+        }
+
+        return sprintf(
+            'MSG91 request failed with status %s. Response: %s',
+            $status,
+            $responseText
+        );
     }
 
     protected function authKey(): string
