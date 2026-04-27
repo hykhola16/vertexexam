@@ -253,8 +253,14 @@ class SettingsController extends Controller
         ]);
 
         $data['cashfree_enabled'] = $request->boolean('cashfree_enabled');
-        $data['cashfree_return_url'] = trim((string) ($data['cashfree_return_url'] ?? '')) ?: url('/payments/cashfree/return/{payment_order_id}');
-        $data['cashfree_notify_url'] = trim((string) ($data['cashfree_notify_url'] ?? '')) ?: route('billing.cashfree.webhook');
+        $requestBase = $request->getSchemeAndHttpHost();
+        $appBase = rtrim((string) config('app.url'), '/');
+        $defaultBase = $requestBase && ! in_array(strtolower($request->getHost()), ['127.0.0.1', 'localhost', '::1'], true)
+            ? $requestBase
+            : $appBase;
+
+        $data['cashfree_return_url'] = trim((string) ($data['cashfree_return_url'] ?? '')) ?: $defaultBase.'/payments/cashfree/return/{payment_order_id}';
+        $data['cashfree_notify_url'] = trim((string) ($data['cashfree_notify_url'] ?? '')) ?: $defaultBase.'/payments/cashfree/webhook';
 
         $platformSettings->save('payments', $data);
 

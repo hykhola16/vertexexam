@@ -1,0 +1,316 @@
+<?php
+
+namespace App\Services\Payments;
+
+use App\Models\AiCoinPack;
+use App\Models\PaymentOrder;
+use App\Models\PaymentTransaction;
+use App\Models\PricingPlan;
+use App\Models\Referral;
+use App\Models\Subscription;
+use App\Support\PlanType;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class UpgradePurchaseService
+{
+    public function __construct(
+        protected CoinWalletService $coinWalletService,
+    ) {
+    }
+
+    public function createOrderForPlan($user, PricingPlan $plan, array $context = []): PaymentOrder
+    {
+        return $this->createPendingOrder($user->id, [
+            'pricing_plan_id' => $plan->id,
+            'purchase_type' => 'subscription',
+            'gateway' => 'cashfree',
+            'order_id' => 'VTXCF_'.$user->id.'_'.Str::upper(Str::random(12)),
+            'status' => 'created',
+            'currency' => 'INR',
+            'amount' => (float) ($plan->discount_price ?? $plan->price),
+            'expires_at' => now()->addMinutes(30),
+            'meta' => [
+                'purchase_name' => $plan->name,
+                'purchase_category' => 'subscription',
+                'return_url' => $context['return_url'] ?? null,
+                'checkout_entry' => $context['checkout_context'] ?? 'website',
+                'billing_cycle' => $plan->billing_cycle,
+            ],
+            'checkout_context' => $context['checkout_context'] ?? 'website',
+        ]);
+    }
+
+    public function createOrderForCoinPack($user, AiCoinPack $pack, array $context = []): PaymentOrder
+    {
+        return $this->createPendingOrder($user->id, [
+            'ai_coin_pack_id' => $pack->id,
+            'purchase_type' => 'coins',
+            'gateway' => 'cashfree',
+            'order_id' => 'VTXCF_'.$user->id.'_'.Str::upper(Str::random(12)),
+            'status' => 'created',
+            'currency' => 'INR',
+            'amount' => (float) $pack->price,
+            'expires_at' => now()->addMinutes(30),
+            'meta' => [
+                'purchase_name' => $pack->name,
+                'purchase_category' => 'coins',
+                'coins' => $pack->coins,
+                'bonus_coins' => $pack->bonus_coins,
+                'return_url' => $context['return_url'] ?? null,
+                'checkout_entry' => $context['checkout_context'] ?? 'website',
+            ],
+            'checkout_context' => $context['checkout_context'] ?? 'website',
+        ]);
+    }
+
+    public function reusablePendingOrder(int $userId, string $purchaseType, int $targetId): ?PaymentOrder
+    {
+        $targetColumn = $purchaseType === 'coins' ? 'ai_coin_pack_id' : 'pricing_plan_id';
+
+        return PaymentOrder::query()
+            ->where('user_id', $userId)
+            ->where('purchase_type', $purchaseType)
+            ->where($targetColumn, $targetId)
+            ->whereIn('status', ['created', 'checkout_ready', 'pending'])
+            ->where('expires_at', '>', now())
+            ->latest('id')
+            ->first();
+    }
+
+    public function syncFromOrderFetch(PaymentOrder $paymentOrder, array $gatewayOrder, array $query = []): PaymentOrder
+    {
+        $paymentOrder->forceFill([
+            'cf_order_id' => data_get($gatewayOrder, 'cf_order_id', $paymentOrder->cf_order_id),
+            'payment_session_id' => data_get($gatewayOrder, 'payment_session_id', $paymentOrder->payment_session_id),
+            'gateway_response' => $gatewayOrder,
+            'return_payload' => [
+                'query' => $query,
+                'order' => $gatewayOrder,
+            ],
+        ])->save();
+
+        $status = strtoupper((string) data_get($gatewayOrder, 'order_status', 'ACTIVE'));
+
+        return match ($status) {
+            'PAID' => $this->activateSuccessfulOrder($paymentOrder, [
+                'source' => 'return',
+                'paid_amount' => (float) data_get($gatewayOrder, 'order_amount', $paymentOrder->amount),
+                'payment_reference' => (string) ($query['cf_payment_id'] ?? $query['payment_id'] ?? ''),
+                'payment_message' => (string) ($query['txStatus'] ?? 'Paid via Cashfree'),
+                'paid_at' => now(),
+            ]),
+            'EXPIRED' => $this->markStatus($paymentOrder, 'expired'),
+            'TERMINATED', 'TERMINATION_REQUESTED' => $this->markStatus($paymentOrder, 'cancelled'),
+            default => $this->markStatus($paymentOrder, 'pending'),
+        };
+    }
+
+    public function syncFromWebhook(PaymentOrder $paymentOrder, array $payload): PaymentOrder
+    {
+        $paymentStatus = strtoupper((string) data_get($payload, 'data.payment.payment_status', ''));
+        $paymentTime = data_get($payload, 'data.payment.payment_time');
+
+        $paymentOrder->forceFill([
+            'webhook_payload' => $payload,
+            'payment_reference' => data_get($payload, 'data.payment.cf_payment_id', $paymentOrder->payment_reference),
+            'payment_message' => data_get($payload, 'data.payment.payment_message', $paymentOrder->payment_message),
+            'paid_amount' => (float) data_get($payload, 'data.payment.payment_amount', $paymentOrder->paid_amount ?: $paymentOrder->amount),
+        ])->save();
+
+        return match ($paymentStatus) {
+            'SUCCESS' => $this->activateSuccessfulOrder($paymentOrder, [
+                'source' => 'webhook',
+                'paid_amount' => (float) data_get($payload, 'data.payment.payment_amount', $paymentOrder->amount),
+                'payment_reference' => (string) data_get($payload, 'data.payment.cf_payment_id', ''),
+                'payment_message' => (string) data_get($payload, 'data.payment.payment_message', 'Paid via Cashfree'),
+                'paid_at' => $paymentTime ? Carbon::parse($paymentTime) : now(),
+            ]),
+            'FAILED' => $this->markStatus($paymentOrder, 'payment_failed'),
+            'USER_DROPPED' => $this->markStatus($paymentOrder, 'user_dropped'),
+            default => $this->markStatus($paymentOrder, 'pending'),
+        };
+    }
+
+    public function activateSuccessfulOrder(PaymentOrder $paymentOrder, array $paymentMeta): PaymentOrder
+    {
+        return DB::transaction(function () use ($paymentOrder, $paymentMeta) {
+            $lockedOrder = PaymentOrder::query()
+                ->with(['user', 'pricingPlan', 'aiCoinPack'])
+                ->lockForUpdate()
+                ->findOrFail($paymentOrder->id);
+
+            $alreadyPaid = $lockedOrder->status === 'paid';
+
+            $lockedOrder->forceFill([
+                'status' => 'paid',
+                'paid_amount' => $paymentMeta['paid_amount'] ?? $lockedOrder->paid_amount ?? $lockedOrder->amount,
+                'payment_reference' => $paymentMeta['payment_reference'] ?: $lockedOrder->payment_reference,
+                'payment_message' => $paymentMeta['payment_message'] ?: $lockedOrder->payment_message,
+                'paid_at' => $paymentMeta['paid_at'] ?? $lockedOrder->paid_at ?? now(),
+            ])->save();
+
+            $this->syncTransactionRecord($lockedOrder, 'success', [
+                'source' => $paymentMeta['source'] ?? 'unknown',
+            ]);
+
+            if (! $alreadyPaid) {
+                if ($lockedOrder->purchase_type === 'coins') {
+                    $this->activateCoinAccess($lockedOrder);
+                } else {
+                    $this->activateSubscriptionAccess($lockedOrder, $paymentMeta);
+                }
+            }
+
+            return $lockedOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']);
+        });
+    }
+
+    public function markStatus(PaymentOrder $paymentOrder, string $status): PaymentOrder
+    {
+        $paymentOrder->forceFill([
+            'status' => $status,
+        ])->save();
+
+        $transactionStatus = match ($status) {
+            'paid' => 'success',
+            'payment_failed', 'cancelled', 'user_dropped', 'expired' => 'failed',
+            default => 'pending',
+        };
+
+        $this->syncTransactionRecord($paymentOrder, $transactionStatus);
+
+        return $paymentOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']);
+    }
+
+    protected function createPendingOrder(int $userId, array $attributes): PaymentOrder
+    {
+        $paymentOrder = PaymentOrder::query()->create(array_merge([
+            'user_id' => $userId,
+        ], $attributes));
+
+        $this->syncTransactionRecord($paymentOrder, 'created');
+
+        return $paymentOrder;
+    }
+
+    protected function activateSubscriptionAccess(PaymentOrder $paymentOrder, array $paymentMeta): void
+    {
+        $user = $paymentOrder->user;
+        $plan = $paymentOrder->pricingPlan;
+
+        if (! $user || ! $plan) {
+            return;
+        }
+
+        if (Subscription::query()->where('meta->payment_order_id', $paymentOrder->id)->exists()) {
+            return;
+        }
+
+        $startsAt = $user->premium_ends_at && $user->premium_ends_at->isFuture()
+            ? $user->premium_ends_at->copy()
+            : now();
+        $endsAt = $startsAt->copy()->addDays(max(1, (int) $plan->duration_days));
+        $examIds = $this->resolveExamIds($user, $plan);
+
+        $user->forceFill([
+            'plan_type' => PlanType::PREMIUM,
+            'premium_ends_at' => $endsAt,
+            'selected_exam_id' => $user->selected_exam_id ?: ($examIds[0] ?? null),
+        ])->save();
+
+        Subscription::query()->create([
+            'user_id' => $user->id,
+            'pricing_plan_id' => $plan->id,
+            'status' => 'active',
+            'plan_type' => PlanType::PREMIUM,
+            'billing_cycle' => $plan->billing_cycle,
+            'exam_ids' => $examIds,
+            'starts_at' => $startsAt,
+            'ends_at' => $endsAt,
+            'amount_paid' => (int) round((float) ($paymentMeta['paid_amount'] ?? $paymentOrder->amount)),
+            'meta' => [
+                'source' => 'cashfree',
+                'purchase_type' => 'subscription',
+                'payment_order_id' => $paymentOrder->id,
+                'order_id' => $paymentOrder->order_id,
+                'cf_order_id' => $paymentOrder->cf_order_id,
+                'cf_payment_id' => $paymentMeta['payment_reference'] ?? null,
+            ],
+        ]);
+
+        $this->markReferralConversion($user->id, $paymentOrder->id);
+    }
+
+    protected function activateCoinAccess(PaymentOrder $paymentOrder): void
+    {
+        $user = $paymentOrder->user;
+        $pack = $paymentOrder->aiCoinPack;
+
+        if (! $user || ! $pack) {
+            return;
+        }
+
+        $this->coinWalletService->creditPurchase($user, $pack, $paymentOrder);
+    }
+
+    protected function syncTransactionRecord(PaymentOrder $paymentOrder, string $status, array $extraMeta = []): void
+    {
+        $meta = array_filter(array_merge(
+            (array) ($paymentOrder->meta ?? []),
+            $extraMeta
+        ), fn ($value) => $value !== null && $value !== '');
+
+        PaymentTransaction::query()->updateOrCreate(
+            ['payment_order_id' => $paymentOrder->id],
+            [
+                'user_id' => $paymentOrder->user_id,
+                'pricing_plan_id' => $paymentOrder->pricing_plan_id,
+                'ai_coin_pack_id' => $paymentOrder->ai_coin_pack_id,
+                'type' => $paymentOrder->purchase_type,
+                'gateway' => $paymentOrder->gateway,
+                'amount' => $paymentOrder->paid_amount ?: $paymentOrder->amount,
+                'currency' => $paymentOrder->currency,
+                'payment_id' => $paymentOrder->payment_reference,
+                'status' => $status,
+                'paid_at' => $paymentOrder->paid_at,
+                'meta' => $meta,
+            ]
+        );
+    }
+
+    protected function resolveExamIds($user, PricingPlan $plan): array
+    {
+        if ($plan->is_combo && is_array($plan->covered_exam_ids) && ! empty($plan->covered_exam_ids)) {
+            return array_values(array_map('intval', $plan->covered_exam_ids));
+        }
+
+        if ($plan->exam_id) {
+            return [(int) $plan->exam_id];
+        }
+
+        return $user->selected_exam_id ? [(int) $user->selected_exam_id] : [];
+    }
+
+    protected function markReferralConversion(int $userId, int $paymentOrderId): void
+    {
+        $referral = Referral::query()
+            ->where('referred_user_id', $userId)
+            ->whereNull('premium_converted_at')
+            ->first();
+
+        if (! $referral) {
+            return;
+        }
+
+        $meta = (array) ($referral->meta ?? []);
+        $meta['cashfree_payment_order_id'] = $paymentOrderId;
+
+        $referral->forceFill([
+            'status' => 'premium_converted',
+            'premium_converted_at' => now(),
+            'meta' => $meta,
+        ])->save();
+    }
+}

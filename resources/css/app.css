@@ -7,23 +7,34 @@
 @layer base {
     :root {
         color-scheme: light;
-        --bg-primary: #f4f7fb;
+        --bg-primary: #f8f9fc;
         --bg-secondary: #ffffff;
-        --panel: rgba(255, 255, 255, 0.86);
-        --panel-strong: rgba(255, 255, 255, 0.96);
-        --surface: rgba(245, 247, 251, 0.92);
-        --surface-soft: rgba(255, 255, 255, 0.78);
-        --surface-alt: rgba(232, 238, 246, 0.9);
-        --overlay: rgba(244, 247, 251, 0.94);
-        --border: rgba(15, 23, 42, 0.08);
-        --border-strong: rgba(15, 23, 42, 0.12);
-        --text-main: #132133;
-        --text-strong: #081120;
-        --text-soft: #334155;
-        --text-muted: #5f7189;
-        --accent: #f97316;
-        --accent-soft: rgba(249, 115, 22, 0.14);
-        --shadow: 0 22px 50px rgba(15, 23, 42, 0.1);
+        --panel: rgba(255, 255, 255, 0.96);
+        --panel-strong: #ffffff;
+        --surface: rgba(246, 247, 255, 0.94);
+        --surface-soft: #f6f7ff;
+        --surface-alt: #eef2ff;
+        --overlay: rgba(248, 249, 252, 0.94);
+        --border: #e8ecf5;
+        --border-strong: #e2e8f0;
+        --text-main: #334155;
+        --text-strong: #1e293b;
+        --text-soft: #64748b;
+        --text-muted: #94a3b8;
+        --accent: #311a8b;
+        --accent-soft: #ede9fe;
+        --action-primary: #f97316;
+        --action-primary-hover: #ea580c;
+        --action-primary-soft: rgba(249, 115, 22, 0.14);
+        --info: #3b82f6;
+        --info-soft: rgba(59, 130, 246, 0.14);
+        --success: #10b981;
+        --success-soft: rgba(16, 185, 129, 0.14);
+        --warning: #f59e0b;
+        --warning-soft: rgba(245, 158, 11, 0.14);
+        --danger: #f43f5e;
+        --danger-soft: rgba(244, 63, 94, 0.14);
+        --shadow: 0 22px 50px rgba(15, 23, 42, 0.08);
     }
 
     :root[data-theme='dark'] {
@@ -42,7 +53,19 @@
         --text-strong: #ffffff;
         --text-soft: #dbe7f4;
         --text-muted: #b4c2d4;
-        --accent-soft: rgba(249, 115, 22, 0.2);
+        --accent: #8b5cf6;
+        --accent-soft: rgba(139, 92, 246, 0.18);
+        --action-primary: #f97316;
+        --action-primary-hover: #fb923c;
+        --action-primary-soft: rgba(249, 115, 22, 0.18);
+        --info: #60a5fa;
+        --info-soft: rgba(96, 165, 250, 0.18);
+        --success: #34d399;
+        --success-soft: rgba(52, 211, 153, 0.18);
+        --warning: #fbbf24;
+        --warning-soft: rgba(251, 191, 36, 0.18);
+        --danger: #fb7185;
+        --danger-soft: rgba(251, 113, 133, 0.18);
         --shadow: 0 22px 50px rgba(0, 0, 0, 0.28);
     }
 
@@ -57,8 +80,8 @@
     body {
         min-height: 100vh;
         background:
-            radial-gradient(circle at top left, rgba(249, 115, 22, 0.14), transparent 30%),
-            radial-gradient(circle at top right, rgba(14, 165, 233, 0.1), transparent 28%),
+            radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 14%, transparent), transparent 30%),
+            radial-gradient(circle at top right, color-mix(in srgb, var(--info) 10%, transparent), transparent 28%),
             linear-gradient(180deg, var(--bg-primary) 0%, color-mix(in srgb, var(--bg-primary) 76%, var(--bg-secondary)) 55%, var(--bg-secondary) 100%);
         color: var(--text-main);
         font-family: 'Space Grotesk', 'Segoe UI', sans-serif;
@@ -70,8 +93,8 @@
     }
 
     ::selection {
-        background: rgba(249, 115, 22, 0.3);
-        color: white;
+        background: color-mix(in srgb, var(--accent) 26%, transparent);
+        color: var(--text-strong);
     }
 }
 
@@ -87,8 +110,8 @@
         position: fixed;
         inset: 0;
         background:
-            radial-gradient(circle at 20% 0%, rgba(249, 115, 22, 0.08), transparent 25%),
-            radial-gradient(circle at 100% 20%, rgba(34, 197, 94, 0.06), transparent 20%);
+            radial-gradient(circle at 20% 0%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 25%),
+            radial-gradient(circle at 100% 20%, color-mix(in srgb, var(--info) 6%, transparent), transparent 20%);
         pointer-events: none;
     }
 
@@ -193,7 +216,9 @@
     }
 
     .brand-orb {
-        @apply h-12 w-12 bg-gradient-to-br from-orange-400 to-orange-600 text-white shadow-lg shadow-orange-500/25;
+        @apply h-12 w-12 text-white shadow-lg;
+        background: linear-gradient(135deg, #311a8b 0%, #4c1d95 100%);
+        box-shadow: 0 16px 32px color-mix(in srgb, var(--accent) 24%, transparent);
     }
 
     .icon-badge {
@@ -204,7 +229,8 @@
     }
 
     .badge-dot {
-        @apply absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-orange-500 px-1 text-[10px] font-semibold text-white;
+        @apply absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white;
+        background: var(--action-primary);
     }
 
     .icon-slab {
@@ -215,7 +241,7 @@
 
     .hero-card {
         background:
-            radial-gradient(circle at top right, rgba(249, 115, 22, 0.4), transparent 28%),
+            radial-gradient(circle at top right, color-mix(in srgb, var(--accent) 18%, transparent), transparent 28%),
             linear-gradient(145deg, color-mix(in srgb, var(--panel) 80%, var(--bg-secondary)), color-mix(in srgb, var(--panel-strong) 78%, var(--bg-primary)));
         border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
         box-shadow: 0 24px 70px color-mix(in srgb, var(--bg-primary) 35%, transparent);
@@ -227,7 +253,7 @@
         color: var(--text-strong);
         background:
             radial-gradient(circle at center, color-mix(in srgb, var(--panel-strong) 96%, var(--bg-primary)) 56%, transparent 57%),
-            conic-gradient(#f97316 0deg, #f59e0b 220deg, color-mix(in srgb, var(--text-muted) 16%, transparent) 220deg);
+            conic-gradient(var(--accent) 0deg, var(--action-primary) 220deg, color-mix(in srgb, var(--text-muted) 16%, transparent) 220deg);
     }
 
     .primary-cta,
@@ -236,7 +262,13 @@
     }
 
     .primary-cta {
-        @apply bg-orange-500 text-white shadow-lg shadow-orange-500/25 hover:bg-orange-400;
+        color: white;
+        background: var(--action-primary);
+        box-shadow: 0 16px 32px color-mix(in srgb, var(--action-primary) 24%, transparent);
+    }
+
+    .primary-cta:hover {
+        background: var(--action-primary-hover);
     }
 
     .secondary-cta {
@@ -247,6 +279,103 @@
 
     .secondary-cta:hover {
         background: var(--surface-alt);
+    }
+
+    .payment-shell-header {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--border-strong);
+        background:
+            radial-gradient(circle at top right, color-mix(in srgb, var(--info-soft) 72%, transparent), transparent 38%),
+            radial-gradient(circle at left top, color-mix(in srgb, var(--accent-soft) 78%, transparent), transparent 34%),
+            linear-gradient(145deg, color-mix(in srgb, var(--panel) 98%, white 2%) 0%, color-mix(in srgb, var(--surface) 88%, var(--panel) 12%) 100%);
+        box-shadow: 0 26px 46px color-mix(in srgb, var(--accent) 10%, transparent);
+    }
+
+    .payment-shell-panel {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--border-strong);
+        background:
+            linear-gradient(180deg, color-mix(in srgb, var(--panel) 98%, white 2%) 0%, color-mix(in srgb, var(--surface) 92%, var(--panel) 8%) 100%);
+        box-shadow: 0 18px 34px color-mix(in srgb, var(--accent) 7%, transparent);
+    }
+
+    .payment-shell-panel::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background:
+            radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--accent-soft) 46%, transparent), transparent 26%),
+            radial-gradient(circle at 0% 100%, color-mix(in srgb, var(--info-soft) 28%, transparent), transparent 24%);
+        opacity: 0.95;
+    }
+
+    .payment-shell-panel > * {
+        position: relative;
+        z-index: 1;
+    }
+
+    .payment-shell-panel--accent {
+        background:
+            linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 28%, white 72%) 0%, color-mix(in srgb, var(--panel) 96%, var(--accent-soft) 4%) 100%);
+        border-color: color-mix(in srgb, var(--accent) 22%, var(--border-strong));
+    }
+
+    .payment-shell-panel--soft {
+        background:
+            linear-gradient(180deg, color-mix(in srgb, var(--surface-alt) 82%, white 18%) 0%, color-mix(in srgb, var(--surface) 92%, var(--panel) 8%) 100%);
+    }
+
+    .payment-shell-card {
+        border: 1px solid var(--border);
+        background: color-mix(in srgb, var(--panel) 94%, var(--surface-soft) 6%);
+        box-shadow: inset 0 1px 0 color-mix(in srgb, white 60%, transparent);
+    }
+
+    .payment-shell-kicker {
+        color: var(--accent);
+        text-transform: uppercase;
+        letter-spacing: 0.28em;
+    }
+
+    .payment-shell-copy {
+        color: var(--text-soft);
+    }
+
+    .payment-shell-meta {
+        color: var(--text-muted);
+    }
+
+    .payment-shell-badge {
+        border: 1px solid var(--border-strong);
+        background: color-mix(in srgb, var(--surface-soft) 86%, white 14%);
+        color: var(--text-strong);
+    }
+
+    .payment-shell-badge--accent {
+        border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+        background: color-mix(in srgb, var(--accent-soft) 86%, white 14%);
+        color: var(--accent);
+    }
+
+    .payment-shell-badge--success {
+        border-color: color-mix(in srgb, var(--success) 22%, transparent);
+        background: var(--success-soft);
+        color: var(--success);
+    }
+
+    .payment-shell-badge--danger {
+        border-color: color-mix(in srgb, var(--danger) 20%, transparent);
+        background: var(--danger-soft);
+        color: var(--danger);
+    }
+
+    .payment-shell-badge--info {
+        border-color: color-mix(in srgb, var(--info) 20%, transparent);
+        background: var(--info-soft);
+        color: var(--info);
     }
 
     .theme-toggle-btn {
@@ -281,7 +410,7 @@
     .mode-card:hover,
     .mock-card:hover {
         transform: translateY(-2px);
-        border-color: rgba(249, 115, 22, 0.28);
+        border-color: color-mix(in srgb, var(--accent) 28%, transparent);
     }
 
     .metric-icon {
@@ -289,19 +418,23 @@
     }
 
     .tone-orange {
-        @apply bg-orange-500/15 text-orange-200;
+        background: var(--action-primary-soft);
+        color: var(--action-primary);
     }
 
     .tone-emerald {
-        @apply bg-emerald-500/15 text-emerald-200;
+        background: var(--success-soft);
+        color: var(--success);
     }
 
     .tone-sky {
-        @apply bg-sky-500/15 text-sky-200;
+        background: var(--info-soft);
+        color: var(--info);
     }
 
     .tone-violet {
-        @apply bg-violet-500/15 text-violet-200;
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        color: var(--accent);
     }
 
     .mock-screen {
@@ -320,13 +453,13 @@
         align-items: center;
         gap: 6px;
         border-radius: 14px;
-        border: 1px solid #dbe4f0;
-        background: #ffffff;
+        border: 1px solid var(--border-strong);
+        background: var(--panel);
         padding: 0 14px;
-        color: #1e293b;
+        color: var(--text-strong);
         font-size: 14px;
         font-weight: 600;
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 8px 24px color-mix(in srgb, var(--bg-primary) 6%, transparent);
         transition: transform 150ms ease, opacity 150ms ease;
     }
 
@@ -338,19 +471,19 @@
     .mock-search-input {
         width: 100%;
         border-radius: 16px;
-        border: 1px solid #dbe4f0;
-        background: #ffffff;
+        border: 1px solid var(--border-strong);
+        background: var(--panel);
         padding: 14px 44px 14px 16px;
-        color: #1e293b;
+        color: var(--text-strong);
         font-size: 14px;
         outline: none;
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 8px 24px color-mix(in srgb, var(--bg-primary) 6%, transparent);
         transition: border-color 180ms ease, box-shadow 180ms ease;
     }
 
     .mock-search-input:focus {
-        border-color: #c7d8ee;
-        box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.08);
+        border-color: color-mix(in srgb, var(--accent) 36%, var(--border-strong));
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent);
     }
 
     .mock-search-icon {
@@ -360,15 +493,15 @@
         height: 18px;
         width: 18px;
         transform: translateY(-50%);
-        color: #94a3b8;
+        color: var(--text-muted);
     }
 
     .mock-live-card {
         border-radius: 24px;
-        background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+        background: linear-gradient(135deg, #311a8b 0%, #4c1d95 100%);
         padding: 18px;
         color: #ffffff;
-        box-shadow: 0 20px 40px rgba(249, 115, 22, 0.2);
+        box-shadow: 0 20px 40px color-mix(in srgb, var(--accent) 22%, transparent);
     }
 
     .mock-live-card__head {
@@ -438,7 +571,7 @@
         margin-top: 14px;
         background: #ffffff;
         padding: 12px 16px;
-        color: #ea580c;
+        color: var(--accent);
     }
 
     .mock-live-card__secondary {
@@ -461,23 +594,23 @@
 
     .mock-type-card {
         border-radius: 18px;
-        border: 1px solid #dbe4f0;
-        background: #ffffff;
+        border: 1px solid var(--border-strong);
+        background: var(--panel);
         padding: 14px;
         text-align: left;
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 8px 24px color-mix(in srgb, var(--bg-primary) 6%, transparent);
         transition: transform 150ms ease, opacity 150ms ease;
     }
 
     .mock-type-card__title {
-        color: #1e293b;
+        color: var(--text-strong);
         font-size: 14px;
         font-weight: 700;
     }
 
     .mock-type-card__subtitle {
         margin-top: 4px;
-        color: #64748b;
+        color: var(--text-soft);
         font-size: 12px;
         line-height: 1.4;
     }
@@ -485,15 +618,15 @@
     .full-mock-list .mock-card {
         width: 100%;
         max-width: 420px;
-        background: #ffffff;
+        background: var(--panel);
         border-radius: 20px;
         padding: 20px;
         box-sizing: border-box;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+        box-shadow: 0 8px 24px color-mix(in srgb, var(--bg-primary) 8%, transparent);
         display: flex;
         flex-direction: column;
         gap: 16px;
-        border: none;
+        border: 1px solid var(--border-strong);
         transition: all 0.2s ease;
     }
 
@@ -513,15 +646,15 @@
     .full-mock-list .mock-title {
         font-size: 18px;
         font-weight: 600;
-        color: #111;
+        color: var(--text-strong);
     }
 
     .full-mock-list .mock-badge {
         padding: 6px 14px;
         border-radius: 999px;
         font-size: 12px;
-        background: #f3e0d4;
-        color: #a35a2a;
+        background: var(--action-primary-soft);
+        color: var(--action-primary);
         white-space: nowrap;
     }
 
@@ -529,7 +662,7 @@
         display: flex;
         align-items: center;
         gap: 14px;
-        color: #555;
+        color: var(--text-soft);
         font-size: 14px;
     }
 
@@ -547,7 +680,7 @@
     .full-mock-list .divider {
         width: 1px;
         height: 18px;
-        background: #ddd;
+        background: var(--border-strong);
     }
 
     .full-mock-list .mock-actions {
@@ -572,28 +705,29 @@
     }
 
     .full-mock-list .btn.primary {
-        background: #ff6a00;
+        background: var(--action-primary);
         color: white;
     }
 
     .full-mock-list .btn.primary:hover {
-        background: #e85d00;
+        background: var(--action-primary-hover);
     }
 
     .full-mock-list .btn.secondary {
-        background: #f4f4f4;
-        color: #333;
+        background: var(--surface-soft);
+        color: var(--text-strong);
+        border: 1px solid var(--border-strong);
     }
 
     .full-mock-list .btn.secondary:hover {
-        background: #eaeaea;
+        background: var(--surface-alt);
     }
 
     .campaign-banner {
         @apply rounded-[32px] px-5 py-5;
-        border: 1px solid color-mix(in srgb, #22c55e 16%, var(--border));
+        border: 1px solid color-mix(in srgb, var(--success) 16%, var(--border));
         background:
-            radial-gradient(circle at 100% 0%, rgba(34, 197, 94, 0.16), transparent 26%),
+            radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--success) 16%, transparent), transparent 26%),
             linear-gradient(145deg, color-mix(in srgb, var(--panel) 78%, #ecfdf5), color-mix(in srgb, var(--panel-strong) 80%, var(--bg-primary)));
     }
 
@@ -1026,6 +1160,15 @@
         }
     }
 
+    @keyframes viniFabPulse {
+        0% {
+            transform: translateY(-2px) scale(1);
+        }
+        100% {
+            transform: translateY(-2px) scale(1.04);
+        }
+    }
+
     .field-control {
         @apply w-full rounded-2xl px-4 py-3 text-sm outline-none transition duration-200;
         border: 1px solid var(--border-strong);
@@ -1034,14 +1177,20 @@
     }
 
     .field-control:focus {
-        @apply border-orange-400/60 ring-2 ring-orange-500/20;
+        border-color: color-mix(in srgb, var(--accent) 38%, var(--border-strong));
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent);
     }
 
     .option-card {
-        @apply flex w-full items-start gap-3 rounded-2xl px-4 py-4 text-left text-sm transition duration-200 hover:border-orange-400/40 hover:bg-orange-500/10;
+        @apply flex w-full items-start gap-3 rounded-2xl px-4 py-4 text-left text-sm transition duration-200;
         border: 1px solid var(--border-strong);
         background: var(--surface-soft);
         color: var(--text-strong);
+    }
+
+    .option-card:hover {
+        border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+        background: color-mix(in srgb, var(--accent-soft) 42%, var(--surface-soft));
     }
 
     .option-key {
@@ -1053,7 +1202,7 @@
     .admin-shell {
         @apply min-h-screen;
         background:
-            radial-gradient(circle at top left, rgba(249, 115, 22, 0.1), transparent 24%),
+            radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 10%, transparent), transparent 24%),
             linear-gradient(180deg, var(--bg-primary) 0%, color-mix(in srgb, var(--bg-primary) 76%, var(--bg-secondary)) 100%);
         color: var(--text-main);
     }
@@ -1061,8 +1210,8 @@
     .marketing-shell {
         @apply min-h-screen;
         background:
-            radial-gradient(circle at top left, rgba(249, 115, 22, 0.12), transparent 24%),
-            radial-gradient(circle at top right, rgba(14, 165, 233, 0.08), transparent 26%),
+            radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 12%, transparent), transparent 24%),
+            radial-gradient(circle at top right, color-mix(in srgb, var(--info) 8%, transparent), transparent 26%),
             linear-gradient(180deg, var(--bg-primary) 0%, color-mix(in srgb, var(--bg-primary) 78%, var(--bg-secondary)) 100%);
         color: var(--text-main);
     }
@@ -1098,6 +1247,10 @@
         color: var(--text-main);
     }
 
+    .student-shell .bg-\[\#f8f9fc\] {
+        background-color: var(--bg-primary) !important;
+    }
+
     .student-shell .text-white,
     .marketing-shell .text-white,
     .admin-shell .text-white {
@@ -1123,6 +1276,264 @@
     .admin-shell .text-slate-400,
     .admin-shell .text-slate-500 {
         color: var(--text-muted) !important;
+    }
+
+    .student-shell .text-gray-500,
+    .student-shell .text-gray-600,
+    .student-shell .text-gray-700,
+    .student-shell .text-gray-800,
+    .student-shell .text-gray-900 {
+        color: var(--text-soft) !important;
+    }
+
+    .student-shell .text-gray-800,
+    .student-shell .text-gray-900 {
+        color: var(--text-strong) !important;
+    }
+
+    .student-shell .bg-white,
+    .student-shell .bg-gray-50,
+    .student-shell .bg-gray-100 {
+        background-color: var(--panel) !important;
+    }
+
+    .student-shell .border-gray-100,
+    .student-shell .border-gray-200,
+    .student-shell .border-gray-300 {
+        border-color: var(--border-strong) !important;
+    }
+
+    .student-shell .text-orange-100,
+    .student-shell .text-orange-200,
+    .student-shell .text-orange-300,
+    .student-shell .text-orange-500,
+    .student-shell .text-orange-300\/70,
+    .student-shell .text-orange-300\/75,
+    .student-shell .text-orange-300\/80,
+    .student-shell .text-orange-200\/70,
+    .student-shell .text-orange-200\/85,
+    .marketing-shell .text-orange-100,
+    .marketing-shell .text-orange-200,
+    .marketing-shell .text-orange-300,
+    .marketing-shell .text-orange-500,
+    .marketing-shell .text-orange-300\/70,
+    .marketing-shell .text-orange-300\/75,
+    .marketing-shell .text-orange-300\/80,
+    .marketing-shell .text-orange-200\/70,
+    .marketing-shell .text-orange-200\/85,
+    .admin-shell .text-orange-100,
+    .admin-shell .text-orange-200,
+    .admin-shell .text-orange-300,
+    .admin-shell .text-orange-500,
+    .admin-shell .text-orange-300\/70,
+    .admin-shell .text-orange-300\/75,
+    .admin-shell .text-orange-300\/80,
+    .admin-shell .text-orange-200\/70,
+    .admin-shell .text-orange-200\/85 {
+        color: var(--accent) !important;
+    }
+
+    .student-shell .text-blue-500,
+    .student-shell .text-sky-500,
+    .marketing-shell .text-blue-500,
+    .marketing-shell .text-sky-500,
+    .admin-shell .text-blue-500,
+    .admin-shell .text-sky-500 {
+        color: var(--info) !important;
+    }
+
+    .student-shell .text-purple-500,
+    .student-shell .text-violet-500,
+    .marketing-shell .text-purple-500,
+    .marketing-shell .text-violet-500,
+    .admin-shell .text-purple-500,
+    .admin-shell .text-violet-500 {
+        color: var(--accent) !important;
+    }
+
+    .student-shell .text-emerald-500,
+    .marketing-shell .text-emerald-500,
+    .admin-shell .text-emerald-500 {
+        color: var(--success) !important;
+    }
+
+    .student-shell .bg-orange-500\/10,
+    .student-shell .bg-orange-500\/12,
+    .student-shell .bg-orange-500\/15,
+    .student-shell .bg-orange-500\/20,
+    .marketing-shell .bg-orange-500\/10,
+    .marketing-shell .bg-orange-500\/12,
+    .marketing-shell .bg-orange-500\/15,
+    .marketing-shell .bg-orange-500\/20,
+    .admin-shell .bg-orange-500\/10,
+    .admin-shell .bg-orange-500\/12,
+    .admin-shell .bg-orange-500\/15,
+    .admin-shell .bg-orange-500\/20 {
+        background-color: color-mix(in srgb, var(--accent-soft) 86%, transparent) !important;
+    }
+
+    .student-shell .border-orange-300\/70,
+    .student-shell .border-orange-400\/15,
+    .student-shell .border-orange-400\/16,
+    .student-shell .border-orange-400\/18,
+    .student-shell .border-orange-400\/20,
+    .student-shell .border-orange-400\/30,
+    .student-shell .border-orange-400\/35,
+    .student-shell .border-orange-400\/40,
+    .student-shell .border-orange-400\/50,
+    .student-shell .border-orange-400\/60,
+    .marketing-shell .border-orange-300\/70,
+    .marketing-shell .border-orange-400\/15,
+    .marketing-shell .border-orange-400\/16,
+    .marketing-shell .border-orange-400\/18,
+    .marketing-shell .border-orange-400\/20,
+    .marketing-shell .border-orange-400\/30,
+    .marketing-shell .border-orange-400\/35,
+    .marketing-shell .border-orange-400\/40,
+    .marketing-shell .border-orange-400\/50,
+    .marketing-shell .border-orange-400\/60,
+    .admin-shell .border-orange-300\/70,
+    .admin-shell .border-orange-400\/15,
+    .admin-shell .border-orange-400\/16,
+    .admin-shell .border-orange-400\/18,
+    .admin-shell .border-orange-400\/20,
+    .admin-shell .border-orange-400\/30,
+    .admin-shell .border-orange-400\/35,
+    .admin-shell .border-orange-400\/40,
+    .admin-shell .border-orange-400\/50,
+    .admin-shell .border-orange-400\/60 {
+        border-color: color-mix(in srgb, var(--accent) 26%, transparent) !important;
+    }
+
+    .student-shell .bg-orange-500,
+    .marketing-shell .bg-orange-500 {
+        background-color: var(--action-primary) !important;
+    }
+
+    .student-shell .hover\:bg-orange-400:hover,
+    .marketing-shell .hover\:bg-orange-400:hover {
+        background-color: var(--action-primary-hover) !important;
+    }
+
+    .student-shell .hover\:text-orange-100:hover,
+    .student-shell .hover\:text-orange-200:hover,
+    .student-shell .hover\:text-orange-300:hover,
+    .marketing-shell .hover\:text-orange-100:hover,
+    .marketing-shell .hover\:text-orange-200:hover,
+    .marketing-shell .hover\:text-orange-300:hover,
+    .admin-shell .hover\:text-orange-100:hover,
+    .admin-shell .hover\:text-orange-200:hover,
+    .admin-shell .hover\:text-orange-300:hover {
+        color: var(--accent) !important;
+    }
+
+    .student-shell .hover\:border-orange-300:hover,
+    .student-shell .hover\:border-orange-400\/30:hover,
+    .marketing-shell .hover\:border-orange-300:hover,
+    .marketing-shell .hover\:border-orange-400\/30:hover,
+    .admin-shell .hover\:border-orange-300:hover,
+    .admin-shell .hover\:border-orange-400\/30:hover {
+        border-color: color-mix(in srgb, var(--accent) 26%, transparent) !important;
+    }
+
+    .student-shell .shadow-orange-500\/25,
+    .student-shell .shadow-orange-500\/30,
+    .marketing-shell .shadow-orange-500\/25,
+    .marketing-shell .shadow-orange-500\/30 {
+        --tw-shadow-color: color-mix(in srgb, var(--action-primary) 28%, transparent) !important;
+    }
+
+    .admin-shell .bg-orange-500 {
+        background-color: var(--accent) !important;
+    }
+
+    .admin-shell .hover\:bg-orange-400:hover {
+        background-color: color-mix(in srgb, var(--accent) 86%, white 14%) !important;
+    }
+
+    .student-shell .accent-orange-500,
+    .marketing-shell .accent-orange-500,
+    .admin-shell .accent-orange-500 {
+        accent-color: var(--accent) !important;
+    }
+
+    .student-shell .bg-emerald-500\/10,
+    .student-shell .bg-emerald-500\/12,
+    .student-shell .bg-emerald-500\/15,
+    .marketing-shell .bg-emerald-500\/10,
+    .marketing-shell .bg-emerald-500\/12,
+    .marketing-shell .bg-emerald-500\/15,
+    .admin-shell .bg-emerald-500\/10,
+    .admin-shell .bg-emerald-500\/12,
+    .admin-shell .bg-emerald-500\/15 {
+        background-color: var(--success-soft) !important;
+    }
+
+    .student-shell .text-emerald-100,
+    .student-shell .text-emerald-200,
+    .marketing-shell .text-emerald-100,
+    .marketing-shell .text-emerald-200,
+    .admin-shell .text-emerald-100,
+    .admin-shell .text-emerald-200 {
+        color: var(--success) !important;
+    }
+
+    .student-shell .bg-sky-50,
+    .student-shell .bg-sky-400\/12,
+    .student-shell .bg-sky-500\/10,
+    .student-shell .bg-sky-500\/15,
+    .marketing-shell .bg-sky-50,
+    .marketing-shell .bg-sky-400\/12,
+    .marketing-shell .bg-sky-500\/10,
+    .marketing-shell .bg-sky-500\/15,
+    .admin-shell .bg-sky-50,
+    .admin-shell .bg-sky-400\/12,
+    .admin-shell .bg-sky-500\/10,
+    .admin-shell .bg-sky-500\/15 {
+        background-color: var(--info-soft) !important;
+    }
+
+    .student-shell .text-sky-100,
+    .student-shell .text-sky-200,
+    .student-shell .text-sky-700,
+    .marketing-shell .text-sky-100,
+    .marketing-shell .text-sky-200,
+    .marketing-shell .text-sky-700,
+    .admin-shell .text-sky-100,
+    .admin-shell .text-sky-200,
+    .admin-shell .text-sky-700 {
+        color: var(--info) !important;
+    }
+
+    .student-shell .bg-amber-500\/15,
+    .student-shell .text-amber-100,
+    .student-shell .text-amber-200,
+    .marketing-shell .bg-amber-500\/15,
+    .marketing-shell .text-amber-100,
+    .marketing-shell .text-amber-200,
+    .admin-shell .bg-amber-500\/15,
+    .admin-shell .text-amber-100,
+    .admin-shell .text-amber-200 {
+        background-color: var(--warning-soft) !important;
+        color: var(--warning) !important;
+    }
+
+    .student-shell .bg-rose-500\/10,
+    .student-shell .bg-rose-500\/15,
+    .marketing-shell .bg-rose-500\/10,
+    .marketing-shell .bg-rose-500\/15,
+    .admin-shell .bg-rose-500\/10,
+    .admin-shell .bg-rose-500\/15 {
+        background-color: var(--danger-soft) !important;
+    }
+
+    .student-shell .text-rose-100,
+    .student-shell .text-rose-200,
+    .marketing-shell .text-rose-100,
+    .marketing-shell .text-rose-200,
+    .admin-shell .text-rose-100,
+    .admin-shell .text-rose-200 {
+        color: var(--danger) !important;
     }
 
     .student-shell .bg-white\/5,
@@ -3147,6 +3558,69 @@
     .home-recommendation__cta:hover {
         background: rgba(16, 185, 129, 0.15);
         border-color: rgba(16, 185, 129, 0.3);
+    }
+
+    .vini-fab-web {
+        position: relative;
+        display: inline-flex;
+        min-height: 46px;
+        min-width: 114px;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        padding: 10px 16px;
+        background: #4c1d95;
+        box-shadow: 0 12px 24px rgba(124, 58, 237, 0.3);
+        transform: translateY(-2px);
+        animation: viniFabPulse 1.2s ease-in-out infinite alternate;
+        transition: transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+    }
+
+    .vini-fab-web:hover {
+        transform: translateY(-4px) scale(1.02);
+        box-shadow: 0 16px 30px rgba(124, 58, 237, 0.34);
+    }
+
+    .vini-fab-web:active {
+        transform: translateY(-1px) scale(0.98);
+    }
+
+    .vini-fab-web__gradient,
+    .vini-fab-web__highlight {
+        pointer-events: none;
+        position: absolute;
+        border-radius: 999px;
+    }
+
+    .vini-fab-web__gradient {
+        inset: 0;
+        background: linear-gradient(135deg, #7c3aed 0%, #3b82f6 55%, #06b6d4 100%);
+    }
+
+    .vini-fab-web__highlight {
+        top: 3px;
+        left: 4px;
+        right: 4px;
+        height: 20px;
+        background: rgba(255, 255, 255, 0.14);
+    }
+
+    .vini-fab-web__content {
+        position: relative;
+        z-index: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        color: #ffffff;
+    }
+
+    .vini-fab-web__text {
+        font-size: 12px;
+        font-weight: 800;
+        color: #ffffff;
     }
 
     /* REFERRAL & EARN: Compact bottom section */

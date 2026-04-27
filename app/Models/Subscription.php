@@ -15,6 +15,7 @@ class Subscription extends Model
         'pricing_plan_id',
         'status',
         'plan_type',
+        'billing_cycle',
         'exam_ids',
         'starts_at',
         'ends_at',

@@ -16,6 +16,7 @@ class PricingPlan extends Model
         'name',
         'slug',
         'plan_type',
+        'billing_cycle',
         'price',
         'discount_price',
         'duration_days',
@@ -48,5 +49,28 @@ class PricingPlan extends Model
     public function paymentOrders(): HasMany
     {
         return $this->hasMany(PaymentOrder::class);
+    }
+
+    public function paymentTransactions(): HasMany
+    {
+        return $this->hasMany(PaymentTransaction::class);
+    }
+
+    public function billingCycleLabel(): string
+    {
+        return match ($this->billing_cycle) {
+            'monthly' => 'Monthly',
+            'yearly' => 'Yearly',
+            default => 'Custom',
+        };
+    }
+
+    public function durationLabel(): string
+    {
+        return match ($this->billing_cycle) {
+            'monthly' => 'Monthly plan',
+            'yearly' => 'Yearly plan',
+            default => $this->duration_days.' days',
+        };
     }
 }

@@ -9,14 +9,8 @@
         @if (data_get($platformBranding ?? [], 'favicon_url'))
             <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
         @endif
-        <script>
-            (() => {
-                const savedTheme = localStorage.getItem('theme') || 'light';
-                document.documentElement.setAttribute('data-theme', savedTheme);
-            })();
-        </script>
+        @include('partials.theme-script')
 
-        <!-- Fonts -->
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link href="https://fonts.bunny.net/css?family=figtree:400,500,600&display=swap" rel="stylesheet" />
 
@@ -24,21 +18,21 @@
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
-    <body class="font-sans antialiased">
-        <div class="min-h-screen bg-gray-100">
+    <body class="student-shell student-body font-sans antialiased">
+        <div class="min-h-screen">
             @include('layouts.navigation')
 
             <!-- Page Heading -->
             @isset($header)
-                <header class="bg-white shadow">
-                    <div class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
+                <header class="border-b border-[var(--border-strong)] bg-[var(--panel)] shadow-[var(--shadow)] backdrop-blur-xl">
+                    <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
                         {{ $header }}
                     </div>
                 </header>
             @endisset
 
             <!-- Page Content -->
-            <main>
+            <main class="pb-10">
                 {{ $slot }}
             </main>
         </div>

@@ -2,10 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AiCoinPack;
 use App\Models\PaymentOrder;
+use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
 use App\Services\Payments\CashfreeService;
-use App\Services\Payments\PremiumPurchaseService;
+use App\Services\Payments\CoinWalletService;
+use App\Services\Payments\UpgradeCatalogService;
+use App\Services\Payments\UpgradePurchaseService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -15,62 +19,106 @@ use Throwable;
 
 class BillingController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, UpgradeCatalogService $catalogService, CoinWalletService $coinWalletService): View
     {
-        $plans = PricingPlan::query()
-            ->where('is_active', true)
-            ->where('plan_type', 'premium')
-            ->orderByRaw('COALESCE(discount_price, price) asc')
-            ->get();
+        $plans = $catalogService->subscriptionPlans();
 
         return view('payments.plans', [
-            'plans' => $plans,
+            'monthlyPlan' => $plans->get('monthly'),
+            'yearlyPlan' => $plans->get('yearly'),
+            'coinPacks' => $catalogService->coinPacks(),
             'selectedPlanId' => (int) $request->integer('plan'),
+            'selectedCoinPackId' => (int) $request->integer('coins'),
             'cashfreeEnabled' => app(CashfreeService::class)->configured(),
-            'currentUser' => $request->user(),
+            'currentUser' => $request->user()->loadMissing('aiCoinBalance'),
+            'coinBalance' => $coinWalletService->balanceFor($request->user()),
+            'history' => PaymentTransaction::query()
+                ->with(['pricingPlan', 'aiCoinPack', 'paymentOrder'])
+                ->where('user_id', $request->user()->id)
+                ->latest('id')
+                ->take(6)
+                ->get(),
         ]);
     }
 
-    public function createCashfreeOrder(Request $request, CashfreeService $cashfreeService): RedirectResponse
+    public function history(Request $request): View
+    {
+        return view('payments.history', [
+            'currentUser' => $request->user(),
+            'transactions' => PaymentTransaction::query()
+                ->with(['pricingPlan', 'aiCoinPack', 'paymentOrder'])
+                ->where('user_id', $request->user()->id)
+                ->latest('id')
+                ->paginate(12),
+        ]);
+    }
+
+    public function createCashfreeOrder(Request $request, CashfreeService $cashfreeService, UpgradePurchaseService $purchaseService): RedirectResponse
     {
         $data = $request->validate([
-            'pricing_plan_id' => ['required', 'exists:pricing_plans,id'],
+            'pricing_plan_id' => ['nullable', 'required_without:ai_coin_pack_id', 'exists:pricing_plans,id'],
+            'ai_coin_pack_id' => ['nullable', 'required_without:pricing_plan_id', 'exists:ai_coin_packs,id'],
         ]);
 
-        $plan = PricingPlan::query()
-            ->whereKey($data['pricing_plan_id'])
-            ->where('is_active', true)
-            ->firstOrFail();
-
-        if ($plan->plan_type !== 'premium') {
+        if (filled($data['pricing_plan_id'] ?? null) && filled($data['ai_coin_pack_id'] ?? null)) {
             return back()->withErrors([
-                'pricing_plan_id' => 'Sirf premium plans ke liye online payment supported hai.',
+                'pricing_plan_id' => 'Ek hi purchase type choose karein.',
             ]);
         }
 
-        $amount = (float) ($plan->discount_price ?? $plan->price);
-        if ($amount <= 0) {
-            return back()->withErrors([
-                'pricing_plan_id' => 'Selected plan ka amount valid nahi hai.',
-            ]);
+        $context = [
+            'checkout_context' => (string) session('upgrade.source', 'website'),
+            'return_url' => session('upgrade.return_url'),
+        ];
+
+        if (filled($data['ai_coin_pack_id'] ?? null)) {
+            $pack = AiCoinPack::query()
+                ->whereKey($data['ai_coin_pack_id'])
+                ->where('is_active', true)
+                ->firstOrFail();
+
+            if ((int) $pack->price <= 0) {
+                return back()->withErrors([
+                    'ai_coin_pack_id' => 'Selected coin pack ka amount valid nahi hai.',
+                ]);
+            }
+
+            $paymentOrder = $purchaseService->reusablePendingOrder($request->user()->id, 'coins', $pack->id);
+            if (! $paymentOrder || ! filled($paymentOrder->payment_session_id)) {
+                $paymentOrder = $purchaseService->createOrderForCoinPack($request->user(), $pack, $context);
+            }
+        } else {
+            $plan = PricingPlan::query()
+                ->whereKey($data['pricing_plan_id'])
+                ->where('is_active', true)
+                ->firstOrFail();
+
+            if ($plan->plan_type !== 'premium') {
+                return back()->withErrors([
+                    'pricing_plan_id' => 'Sirf premium subscription plans ke liye online payment supported hai.',
+                ]);
+            }
+
+            $amount = (float) ($plan->discount_price ?? $plan->price);
+            if ($amount <= 0) {
+                return back()->withErrors([
+                    'pricing_plan_id' => 'Selected plan ka amount valid nahi hai.',
+                ]);
+            }
+
+            $paymentOrder = $purchaseService->reusablePendingOrder($request->user()->id, 'subscription', $plan->id);
+            if (! $paymentOrder || ! filled($paymentOrder->payment_session_id)) {
+                $paymentOrder = $purchaseService->createOrderForPlan($request->user(), $plan, $context);
+            }
         }
 
-        $paymentOrder = PaymentOrder::query()->create([
-            'user_id' => $request->user()->id,
-            'pricing_plan_id' => $plan->id,
-            'gateway' => 'cashfree',
-            'order_id' => 'VTXCF_'.$request->user()->id.'_'.Str::upper(Str::random(12)),
-            'status' => 'created',
-            'currency' => 'INR',
-            'amount' => $amount,
-            'meta' => [
-                'plan_name' => $plan->name,
-            ],
-        ]);
+        if ($paymentOrder->status === 'checkout_ready' && filled($paymentOrder->payment_session_id) && $paymentOrder->expires_at?->isFuture()) {
+            return redirect()->route('billing.cashfree.checkout', $paymentOrder);
+        }
 
         try {
             $gatewayOrder = $cashfreeService->createOrder(
-                $paymentOrder->load('pricingPlan'),
+                $paymentOrder->load(['pricingPlan', 'aiCoinPack']),
                 $request->user(),
                 $this->resolveReturnUrl($paymentOrder),
                 $this->resolveNotifyUrl()
@@ -83,12 +131,16 @@ class BillingController extends Controller
                 'gateway_response' => $gatewayOrder,
             ])->save();
 
+            $purchaseService->markStatus($paymentOrder, 'checkout_ready');
+
             return redirect()->route('billing.cashfree.checkout', $paymentOrder);
         } catch (Throwable $exception) {
             $paymentOrder->forceFill([
                 'status' => 'failed',
                 'payment_message' => $exception->getMessage(),
             ])->save();
+
+            $purchaseService->markStatus($paymentOrder, 'payment_failed');
 
             return back()->withErrors([
                 'pricing_plan_id' => $exception->getMessage(),
@@ -102,7 +154,7 @@ class BillingController extends Controller
 
         if ($paymentOrder->status === 'paid') {
             return redirect()
-                ->route('billing.plans')
+                ->route('billing.history')
                 ->with('status', 'Ye order pehle hi successful ho chuka hai.');
         }
 
@@ -113,12 +165,12 @@ class BillingController extends Controller
         }
 
         return view('payments.cashfree-checkout', [
-            'paymentOrder' => $paymentOrder->load('pricingPlan'),
+            'paymentOrder' => $paymentOrder->load(['pricingPlan', 'aiCoinPack']),
             'checkoutMode' => app(CashfreeService::class)->checkoutMode(),
         ]);
     }
 
-    public function cashfreeReturn(Request $request, PaymentOrder $paymentOrder, CashfreeService $cashfreeService, PremiumPurchaseService $purchaseService): View
+    public function cashfreeReturn(Request $request, PaymentOrder $paymentOrder, CashfreeService $cashfreeService, UpgradePurchaseService $purchaseService): View
     {
         abort_unless($paymentOrder->user_id === $request->user()->id, 403);
 
@@ -126,19 +178,20 @@ class BillingController extends Controller
 
         try {
             $gatewayOrder = $cashfreeService->fetchOrder($paymentOrder->order_id);
-            $paymentOrder = $purchaseService->syncFromOrderFetch($paymentOrder, $gatewayOrder, $request->query())->load(['pricingPlan', 'user']);
+            $paymentOrder = $purchaseService->syncFromOrderFetch($paymentOrder, $gatewayOrder, $request->query())->load(['pricingPlan', 'aiCoinPack', 'user', 'paymentTransaction']);
         } catch (Throwable $exception) {
             $error = $exception->getMessage();
-            $paymentOrder = $paymentOrder->fresh(['pricingPlan', 'user']);
+            $paymentOrder = $paymentOrder->fresh(['pricingPlan', 'aiCoinPack', 'user', 'paymentTransaction']);
         }
 
         return view('payments.cashfree-return', [
             'paymentOrder' => $paymentOrder,
             'error' => $error,
+            'appReturnUrl' => $this->resolveAppReturnUrl($paymentOrder),
         ]);
     }
 
-    public function cashfreeWebhook(Request $request, CashfreeService $cashfreeService, PremiumPurchaseService $purchaseService): JsonResponse
+    public function cashfreeWebhook(Request $request, CashfreeService $cashfreeService, UpgradePurchaseService $purchaseService): JsonResponse
     {
         $rawBody = $request->getContent();
         $timestamp = $request->header('x-webhook-timestamp');
@@ -164,20 +217,59 @@ class BillingController extends Controller
     protected function resolveReturnUrl(PaymentOrder $paymentOrder): string
     {
         $configured = trim((string) config('services.cashfree.return_url'));
-        $default = route('billing.cashfree.return', $paymentOrder);
+        $default = $this->publicRoute('billing.cashfree.return', $paymentOrder);
 
         if ($configured === '') {
             return $default;
         }
 
-        return strtr($configured, [
+        $resolved = strtr($configured, [
             '{payment_order_id}' => (string) $paymentOrder->id,
             '{order_id}' => $paymentOrder->order_id,
         ]);
+
+        return $this->isLoopbackUrl($resolved) ? $default : $resolved;
     }
 
     protected function resolveNotifyUrl(): string
     {
-        return trim((string) config('services.cashfree.notify_url')) ?: route('billing.cashfree.webhook');
+        $configured = trim((string) config('services.cashfree.notify_url'));
+        $default = $this->publicRoute('billing.cashfree.webhook');
+
+        if ($configured === '') {
+            return $default;
+        }
+
+        return $this->isLoopbackUrl($configured) ? $default : $configured;
+    }
+
+    protected function resolveAppReturnUrl(PaymentOrder $paymentOrder): ?string
+    {
+        return data_get($paymentOrder->meta, 'return_url') ?: session('upgrade.return_url');
+    }
+
+    protected function publicRoute(string $name, mixed $parameters = []): string
+    {
+        $route = route($name, $parameters);
+        $request = request();
+        $root = $request?->getSchemeAndHttpHost();
+
+        if (! $root || $this->isLoopbackHost((string) $request?->getHost())) {
+            return $route;
+        }
+
+        return Str::replaceFirst(config('app.url'), $root, $route);
+    }
+
+    protected function isLoopbackUrl(string $url): bool
+    {
+        return $this->isLoopbackHost((string) parse_url($url, PHP_URL_HOST));
+    }
+
+    protected function isLoopbackHost(string $host): bool
+    {
+        $normalized = strtolower(trim($host));
+
+        return in_array($normalized, ['127.0.0.1', 'localhost', '::1'], true);
     }
 }

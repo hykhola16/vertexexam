@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class PaymentOrder extends Model
 {
@@ -13,10 +14,13 @@ class PaymentOrder extends Model
     protected $fillable = [
         'user_id',
         'pricing_plan_id',
+        'ai_coin_pack_id',
         'gateway',
         'order_id',
         'cf_order_id',
         'payment_session_id',
+        'purchase_type',
+        'checkout_context',
         'status',
         'currency',
         'amount',
@@ -27,6 +31,7 @@ class PaymentOrder extends Model
         'return_payload',
         'webhook_payload',
         'paid_at',
+        'expires_at',
         'meta',
     ];
 
@@ -39,6 +44,7 @@ class PaymentOrder extends Model
             'return_payload' => 'array',
             'webhook_payload' => 'array',
             'paid_at' => 'datetime',
+            'expires_at' => 'datetime',
             'meta' => 'array',
         ];
     }
@@ -51,5 +57,22 @@ class PaymentOrder extends Model
     public function pricingPlan(): BelongsTo
     {
         return $this->belongsTo(PricingPlan::class);
+    }
+
+    public function aiCoinPack(): BelongsTo
+    {
+        return $this->belongsTo(AiCoinPack::class);
+    }
+
+    public function paymentTransaction(): HasOne
+    {
+        return $this->hasOne(PaymentTransaction::class);
+    }
+
+    public function purchaseSubjectName(): string
+    {
+        return $this->pricingPlan?->name
+            ?: $this->aiCoinPack?->name
+            ?: (string) data_get($this->meta, 'purchase_name', 'Vertex Upgrade');
     }
 }

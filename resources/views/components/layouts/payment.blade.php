@@ -12,9 +12,9 @@
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
-    <body class="student-body">
+    <body class="student-shell student-body">
         <div class="mx-auto min-h-screen max-w-6xl px-4 py-6 lg:px-6">
-            <div class="rounded-[36px] border border-white/8 bg-slate-950/65 p-5 shadow-2xl shadow-black/25 backdrop-blur-xl">
+            <div class="payment-shell-header rounded-[36px] p-5 backdrop-blur-xl">
                 <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div class="flex items-center gap-3">
                         @if (data_get($platformBranding ?? [], 'website_logo_url'))
@@ -23,13 +23,17 @@
                             <div class="brand-orb h-12 w-12 text-base font-bold">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                         @endif
                         <div>
-                            <p class="text-xs uppercase tracking-[0.32em] text-orange-300/70">{{ data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') }}</p>
+                            <p class="payment-shell-kicker text-xs">{{ data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') }}</p>
                             <h1 class="mt-1 text-2xl font-semibold text-white">{{ $heading ?? 'Website Checkout' }}</h1>
                         </div>
                     </div>
                     <div class="flex flex-wrap gap-3">
-                        <a href="{{ route('student.app') }}" class="secondary-cta">Open Student App</a>
-                        <a href="{{ route('billing.plans') }}" class="secondary-cta">Upgrade Plans</a>
+                        @auth
+                            <a href="{{ route('student.app') }}" class="secondary-cta">Open Student App</a>
+                            <a href="{{ route('billing.plans') }}" class="secondary-cta">Upgrade Plans</a>
+                        @else
+                            <a href="{{ url('/') }}" class="secondary-cta">Back Home</a>
+                        @endauth
                     </div>
                 </div>
             </div>

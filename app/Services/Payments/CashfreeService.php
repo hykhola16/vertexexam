@@ -54,10 +54,12 @@ class CashfreeService
                 'return_url' => $returnUrl,
                 'notify_url' => $notifyUrl,
             ],
-            'order_note' => Str::limit(($paymentOrder->pricingPlan?->name ?: 'Premium Plan').' purchase', 180, ''),
+            'order_note' => Str::limit($paymentOrder->purchaseSubjectName().' purchase', 180, ''),
             'order_tags' => [
                 'user_id' => (string) $user->id,
+                'purchase_type' => (string) $paymentOrder->purchase_type,
                 'pricing_plan_id' => (string) $paymentOrder->pricing_plan_id,
+                'ai_coin_pack_id' => (string) $paymentOrder->ai_coin_pack_id,
             ],
             'order_expiry_time' => now()->addMinutes(30)->toIso8601String(),
         ];

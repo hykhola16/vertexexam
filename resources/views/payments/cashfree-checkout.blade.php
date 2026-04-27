@@ -1,23 +1,24 @@
-<x-dynamic-component :component="'layouts.payment'" title="Cashfree Checkout" heading="Secure Cashfree Checkout">
+<x-dynamic-component :component="'layouts.payment'" title="Cashfree Checkout" heading="Secure Website Checkout">
     <section class="grid gap-6 lg:grid-cols-[0.9fr,1.1fr]">
-        <div class="rounded-[32px] border border-white/8 bg-slate-950/60 p-6">
-            <p class="text-xs uppercase tracking-[0.28em] text-orange-300/70">Order Ready</p>
-            <h2 class="mt-3 text-2xl font-semibold text-white">{{ $paymentOrder->pricingPlan?->name ?? 'Premium Plan' }}</h2>
-            <p class="mt-3 text-sm leading-7 text-slate-300">Hosted checkout same tab me open hoga. Agar automatic redirect na ho, niche button se manual start kar sakte ho.</p>
+        <div class="payment-shell-panel payment-shell-panel--accent rounded-[32px] p-6">
+            <p class="payment-shell-kicker text-xs">Order Ready</p>
+            <h2 class="mt-3 text-2xl font-semibold text-white">{{ $paymentOrder->purchaseSubjectName() }}</h2>
+            <p class="payment-shell-copy mt-3 text-sm leading-7">Hosted checkout same tab me open hoga. Agar automatic redirect na ho, niche button se manual start kar sakte ho.</p>
 
-            <div class="mt-6 space-y-3 rounded-[28px] border border-white/8 bg-white/5 p-5 text-sm text-slate-200">
-                <div><span class="text-slate-400">Order ID:</span> {{ $paymentOrder->order_id }}</div>
-                <div><span class="text-slate-400">Amount:</span> Rs {{ number_format($paymentOrder->amount, 2) }}</div>
-                <div><span class="text-slate-400">Mode:</span> {{ $checkoutMode }}</div>
+            <div class="payment-shell-card mt-6 space-y-3 rounded-[28px] p-5 text-sm text-slate-200">
+                <div><span class="payment-shell-meta">Order ID:</span> {{ $paymentOrder->order_id }}</div>
+                <div><span class="payment-shell-meta">Type:</span> {{ ucfirst($paymentOrder->purchase_type) }}</div>
+                <div><span class="payment-shell-meta">Amount:</span> Rs {{ number_format($paymentOrder->amount, 2) }}</div>
+                <div><span class="payment-shell-meta">Mode:</span> {{ $checkoutMode }}</div>
             </div>
         </div>
 
-        <div class="rounded-[32px] border border-white/8 bg-slate-950/60 p-6">
-            <p class="text-xs uppercase tracking-[0.28em] text-orange-300/70">Redirecting</p>
+        <div class="payment-shell-panel rounded-[32px] p-6">
+            <p class="payment-shell-kicker text-xs">Redirecting</p>
             <h2 class="mt-3 text-2xl font-semibold text-white">Cashfree page open ho rahi hai</h2>
-            <p class="mt-3 text-sm leading-7 text-slate-300">Order create ho chuka hai. Payment complete hone ke baad aap yahin verification screen par wapas aaoge.</p>
+            <p class="payment-shell-copy mt-3 text-sm leading-7">Order create ho chuka hai. Payment complete hone ke baad aap yahin verification screen par wapas aaoge.</p>
 
-            <div id="cashfree-status" class="mt-6 rounded-[28px] border border-white/8 bg-white/5 p-5 text-sm text-slate-200">
+            <div id="cashfree-status" class="payment-shell-card mt-6 rounded-[28px] p-5 text-sm text-slate-200">
                 Checkout initialise ki ja rahi hai...
             </div>
 

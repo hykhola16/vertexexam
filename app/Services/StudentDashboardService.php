@@ -6,6 +6,7 @@ use App\Models\Exam;
 use App\Models\MarketingAsset;
 use App\Models\MockAttempt;
 use App\Models\MockTest;
+use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
 use App\Models\Question;
 use App\Models\User;
@@ -93,6 +94,11 @@ class StudentDashboardService
         $mockLibrary = $this->buildMockLibrary($user, $catalogSubjects);
         $mockAttemptHistory = $this->buildMockAttemptHistory($user);
         $campaigns = $this->buildCampaigns();
+        $coinBalance = (int) ($user->aiCoinBalance?->balance ?? $user->walletTransactions()->sum('coins'));
+        $latestTransaction = PaymentTransaction::query()
+            ->where('user_id', $user->id)
+            ->latest('id')
+            ->first();
 
         $plans = PricingPlan::query()
             ->where('is_active', true)
@@ -103,16 +109,19 @@ class StudentDashboardService
                 'name' => $planItem->name,
                 'price' => $planItem->price,
                 'discount_price' => $planItem->discount_price,
+                'billing_cycle' => $planItem->billing_cycle,
+                'billing_cycle_label' => $planItem->billingCycleLabel(),
                 'duration_days' => $planItem->duration_days,
+                'duration_label' => $planItem->durationLabel(),
                 'features' => $planItem->features ?? [],
-                'website_upgrade_url' => route('billing.plans', ['plan' => $planItem->id]),
+                'website_upgrade_url' => route('billing.plans'),
             ])
             ->values();
 
         $referral = [
             'invited' => $user->referrals()->count(),
             'converted' => $user->referrals()->whereNotNull('premium_converted_at')->count(),
-            'coins' => $user->walletTransactions()->sum('coins'),
+            'coins' => $coinBalance,
             'premium_days_earned' => $user->referrals()->with('rewards')->get()->flatMap->rewards->where('reward_type', 'premium_days')->sum('value'),
         ];
 
@@ -163,6 +172,15 @@ class StudentDashboardService
             'milestones' => $analyticsService->milestones($user),
             'campaigns' => $campaigns->values()->all(),
             'pricing' => $plans,
+            'wallet' => [
+                'coins_balance' => $coinBalance,
+                'last_transaction_status' => $latestTransaction?->status,
+                'last_transaction_type' => $latestTransaction?->type,
+            ],
+            'upgrade' => [
+                'manage_url' => route('billing.plans'),
+                'cta_label' => $plan === 'premium' ? 'Manage Plan' : 'Upgrade Account',
+            ],
             'referral' => $referral,
             'platform' => [
                 'branding' => $platformSettings->publicBranding(),

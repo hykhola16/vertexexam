@@ -17,7 +17,7 @@
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
-    <body class="student-body">
+    <body class="marketing-shell student-body">
         <div class="mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-6 lg:flex-row lg:items-center lg:gap-8">
             <section class="mb-6 flex-1 rounded-[40px] border border-white/8 bg-slate-950/55 p-8 shadow-2xl shadow-black/25 backdrop-blur-xl lg:mb-0 lg:p-12">
                 <div class="flex items-center gap-3">

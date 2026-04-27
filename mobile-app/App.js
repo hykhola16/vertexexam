@@ -31,6 +31,7 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop, SvgXml } fr
 import mentorTargetSvg from './assets/mentor-target-svg';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.9:8000';
+const DEFAULT_UPGRADE_RETURN_URL = 'vertexexam://upgrade/complete';
 const normalizedMentorTargetSvg = mentorTargetSvg
   .replace('<?xml version="1.0" encoding="UTF-8"?>\n', '')
   .replace(
@@ -317,8 +318,83 @@ function useThemeMode() {
   return useContext(ThemeContext);
 }
 
+function resolveUpgradeReturnUrl(baseUrl = '') {
+  const trimmed = String(baseUrl || '').trim();
+
+  if (!trimmed) {
+    return DEFAULT_UPGRADE_RETURN_URL;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return DEFAULT_UPGRADE_RETURN_URL;
+  }
+
+  if (/^exp(s)?:\/\//i.test(trimmed)) {
+    const withoutQuery = trimmed.split('?')[0];
+    const base = withoutQuery.includes('/--/')
+      ? withoutQuery.split('/--/')[0]
+      : withoutQuery.replace(/\/+$/, '');
+
+    return `${base}/--/upgrade/complete`;
+  }
+
+  if (/^[a-z][a-z0-9+.\-]*:\/\//i.test(trimmed)) {
+    const scheme = trimmed.split('?')[0].replace(/\/+$/, '');
+    if (scheme.includes('/upgrade/complete')) {
+      return scheme;
+    }
+
+    return `${scheme}/upgrade/complete`;
+  }
+
+  return DEFAULT_UPGRADE_RETURN_URL;
+}
+
+function parseUpgradeReturnUrl(incomingUrl = '') {
+  const raw = String(incomingUrl || '').trim();
+
+  if (!raw) {
+    return null;
+  }
+
+  if (/^vertexexam:\/\/upgrade\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw.replace('vertexexam://', 'https://vertexexam.local/'));
+
+      return {
+        path: 'upgrade/complete',
+        status: parsed.searchParams.get('status') || 'pending',
+      };
+    } catch {
+      return { path: 'upgrade/complete', status: 'pending' };
+    }
+  }
+
+  if (/^exp(s)?:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw.replace(/^exp(s)?:\/\//i, 'https://expo.local/'));
+      const normalizedPath = (parsed.pathname || '')
+        .replace(/^\/--\//, '')
+        .replace(/^\/+/, '');
+
+      return normalizedPath === 'upgrade/complete'
+        ? {
+            path: normalizedPath,
+            status: parsed.searchParams.get('status') || 'pending',
+          }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 export default function App() {
   const [token, setToken] = useState('');
+  const tokenRef = useRef('');
+  const upgradeReturnUrlRef = useRef(DEFAULT_UPGRADE_RETURN_URL);
   const [bootstrap, setBootstrap] = useState(null);
   const [publicBranding, setPublicBranding] = useState(defaultPlatformBranding);
   const [screen, setScreen] = useState('home');
@@ -409,6 +485,10 @@ export default function App() {
   useEffect(() => {
     mockAttemptRef.current = mockAttempt;
   }, [mockAttempt]);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
 
   useEffect(() => {
     const animation = Animated.sequence([
@@ -511,6 +591,46 @@ export default function App() {
       setBusy(false);
     }
   }
+
+  async function handleUpgradeReturn(incomingUrl) {
+    const payload = parseUpgradeReturnUrl(incomingUrl);
+
+    if (!payload) {
+      return;
+    }
+    const status = payload.status || 'pending';
+
+    setScreen('profile');
+    setMessage(
+      status === 'success'
+        ? 'Account updated successfully. Refreshing your profile...'
+        : (status === 'failed'
+          ? 'Payment not completed. You can reopen Manage Plan anytime.'
+          : 'Payment verification is still in progress. Profile is refreshing.')
+    );
+
+    if (tokenRef.current) {
+      await refreshBootstrap(tokenRef.current);
+    }
+  }
+
+  useEffect(() => {
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      upgradeReturnUrlRef.current = resolveUpgradeReturnUrl(url || upgradeReturnUrlRef.current);
+      handleUpgradeReturn(url).catch(() => {});
+    });
+
+    Linking.getInitialURL().then((url) => {
+      if (url) {
+        upgradeReturnUrlRef.current = resolveUpgradeReturnUrl(url);
+      }
+      if (url) {
+        handleUpgradeReturn(url).catch(() => {});
+      }
+    }).catch(() => {});
+
+    return () => subscription.remove();
+  }, []);
 
   async function login() {
     setBusy(true);
@@ -1252,10 +1372,12 @@ export default function App() {
 
   const value = {
     token,
+    upgradeReturnUrlRef,
     bootstrap,
     screen,
     setScreen,
     busy,
+    setBusy,
     message,
     setMessage,
     practiceSession,
@@ -1265,6 +1387,7 @@ export default function App() {
     mockSubmittedView,
     setMockSubmittedView,
     login,
+    fetchJson,
     startPractice,
     answerPractice,
     finishPractice,
@@ -1355,8 +1478,10 @@ export default function App() {
 
 function AppBody({
   token,
+  upgradeReturnUrlRef,
   bootstrap,
   busy,
+  setBusy,
   message,
   setMessage,
   practiceSession,
@@ -1366,6 +1491,7 @@ function AppBody({
   mockSubmittedView,
   setMockSubmittedView,
   login,
+  fetchJson,
   startPractice,
   answerPractice,
   finishPractice,
@@ -1575,9 +1701,30 @@ function AppBody({
   const getMentorSubjectToneStyle = (tone) => (!isDarkTheme ? styles[`mentorSubjectCard${capitalize(tone)}`] : null);
   const getMentorSubjectButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
   const getMentorSubjectDotToneStyle = (tone) => styles[`mentorSubjectDot${capitalize(tone)}`];
-  const openUpgrade = (notice = freeModeExperience?.upgrade_notice || 'Upgrade plans are available in premium packs.') => {
-    setMessage(notice);
-    setScreen('profile');
+  const openUpgrade = async (notice = freeModeExperience?.upgrade_notice || 'Account management opens securely on the website.') => {
+    if (!token) {
+      setMessage('Please sign in again to manage your plan.');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const data = await fetchJson('/api/generate-login-token', {
+        method: 'POST',
+        body: JSON.stringify({
+          source: 'android',
+          return_url: upgradeReturnUrlRef.current,
+        }),
+      });
+
+      await Linking.openURL(data.upgrade_url);
+      setMessage(notice);
+    } catch (error) {
+      setMessage(error.message || 'Unable to open secure account management.');
+    } finally {
+      setBusy(false);
+    }
   };
   const runFreeModeAction = (action = {}) => {
     if (action?.action_type === 'practice' && action?.payload) {
@@ -2252,7 +2399,7 @@ function AppBody({
                         ]}
                         onPress={() => runFreeModeAction(freeHome.secondary_cta)}
                       >
-                        <Text style={styles.homeActionButtonText}>{freeHome.secondary_cta?.label || 'Upgrade to Premium'}</Text>
+                        <Text style={styles.homeActionButtonText}>{freeHome.secondary_cta?.label || 'Manage Plan'}</Text>
                       </Pressable>
                     </View>
                   </View>
@@ -2435,7 +2582,7 @@ function AppBody({
                   </View>
                   <View style={{ marginTop: 18, gap: 10 }}>
                     <Pressable style={({ pressed }) => [styles.primaryButton, getButtonPressState(pressed)]} onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}>
-                      <Text style={styles.primaryButtonText}>{freeMentor.primary_cta?.label || 'Upgrade to Premium'}</Text>
+                      <Text style={styles.primaryButtonText}>{freeMentor.primary_cta?.label || 'Manage Plan'}</Text>
                     </Pressable>
                     <Pressable
                       style={({ pressed }) => [
@@ -2562,7 +2709,7 @@ function AppBody({
                     onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}
                   >
                     <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
-                      {freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}
+                      {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
                     </Text>
                   </Pressable>
                 </View>
@@ -2679,7 +2826,7 @@ function AppBody({
                 </Text>
                 <View style={{ width: '100%', marginTop: 18, gap: 10 }}>
                   <Pressable style={({ pressed }) => [styles.primaryButton, getButtonPressState(pressed)]} onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}>
-                    <Text style={styles.primaryButtonText}>{freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}</Text>
+                    <Text style={styles.primaryButtonText}>{freeMockExperience.upgrade_cta?.label || 'Manage Plan'}</Text>
                   </Pressable>
                   <Pressable style={({ pressed }) => [styles.secondaryButton, themeStyles.secondaryButton, getButtonPressState(pressed)]} onPress={() => setMockView('full')}>
                     <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Open Full Mock</Text>
@@ -2775,6 +2922,7 @@ function AppBody({
             onSaveProfile={saveStudentProfile}
             onChangePassword={updateStudentPassword}
             onLogout={logoutStudent}
+            onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
           />
         )}
@@ -3470,7 +3618,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
   );
 }
 
-function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onToast }) {
+function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onOpenUpgrade, onToast }) {
   const { width: screenWidth } = useWindowDimensions();
   const { palette, themeStyles } = useThemeMode();
   const isSmallPhone = screenWidth < 360;
@@ -3736,8 +3884,8 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
                   <Text style={[styles.profilePremiumBadgeText, { color: palette.textStrong }]}>Premium User</Text>
                 </View>
               ) : (
-                <Pressable style={({ pressed }) => [styles.profileUpgradeButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => onToast('Upgrade plans are available in premium packs.')}>
-                  <Text style={[styles.profileUpgradeText, { color: palette.textStrong }]}>Upgrade</Text>
+                <Pressable style={({ pressed }) => [styles.profileUpgradeButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => onOpenUpgrade?.()}>
+                  <Text style={[styles.profileUpgradeText, { color: palette.textStrong }]}>Manage Plan</Text>
                 </Pressable>
               )}
             </View>

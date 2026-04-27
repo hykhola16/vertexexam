@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Subscription;
+use App\Services\Payments\CoinWalletService;
 use App\Services\StudentDashboardService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +16,39 @@ class StudentApiController extends Controller
     public function bootstrap(Request $request, StudentDashboardService $dashboardService): JsonResponse
     {
         return response()->json($dashboardService->bootstrap($request->user()));
+    }
+
+    public function profile(Request $request, CoinWalletService $coinWalletService): JsonResponse
+    {
+        $user = $request->user()->load('aiCoinBalance');
+        $activeSubscription = Subscription::query()
+            ->with('pricingPlan')
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->latest('ends_at')
+            ->first();
+
+        return response()->json([
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'plan_type' => $user->plan_type,
+                'premium_active' => (bool) $user->premium_ends_at && $user->premium_ends_at->isFuture(),
+                'premium_ends_at' => optional($user->premium_ends_at)->toIso8601String(),
+            ],
+            'subscription' => $activeSubscription ? [
+                'id' => $activeSubscription->id,
+                'plan_name' => $activeSubscription->pricingPlan?->name,
+                'billing_cycle' => $activeSubscription->billing_cycle,
+                'status' => $activeSubscription->status,
+                'starts_at' => optional($activeSubscription->starts_at)->toIso8601String(),
+                'ends_at' => optional($activeSubscription->ends_at)->toIso8601String(),
+            ] : null,
+            'wallet' => [
+                'coins_balance' => $coinWalletService->balanceFor($user),
+            ],
+        ]);
     }
 
     public function updateProfile(Request $request): JsonResponse

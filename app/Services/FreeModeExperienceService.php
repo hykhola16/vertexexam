@@ -24,7 +24,7 @@ class FreeModeExperienceService
         $mockUsage = app(PlanService::class)->mockUsage($user);
         $weeklyRemaining = max(0, 1 - (int) ($mockUsage['week'] ?? 0));
         $freePracticePayload = $this->freePracticePayload($user);
-        $upgradeNotice = 'Upgrade plans are available in the premium section.';
+        $upgradeNotice = 'Account upgrades are managed securely on the website.';
 
         return [
             'enabled' => $enabled,
@@ -49,7 +49,7 @@ class FreeModeExperienceService
             'home' => [
                 'eyebrow' => 'Free Mode',
                 'title' => 'Your trial has ended, but your account is still active',
-                'subtitle' => 'Keep practicing for free, review your progress, and upgrade anytime when you want Mentor and the full test library back.',
+                'subtitle' => 'Keep practicing for free, review your progress, and manage your access anytime when you want Mentor and the full test library back.',
                 'chips' => [
                     '10 daily practice questions',
                     '1 weekly full mock',
@@ -61,14 +61,14 @@ class FreeModeExperienceService
                     'payload' => $freePracticePayload ?: ['notice' => $upgradeNotice],
                 ],
                 'secondary_cta' => [
-                    'label' => 'Upgrade to Premium',
+                    'label' => 'Manage Plan',
                     'action_type' => 'profile',
                     'payload' => ['notice' => $upgradeNotice],
                 ],
             ],
             'mentor' => [
                 'title' => 'AI Mentor is available in Premium',
-                'subtitle' => 'Upgrade to unlock weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.',
+                'subtitle' => 'Manage your access on the website to unlock weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.',
                 'benefits' => [
                     'Weak-topic guided practice',
                     'Coverage-gap recovery sets',
@@ -76,7 +76,7 @@ class FreeModeExperienceService
                     'Personalized mentor recommendations',
                 ],
                 'primary_cta' => [
-                    'label' => 'Upgrade to Premium',
+                    'label' => 'Manage Plan',
                     'action_type' => 'profile',
                     'payload' => ['notice' => $upgradeNotice],
                 ],
@@ -92,12 +92,12 @@ class FreeModeExperienceService
                 'weekly_remaining' => $weeklyRemaining,
                 'allowed_view' => 'full',
                 'locked_views' => ['subject', 'topic', 'pyq'],
-                'locked_message' => 'Subject, topic, and PYQ tests are locked in free mode. Upgrade to unlock them.',
+                'locked_message' => 'Subject, topic, and PYQ tests are locked in free mode. Manage your plan on the website to unlock them.',
                 'limit_note' => $weeklyRemaining > 0
                     ? sprintf('%d weekly full mock remaining in free mode.', $weeklyRemaining)
-                    : 'Your weekly free full mock has been used. Upgrade for more tests or wait for the weekly reset.',
+                    : 'Your weekly free full mock has been used. Manage your plan on the website for more tests or wait for the weekly reset.',
                 'upgrade_cta' => [
-                    'label' => 'Upgrade to Premium',
+                    'label' => 'Manage Plan',
                     'action_type' => 'profile',
                     'payload' => ['notice' => $upgradeNotice],
                 ],

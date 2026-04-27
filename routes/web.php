@@ -19,6 +19,7 @@ use App\Http\Controllers\BillingController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Student\StudentShellController;
+use App\Http\Controllers\UpgradeAccessController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -27,6 +28,7 @@ Route::get('/', function () {
 
 Route::get('/terms-and-conditions', [LegalPageController::class, 'terms'])->name('legal.terms');
 Route::get('/privacy-policy', [LegalPageController::class, 'privacy'])->name('legal.privacy');
+Route::get('/upgrade', UpgradeAccessController::class)->name('upgrade.access');
 
 Route::get('/admin', function () {
     $user = request()->user();
@@ -48,6 +50,7 @@ Route::middleware('auth')->group(function () {
     })->name('dashboard');
 
     Route::get('/upgrade/plans', [BillingController::class, 'index'])->name('billing.plans');
+    Route::get('/upgrade/history', [BillingController::class, 'history'])->name('billing.history');
     Route::post('/payments/cashfree/orders', [BillingController::class, 'createCashfreeOrder'])->name('billing.cashfree.create');
     Route::get('/payments/cashfree/checkout/{paymentOrder}', [BillingController::class, 'checkout'])->name('billing.cashfree.checkout');
     Route::get('/payments/cashfree/return/{paymentOrder}', [BillingController::class, 'cashfreeReturn'])->name('billing.cashfree.return');

@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\MockAttemptController;
 use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
 use App\Http\Controllers\Api\StudentApiController;
+use App\Http\Controllers\Api\UpgradeAccessController;
 use App\Http\Controllers\Api\ViniChatController;
 use Illuminate\Support\Facades\Route;
 
@@ -17,7 +18,9 @@ Route::post('/mobile/register/resend', [AuthController::class, 'resendRegistrati
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);
+    Route::post('/generate-login-token', [UpgradeAccessController::class, 'store']);
     Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
+    Route::get('/user/profile', [StudentApiController::class, 'profile']);
     Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
     Route::put('/student/password', [StudentApiController::class, 'updatePassword']);
     Route::get('/doubts', [CommunityController::class, 'index']);

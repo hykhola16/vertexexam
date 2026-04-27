@@ -994,6 +994,14 @@ function AppScaffold(props) {
         navigate('/practice');
     };
 
+    const openUpgradePortal = (notice = '') => {
+        if (notice) {
+            setNotice(notice);
+        }
+
+        window.location.assign('/upgrade/plans');
+    };
+
     const handleSendViniMessage = async () => {
         const message = viniDraft.trim();
         if (!message || viniSending) {
@@ -1072,12 +1080,7 @@ function AppScaffold(props) {
                             theme={theme}
                             onStart={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
                             onStartDiagnostic={() => runMockCardAction(bootstrap?.ui?.trial_experience?.diagnostic_card || null)}
-                            onOpenUpgrade={(notice) => {
-                                if (notice) {
-                                    setNotice(notice);
-                                }
-                                navigate('/profile');
-                            }}
+                            onOpenUpgrade={(notice) => openUpgradePortal(notice)}
                             onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
                         />
                     } />
@@ -1089,12 +1092,7 @@ function AppScaffold(props) {
                             onResumeMock={(attemptId) => onAction(async () => setMockAttempt(await resumeMock(attemptId)))}
                             onOpenSubmittedAttempt={onOpenSubmittedAttempt}
                             onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
-                            onOpenUpgrade={(notice) => {
-                                if (notice) {
-                                    setNotice(notice);
-                                }
-                                navigate('/profile');
-                            }}
+                            onOpenUpgrade={(notice) => openUpgradePortal(notice)}
                             onReattemptMock={(item) => onAction(async () => {
                                 if (!item?.payload?.mock_id) {
                                     return;
@@ -1122,6 +1120,7 @@ function AppScaffold(props) {
                         <ProfilePage
                             bootstrap={bootstrap}
                             busy={busy}
+                            onOpenUpgrade={(notice) => openUpgradePortal(notice)}
                             onSave={async (payload) => {
                                 await updateProfile(payload);
                                 await onRefresh();
@@ -1146,10 +1145,15 @@ function AppScaffold(props) {
                         <button
                             type="button"
                             onClick={() => setViniOpen(true)}
-                            className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-orange-400/30 bg-orange-500 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xl shadow-orange-500/30"
+                            className="vini-fab-web pointer-events-auto"
+                            aria-label="Ask Vini"
                         >
-                            <MessageSquare className="h-3.5 w-3.5" />
-                            <span>Ask Vini</span>
+                            <span aria-hidden="true" className="vini-fab-web__gradient" />
+                            <span aria-hidden="true" className="vini-fab-web__highlight" />
+                            <span className="vini-fab-web__content">
+                                <Sparkles className="h-[18px] w-[18px]" />
+                                <span className="vini-fab-web__text">Ask Vini</span>
+                            </span>
                         </button>
                     </div>
                 </div>
@@ -1801,7 +1805,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                 onClick={() => runFreeModeAction(freeHome.secondary_cta)}
                                 className="rounded-full border border-white/20 bg-white/10 px-4 py-2 text-[12px] font-semibold text-white transition duration-150 active:scale-[0.98]"
                             >
-                                {freeHome.secondary_cta?.label || 'Upgrade to Premium'}
+                                {freeHome.secondary_cta?.label || 'Manage Plan'}
                             </button>
                         </div>
                     </div>
@@ -2065,7 +2069,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                 className="inline-flex min-h-12 flex-1 items-center justify-center gap-3 rounded-xl bg-[#311a8b] px-4 py-3 text-[14px] font-semibold text-white shadow-[0_10px_18px_rgba(49,26,139,0.20)] transition hover:bg-[#27146f]"
                             >
                                 <Crown className="h-5 w-5" />
-                                {freeMentor.primary_cta?.label || 'Upgrade to Premium'}
+                                {freeMentor.primary_cta?.label || 'Manage Plan'}
                             </button>
                             <button
                                 type="button"
@@ -2868,7 +2872,7 @@ function MockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmittedAttem
                             onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
                             className="rounded-full border border-[#dbe4f0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1e293b] transition duration-150 active:scale-[0.98]"
                         >
-                            {freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}
+                            {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
                         </button>
                     </div>
                 </div>
@@ -3029,7 +3033,7 @@ function MockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmittedAttem
                                     onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
                                     className="rounded-xl bg-[#311a8b] px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
                                 >
-                                    {freeMockExperience.upgrade_cta?.label || 'Upgrade to Premium'}
+                                    {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
                                 </button>
                                 <button
                                     type="button"
@@ -3821,7 +3825,7 @@ function CommunityReplyCard({ reply, onUpvote }) {
     );
 }
 
-function ProfilePage({ bootstrap, busy, onSave, onChangePassword, onLogout }) {
+function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword, onLogout }) {
     const initialState = profileStateDistricts[bootstrap.user.state] ? bootstrap.user.state : '';
     const initialDistrict = initialState && profileStateDistricts[initialState]?.includes(bootstrap.user.district || '')
         ? bootstrap.user.district
@@ -4042,11 +4046,11 @@ function ProfilePage({ bootstrap, busy, onSave, onChangePassword, onLogout }) {
                             ) : (
                                 <button
                                     type="button"
-                                    onClick={() => setNotice('Upgrade plans are available in the premium section.')}
+                                    onClick={() => onOpenUpgrade?.('Account upgrades are managed securely on the website.')}
                                     className="shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition duration-150 active:scale-[0.98]"
                                     style={{ background: 'var(--surface-soft)', color: 'var(--text-strong)', border: '1px solid var(--border-strong)' }}
                                 >
-                                    Upgrade
+                                    Manage Plan
                                 </button>
                             )}
                         </div>
