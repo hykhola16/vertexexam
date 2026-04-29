@@ -117,7 +117,7 @@ async function main() {
       await adminPage.fill('#email', 'admin@vertexexam.ai');
       await adminPage.fill('#password', 'password');
       await adminPage.click('text=Log In');
-      await adminPage.waitForURL('**/admin');
+      await adminPage.waitForFunction(() => window.location.pathname.startsWith('/admin') || window.location.pathname.startsWith('/app'), {}, { timeout: 30000 });
       await adminPage.waitForTimeout(2000);
       await adminPage.screenshot({ path: path.join(screenshotDir, 'admin-dashboard.png'), fullPage: true });
 

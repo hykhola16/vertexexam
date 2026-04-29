@@ -39,7 +39,7 @@ class RecommendationService
 
     public function nextStep(User $user): array
     {
-        $ongoingSession = $user->practiceSessions()->where('status', 'in_progress')->latest()->first();
+        $ongoingSession = $user->taxonomyPracticeSessions()->where('status', 'in_progress')->latest()->first();
         if ($ongoingSession) {
             return $this->persist($user, [
                 'title' => 'Continue your unfinished practice set',
@@ -49,7 +49,7 @@ class RecommendationService
             ]);
         }
 
-        $dueRevision = $user->revisionItems()->where('status', 'due')->count();
+        $dueRevision = $user->taxonomyRevisionItems()->where('status', 'due')->count();
         if ($dueRevision > 0) {
             return $this->persist($user, [
                 'title' => 'Clear your due revision bucket',

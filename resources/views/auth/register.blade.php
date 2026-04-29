@@ -80,7 +80,7 @@
         </div>
 
         <label class="flex items-start gap-3 rounded-2xl border border-white/8 bg-white/5 px-4 py-4 text-sm text-slate-200">
-            <input type="checkbox" name="accepted_legal" value="1" class="mt-1 h-4 w-4 rounded border-white/20 bg-slate-950 text-orange-500" @checked(old('accepted_legal'))>
+            <input type="checkbox" name="accepted_legal" value="1" required class="mt-1 h-4 w-4 rounded border-white/20 bg-slate-950 text-orange-500" @checked(old('accepted_legal'))>
             <span>
                 I agree to the
                 <a href="{{ route('legal.terms') }}" target="_blank" class="text-orange-200 hover:text-orange-100">Terms &amp; Conditions</a>
@@ -90,7 +90,7 @@
         </label>
         <x-input-error :messages="$errors->get('accepted_legal')" class="mt-2" />
 
-        <button class="primary-cta w-full justify-center">Send OTP</button>
+        <button class="primary-cta w-full justify-center" style="background: var(--accent); box-shadow: 0 16px 32px color-mix(in srgb, var(--accent) 24%, transparent);">Send OTP</button>
     </form>
 
     <div class="mt-6 text-sm text-slate-300">

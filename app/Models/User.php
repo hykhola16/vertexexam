@@ -87,14 +87,29 @@ class User extends Authenticatable
         return $this->hasMany(PracticeSession::class);
     }
 
+    public function taxonomyPracticeSessions(): HasMany
+    {
+        return $this->hasMany(TaxonomyPracticeSession::class);
+    }
+
     public function mockAttempts(): HasMany
     {
         return $this->hasMany(MockAttempt::class);
     }
 
+    public function taxonomyMockAttempts(): HasMany
+    {
+        return $this->hasMany(TaxonomyMockAttempt::class);
+    }
+
     public function revisionItems(): HasMany
     {
         return $this->hasMany(RevisionItem::class);
+    }
+
+    public function taxonomyRevisionItems(): HasMany
+    {
+        return $this->hasMany(TaxonomyRevisionItem::class);
     }
 
     public function subscriptions(): HasMany
@@ -170,6 +185,21 @@ class User extends Authenticatable
     public function topicGlobalWeaknesses(): HasMany
     {
         return $this->hasMany(UserTopicGlobalWeakness::class);
+    }
+
+    public function taxonomyCategoryGlobalWeaknesses(): HasMany
+    {
+        return $this->hasMany(TaxonomyUserCategoryGlobalWeakness::class);
+    }
+
+    public function taxonomyMasterTopicWeaknesses(): HasMany
+    {
+        return $this->hasMany(TaxonomyUserMasterTopicWeakness::class);
+    }
+
+    public function taxonomyCategoryProgresses(): HasMany
+    {
+        return $this->hasMany(TaxonomyUserCategoryProgress::class);
     }
 
     public function isAdmin(): bool

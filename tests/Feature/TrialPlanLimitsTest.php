@@ -3,15 +3,18 @@
 namespace Tests\Feature;
 
 use App\Models\Exam;
-use App\Models\MockTest;
 use App\Models\PlanAccessRule;
-use App\Models\Question;
-use App\Models\QuestionOption;
-use App\Models\Subject;
-use App\Models\Topic;
+use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
+use App\Models\TaxonomyMock;
+use App\Models\TaxonomyMockQuestion;
+use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -45,20 +48,20 @@ class TrialPlanLimitsTest extends TestCase
 
     public function test_trial_user_can_start_thirty_practice_questions_without_old_twenty_five_question_cap(): void
     {
-        $exam = $this->createExam('practice-cap');
-        [$subject, $topic] = $this->createSubjectTopic($exam, 'Mathematics', 'Algebra');
-        $user = $this->createTrialUser($exam);
+        [$legacyExam, $taxonomyExam] = $this->createExamPair('practice-cap', 'Exam Practice Cap', 'PRCAP');
+        [$subject, $master, $category] = $this->createTaxonomyTree($taxonomyExam, 'Mathematics', 'Algebra', 'Linear Equations');
+        $user = $this->createTrialUser($legacyExam);
 
         Sanctum::actingAs($user);
 
         for ($i = 1; $i <= 30; $i++) {
-            $this->createQuestion($exam, $subject, $topic, "Practice question {$i}");
+            $this->createTaxonomyQuestion($category, "Practice question {$i}", 'hard');
         }
 
         $response = $this->postJson('/api/practice-sessions', [
-            'exam_id' => $exam->id,
+            'exam_id' => $taxonomyExam->id,
             'subject_id' => $subject->id,
-            'topic_id' => $topic->id,
+            'topic_id' => $master->id,
             'mode' => 'subject',
             'question_count' => 30,
         ]);
@@ -71,38 +74,31 @@ class TrialPlanLimitsTest extends TestCase
 
     public function test_diagnostic_mock_does_not_consume_full_mock_quota_and_third_full_mock_is_blocked(): void
     {
-        $exam = $this->createExam('full-mock-cap');
-        [$subject, $topic] = $this->createSubjectTopic($exam, 'Reasoning', 'Analogy');
-        $user = $this->createTrialUser($exam);
+        [$legacyExam, $taxonomyExam] = $this->createExamPair('full-mock-cap', 'Exam Full Mock Cap', 'FMCAP');
+        [$subject, $master, $category] = $this->createTaxonomyTree($taxonomyExam, 'Reasoning', 'Analogy', 'Direct Analogy');
+        $user = $this->createTrialUser($legacyExam);
 
         Sanctum::actingAs($user);
 
-        $diagnostic = $this->createTrialMock($exam, $subject, $topic, [
-            'title' => 'Diagnostic Mock',
-            'slug' => 'diagnostic-mock',
-            'category' => 'full',
-            'meta' => [
-                'generated_type' => 'diagnostic',
-                'diagnostic' => true,
-            ],
+        $diagnostic = $this->createTaxonomyMock($taxonomyExam, $subject, $master, $category, [
+            'name' => 'Diagnostic Mock',
+            'mock_type' => 'full',
+            'is_diagnostic' => true,
         ]);
 
-        $fullOne = $this->createTrialMock($exam, $subject, $topic, [
-            'title' => 'Full Mock 1',
-            'slug' => 'full-mock-1',
-            'category' => 'full',
+        $fullOne = $this->createTaxonomyMock($taxonomyExam, $subject, $master, $category, [
+            'name' => 'Full Mock 1',
+            'mock_type' => 'full',
         ]);
 
-        $fullTwo = $this->createTrialMock($exam, $subject, $topic, [
-            'title' => 'Full Mock 2',
-            'slug' => 'full-mock-2',
-            'category' => 'full',
+        $fullTwo = $this->createTaxonomyMock($taxonomyExam, $subject, $master, $category, [
+            'name' => 'Full Mock 2',
+            'mock_type' => 'full',
         ]);
 
-        $fullThree = $this->createTrialMock($exam, $subject, $topic, [
-            'title' => 'Full Mock 3',
-            'slug' => 'full-mock-3',
-            'category' => 'full',
+        $fullThree = $this->createTaxonomyMock($taxonomyExam, $subject, $master, $category, [
+            'name' => 'Full Mock 3',
+            'mock_type' => 'full',
         ]);
 
         $this->postJson("/api/mock-tests/{$diagnostic->id}/start")->assertCreated();
@@ -119,28 +115,23 @@ class TrialPlanLimitsTest extends TestCase
 
     public function test_trial_user_can_attempt_only_three_subject_tests(): void
     {
-        $exam = $this->createExam('subject-mock-cap');
-        $user = $this->createTrialUser($exam);
+        [$legacyExam, $taxonomyExam] = $this->createExamPair('subject-mock-cap', 'Exam Subject Mock Cap', 'SMCAP');
+        $user = $this->createTrialUser($legacyExam);
 
         Sanctum::actingAs($user);
 
         $subjects = [
-            $this->createSubjectTopic($exam, 'Physics', 'Motion'),
-            $this->createSubjectTopic($exam, 'Chemistry', 'Bonding'),
-            $this->createSubjectTopic($exam, 'Biology', 'Cell'),
-            $this->createSubjectTopic($exam, 'History', 'Modern India'),
+            $this->createTaxonomyTree($taxonomyExam, 'Physics', 'Motion', 'Speed Time Distance'),
+            $this->createTaxonomyTree($taxonomyExam, 'Chemistry', 'Bonding', 'Ionic Bond'),
+            $this->createTaxonomyTree($taxonomyExam, 'Biology', 'Cell', 'Cell Structure'),
+            $this->createTaxonomyTree($taxonomyExam, 'History', 'Modern India', 'Freedom Struggle'),
         ];
 
         $mocks = [];
-        foreach ($subjects as $index => [$subject, $topic]) {
-            $mocks[] = $this->createTrialMock($exam, $subject, $topic, [
-                'title' => 'Subject Test '.($index + 1),
-                'slug' => 'subject-test-'.($index + 1),
-                'category' => 'sectional',
-                'meta' => [
-                    'generated_type' => 'subject',
-                    'subject_id' => $subject->id,
-                ],
+        foreach ($subjects as $index => [$subject, $master, $category]) {
+            $mocks[] = $this->createTaxonomyMock($taxonomyExam, $subject, $master, $category, [
+                'name' => 'Subject Test '.($index + 1),
+                'mock_type' => 'subject',
             ]);
         }
 
@@ -158,36 +149,39 @@ class TrialPlanLimitsTest extends TestCase
 
     public function test_trial_topic_tests_respect_same_subject_cap_and_total_cap(): void
     {
-        $exam = $this->createExam('topic-mock-cap');
-        $user = $this->createTrialUser($exam);
+        [$legacyExam, $taxonomyExam] = $this->createExamPair('topic-mock-cap', 'Exam Topic Mock Cap', 'TMCAP');
+        $user = $this->createTrialUser($legacyExam);
 
         Sanctum::actingAs($user);
 
-        [$subjectA, $topicA1] = $this->createSubjectTopic($exam, 'English', 'Grammar 1');
-        [, $topicA2] = $this->createSubjectTopic($exam, 'English', 'Grammar 2');
-        [, $topicA3] = $this->createSubjectTopic($exam, 'English', 'Grammar 3');
-        [, $topicA4] = $this->createSubjectTopic($exam, 'English', 'Grammar 4');
+        [$subjectA, $masterA1, $categoryA1] = $this->createTaxonomyTree($taxonomyExam, 'English', 'Grammar 1', 'Sentence Error 1');
+        [, $masterA2, $categoryA2] = $this->createTaxonomyTree($taxonomyExam, 'English', 'Grammar 2', 'Sentence Error 2');
+        [, $masterA3, $categoryA3] = $this->createTaxonomyTree($taxonomyExam, 'English', 'Grammar 3', 'Sentence Error 3');
+        [, $masterA4, $categoryA4] = $this->createTaxonomyTree($taxonomyExam, 'English', 'Grammar 4', 'Sentence Error 4');
 
-        [$subjectB, $topicB1] = $this->createSubjectTopic($exam, 'Polity', 'Constitution 1');
-        [, $topicB2] = $this->createSubjectTopic($exam, 'Polity', 'Constitution 2');
-        [, $topicB3] = $this->createSubjectTopic($exam, 'Polity', 'Constitution 3');
+        [$subjectB, $masterB1, $categoryB1] = $this->createTaxonomyTree($taxonomyExam, 'Polity', 'Constitution 1', 'Articles 1');
+        [, $masterB2, $categoryB2] = $this->createTaxonomyTree($taxonomyExam, 'Polity', 'Constitution 2', 'Articles 2');
+        [, $masterB3, $categoryB3] = $this->createTaxonomyTree($taxonomyExam, 'Polity', 'Constitution 3', 'Articles 3');
 
-        [$subjectC, $topicC1] = $this->createSubjectTopic($exam, 'Geography', 'Climate 1');
+        [$subjectC, $masterC1, $categoryC1] = $this->createTaxonomyTree($taxonomyExam, 'Geography', 'Climate 1', 'Rainfall 1');
 
         $englishMocks = [
-            $this->createTopicMock($exam, $subjectA, $topicA1, 'english-topic-1'),
-            $this->createTopicMock($exam, $subjectA, $topicA2, 'english-topic-2'),
-            $this->createTopicMock($exam, $subjectA, $topicA3, 'english-topic-3'),
-            $this->createTopicMock($exam, $subjectA, $topicA4, 'english-topic-4'),
+            $this->createTaxonomyMock($taxonomyExam, $subjectA, $masterA1, $categoryA1, ['name' => 'English Topic 1', 'mock_type' => 'topic']),
+            $this->createTaxonomyMock($taxonomyExam, $subjectA, $masterA2, $categoryA2, ['name' => 'English Topic 2', 'mock_type' => 'topic']),
+            $this->createTaxonomyMock($taxonomyExam, $subjectA, $masterA3, $categoryA3, ['name' => 'English Topic 3', 'mock_type' => 'topic']),
+            $this->createTaxonomyMock($taxonomyExam, $subjectA, $masterA4, $categoryA4, ['name' => 'English Topic 4', 'mock_type' => 'topic']),
         ];
 
         $polityMocks = [
-            $this->createTopicMock($exam, $subjectB, $topicB1, 'polity-topic-1'),
-            $this->createTopicMock($exam, $subjectB, $topicB2, 'polity-topic-2'),
-            $this->createTopicMock($exam, $subjectB, $topicB3, 'polity-topic-3'),
+            $this->createTaxonomyMock($taxonomyExam, $subjectB, $masterB1, $categoryB1, ['name' => 'Polity Topic 1', 'mock_type' => 'topic']),
+            $this->createTaxonomyMock($taxonomyExam, $subjectB, $masterB2, $categoryB2, ['name' => 'Polity Topic 2', 'mock_type' => 'topic']),
+            $this->createTaxonomyMock($taxonomyExam, $subjectB, $masterB3, $categoryB3, ['name' => 'Polity Topic 3', 'mock_type' => 'topic']),
         ];
 
-        $geographyMock = $this->createTopicMock($exam, $subjectC, $topicC1, 'geography-topic-1');
+        $geographyMock = $this->createTaxonomyMock($taxonomyExam, $subjectC, $masterC1, $categoryC1, [
+            'name' => 'Geography Topic 1',
+            'mock_type' => 'topic',
+        ]);
 
         $this->postJson("/api/mock-tests/{$englishMocks[0]->id}/start")->assertCreated();
         $this->postJson("/api/mock-tests/{$englishMocks[1]->id}/start")->assertCreated();
@@ -212,124 +206,133 @@ class TrialPlanLimitsTest extends TestCase
             ->assertJsonPath('errors.plan.0', 'Trial limit reached. You can attempt up to 6 topic tests during your 2-day trial.');
     }
 
-    protected function createTrialUser(Exam $exam): User
+    protected function createTrialUser(Exam $legacyExam): User
     {
         return User::factory()->create([
             'role' => 'student',
             'status' => 'active',
             'plan_type' => 'trial',
-            'selected_exam_id' => $exam->id,
+            'selected_exam_id' => $legacyExam->id,
             'trial_started_at' => now(),
             'trial_ends_at' => now()->addDays(2),
         ]);
     }
 
-    protected function createExam(string $suffix): Exam
+    protected function createExamPair(string $slug, string $name, string $code): array
     {
-        return Exam::query()->create([
-            'name' => 'Exam '.ucfirst($suffix),
-            'slug' => 'exam-'.$suffix,
-            'code' => strtoupper(substr(str_replace('-', '', $suffix), 0, 6)),
+        $legacy = Exam::query()->create([
+            'name' => $name,
+            'slug' => $slug,
+            'code' => $code,
             'status' => 'active',
         ]);
-    }
 
-    protected function createSubjectTopic(Exam $exam, string $subjectName, string $topicName): array
-    {
-        $subject = Subject::query()->create([
-            'exam_id' => $exam->id,
-            'name' => $subjectName,
-            'slug' => strtolower(str_replace(' ', '-', $subjectName)).'-'.Subject::query()->count(),
-            'sort_order' => Subject::query()->count() + 1,
+        $taxonomy = TaxonomyExam::query()->create([
+            'name' => $name,
+            'slug' => $slug,
+            'is_active' => true,
         ]);
 
-        $topic = Topic::query()->create([
-            'subject_id' => $subject->id,
-            'name' => $topicName,
-            'slug' => strtolower(str_replace(' ', '-', $topicName)).'-'.Topic::query()->count(),
-            'sort_order' => Topic::query()->count() + 1,
-            'display_order' => Topic::query()->count() + 1,
-            'is_active' => true,
-            'planner_enabled' => true,
-            'practice_enabled' => true,
-            'revision_enabled' => true,
-            'mock_enabled' => true,
-        ]);
-
-        return [$subject, $topic];
+        return [$legacy, $taxonomy];
     }
 
-    protected function createQuestion(Exam $exam, Subject $subject, Topic $topic, string $questionText, array $overrides = []): Question
+    protected function createTaxonomyTree(TaxonomyExam $exam, string $subjectName, string $masterName, string $categoryName): array
     {
-        $question = Question::query()->create(array_merge([
-            'exam_id' => $exam->id,
-            'subject_id' => $subject->id,
-            'topic_id' => $topic->id,
-            'question_type' => 'mcq',
-            'difficulty' => 'hard',
-            'language' => 'english',
-            'is_pyq' => false,
-            'question_text' => $questionText,
-            'is_active' => true,
-        ], $overrides));
-
-        foreach (['A', 'B', 'C', 'D'] as $index => $optionKey) {
-            QuestionOption::query()->create([
-                'question_id' => $question->id,
-                'option_key' => $optionKey,
-                'option_text' => $questionText.' option '.$optionKey,
-                'is_correct' => $index === 0,
-            ]);
-        }
-
-        return $question;
-    }
-
-    protected function createTrialMock(Exam $exam, Subject $subject, Topic $topic, array $overrides = []): MockTest
-    {
-        $question = $this->createQuestion(
-            $exam,
-            $subject,
-            $topic,
-            $overrides['title'] ?? 'Mock Question',
+        $subject = TaxonomySubject::query()->firstOrCreate(
             [
-                'is_pyq' => (bool) (($overrides['question_overrides']['is_pyq'] ?? false)),
-                'source_name' => $overrides['question_overrides']['source_name'] ?? null,
-                'pyq_year' => $overrides['question_overrides']['pyq_year'] ?? null,
+                'taxonomy_exam_id' => $exam->id,
+                'slug' => Str::slug($subjectName),
+            ],
+            [
+                'name' => $subjectName,
+                'is_active' => true,
             ]
         );
 
-        $mock = MockTest::query()->create([
-            'exam_id' => $exam->id,
-            'title' => $overrides['title'] ?? 'Mock Test',
-            'slug' => $overrides['slug'] ?? 'mock-test-'.MockTest::query()->count(),
-            'category' => $overrides['category'] ?? 'full',
-            'difficulty' => $overrides['difficulty'] ?? 'adaptive',
-            'duration_minutes' => $overrides['duration_minutes'] ?? 10,
-            'question_count' => 1,
-            'visibility_plan' => $overrides['visibility_plan'] ?? 'all',
-            'status' => 'active',
-            'labels' => $overrides['labels'] ?? [],
-            'instructions' => $overrides['instructions'] ?? [],
-            'meta' => $overrides['meta'] ?? [],
+        $master = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => $masterName,
+            'slug' => Str::slug($masterName).'-'.TaxonomyMasterTopic::query()->count(),
+            'sort_order' => TaxonomyMasterTopic::query()->count() + 1,
+            'is_active' => true,
         ]);
 
-        $mock->questions()->attach($question->id, ['position' => 1]);
+        $category = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $master->id,
+            'name' => $categoryName,
+            'slug' => Str::slug($categoryName).'-'.TaxonomyCategoryTopic::query()->count(),
+            'sort_order' => TaxonomyCategoryTopic::query()->count() + 1,
+            'is_active' => true,
+        ]);
 
-        return $mock;
+        return [$subject, $master, $category];
     }
 
-    protected function createTopicMock(Exam $exam, Subject $subject, Topic $topic, string $slug): MockTest
+    protected function createTaxonomyQuestion(TaxonomyCategoryTopic $category, string $text, string $difficulty = 'hard'): TaxonomyQuestion
     {
-        return $this->createTrialMock($exam, $subject, $topic, [
-            'title' => 'Topic Test '.strtoupper(str_replace('-', ' ', $slug)),
-            'slug' => $slug,
-            'category' => 'sectional',
-            'meta' => [
-                'generated_type' => 'topic',
-                'subject_id' => $subject->id,
-                'topic_id' => $topic->id,
+        return TaxonomyQuestion::query()->create([
+            'taxonomy_category_topic_id' => $category->id,
+            'question_uid' => 'TRIAL-'.Str::uuid(),
+            'question_text' => $text,
+            'language' => 'english',
+            'difficulty' => $difficulty,
+            'source_name' => 'Trial Test',
+            'payload' => [
+                'question_text_en' => $text,
+                'option_a_en' => 'Option A',
+                'option_b_en' => 'Option B',
+                'option_c_en' => 'Option C',
+                'option_d_en' => 'Option D',
+                'correct_option' => 'A',
+                'explanation_en' => 'Explanation',
             ],
+            'is_active' => true,
         ]);
+    }
+
+    protected function createTaxonomyMock(
+        TaxonomyExam $exam,
+        TaxonomySubject $subject,
+        TaxonomyMasterTopic $master,
+        TaxonomyCategoryTopic $category,
+        array $overrides = []
+    ): TaxonomyMock {
+        $question = $this->createTaxonomyQuestion($category, ($overrides['name'] ?? 'Mock').' question');
+
+        $mock = TaxonomyMock::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => $overrides['name'] ?? 'Mock Test',
+            'slug' => Str::slug($overrides['name'] ?? 'mock-test').'-'.TaxonomyMock::query()->count(),
+            'mock_type' => $overrides['mock_type'] ?? 'full',
+            'total_questions' => 1,
+            'duration_minutes' => 10,
+            'order_mode' => 'random',
+            'builder_payload' => [
+                'is_diagnostic' => (bool) ($overrides['is_diagnostic'] ?? false),
+                'subjects' => [[
+                    'subject_id' => $subject->id,
+                    'question_count' => 1,
+                    'masters' => [[
+                        'master_topic_id' => $master->id,
+                        'question_count' => 1,
+                    ]],
+                ]],
+            ],
+            'summary_payload' => [
+                'primary_subject_id' => $subject->id,
+                'primary_master_topic_id' => $master->id,
+                'difficulty' => 'adaptive',
+            ],
+            'is_active' => true,
+        ]);
+
+        TaxonomyMockQuestion::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'taxonomy_question_id' => $question->id,
+            'position' => 1,
+            'selection_meta' => [],
+        ]);
+
+        return $mock;
     }
 }

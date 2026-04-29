@@ -1,0 +1,136 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\TaxonomyQuestion;
+
+class TaxonomyQuestionViewService
+{
+    public function buildQuestionPayload(TaxonomyQuestion $question, string $preferredLanguage = 'english', bool $includeReviewFields = false): array
+    {
+        $payload = $question->payload ?? [];
+        $masterTopic = $question->categoryTopic?->masterTopic;
+        $subject = $masterTopic?->subject;
+
+        return [
+            'id' => $question->id,
+            'subject_id' => $subject?->id,
+            'topic_id' => $masterTopic?->id,
+            'difficulty' => $question->difficulty,
+            'question_text' => $this->resolveQuestionText($payload, $preferredLanguage, $question->question_text),
+            'metadata' => [
+                'question_uid' => $question->question_uid,
+                'category_topic_id' => $question->categoryTopic?->id,
+                'category_topic_name' => $question->categoryTopic?->name,
+                'master_topic_id' => $masterTopic?->id,
+                'master_topic_name' => $masterTopic?->name,
+                'source_name' => $question->source_name,
+            ],
+            'subject' => [
+                'id' => $subject?->id,
+                'name' => $subject?->name,
+            ],
+            'topic' => [
+                'id' => $masterTopic?->id,
+                'name' => $masterTopic?->name,
+            ],
+            'options' => $this->buildOptions($question, $preferredLanguage, $includeReviewFields),
+            'explanation' => $includeReviewFields
+                ? $this->resolveExplanation($payload, $preferredLanguage)
+                : null,
+        ];
+    }
+
+    public function optionId(TaxonomyQuestion $question, string $optionKey): string
+    {
+        return 'tq-'.$question->id.'-'.$optionKey;
+    }
+
+    public function optionKeyFromId(string|int|null $selectedOptionId): ?string
+    {
+        if ($selectedOptionId === null || $selectedOptionId === '') {
+            return null;
+        }
+
+        $selected = (string) $selectedOptionId;
+        if (preg_match('/-([A-Z])$/', $selected, $matches)) {
+            return strtoupper($matches[1]);
+        }
+
+        if (preg_match('/^[A-Z]$/', $selected)) {
+            return strtoupper($selected);
+        }
+
+        return null;
+    }
+
+    public function correctOptionKey(TaxonomyQuestion $question): ?string
+    {
+        $correct = strtoupper((string) data_get($question->payload, 'correct_option'));
+
+        return in_array($correct, ['A', 'B', 'C', 'D'], true) ? $correct : null;
+    }
+
+    protected function buildOptions(TaxonomyQuestion $question, string $preferredLanguage, bool $includeReviewFields): array
+    {
+        $payload = $question->payload ?? [];
+        $correctKey = $this->correctOptionKey($question);
+        $options = [];
+
+        foreach (['A', 'B', 'C', 'D'] as $optionKey) {
+            $text = $this->resolveOptionText($payload, $preferredLanguage, $optionKey);
+            if ($text === null) {
+                continue;
+            }
+
+            $options[] = [
+                'id' => $this->optionId($question, $optionKey),
+                'question_id' => $question->id,
+                'option_key' => $optionKey,
+                'option_text' => $text,
+                'is_correct' => $includeReviewFields ? $correctKey === $optionKey : null,
+            ];
+        }
+
+        return $options;
+    }
+
+    protected function resolveQuestionText(array $payload, string $preferredLanguage, string $fallback): string
+    {
+        $english = trim((string) ($payload['question_text_en'] ?? ''));
+        $hindi = trim((string) ($payload['question_text_hi'] ?? ''));
+
+        if ($preferredLanguage === 'hindi') {
+            return $hindi !== '' ? $hindi : ($english !== '' ? $english : $fallback);
+        }
+
+        return $english !== '' ? $english : ($hindi !== '' ? $hindi : $fallback);
+    }
+
+    protected function resolveExplanation(array $payload, string $preferredLanguage): ?string
+    {
+        $english = trim((string) ($payload['explanation_en'] ?? ''));
+        $hindi = trim((string) ($payload['explanation_hi'] ?? ''));
+
+        if ($preferredLanguage === 'hindi') {
+            return $hindi !== '' ? $hindi : ($english !== '' ? $english : null);
+        }
+
+        return $english !== '' ? $english : ($hindi !== '' ? $hindi : null);
+    }
+
+    protected function resolveOptionText(array $payload, string $preferredLanguage, string $optionKey): ?string
+    {
+        $suffix = strtolower($optionKey);
+        $english = trim((string) ($payload["option_{$suffix}_en"] ?? ''));
+        $hindi = trim((string) ($payload["option_{$suffix}_hi"] ?? ''));
+
+        if ($preferredLanguage === 'hindi') {
+            $value = $hindi !== '' ? $hindi : $english;
+        } else {
+            $value = $english !== '' ? $english : $hindi;
+        }
+
+        return $value !== '' ? $value : null;
+    }
+}

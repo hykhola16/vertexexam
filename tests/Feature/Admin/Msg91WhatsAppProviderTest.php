@@ -48,10 +48,10 @@ class Msg91WhatsAppProviderTest extends TestCase
             return (string) $request->url() === 'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/'
                 && $request->header('authkey')[0] === 'msg91-auth-key'
                 && data_get($request->data(), 'integrated_number') === '919466496664'
-                && data_get($request->data(), 'payload.0.to') === '918053340645'
-                && data_get($request->data(), 'payload.0.template.name') === 'vertex_admin_notice'
-                && data_get($request->data(), 'payload.0.template.data.body_1') === 'Aman'
-                && data_get($request->data(), 'payload.0.template.data.body_2') === 'System upgrade';
+                && data_get($request->data(), 'payload.template.name') === 'vertex_admin_notice'
+                && data_get($request->data(), 'payload.template.to_and_components.0.to.0') === '918053340645'
+                && data_get($request->data(), 'payload.template.to_and_components.0.components.body_1.value') === 'Aman'
+                && data_get($request->data(), 'payload.template.to_and_components.0.components.body_2.value') === 'System upgrade';
         });
     }
 

@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\PlanAccessRule;
-use App\Models\MockTest;
+use App\Models\TaxonomyMock;
 use App\Models\User;
 use App\Support\PlanType;
 use Carbon\Carbon;
@@ -92,13 +92,13 @@ class PlanService
     public function practiceUsage(User $user): array
     {
         $today = Carbon::today();
-        $sessions = $user->practiceSessions()
+        $sessions = $user->taxonomyPracticeSessions()
             ->whereDate('created_at', $today)
             ->get();
 
         return [
             'today_questions' => $sessions->sum('question_count'),
-            'subject_questions' => $sessions->groupBy('subject_id')->map->sum('question_count')->toArray(),
+            'subject_questions' => $sessions->groupBy('taxonomy_subject_id')->map->sum('question_count')->toArray(),
         ];
     }
 
@@ -107,8 +107,8 @@ class PlanService
         $now = Carbon::now();
 
         return [
-            'today' => $user->mockAttempts()->whereDate('created_at', $now->toDateString())->count(),
-            'week' => $user->mockAttempts()->whereBetween('created_at', [
+            'today' => $user->taxonomyMockAttempts()->whereDate('created_at', $now->toDateString())->count(),
+            'week' => $user->taxonomyMockAttempts()->whereBetween('created_at', [
                 $now->copy()->startOfWeek(),
                 $now->copy()->endOfWeek(),
             ])->count(),
@@ -149,7 +149,7 @@ class PlanService
         ];
     }
 
-    public function guardMock(User $user, ?MockTest $mockTest = null): array
+    public function guardMock(User $user, mixed $mockTest = null): array
     {
         $rule = $this->ruleFor($user);
         $usage = $this->mockUsage($user);
@@ -242,7 +242,7 @@ class PlanService
         $startsAt = $user->trial_started_at ?: $user->created_at ?: now()->subDays(2);
         $endsAt = $user->trial_ends_at ?: $startsAt->copy()->addDays(2);
 
-        $attempts = $user->mockAttempts()
+        $attempts = $user->taxonomyMockAttempts()
             ->with('mockTest')
             ->whereBetween('created_at', [$startsAt, $endsAt])
             ->get();
@@ -272,13 +272,38 @@ class PlanService
         ];
     }
 
-    protected function classifyTrialMock(?MockTest $mockTest): array
+    protected function classifyTrialMock(mixed $mockTest): array
     {
         if (! $mockTest) {
             return [
                 'kind' => null,
                 'subject_id' => null,
             ];
+        }
+
+        if ($mockTest instanceof TaxonomyMock) {
+            $meta = (array) ($mockTest->meta ?? []);
+            $generatedType = Str::lower((string) ($mockTest->mock_type ?? $meta['generated_type'] ?? ''));
+            $subjectId = ! empty($meta['subject_id']) ? (int) $meta['subject_id'] : null;
+            $topicId = ! empty($meta['topic_id']) ? (int) $meta['topic_id'] : null;
+
+            if (($meta['diagnostic'] ?? false) || $generatedType === 'diagnostic') {
+                return ['kind' => 'diagnostic', 'subject_id' => $subjectId];
+            }
+
+            if ($mockTest->mock_type === 'full') {
+                return ['kind' => 'full', 'subject_id' => $subjectId];
+            }
+
+            if ($mockTest->mock_type === 'subject' || $generatedType === 'subject') {
+                return ['kind' => 'subject', 'subject_id' => $subjectId];
+            }
+
+            if ($mockTest->mock_type === 'topic' || $generatedType === 'topic' || $topicId) {
+                return ['kind' => 'topic', 'subject_id' => $subjectId];
+            }
+
+            return ['kind' => 'subject', 'subject_id' => $subjectId];
         }
 
         $meta = (array) ($mockTest->meta ?? []);

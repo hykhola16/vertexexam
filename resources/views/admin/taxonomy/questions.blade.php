@@ -1,0 +1,170 @@
+<x-layouts.admin title="Taxonomy V2 Questions" eyebrow="Parallel Workspace" heading="New Questions" subheading="Store questions against the separate category-topic tree first. Bulk-import changes can later be pointed here without disturbing the current runtime logic.">
+    <div class="grid gap-6 xl:grid-cols-[1.25fr,0.75fr]">
+        <section class="admin-card">
+            <form method="GET" action="{{ route('admin.taxonomy.questions.index') }}" class="grid gap-4 md:grid-cols-6">
+                <label class="block text-sm text-slate-200">
+                    <span>Exam</span>
+                    <select class="admin-input mt-2 w-full" name="exam_id">
+                        <option value="">All exams</option>
+                        @foreach ($exams as $exam)
+                            <option value="{{ $exam->id }}" @selected((string) ($filters['exam_id'] ?? '') === (string) $exam->id)>{{ $exam->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="block text-sm text-slate-200">
+                    <span>Subject</span>
+                    <select class="admin-input mt-2 w-full" name="subject_id">
+                        <option value="">All subjects</option>
+                        @foreach ($subjects as $subject)
+                            <option value="{{ $subject->id }}" @selected((string) ($filters['subject_id'] ?? '') === (string) $subject->id)>{{ $subject->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="block text-sm text-slate-200">
+                    <span>Master Topic</span>
+                    <select class="admin-input mt-2 w-full" name="master_topic_id">
+                        <option value="">All master topics</option>
+                        @foreach ($masterTopics as $masterTopic)
+                            <option value="{{ $masterTopic->id }}" @selected((string) ($filters['master_topic_id'] ?? '') === (string) $masterTopic->id)>{{ $masterTopic->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="block text-sm text-slate-200">
+                    <span>Category Topic</span>
+                    <select class="admin-input mt-2 w-full" name="category_topic_id">
+                        <option value="">All categories</option>
+                        @foreach ($categoryTopics as $categoryTopic)
+                            <option value="{{ $categoryTopic->id }}" @selected((string) ($filters['category_topic_id'] ?? '') === (string) $categoryTopic->id)>{{ $categoryTopic->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="block text-sm text-slate-200">
+                    <span>Search</span>
+                    <input class="admin-input mt-2 w-full" type="text" name="search" value="{{ $filters['search'] ?? '' }}" placeholder="ID, UID, question, category">
+                </label>
+                <div class="flex items-end gap-3">
+                    <button type="submit" class="primary-cta">Apply</button>
+                    <a href="{{ route('admin.taxonomy.questions.index') }}" class="secondary-cta">Reset</a>
+                </div>
+            </form>
+
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-300">
+                <p>Showing {{ $questions->firstItem() ?? 0 }}-{{ $questions->lastItem() ?? 0 }} of <span class="font-semibold text-white">{{ $questions->total() }}</span> questions.</p>
+                @if (!empty(array_filter($filters)))
+                    <p>Active filters/search are applied to this list.</p>
+                @endif
+            </div>
+
+            <div class="mt-5 overflow-x-auto">
+                <table class="min-w-full divide-y divide-white/10 text-sm text-slate-200">
+                    <thead>
+                        <tr class="text-left text-xs uppercase tracking-[0.18em] text-slate-400">
+                            <th class="px-4 py-3">ID</th>
+                            <th class="px-4 py-3">UID</th>
+                            <th class="px-4 py-3">Category</th>
+                            <th class="px-4 py-3">Master Topic</th>
+                            <th class="px-4 py-3">Question</th>
+                            <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-white/5">
+                        @forelse ($questions as $question)
+                            <tr>
+                                <td class="px-4 py-3 font-mono text-xs text-slate-300">{{ $question->id }}</td>
+                                <td class="px-4 py-3 font-mono text-xs text-orange-200">{{ $question->question_uid ?: 'Auto only' }}</td>
+                                <td class="px-4 py-3">{{ $question->categoryTopic?->name }}</td>
+                                <td class="px-4 py-3">{{ $question->categoryTopic?->masterTopic?->name }}</td>
+                                <td class="px-4 py-3">{{ \Illuminate\Support\Str::limit($question->question_text, 110) }}</td>
+                                <td class="px-4 py-3">{{ $question->is_active ? 'Active' : 'Inactive' }}</td>
+                                <td class="px-4 py-3">
+                                    <div class="flex flex-wrap gap-2">
+                                        <a class="secondary-cta" href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '', 'edit' => $question->id]) }}">Edit</a>
+                                        <form method="POST" action="{{ route('admin.taxonomy.questions.destroy', $question) }}">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="primary-cta" onclick="return confirm('Remove this new taxonomy question?')">Delete</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="7" class="px-4 py-6 text-center text-slate-300">No questions matched this filter or search.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="mt-5">
+                {{ $questions->links() }}
+            </div>
+        </section>
+
+        <section class="admin-card">
+            <p class="text-sm font-semibold text-white">{{ $editingQuestion ? 'Edit question' : 'Create question' }}</p>
+            <p class="mt-1 text-sm text-slate-300">This section is intentionally separate so we can later redirect the bulk-import workflow here.</p>
+
+            <form method="POST" action="{{ $editingQuestion ? route('admin.taxonomy.questions.update', $editingQuestion) : route('admin.taxonomy.questions.store') }}" class="mt-5 space-y-4">
+                @csrf
+                @if ($editingQuestion)
+                    @method('PUT')
+                @endif
+
+                <label class="block text-sm text-slate-200">
+                    <span>Category Topic</span>
+                    <select class="admin-input mt-2 w-full" name="taxonomy_category_topic_id" required>
+                        <option value="">Select category topic</option>
+                        @foreach ($categoryTopics as $categoryTopic)
+                            <option value="{{ $categoryTopic->id }}" @selected((string) old('taxonomy_category_topic_id', $editingQuestion?->taxonomy_category_topic_id) === (string) $categoryTopic->id)>{{ $categoryTopic->masterTopic?->subject?->name }} -> {{ $categoryTopic->masterTopic?->name }} -> {{ $categoryTopic->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+
+                <label class="block text-sm text-slate-200">
+                    <span>Question UID</span>
+                    <input class="admin-input mt-2 w-full font-mono" type="text" name="question_uid" value="{{ old('question_uid', $editingQuestion?->question_uid) }}" placeholder="Optional stable external identifier">
+                </label>
+
+                <label class="block text-sm text-slate-200">
+                    <span>Question Text</span>
+                    <textarea class="admin-input mt-2 w-full" name="question_text" rows="6" required>{{ old('question_text', $editingQuestion?->question_text) }}</textarea>
+                </label>
+
+                <div class="grid gap-4 md:grid-cols-2">
+                    <label class="block text-sm text-slate-200">
+                        <span>Language</span>
+                        <input class="admin-input mt-2 w-full" type="text" name="language" value="{{ old('language', $editingQuestion?->language ?? 'english') }}" required>
+                    </label>
+                    <label class="block text-sm text-slate-200">
+                        <span>Difficulty</span>
+                        <input class="admin-input mt-2 w-full" type="text" name="difficulty" value="{{ old('difficulty', $editingQuestion?->difficulty) }}" placeholder="Optional">
+                    </label>
+                </div>
+
+                <label class="block text-sm text-slate-200">
+                    <span>Source</span>
+                    <input class="admin-input mt-2 w-full" type="text" name="source_name" value="{{ old('source_name', $editingQuestion?->source_name) }}">
+                </label>
+
+                <label class="block text-sm text-slate-200">
+                    <span>Payload JSON</span>
+                    <textarea class="admin-input mt-2 w-full font-mono" name="payload" rows="5">{{ old('payload', $editingQuestion?->payload ? json_encode($editingQuestion->payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) : '') }}</textarea>
+                </label>
+
+                <label class="inline-flex items-center gap-3 text-sm text-slate-200">
+                    <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $editingQuestion?->is_active ?? true))>
+                    <span>Active in the new tree</span>
+                </label>
+
+                <div class="flex flex-wrap gap-3">
+                    <button type="submit" class="primary-cta">{{ $editingQuestion ? 'Update Question' : 'Create Question' }}</button>
+                    @if ($editingQuestion)
+                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Clear</a>
+                    @endif
+                </div>
+            </form>
+        </section>
+    </div>
+</x-layouts.admin>

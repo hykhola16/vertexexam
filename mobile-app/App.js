@@ -650,6 +650,11 @@ export default function App() {
   }
 
   async function startRegistration() {
+    if (!registerForm.accepted_legal) {
+      setMessage('Please accept the Terms & Conditions and Privacy Policy to continue.');
+      return;
+    }
+
     setBusy(true);
     try {
       const payload = {
@@ -1686,11 +1691,14 @@ function AppBody({
   const mockTypeColumns = isTablet ? 4 : 2;
   const mockTypeCardWidth = Math.floor((contentWidth - (mockGridGap * (mockTypeColumns - 1))) / mockTypeColumns);
   const homeBannerCount = resolvedHomeBanners.length;
+  const recentAccuracy = Math.round(Number(overview.recent_accuracy || 0));
+  const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
+  const performanceTrend = overview.performance_trend || {};
   const homePerformanceCards = [
-    { icon: 'checkbox-outline', label: 'Accuracy', value: `${overview.accuracy || 0}%` },
-    { icon: 'sparkles-outline', label: 'Readiness', value: `${readiness.score || 0}%` },
-    { icon: 'flame-outline', label: 'Streak', value: `${overview.streak || 0} Days` },
-    { icon: 'trophy-outline', label: 'Mock Avg', value: `${overview.mock_average || 0}` },
+    { icon: 'sparkles-outline', label: 'Readiness', value: `${Math.round(Number(readiness.score || 0))}%`, progress: Math.max(0, Math.min(100, Number(readiness.score || 0))) },
+    { icon: 'checkbox-outline', label: 'Recent Accuracy', value: `${recentAccuracy}%`, progress: Math.max(0, Math.min(100, recentAccuracy)) },
+    { icon: 'trophy-outline', label: 'Recent Mock Avg', value: `${recentMockAverage}%`, progress: Math.max(0, Math.min(100, recentMockAverage)) },
+    { icon: 'trending-up-outline', label: 'Trend', value: performanceTrend.label || 'Building', progress: Math.max(0, Math.min(100, Number(performanceTrend.score || 28))) },
   ];
   const appSubjects = catalog.subjects || [];
   const heroPracticePayload = resolvedMentorHero.payload || mentorSmartCard.payload || mentorDiscoveryCard.payload || null;
@@ -1926,7 +1934,7 @@ function AppBody({
 
     const interval = setInterval(() => {
       setHomeBannerIndex((current) => (current + 1) % homeBannerCount);
-    }, 3000);
+    }, 6000);
 
     return () => clearInterval(interval);
   }, [screen, homeBannerPaused, homeBannerCount]);
@@ -1987,7 +1995,7 @@ function AppBody({
                       <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showLoginPassword ? 'Hide' : 'Show'}</Text>
                     </Pressable>
                   </View>
-                  <Pressable style={styles.primaryButton} onPress={login}>
+                  <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={login}>
                     {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Login</Text>}
                   </Pressable>
                   <Pressable
@@ -2114,7 +2122,14 @@ function AppBody({
                       <Text style={{ color: palette.accent }} onPress={() => publicRegisterConfig.privacy_url && Linking.openURL(publicRegisterConfig.privacy_url)}>Privacy Policy</Text>.
                     </Text>
                   </Pressable>
-                  <Pressable style={styles.primaryButton} onPress={startRegistration}>
+                  <Pressable
+                    style={[
+                      styles.primaryButton,
+                      { backgroundColor: palette.accent, opacity: registerForm.accepted_legal ? 1 : 0.5 },
+                    ]}
+                    disabled={!registerForm.accepted_legal || busy}
+                    onPress={startRegistration}
+                  >
                     {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Send OTP</Text>}
                   </Pressable>
                   <Pressable
@@ -2150,7 +2165,7 @@ function AppBody({
                     value={verificationForm.otp}
                     onChangeText={(otp) => setVerificationForm({ otp })}
                   />
-                  <Pressable style={styles.primaryButton} onPress={verifyRegistrationOtp}>
+                  <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={verifyRegistrationOtp}>
                     {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Verify & Create Account</Text>}
                   </Pressable>
                   <Pressable
@@ -2188,8 +2203,9 @@ function AppBody({
 
       {screen === 'home' && (
         <AppPageBannerNative
-          title={`Hi, ${bootstrap.user.name.split(' ')[0]} 👋`}
-          subtitle="Stay focused, practice smartly"
+          title={`Hi, ${bootstrap.user.name.split(' ')[0]}`}
+          subtitle="Stay focused and practice smartly."
+          branding={currentBranding}
           tone="soft"
           rightContent={(
             <View style={styles.appPageBannerActionRow}>
@@ -2213,6 +2229,7 @@ function AppBody({
 
       {screen === 'community' && (
         <CommunityScreen
+          branding={currentBranding}
           palette={palette}
           themeStyles={themeStyles}
           items={communityItems}
@@ -2351,7 +2368,7 @@ function AppBody({
                 </View>
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.homeStatsStrip}>
+              <View style={styles.homeStatsGrid}>
                 {homePerformanceCards.map((card) => (
                   <View key={card.label} style={[styles.homeStatCard, themeStyles.homeStatCard]}>
                     <View style={[styles.homeStatGlow, themeStyles.homeStatGlow]} />
@@ -2360,13 +2377,12 @@ function AppBody({
                     </View>
                     <Text style={[styles.homeStatLabel, themeStyles.homeStatLabel]}>{card.label}</Text>
                     <Text style={[styles.homeStatValue, themeStyles.homeStatValue]}>{card.value}</Text>
-                    <View style={styles.homeStatMiniRow}>
-                      <View style={[styles.homeStatMiniBar, styles.homeStatMiniBarWide, themeStyles.homeStatMiniBar]} />
-                      <View style={[styles.homeStatMiniBar, themeStyles.homeStatMiniBar]} />
+                    <View style={[styles.homeStatProgressTrack, themeStyles.homeStatMiniBar]}>
+                      <View style={[styles.homeStatProgressFill, { width: `${Math.max(0, Math.min(100, Number(card.progress || 0)))}%`, backgroundColor: palette.accent }]} />
                     </View>
                   </View>
                 ))}
-              </ScrollView>
+              </View>
 
               {freeModeEnabled ? (
                 <View style={[styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard]}>
@@ -2535,12 +2551,14 @@ function AppBody({
                 busy={busy}
                 onBack={closePracticeDetail}
                 onStart={(payload) => payload && startPractice(payload)}
+                branding={currentBranding}
               />
             ) : freeModeEnabled ? (
               <View style={{ position: 'relative' }}>
                 <AppPageBannerNative
                   title="Mentor"
                   subtitle="Premium AI guidance is locked in Free Mode"
+                  branding={currentBranding}
                   tone="soft"
                   bleed
                   bleedInset={pageHorizontalPadding}
@@ -2609,6 +2627,7 @@ function AppBody({
               <View style={{ position: 'relative' }}>
                 <View style={mentorLocked ? { opacity: 0.38 } : null} pointerEvents={mentorLocked ? 'none' : 'auto'}>
                   <MentorScreenNative
+                    branding={currentBranding}
                     busy={busy}
                     heroTitle={mentorHeroDisplayTitle}
                     heroTopic={mentorHeroDisplayTopic}
@@ -2668,6 +2687,7 @@ function AppBody({
             <AppPageBannerNative
               title="Mock Center"
               subtitle={isMockSubscreen ? mockViewLabel : 'Pick the right test and attempt.'}
+              branding={currentBranding}
               tone="soft"
               bleed
               bleedInset={pageHorizontalPadding}
@@ -2835,6 +2855,7 @@ function AppBody({
               </View>
             ) : (
               <MockCenterContent
+                branding={currentBranding}
                 mockView={mockView}
                 subjectFilter={subjectFilter}
                 setSubjectFilter={setSubjectFilter}
@@ -2924,6 +2945,7 @@ function AppBody({
             onLogout={logoutStudent}
             onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
+            branding={currentBranding}
           />
         )}
       </ScrollView>
@@ -3210,6 +3232,7 @@ function AppBody({
 function CommunityScreen({
   palette,
   themeStyles,
+  branding = null,
   items,
   pagination,
   loading,
@@ -3283,6 +3306,7 @@ function CommunityScreen({
           <AppPageBannerNative
             title="Community"
             subtitle="Ask doubt and keep track of discussions."
+            branding={branding}
             tone="soft"
             bleed
             bleedInset={contentPadding}
@@ -3618,7 +3642,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
   );
 }
 
-function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onOpenUpgrade, onToast }) {
+function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onOpenUpgrade, onToast, branding = null }) {
   const { width: screenWidth } = useWindowDimensions();
   const { palette, themeStyles } = useThemeMode();
   const isSmallPhone = screenWidth < 360;
@@ -3750,6 +3774,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
         <AppPageBannerNative
           title="Profile"
           subtitle="Manage your account."
+          branding={branding}
           tone="soft"
           bleed
           bleedInset={contentPadding}
@@ -3824,6 +3849,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
         <AppPageBannerNative
           title="Security"
           subtitle="Manage your account."
+          branding={branding}
           tone="soft"
           bleed
           bleedInset={contentPadding}
@@ -3864,6 +3890,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
       <AppPageBannerNative
         title="Profile"
         subtitle="Manage your account."
+        branding={branding}
         tone="soft"
         bleed
         bleedInset={contentPadding}
@@ -4316,13 +4343,18 @@ function ActionRow({ label, icon, onPress }) {
   );
 }
 
-function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
+function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null }) {
   const { width: screenWidth } = useWindowDimensions();
   const { palette, themeStyles } = useThemeMode();
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
   const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
   const readiness = Math.max(0, Math.min(detail.readiness || 0, 100));
+  const trendIconName = detail.trendDirection === 'down'
+    ? 'trending-down-outline'
+    : detail.trendDirection === 'flat'
+      ? 'remove-outline'
+      : 'trending-up-outline';
   const primaryRotation = `${22 + ((Math.min(readiness, 50) / 50) * 180)}deg`;
   const secondaryRotation = `${202 + ((Math.max(readiness - 50, 0) / 50) * 180)}deg`;
 
@@ -4331,6 +4363,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
       <AppPageBannerNative
         title={detail.title}
         subtitle="Improve this subject with AI guidance"
+        branding={branding}
         tone="soft"
         bleed
         bleedInset={contentPadding}
@@ -4367,7 +4400,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
                 <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Performance Trend</Text>
                 <View style={[styles.mentorTrendPill, themeStyles.mentorTrendPill]}>
                   <Text style={[styles.mentorTrendPillText, themeStyles.mentorTrendPillText]}>{detail.trendLabel}</Text>
-                  <Ionicons name="trending-up-outline" size={11} color={palette.accent} />
+                  <Ionicons name={trendIconName} size={11} color={palette.accent} />
                 </View>
               </View>
               <View style={styles.mentorLineGraph}>
@@ -4480,7 +4513,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart }) {
   );
 }
 
-function MockResultScreen() {
+function MockResultScreen({ branding = null }) {
   const { palette } = useThemeMode();
   const { width: screenWidth } = useWindowDimensions();
   const isSmallPhone = screenWidth < 360;
@@ -4526,6 +4559,7 @@ function MockResultScreen() {
       <AppPageBannerNative
         title="Full Mock 01"
         subtitle="Your score breakdown and next focus areas."
+        branding={branding}
         tone="soft"
         bleed
         bleedInset={contentPadding}
@@ -4610,6 +4644,7 @@ function MockResultScreen() {
 }
 
 function MockCenterContent({
+  branding = null,
   mockView,
   subjectFilter,
   setSubjectFilter,
@@ -4628,7 +4663,7 @@ function MockCenterContent({
   const topicTabsResolved = ['All', ...Object.keys(topicGroups || {})];
 
   if (mockView === 'result') {
-    return <MockResultScreen />;
+    return <MockResultScreen branding={branding} />;
   }
 
   if (mockView === 'full') {
@@ -4842,7 +4877,7 @@ function getMentorTopicPreview(payload, mode) {
 }
 
 function orderMentorSubjectCards(cards = []) {
-  const order = ['haryana gk', 'general awareness', 'mathematics', 'reasoning', 'english', 'hindi'];
+  const order = ['haryana gk', 'general awareness', 'general science', 'mathematics', 'reasoning', 'english', 'hindi'];
   const lookup = new Map((cards || []).map((card) => [`${card?.title || ''}`.toLowerCase(), card]));
 
   return order.map((title) => lookup.get(title)).filter(Boolean);
@@ -4853,7 +4888,7 @@ function buildMentorDisplaySubjectCards(cards = []) {
   const ordered = orderMentorSubjectCards(filtered);
   const used = new Set(ordered.map((card) => `${card?.subject_id || card?.title || ''}`));
   const remaining = filtered.filter((card) => !used.has(`${card?.subject_id || card?.title || ''}`));
-  return [...ordered, ...remaining].slice(0, 6);
+  return [...ordered, ...remaining];
 }
 
 function getMentorSubjectVisual(title = '') {
@@ -4924,6 +4959,7 @@ function getMentorSubjectVisual(title = '') {
 }
 
 function MentorScreenNative({
+  branding = null,
   busy,
   heroTitle,
   heroTopic,
@@ -4988,6 +5024,7 @@ function MentorScreenNative({
       <AppPageBannerNative
         title="Mentor"
         subtitle="Improve your performance with AI guidance"
+        branding={branding}
         tone="soft"
         bleed
         bleedInset={contentPadding}
@@ -5213,12 +5250,15 @@ function MentorGoalBadgeNative() {
   );
 }
 
-function AppPageBannerNative({ title, subtitle, icon = 'sparkles-outline', rightContent = null, tone = 'soft', bleed = false, bleedInset = 0, subtitleLines = 2 }) {
+function AppPageBannerNative({ title, subtitle, icon = 'sparkles-outline', rightContent = null, tone = 'soft', bleed = false, bleedInset = 0, subtitleLines = 2, branding = null }) {
   const gradientId = 'appPageBannerGradientMentor';
   const titleColor = '#FFFFFF';
   const subtitleColor = 'rgba(255,255,255,0.9)';
   const iconWrapStyle = styles.appPageBannerIconWrapBold;
   const iconColor = '#FFFFFF';
+  const resolvedBranding = branding || defaultPlatformBranding;
+  const logoUri = resolvedBranding?.app_logo_url || resolvedBranding?.website_logo_url || null;
+  const brandInitial = resolvedBranding?.brand_initial || 'V';
 
   return (
     <View style={[styles.appPageBanner, bleed && { marginHorizontal: -bleedInset }]}>
@@ -5232,9 +5272,18 @@ function AppPageBannerNative({ title, subtitle, icon = 'sparkles-outline', right
         <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradientId})`} />
       </Svg>
       <View style={styles.appPageBannerInner}>
-        <View style={styles.appPageBannerCopy}>
-          <Text style={[styles.appPageBannerTitle, { color: titleColor }]}>{title}</Text>
-          <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
+        <View style={styles.appPageBannerBrandRow}>
+          <View style={styles.appPageBannerBrandMark}>
+            {logoUri ? (
+              <Image source={{ uri: logoUri }} style={styles.appPageBannerBrandImage} />
+            ) : (
+              <Text style={styles.appPageBannerBrandInitial}>{brandInitial}</Text>
+            )}
+          </View>
+          <View style={styles.appPageBannerCopy}>
+            <Text style={[styles.appPageBannerTitle, { color: titleColor }]}>{title}</Text>
+            <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
+          </View>
         </View>
         {rightContent || (
           <View style={iconWrapStyle}>
@@ -5393,6 +5442,16 @@ function MentorRecommendationCardNative({ tone, eyebrow, title, topics, question
 
 function MentorSubjectCardNative({ card, onPress, palette }) {
   const visual = getMentorSubjectVisual(card.title);
+  const trendBg = card.trendDirection === 'down'
+    ? '#FEF2F2'
+    : card.trendDirection === 'up'
+      ? '#ECFDF3'
+      : '#F8FAFC';
+  const trendColor = card.trendDirection === 'down'
+    ? '#DC2626'
+    : card.trendDirection === 'up'
+      ? '#059669'
+      : '#475569';
 
   return (
     <Pressable style={({ pressed }) => [styles.mentorRevampSubjectCard, { backgroundColor: palette.surface, borderColor: palette.border }, card.responsiveWidth ? { width: card.responsiveWidth } : null, getCardPressState(pressed)]} onPress={onPress}>
@@ -5404,6 +5463,15 @@ function MentorSubjectCardNative({ card, onPress, palette }) {
         )}
       </View>
       <Text style={[styles.mentorRevampSubjectTitle, { color: palette.textStrong }]}>{card.title}</Text>
+      <View style={styles.mentorRevampSubjectMetaRow}>
+        <View style={[styles.mentorRevampSubjectMetaPill, { backgroundColor: '#F8FAFC', borderColor: palette.border }]}>
+          <Text style={[styles.mentorRevampSubjectMetaText, { color: palette.textStrong }]}>{card.readiness}% Ready</Text>
+        </View>
+        <View style={[styles.mentorRevampSubjectMetaPill, { backgroundColor: trendBg, borderColor: trendBg }]}>
+          <Text style={[styles.mentorRevampSubjectMetaText, { color: trendColor }]}>{card.trendLabel}</Text>
+        </View>
+      </View>
+      <Text style={[styles.mentorRevampSubjectStudyText, { color: palette.textSoft || '#64748B' }]}>Study time: {card.studyTime}</Text>
       <View style={[styles.mentorRevampSubjectButton, { borderColor: visual.buttonBorder }]}>
         <Text style={[styles.mentorRevampSubjectButtonText, { color: visual.buttonText }]}>Practice</Text>
       </View>
@@ -5541,11 +5609,21 @@ function buildMockResultSummaryNative(attempt) {
   const totalMarks = Math.max(questionCount * marksPerQuestion, questionCount || safeScore || 1);
   const analysisUi = attempt?.analysis?.ui || {};
   const cutoff = analysisUi.cutoff || {};
-  const weakTopics = analysisUi.weak_topics || [];
-  const nextSteps = analysisUi.next_steps || [];
+  const weakTopics = (analysisUi.weak_topics || []).map((topic, index) => ({
+    topic_id: topic.topic_id ?? topic.master_topic_id ?? index + 1,
+    topic_name: topic.topic_name ?? topic.name ?? 'Weak topic',
+    subject_name: topic.subject_name ?? '',
+    weakness: topic.weakness ?? null,
+  }));
+  const nextSteps = (analysisUi.next_steps || []).map((step, index) => ({
+    id: step.id ?? step.topic_id ?? index + 1,
+    title: step.title ?? '',
+    text: step.text ?? step.subtitle ?? step.title ?? 'Recommended next step',
+  }));
   const askAiLines = analysisUi.ask_ai_lines || [];
   const sections = (analysisUi.subject_sections || []).map((section) => ({
     name: section.subject_name,
+    score: Number(section.score ?? section.correct ?? 0),
     correct: Number(section.correct || 0),
     wrong: Number(section.wrong || 0),
     unattempted: Number(section.unattempted || 0),
@@ -6257,8 +6335,8 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                       <View style={{ backgroundColor: '#ffffff', borderRadius: 12, padding: 16, marginBottom: 16, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 24, shadowOffset: { width: 0, height: 8 }, elevation: 3 }}>
                         <Text style={{ fontSize: 20, fontWeight: '700', color: '#111827' }}>Ab kya karein</Text>
                         <View style={{ marginTop: 16, gap: 12 }}>
-                          {resultSummary.nextSteps.map((step) => (
-                            <Text key={`${step.topic_id}-${step.text}`} style={{ borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#dbeafe', backgroundColor: '#f8fbff', fontSize: 14, color: '#374151' }}>{step.text}</Text>
+                          {resultSummary.nextSteps.map((step, index) => (
+                            <Text key={`next-step-${step.id}-${index}`} style={{ borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#dbeafe', backgroundColor: '#f8fbff', fontSize: 14, color: '#374151' }}>{step.text}</Text>
                           ))}
                         </View>
                       </View>
@@ -8032,6 +8110,29 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 20,
   },
+  mentorRevampSubjectMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  mentorRevampSubjectMetaPill: {
+    minHeight: 26,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorRevampSubjectMetaText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  mentorRevampSubjectStudyText: {
+    marginTop: 8,
+    fontSize: 12,
+    lineHeight: 16,
+  },
   mentorRevampSubjectButton: {
     marginTop: 'auto',
     minHeight: 44,
@@ -9352,10 +9453,37 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
+  appPageBannerBrandRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minWidth: 0,
+  },
+  appPageBannerBrandMark: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPageBannerBrandImage: {
+    width: '100%',
+    height: '100%',
+  },
+  appPageBannerBrandInitial: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
   appPageBannerCopy: {
     flex: 1,
-    paddingLeft: 2,
-    paddingRight: 14,
+    minWidth: 0,
+    paddingRight: 12,
   },
   appPageBannerTitle: {
     fontSize: 20,
@@ -9602,16 +9730,18 @@ const styles = StyleSheet.create({
   homeBannerDotActive: {
     width: 14,
   },
-  homeStatsStrip: {
+  homeStatsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: 10,
-    paddingRight: 2,
   },
   homeStatCard: {
-    minWidth: 114,
+    width: '48.5%',
     borderRadius: 20,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
     overflow: 'hidden',
     shadowColor: '#0F172A',
     shadowOpacity: 0.04,
@@ -9629,12 +9759,12 @@ const styles = StyleSheet.create({
   },
   homeStatLabel: {
     marginTop: 10,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '700',
   },
   homeStatValue: {
     marginTop: 4,
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '800',
   },
   homeStatGlow: {
@@ -9646,17 +9776,15 @@ const styles = StyleSheet.create({
     borderRadius: 29,
     opacity: 0.85,
   },
-  homeStatMiniRow: {
+  homeStatProgressTrack: {
     marginTop: 12,
-    gap: 6,
-  },
-  homeStatMiniBar: {
-    height: 4,
+    height: 5,
     borderRadius: 999,
-    width: '56%',
+    overflow: 'hidden',
   },
-  homeStatMiniBarWide: {
-    width: '74%',
+  homeStatProgressFill: {
+    height: '100%',
+    borderRadius: 999,
   },
   homeActionCard: {
     borderRadius: 24,

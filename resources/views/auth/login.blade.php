@@ -27,7 +27,7 @@
             Remember me on this device
         </label>
 
-        <button class="primary-cta w-full justify-center">Log In</button>
+        <button class="primary-cta w-full justify-center" style="background: var(--accent); box-shadow: 0 16px 32px color-mix(in srgb, var(--accent) 24%, transparent);">Log In</button>
     </form>
 
     <div class="mt-6 rounded-2xl border border-white/8 bg-white/5 p-4 text-sm text-slate-300">

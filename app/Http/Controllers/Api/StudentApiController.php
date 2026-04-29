@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Exam;
 use App\Models\Subscription;
+use App\Models\TaxonomyExam;
 use App\Services\Payments\CoinWalletService;
 use App\Services\StudentDashboardService;
 use Illuminate\Http\JsonResponse;
@@ -59,10 +61,26 @@ class StudentApiController extends Controller
             'state' => ['nullable', 'string', 'max:120'],
             'district' => ['nullable', 'string', 'max:120'],
             'preferred_language' => ['required', 'string', 'max:30'],
-            'selected_exam_id' => ['nullable', 'exists:exams,id'],
+            'selected_exam_id' => ['nullable', 'exists:taxonomy_exams,id'],
             'target_exam_date' => ['nullable', 'date'],
             'avatar' => ['nullable', 'image', 'max:4096'],
         ]);
+
+        if (array_key_exists('selected_exam_id', $data) && $data['selected_exam_id']) {
+            $selectedExamId = $data['selected_exam_id'];
+            $taxonomyExam = TaxonomyExam::query()->find($selectedExamId);
+            if ($taxonomyExam) {
+                $legacyExam = Exam::query()
+                    ->where('slug', $taxonomyExam->slug)
+                    ->orWhere('name', $taxonomyExam->name)
+                    ->first();
+
+                $data['selected_exam_id'] = $legacyExam?->id
+                    ?: Exam::query()->find($selectedExamId)?->id;
+            } else {
+                $data['selected_exam_id'] = Exam::query()->find($selectedExamId)?->id;
+            }
+        }
 
         if ($request->hasFile('avatar')) {
             $data['avatar_url'] = $request->file('avatar')->store('avatars', 'public');
@@ -73,7 +91,7 @@ class StudentApiController extends Controller
 
         return response()->json([
             'status' => 'saved',
-            'user' => $request->user()->fresh('exam'),
+            'user' => $request->user()->fresh(),
         ]);
     }
 

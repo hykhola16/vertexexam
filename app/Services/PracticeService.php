@@ -2,15 +2,16 @@
 
 namespace App\Services;
 
-use App\Models\PracticeSession;
-use App\Models\PracticeSessionQuestion;
-use App\Models\Question;
+use App\Models\TaxonomyPracticeSession;
+use App\Models\TaxonomyPracticeSessionQuestion;
+use App\Models\TaxonomyQuestion;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class PracticeService
 {
-    public function createSession(User $user, array $payload): PracticeSession
+    public function createSession(User $user, array $payload): array
     {
         $guard = app(PlanService::class)->guardPractice(
             $user,
@@ -23,21 +24,25 @@ class PracticeService
             throw ValidationException::withMessages(['plan' => $guard['message']]);
         }
 
-        $query = Question::query()
-            ->with('options')
-            ->where('exam_id', $payload['exam_id'])
+        $questionIds = collect($payload['taxonomy_question_ids'] ?? $payload['question_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->values();
+
+        $query = TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject')
             ->where('is_active', true);
 
-        if (! empty($payload['question_ids'])) {
-            $query->whereIn('id', $payload['question_ids']);
+        if ($questionIds->isNotEmpty()) {
+            $query->whereIn('id', $questionIds);
         }
 
         if (! empty($payload['subject_id'])) {
-            $query->where('subject_id', $payload['subject_id']);
+            $query->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', (int) $payload['subject_id']));
         }
 
         if (! empty($payload['topic_id'])) {
-            $query->where('topic_id', $payload['topic_id']);
+            $query->whereHas('categoryTopic', fn ($builder) => $builder->where('taxonomy_master_topic_id', (int) $payload['topic_id']));
         }
 
         $difficulty = $guard['difficulty'] ?? ($payload['difficulty'] ?? null);
@@ -45,37 +50,41 @@ class PracticeService
             $query->where('difficulty', $difficulty);
         }
 
-        if (($payload['mode'] ?? null) === 'pyq') {
-            $query->where('is_pyq', true);
-        }
-
         if (($payload['mode'] ?? null) === 'weak_subject') {
-            $weakSubject = collect(app(AnalyticsService::class)->subjectPerformance($user))->sortBy('accuracy')->first();
+            $weakSubject = collect(app(AnalyticsService::class)->subjectPerformance($user))
+                ->filter(fn (array $subject) => (int) ($subject['attempts'] ?? 0) > 0)
+                ->sortBy('accuracy')
+                ->first();
+
             if ($weakSubject) {
-                $query->where('subject_id', $weakSubject['id']);
+                $query->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', (int) $weakSubject['id']));
             }
         }
 
-        $questions = empty($payload['question_ids'])
+        $questions = $questionIds->isEmpty()
             ? $query->inRandomOrder()->limit($guard['count'])->get()
-            : $query->limit($guard['count'])->get();
+            : $query->get();
 
-        if (! empty($payload['question_ids'])) {
-            $orderMap = array_flip(array_map('intval', $payload['question_ids']));
+        if ($questionIds->isNotEmpty()) {
+            $orderMap = array_flip($questionIds->all());
             $questions = $questions
-                ->sortBy(fn (Question $question) => $orderMap[$question->id] ?? PHP_INT_MAX)
-                ->values();
+                ->sortBy(fn (TaxonomyQuestion $question) => $orderMap[$question->id] ?? PHP_INT_MAX)
+                ->values()
+                ->take($guard['count']);
         }
 
         if ($questions->isEmpty()) {
             throw ValidationException::withMessages(['questions' => 'No questions available for the selected setup.']);
         }
 
-        $session = PracticeSession::create([
+        $firstQuestion = $questions->first();
+        $firstMaster = $firstQuestion?->categoryTopic?->masterTopic;
+
+        $session = TaxonomyPracticeSession::query()->create([
             'user_id' => $user->id,
-            'exam_id' => $payload['exam_id'],
-            'subject_id' => $payload['subject_id'] ?? null,
-            'topic_id' => $payload['topic_id'] ?? null,
+            'taxonomy_exam_id' => (int) ($payload['exam_id'] ?? data_get($firstMaster, 'subject.taxonomy_exam_id') ?? 1),
+            'taxonomy_subject_id' => $payload['subject_id'] ?? $firstMaster?->taxonomy_subject_id,
+            'taxonomy_master_topic_id' => $payload['topic_id'] ?? null,
             'mode' => $payload['mode'] ?? 'mixed',
             'difficulty' => $difficulty,
             'status' => 'in_progress',
@@ -83,59 +92,67 @@ class PracticeService
             'timed' => (bool) ($payload['timed'] ?? false),
             'started_at' => now(),
             'meta' => [
-                'language' => $payload['language'] ?? 'english',
+                'language' => $payload['language'] ?? ($user->preferred_language ?: 'english'),
                 'explanation_mode' => $payload['explanation_mode'] ?? 'smart',
+                'taxonomy_category_topic_ids' => collect($payload['taxonomy_category_topic_ids'] ?? [])->map(fn ($id) => (int) $id)->values()->all(),
+                'taxonomy_master_topic_ids' => collect($payload['taxonomy_master_topic_ids'] ?? [])->map(fn ($id) => (int) $id)->values()->all(),
+                'mentor' => $payload['mentor'] ?? null,
+                'coverage_gap' => $payload['coverage_gap'] ?? null,
+                'discovery' => $payload['discovery'] ?? null,
             ],
         ]);
 
-        foreach ($questions as $index => $question) {
-            PracticeSessionQuestion::create([
-                'practice_session_id' => $session->id,
-                'question_id' => $question->id,
+        foreach ($questions->values() as $index => $question) {
+            TaxonomyPracticeSessionQuestion::query()->create([
+                'taxonomy_practice_session_id' => $session->id,
+                'taxonomy_question_id' => $question->id,
                 'position' => $index + 1,
             ]);
         }
 
-        return $session->load('sessionQuestions.question.options', 'sessionQuestions.question.subject', 'sessionQuestions.question.topic', 'subject', 'topic');
+        return $this->serializeSession($session->fresh());
     }
 
-    public function answer(PracticeSession $session, array $payload): PracticeSession
+    public function answer(TaxonomyPracticeSession $session, array $payload): array
     {
         $sessionQuestion = $session->sessionQuestions()->whereKey($payload['session_question_id'])->firstOrFail();
-        $question = $sessionQuestion->question()->with('options')->firstOrFail();
-        $selected = $question->options->firstWhere('id', $payload['selected_option_id'] ?? null);
-        $isCorrect = $selected?->is_correct ?? false;
+        $question = $sessionQuestion->question()->with('categoryTopic.masterTopic.subject')->firstOrFail();
+        $viewService = app(TaxonomyQuestionViewService::class);
+        $selectedOptionKey = $viewService->optionKeyFromId($payload['selected_option_id'] ?? null);
+        $correctOptionKey = $viewService->correctOptionKey($question);
         $isSkipped = (bool) ($payload['is_skipped'] ?? false);
+        $isCorrect = ! $isSkipped && $selectedOptionKey !== null && $selectedOptionKey === $correctOptionKey;
 
         $sessionQuestion->update([
-            'selected_option_id' => $selected?->id,
+            'selected_option_key' => $selectedOptionKey,
             'is_correct' => $isSkipped ? null : $isCorrect,
             'is_bookmarked' => (bool) ($payload['bookmark'] ?? false),
             'is_skipped' => $isSkipped,
             'time_spent_seconds' => (int) ($payload['time_spent_seconds'] ?? 0),
         ]);
 
-        app(RevisionService::class)->syncFromAnswer($session->user, $question, $isCorrect, $isSkipped ? 'skipped' : 'wrong_question');
-        app(RevisionService::class)->toggleBookmark($session->user, $question, (bool) ($payload['bookmark'] ?? false));
+        app(TaxonomyRevisionService::class)->syncFromAnswer($session->user()->firstOrFail(), $question, $isCorrect, $isSkipped ? 'skipped' : 'wrong_question');
+        app(TaxonomyRevisionService::class)->toggleBookmark($session->user()->firstOrFail(), $question, (bool) ($payload['bookmark'] ?? false));
 
         $this->recalculate($session->fresh('sessionQuestions'));
 
-        return $session->fresh('sessionQuestions.question.options', 'sessionQuestions.question.subject', 'sessionQuestions.question.topic');
+        return $this->serializeSession($session->fresh());
     }
 
-    public function complete(PracticeSession $session): PracticeSession
+    public function complete(TaxonomyPracticeSession $session): array
     {
-        $session = $this->recalculate($session->fresh('sessionQuestions.question.subject', 'sessionQuestions.question.topic'));
+        $session = $this->recalculate($session->fresh('sessionQuestions.question.categoryTopic.masterTopic.subject'));
         $session->update([
             'status' => 'completed',
             'completed_at' => now(),
         ]);
-        app(CoverageGapService::class)->syncUserTopicActivity($session->user()->firstOrFail());
 
-        return $session->fresh('sessionQuestions.question.subject', 'sessionQuestions.question.topic');
+        app(TaxonomyCategoryProgressService::class)->sync($session->user()->firstOrFail());
+
+        return $this->serializeSession($session->fresh());
     }
 
-    protected function recalculate(PracticeSession $session): PracticeSession
+    protected function recalculate(TaxonomyPracticeSession $session): TaxonomyPracticeSession
     {
         $answered = $session->sessionQuestions->whereNotNull('is_correct')->count();
         $correct = $session->sessionQuestions->where('is_correct', true)->count();
@@ -151,5 +168,40 @@ class PracticeService
         ]);
 
         return $session;
+    }
+
+    public function serializeSession(TaxonomyPracticeSession $session): array
+    {
+        $session->loadMissing([
+            'user',
+            'subject',
+            'topic',
+            'sessionQuestions.question.categoryTopic.masterTopic.subject',
+        ]);
+
+        $language = (string) ($session->meta['language'] ?? ($session->user?->preferred_language ?: 'english'));
+        $viewService = app(TaxonomyQuestionViewService::class);
+
+        return array_merge($session->toArray(), [
+            'subject_id' => $session->taxonomy_subject_id,
+            'topic_id' => $session->taxonomy_master_topic_id,
+            'session_questions' => $session->sessionQuestions
+                ->sortBy('position')
+                ->values()
+                ->map(function (TaxonomyPracticeSessionQuestion $sessionQuestion) use ($viewService, $language) {
+                    $question = $sessionQuestion->question;
+                    $selectedOptionId = $sessionQuestion->selected_option_key
+                        ? $viewService->optionId($question, $sessionQuestion->selected_option_key)
+                        : null;
+
+                    return array_merge($sessionQuestion->toArray(), [
+                        'practice_session_id' => $sessionQuestion->taxonomy_practice_session_id,
+                        'question_id' => $sessionQuestion->taxonomy_question_id,
+                        'selected_option_id' => $selectedOptionId,
+                        'question' => $viewService->buildQuestionPayload($question, $language, true),
+                    ]);
+                })
+                ->all(),
+        ]);
     }
 }

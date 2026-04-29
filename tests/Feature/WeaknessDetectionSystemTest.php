@@ -9,6 +9,17 @@ use App\Models\MockTest;
 use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Subject;
+use App\Models\TaxonomyCategoryPerformance;
+use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
+use App\Models\TaxonomyMock as TaxonomyMockModel;
+use App\Models\TaxonomyMockAttempt as TaxonomyMockAttemptModel;
+use App\Models\TaxonomyMockAttemptAnswer as TaxonomyMockAttemptAnswerModel;
+use App\Models\TaxonomyMockQuestion;
+use App\Models\TaxonomyQuestion as TaxonomyQuestionModel;
+use App\Models\TaxonomySubject;
+use App\Models\TaxonomyUserCategoryGlobalWeakness;
 use App\Models\Topic;
 use App\Models\User;
 use App\Models\UserTopicGlobalWeakness;
@@ -17,8 +28,10 @@ use App\Services\CoverageGapService;
 use App\Services\GlobalWeaknessService;
 use App\Services\MentorPracticeService;
 use App\Services\MockService;
+use App\Services\TaxonomyWeaknessDetectionService;
 use App\Services\WeaknessDetectionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class WeaknessDetectionSystemTest extends TestCase
@@ -71,36 +84,33 @@ class WeaknessDetectionSystemTest extends TestCase
         $this->assertSame(37.25, $topicAnalysis['Weakness']);
     }
 
-    public function test_submit_treats_e_option_as_unattempted_and_stores_weakness_analysis(): void
+    public function test_submit_treats_unanswered_v2_question_as_unattempted_and_stores_analysis(): void
     {
-        [$user, $mockTest, $topic] = $this->createBaseFixture();
+        [$user, $mock, $category] = $this->createTaxonomyBaseFixture();
 
-        $questionOne = $this->createQuestion($mockTest, $topic, 'easy');
-        $questionTwo = $this->createQuestion($mockTest, $topic, 'medium');
+        $questionOne = $this->createTaxonomyQuestion($mock, $category, 'easy');
+        $questionTwo = $this->createTaxonomyQuestion($mock, $category, 'medium');
 
-        $skipOption = $questionOne->options()->where('option_key', 'E')->firstOrFail();
-        $correctOption = $questionTwo->options()->where('option_key', 'A')->firstOrFail();
-
-        $attempt = MockAttempt::create([
-            'mock_test_id' => $mockTest->id,
+        $attempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
             'user_id' => $user->id,
             'status' => 'in_progress',
             'started_at' => now()->subMinutes(15),
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $attempt->id,
-            'question_id' => $questionOne->id,
-            'selected_option_id' => $skipOption->id,
-            'is_correct' => false,
-            'time_spent_seconds' => 12,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_question_id' => $questionOne->id,
+            'selected_option_key' => null,
+            'is_correct' => null,
+            'time_spent_seconds' => 0,
             'position' => 1,
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $attempt->id,
-            'question_id' => $questionTwo->id,
-            'selected_option_id' => $correctOption->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_question_id' => $questionTwo->id,
+            'selected_option_key' => 'A',
             'is_correct' => true,
             'time_spent_seconds' => 48,
             'position' => 2,
@@ -108,71 +118,59 @@ class WeaknessDetectionSystemTest extends TestCase
 
         $submitted = app(MockService::class)->submit($attempt->fresh());
 
-        $this->assertSame('submitted', $submitted->status);
-        $this->assertSame(1, $submitted->correct_count);
-        $this->assertSame(0, $submitted->wrong_count);
-        $this->assertSame(1, $submitted->skipped_count);
-        $this->assertIsArray($submitted->analysis);
-        $this->assertArrayHasKey('topics', $submitted->analysis);
-        $this->assertArrayHasKey('ui', $submitted->analysis);
+        $this->assertSame('submitted', $submitted['status']);
+        $this->assertSame(1, $submitted['correct_count']);
+        $this->assertSame(0, $submitted['wrong_count']);
+        $this->assertSame(1, $submitted['skipped_count']);
+        $this->assertIsArray($submitted['analysis']);
+        $this->assertArrayHasKey('categories', $submitted['analysis']);
+        $this->assertArrayHasKey('masters', $submitted['analysis']);
+        $this->assertArrayHasKey('ui', $submitted['analysis']);
     }
 
-    public function test_sectional_topic_mock_persists_topic_performance_and_global_rows(): void
+    public function test_sectional_topic_mock_persists_category_performance_and_global_rows(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'topic']);
 
-        $secondTopic = Topic::create([
-            'subject_id' => $topic->subject_id,
+        $secondMaster = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
             'name' => 'Percentage',
-            'slug' => 'percentage',
+            'slug' => 'percentage-v2',
+            'sort_order' => 2,
+            'is_active' => true,
         ]);
 
-        $mockTest = MockTest::create([
-            'exam_id' => $topic->subject->exam_id,
-            'title' => 'Profit and Loss Topic Test',
-            'slug' => 'profit-loss-topic-test',
-            'category' => 'sectional',
-            'difficulty' => 'adaptive',
-            'duration_minutes' => 30,
-            'question_count' => 2,
-            'status' => 'active',
-            'visibility_plan' => 'all',
-            'meta' => [
-                'generated_type' => 'topic',
-                'topic_id' => $topic->id,
-                'subject_id' => $topic->subject_id,
-                'mark_per_question' => 1,
-                'negative_mark' => 0,
-            ],
+        $secondCategory = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $secondMaster->id,
+            'name' => 'Basic Percentage',
+            'slug' => 'basic-percentage-v2',
+            'sort_order' => 1,
+            'is_active' => true,
         ]);
 
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        $questionOne = $this->createTaxonomyQuestion($mock, $category, 'medium');
+        $questionTwo = $this->createTaxonomyQuestion($mock, $category, 'hard');
 
-        $questionOne = $this->createQuestion($mockTest, $topic, 'medium');
-        $questionTwo = $this->createQuestion($mockTest, $topic, 'hard');
-        $wrongOption = $questionOne->options()->where('option_key', 'B')->firstOrFail();
-        $correctOption = $questionTwo->options()->where('option_key', 'A')->firstOrFail();
-
-        $attempt = MockAttempt::create([
-            'mock_test_id' => $mockTest->id,
+        $attempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
             'user_id' => $user->id,
             'status' => 'in_progress',
             'started_at' => now()->subMinutes(12),
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $attempt->id,
-            'question_id' => $questionOne->id,
-            'selected_option_id' => $wrongOption->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_question_id' => $questionOne->id,
+            'selected_option_key' => 'B',
             'is_correct' => false,
             'time_spent_seconds' => 18,
             'position' => 1,
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $attempt->id,
-            'question_id' => $questionTwo->id,
-            'selected_option_id' => $correctOption->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_question_id' => $questionTwo->id,
+            'selected_option_key' => 'A',
             'is_correct' => true,
             'time_spent_seconds' => 70,
             'position' => 2,
@@ -180,61 +178,47 @@ class WeaknessDetectionSystemTest extends TestCase
 
         $submitted = app(MockService::class)->submit($attempt->fresh());
 
-        $this->assertSame('topic', $submitted->analysis['mock_type']);
-        $this->assertDatabaseHas('topic_performances', [
-            'mock_attempt_id' => $submitted->id,
-            'topic_id' => $topic->id,
+        $this->assertSame('topic', $submitted['analysis']['categories'][0]['mock_type']);
+        $this->assertDatabaseHas('taxonomy_category_performances', [
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_category_topic_id' => $category->id,
             'mock_type' => 'topic',
         ]);
 
-        $performance = TopicPerformance::query()->where('mock_attempt_id', $submitted->id)->where('topic_id', $topic->id)->first();
+        $performance = TaxonomyCategoryPerformance::query()
+            ->where('taxonomy_mock_attempt_id', $attempt->id)
+            ->where('taxonomy_category_topic_id', $category->id)
+            ->first();
+
         $this->assertNotNull($performance);
         $this->assertSame(2, $performance->num_questions);
 
-        $globalRows = UserTopicGlobalWeakness::query()->where('user_id', $user->id)->get()->keyBy('topic_id');
-        $this->assertTrue($globalRows->has($topic->id));
-        $this->assertTrue($globalRows->has($secondTopic->id));
-        $this->assertSame(
-            round((float) data_get($globalRows->get($secondTopic->id)->meta, 'subject_average'), 4),
-            round((float) $globalRows->get($secondTopic->id)->global_weakness, 4)
-        );
+        $globalRows = TaxonomyUserCategoryGlobalWeakness::query()
+            ->where('user_id', $user->id)
+            ->get()
+            ->keyBy('taxonomy_category_topic_id');
+
+        $this->assertTrue($globalRows->has($category->id));
+        $this->assertTrue($globalRows->has($secondCategory->id));
     }
 
-    public function test_pyq_generated_mock_is_treated_as_full_for_global_context(): void
+    public function test_full_v2_mock_is_treated_as_full_for_global_context(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
+        [$user, $mock, $category] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
 
-        $mockTest = MockTest::create([
-            'exam_id' => $topic->subject->exam_id,
-            'title' => 'PYQ Haryana Set',
-            'slug' => 'pyq-haryana-set',
-            'category' => 'sectional',
-            'difficulty' => 'adaptive',
-            'duration_minutes' => 30,
-            'question_count' => 1,
-            'status' => 'active',
-            'visibility_plan' => 'all',
-            'meta' => [
-                'generated_type' => 'pyq',
-                'mark_per_question' => 1,
-                'negative_mark' => 0,
-            ],
-        ]);
+        $question = $this->createTaxonomyQuestion($mock, $category, 'medium');
 
-        $question = $this->createQuestion($mockTest, $topic, 'medium');
-        $correctOption = $question->options()->where('option_key', 'A')->firstOrFail();
-
-        $attempt = MockAttempt::create([
-            'mock_test_id' => $mockTest->id,
+        $attempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
             'user_id' => $user->id,
             'status' => 'in_progress',
             'started_at' => now()->subMinutes(5),
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $attempt->id,
-            'question_id' => $question->id,
-            'selected_option_id' => $correctOption->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_question_id' => $question->id,
+            'selected_option_key' => 'A',
             'is_correct' => true,
             'time_spent_seconds' => 40,
             'position' => 1,
@@ -242,77 +226,72 @@ class WeaknessDetectionSystemTest extends TestCase
 
         $submitted = app(MockService::class)->submit($attempt->fresh());
 
-        $this->assertSame('full', $submitted->analysis['mock_type']);
-        $this->assertDatabaseHas('topic_performances', [
-            'mock_attempt_id' => $submitted->id,
-            'topic_id' => $topic->id,
+        $this->assertSame('full', $submitted['analysis']['categories'][0]['mock_type']);
+        $this->assertDatabaseHas('taxonomy_category_performances', [
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_category_topic_id' => $category->id,
             'mock_type' => 'full',
         ]);
     }
 
-    public function test_only_first_submitted_attempt_of_a_mock_affects_topic_performance_and_global_weakness(): void
+    public function test_repeated_v2_attempts_refresh_category_performance_and_global_weakness(): void
     {
-        [$user, $mockTest, $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        [$user, $mock, $category] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
 
-        $questionOne = $this->createQuestion($mockTest, $topic, 'easy');
-        $questionTwo = $this->createQuestion($mockTest, $topic, 'easy');
-        $wrongOptionOne = $questionOne->options()->where('option_key', 'B')->firstOrFail();
-        $wrongOptionTwo = $questionTwo->options()->where('option_key', 'B')->firstOrFail();
-        $correctOptionOne = $questionOne->options()->where('option_key', 'A')->firstOrFail();
-        $correctOptionTwo = $questionTwo->options()->where('option_key', 'A')->firstOrFail();
+        $questionOne = $this->createTaxonomyQuestion($mock, $category, 'easy');
+        $questionTwo = $this->createTaxonomyQuestion($mock, $category, 'easy');
 
-        $firstAttempt = MockAttempt::create([
-            'mock_test_id' => $mockTest->id,
+        $firstAttempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
             'user_id' => $user->id,
             'status' => 'in_progress',
             'started_at' => now()->subMinutes(20),
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $firstAttempt->id,
-            'question_id' => $questionOne->id,
-            'selected_option_id' => $wrongOptionOne->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $firstAttempt->id,
+            'taxonomy_question_id' => $questionOne->id,
+            'selected_option_key' => 'B',
             'is_correct' => false,
             'time_spent_seconds' => 12,
             'position' => 1,
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $firstAttempt->id,
-            'question_id' => $questionTwo->id,
-            'selected_option_id' => $wrongOptionTwo->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $firstAttempt->id,
+            'taxonomy_question_id' => $questionTwo->id,
+            'selected_option_key' => 'B',
             'is_correct' => false,
             'time_spent_seconds' => 14,
             'position' => 2,
         ]);
 
         $submittedFirst = app(MockService::class)->submit($firstAttempt->fresh());
-        $firstGlobalWeakness = (float) UserTopicGlobalWeakness::query()
+        $firstGlobalWeakness = (float) TaxonomyUserCategoryGlobalWeakness::query()
             ->where('user_id', $user->id)
-            ->where('topic_id', $topic->id)
+            ->where('taxonomy_category_topic_id', $category->id)
             ->value('global_weakness');
 
-        $secondAttempt = MockAttempt::create([
-            'mock_test_id' => $mockTest->id,
+        $secondAttempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
             'user_id' => $user->id,
             'status' => 'in_progress',
             'started_at' => now()->subMinutes(8),
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $secondAttempt->id,
-            'question_id' => $questionOne->id,
-            'selected_option_id' => $correctOptionOne->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $secondAttempt->id,
+            'taxonomy_question_id' => $questionOne->id,
+            'selected_option_key' => 'A',
             'is_correct' => true,
             'time_spent_seconds' => 20,
             'position' => 1,
         ]);
 
-        MockAttemptAnswer::create([
-            'mock_attempt_id' => $secondAttempt->id,
-            'question_id' => $questionTwo->id,
-            'selected_option_id' => $correctOptionTwo->id,
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $secondAttempt->id,
+            'taxonomy_question_id' => $questionTwo->id,
+            'selected_option_key' => 'A',
             'is_correct' => true,
             'time_spent_seconds' => 22,
             'position' => 2,
@@ -320,16 +299,17 @@ class WeaknessDetectionSystemTest extends TestCase
 
         $submittedSecond = app(MockService::class)->submit($secondAttempt->fresh());
 
-        $this->assertIsArray($submittedSecond->analysis);
-        $this->assertSame(0, TopicPerformance::query()->where('mock_attempt_id', $submittedSecond->id)->count());
-        $this->assertSame(1, TopicPerformance::query()->where('mock_attempt_id', $submittedFirst->id)->count());
+        $this->assertIsArray($submittedSecond['analysis']);
+        $this->assertSame(1, TaxonomyCategoryPerformance::query()->where('taxonomy_mock_attempt_id', $firstAttempt->id)->count());
+        $this->assertSame(1, TaxonomyCategoryPerformance::query()->where('taxonomy_mock_attempt_id', $secondAttempt->id)->count());
 
-        $currentGlobalWeakness = (float) UserTopicGlobalWeakness::query()
+        $currentGlobalWeakness = (float) TaxonomyUserCategoryGlobalWeakness::query()
             ->where('user_id', $user->id)
-            ->where('topic_id', $topic->id)
+            ->where('taxonomy_category_topic_id', $category->id)
             ->value('global_weakness');
 
-        $this->assertEqualsWithDelta($firstGlobalWeakness, $currentGlobalWeakness, 0.0001);
+        $this->assertNotEquals($firstGlobalWeakness, $currentGlobalWeakness);
+        $this->assertLessThan($firstGlobalWeakness, $currentGlobalWeakness);
     }
 
     public function test_coverage_gap_matches_the_spec_formula_example(): void
@@ -806,5 +786,120 @@ class WeaknessDetectionSystemTest extends TestCase
         $mockTest->questions()->attach($question->id, ['position' => $mockTest->questions()->count() + 1]);
 
         return $question->fresh('options');
+    }
+
+    protected function createTaxonomyBaseFixture(array $mockOverrides = []): array
+    {
+        $legacyExam = Exam::create([
+            'name' => 'Taxonomy Weakness Exam',
+            'slug' => 'taxonomy-weakness-exam',
+            'code' => 'TWEX',
+        ]);
+
+        $user = User::factory()->create([
+            'selected_exam_id' => $legacyExam->id,
+        ]);
+
+        $exam = TaxonomyExam::query()->create([
+            'name' => 'Taxonomy Weakness Exam',
+            'slug' => 'taxonomy-weakness-exam',
+            'is_active' => true,
+        ]);
+
+        $subject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => 'Mathematics',
+            'slug' => 'mathematics-v2',
+            'is_active' => true,
+        ]);
+
+        $master = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => 'Profit and Loss',
+            'slug' => 'profit-and-loss-v2',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $category = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $master->id,
+            'name' => 'Basic Profit and Loss',
+            'slug' => 'basic-profit-loss-v2',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $mock = TaxonomyMockModel::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => $mockOverrides['name'] ?? 'V2 Mock',
+            'slug' => ($mockOverrides['slug'] ?? 'v2-mock').'-'.Str::uuid(),
+            'mock_type' => $mockOverrides['mock_type'] ?? 'full',
+            'total_questions' => 0,
+            'duration_minutes' => 30,
+            'order_mode' => 'random',
+            'builder_payload' => [
+                'subjects' => [[
+                    'subject_id' => $subject->id,
+                    'question_count' => 0,
+                    'masters' => [[
+                        'master_topic_id' => $master->id,
+                        'question_count' => 0,
+                    ]],
+                ]],
+            ],
+            'summary_payload' => [
+                'primary_subject_id' => $subject->id,
+                'primary_master_topic_id' => $master->id,
+                'difficulty' => 'adaptive',
+            ],
+            'is_active' => true,
+        ]);
+
+        return [$user, $mock, $category, $subject, $master];
+    }
+
+    protected function createTaxonomyQuestion(TaxonomyMockModel $mock, TaxonomyCategoryTopic $category, string $difficulty): TaxonomyQuestionModel
+    {
+        $question = TaxonomyQuestionModel::query()->create([
+            'taxonomy_category_topic_id' => $category->id,
+            'question_uid' => 'TWQ-'.Str::uuid(),
+            'question_text' => 'Taxonomy question '.$difficulty,
+            'language' => 'english',
+            'difficulty' => $difficulty,
+            'source_name' => 'Test Source',
+            'payload' => [
+                'question_text_en' => 'Taxonomy question '.$difficulty,
+                'option_a_en' => 'Correct option',
+                'option_b_en' => 'Wrong option',
+                'option_c_en' => 'Third option',
+                'option_d_en' => 'Fourth option',
+                'correct_option' => 'A',
+                'explanation_en' => 'Explanation',
+            ],
+            'is_active' => true,
+        ]);
+
+        TaxonomyMockQuestion::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'taxonomy_question_id' => $question->id,
+            'position' => TaxonomyMockQuestion::query()->where('taxonomy_mock_id', $mock->id)->count() + 1,
+            'selection_meta' => [],
+        ]);
+
+        $mock->forceFill([
+            'total_questions' => TaxonomyMockQuestion::query()->where('taxonomy_mock_id', $mock->id)->count(),
+            'builder_payload' => [
+                'subjects' => [[
+                    'subject_id' => $category->masterTopic->subject->id,
+                    'question_count' => TaxonomyMockQuestion::query()->where('taxonomy_mock_id', $mock->id)->count(),
+                    'masters' => [[
+                        'master_topic_id' => $category->masterTopic->id,
+                        'question_count' => TaxonomyMockQuestion::query()->where('taxonomy_mock_id', $mock->id)->count(),
+                    ]],
+                ]],
+            ],
+        ])->save();
+
+        return $question;
     }
 }

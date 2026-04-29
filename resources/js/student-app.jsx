@@ -51,6 +51,7 @@ import {
     Target,
     TimerReset,
     Trophy,
+    TrendingDown,
     TrendingUp,
     UsersRound,
     UserRound,
@@ -1114,7 +1115,7 @@ function AppScaffold(props) {
                             })))}
                         />
                     } />
-                    <Route path="/community" element={<CommunityPage community={community} theme={theme} />} />
+                    <Route path="/community" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} />} />
                     <Route path="/progress" element={<CommunityPage community={community} theme={theme} />} />
                     <Route path="/profile" element={
                         <ProfilePage
@@ -1561,11 +1562,14 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         : homeExamCategories;
     const unreadCount = bootstrap.notifications?.length ?? 0;
     const ThemeIcon = theme === 'light' ? Moon : Sun;
+    const recentAccuracy = Math.round(Number(overview.recent_accuracy || 0));
+    const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
+    const performanceTrend = overview.performance_trend || {};
     const homePerformanceCards = [
-        { icon: CheckCircle2, label: 'Accuracy', value: `${overview.accuracy || 0}%`, progress: Math.max(0, Math.min(100, Number(overview.accuracy || 0))) },
-        { icon: Sparkles, label: 'Readiness', value: `${readiness.score || 0}%`, progress: Math.max(0, Math.min(100, Number(readiness.score || 0))) },
-        { icon: Flame, label: 'Streak', value: `${overview.streak || 0} Days`, progress: Math.max(0, Math.min(100, Number(overview.streak || 0) * 10)) },
-        { icon: Trophy, label: 'Mock Avg', value: `${overview.mock_average || 0}`, progress: Math.max(0, Math.min(100, Number(overview.mock_average || 0))) },
+        { icon: Sparkles, label: 'Readiness', value: `${Math.round(Number(readiness.score || 0))}%`, progress: Math.max(0, Math.min(100, Number(readiness.score || 0))) },
+        { icon: CheckCircle2, label: 'Recent Accuracy', value: `${recentAccuracy}%`, progress: Math.max(0, Math.min(100, recentAccuracy)) },
+        { icon: Trophy, label: 'Recent Mock Avg', value: `${recentMockAverage}%`, progress: Math.max(0, Math.min(100, recentMockAverage)) },
+        { icon: TrendingUp, label: 'Trend', value: performanceTrend.label || 'Building', progress: Math.max(0, Math.min(100, Number(performanceTrend.score || 28))) },
     ];
     const categoryIcons = [Layers3, BadgeInfo, Gauge, ClipboardCheck];
 
@@ -1673,7 +1677,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
 
         const interval = window.setInterval(() => {
             setBannerIndex((current) => (current + 1) % resolvedHomeBanners.length);
-        }, 3000);
+        }, 6000);
 
         return () => window.clearInterval(interval);
     }, [bannerPaused, resolvedHomeBanners.length]);
@@ -1681,9 +1685,10 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     return (
         <div className="space-y-4 pb-12">
             <AppPageBannerWeb
-                title={`Hi, ${bootstrap.user.name.split(' ')[0]} \u{1F44B}`}
-                subtitle="Stay focused, practice smartly"
+                title={`Hi, ${bootstrap.user.name.split(' ')[0]}`}
+                subtitle="Stay focused and practice smartly."
                 subtitleLines={1}
+                branding={bootstrap.platform?.branding || null}
                 rightContent={(
                     <div className="app-page-banner__action-row">
                         <button type="button" className="app-page-banner__action-button relative">
@@ -2025,7 +2030,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     };
 
     if (selectedSubjectDetail) {
-        return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} />;
+        return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} branding={bootstrap.platform?.branding || null} />;
     }
 
     if (freeModeEnabled) {
@@ -2035,6 +2040,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                     <AppPageBannerWeb
                         title="Mentor"
                         subtitle="Premium AI guidance is locked in Free Mode"
+                        branding={bootstrap.platform?.branding || null}
                         rightContent={(
                             <div className="app-page-banner__icon-wrap">
                                 <Lock className="h-6 w-6" />
@@ -2102,6 +2108,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                 <AppPageBannerWeb
                     title="Mentor"
                     subtitle="Improve your performance with AI guidance"
+                    branding={bootstrap.platform?.branding || null}
                     rightContent={(
                         <div className="app-page-banner__icon-wrap">
                             <Cpu className="h-6 w-6" />
@@ -2431,6 +2438,11 @@ function MentorRecommendationCardWeb({ isDark, tone, eyebrow, title, topics, que
 
 function MentorSubjectCardWeb({ card, isDark, busy, onOpen }) {
     const visual = mentorSubjectVisual(card.title);
+    const trendTone = card.trendDirection === 'down'
+        ? (isDark ? 'border-rose-400/20 bg-rose-500/10 text-rose-200' : 'border-rose-200 bg-rose-50 text-rose-600')
+        : card.trendDirection === 'up'
+            ? (isDark ? 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200' : 'border-emerald-200 bg-emerald-50 text-emerald-600')
+            : (isDark ? 'border-slate-400/20 bg-slate-500/10 text-slate-200' : 'border-slate-200 bg-slate-50 text-slate-600');
 
     return (
         <article
@@ -2449,7 +2461,20 @@ function MentorSubjectCardWeb({ card, isDark, busy, onOpen }) {
                 <div className={clsx('flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-xl font-black', visual.iconBg)}>
                     <MentorSubjectGlyphWeb title={card.title} />
                 </div>
-                <h4 className={clsx('pt-1 text-[16px] font-semibold leading-6', isDark ? 'text-white' : 'text-[#1e293b]')}>{card.title}</h4>
+                <div className="min-w-0 flex-1">
+                    <h4 className={clsx('pt-1 text-[16px] font-semibold leading-6', isDark ? 'text-white' : 'text-[#1e293b]')}>{card.title}</h4>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                        <span className={clsx('inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold', isDark ? 'border-white/10 bg-white/5 text-slate-100' : 'border-[#dbe4f0] bg-[#f8fafc] text-[#334155]')}>
+                            {card.readiness}% Ready
+                        </span>
+                        <span className={clsx('inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold', trendTone)}>
+                            {card.trendLabel}
+                        </span>
+                    </div>
+                    <p className={clsx('mt-2 text-[12px] leading-5', isDark ? 'text-slate-400' : 'text-[#64748b]')}>
+                        Study time: {card.studyTime}
+                    </p>
+                </div>
             </div>
             <div className="mt-auto pt-4">
                 <button
@@ -2535,7 +2560,7 @@ function mentorTopicPreview(payload, mode) {
 }
 
 function mentorOrderSubjectCards(cards) {
-    const order = ['haryana gk', 'general awareness', 'mathematics', 'reasoning', 'english', 'hindi'];
+    const order = ['haryana gk', 'general awareness', 'general science', 'mathematics', 'reasoning', 'english', 'hindi'];
     const lookup = new Map((cards || []).map((card) => [String(card.title || '').toLowerCase(), card]));
 
     return order.map((title) => lookup.get(title)).filter(Boolean);
@@ -2547,7 +2572,7 @@ function buildMentorDisplaySubjectCards(cards = []) {
     const used = new Set(ordered.map((card) => `${card?.subject_id || card?.title || ''}`));
     const remaining = filtered.filter((card) => !used.has(`${card?.subject_id || card?.title || ''}`));
 
-    return [...ordered, ...remaining].slice(0, 6);
+    return [...ordered, ...remaining];
 }
 
 function mentorSubjectVisual(title) {
@@ -2610,8 +2635,13 @@ function mentorSubjectVisual(title) {
     };
 }
 
-function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
+function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null }) {
     const progressOffset = 226.08 - ((detail.readiness || 58) / 100) * 226.08;
+    const TrendIcon = detail.trendDirection === 'down'
+        ? TrendingDown
+        : detail.trendDirection === 'flat'
+            ? Activity
+            : TrendingUp;
 
     return (
         <div className="subject-mentor">
@@ -2619,6 +2649,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
                 title={detail.title}
                 subtitle="Improve this subject with AI guidance"
                 icon={BookOpen}
+                branding={branding}
             />
 
             <button type="button" onClick={onBack} className="subject-mentor__back">
@@ -2652,7 +2683,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart }) {
                             <div>
                                 <p className="subject-mentor__micro-label">Performance Trend</p>
                                 <span className="subject-mentor__micro-pill">
-                                    {detail.trendLabel} <TrendingUp className="h-3 w-3 shrink-0" />
+                                    {detail.trendLabel} <TrendIcon className="h-3 w-3 shrink-0" />
                                 </span>
                             </div>
                             <svg className="subject-mentor__sparkline" viewBox="0 0 80 28" aria-hidden="true">
@@ -2856,6 +2887,7 @@ function MockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmittedAttem
                 subtitle={isSubscreen ? getMockViewLabel(mockView) : 'Pick the right test and attempt.'}
                 subtitleLines={1}
                 icon={ClipboardCheck}
+                branding={bootstrap.platform?.branding || null}
             />
 
             {freeModeEnabled ? (
@@ -3211,9 +3243,41 @@ function MockListCard({ item, onStart }) {
 }
 
 function MockActionCard({ item, onStart }) {
+    const isDead = Boolean(item?.is_dead);
     const handleStart = (action = null) => onStart(item, action);
     const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
     const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+
+    if (isDead) {
+        return (
+            <div className="mock-card w-full rounded-[14px] border border-dashed border-white/15 bg-white/5 p-[14px] text-left opacity-85">
+                <div className="flex items-start justify-between gap-3">
+                    <p className="text-[15px] font-semibold text-white">{item.title}</p>
+                    <span className="inline-flex rounded-full border border-amber-300/30 bg-amber-400/12 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-100">
+                        {item.dead_badge || 'Soon'}
+                    </span>
+                </div>
+                <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
+                {item.difficulty ? <p className="mt-1 text-sm text-slate-400">{item.difficulty}</p> : null}
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button
+                        type="button"
+                        disabled
+                        className="w-full cursor-not-allowed rounded-2xl bg-slate-700/70 px-4 py-2.5 text-sm font-semibold text-slate-200 opacity-80"
+                    >
+                        {item.cta_label || 'Coming Soon'}
+                    </button>
+                    <button
+                        type="button"
+                        disabled
+                        className="w-full cursor-not-allowed rounded-2xl border border-slate-600 bg-slate-900/50 px-4 py-2.5 text-sm font-semibold text-slate-300 opacity-80"
+                    >
+                        Preview Soon
+                    </button>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div
@@ -3353,16 +3417,28 @@ function renderMentorSubjectIcon(title) {
     return <BookOpen className="h-3.5 w-3.5" />;
 }
 
-function AppPageBannerWeb({ title, subtitle, icon: Icon = Sparkles, rightContent = null, className = '', subtitleLines = 2 }) {
+function AppPageBannerWeb({ title, subtitle, icon: Icon = Sparkles, rightContent = null, className = '', subtitleLines = 2, branding = null }) {
+    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const brandInitial = branding?.brand_initial || 'V';
+
     return (
         <section className={clsx('app-page-banner', className)}>
             <div className="app-page-banner__gradient" />
             <div className="app-page-banner__inner">
-                <div className="app-page-banner__copy">
-                    <h1 className="app-page-banner__title">{title}</h1>
-                    <p className="app-page-banner__subtitle" style={{ WebkitLineClamp: subtitleLines }}>
-                        {subtitle}
-                    </p>
+                <div className="app-page-banner__brand-row">
+                    <div className="app-page-banner__brand-mark">
+                        {logoUrl ? (
+                            <img src={logoUrl} alt="Product logo" className="app-page-banner__brand-image" />
+                        ) : (
+                            <span className="app-page-banner__brand-initial">{brandInitial}</span>
+                        )}
+                    </div>
+                    <div className="app-page-banner__copy">
+                        <h1 className="app-page-banner__title">{title}</h1>
+                        <p className="app-page-banner__subtitle" style={{ WebkitLineClamp: subtitleLines }}>
+                            {subtitle}
+                        </p>
+                    </div>
                 </div>
                 {rightContent || (
                     <div className="app-page-banner__icon-wrap">
@@ -3393,6 +3469,7 @@ function RevisionPage({ bootstrap, busy, onStartRevision }) {
                 subtitle="Revisit the questions that need another look."
                 subtitleLines={1}
                 icon={RefreshCcw}
+                branding={bootstrap.platform?.branding || null}
             />
 
             <SectionCard title="Retention Engine" icon={RefreshCcw} actionLabel={busy ? 'Starting...' : 'Start Queue'} onAction={() => questionIds.length && onStartRevision(questionIds)}>
@@ -3432,7 +3509,7 @@ function RevisionPage({ bootstrap, busy, onStartRevision }) {
     );
 }
 
-function CommunityPage({ community }) {
+function CommunityPage({ community, bootstrap }) {
     const loadMoreRef = useRef(null);
     const composerImageRef = useRef(null);
     const replyImageRef = useRef(null);
@@ -3500,6 +3577,7 @@ function CommunityPage({ community }) {
                 subtitleLines={1}
                 icon={UsersRound}
                 className="mb-1"
+                branding={bootstrap?.platform?.branding || null}
             />
 
             {community.thread && (
@@ -3938,6 +4016,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
             <ProfileSubScreen
                 title="Edit Profile"
                 onBack={() => setScreen('main')}
+                branding={bootstrap.platform?.branding || null}
                 footer={(
                     <button
                         type="button"
@@ -3988,6 +4067,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
             <ProfileSubScreen
                 title="Change Password"
                 onBack={() => setScreen('main')}
+                branding={bootstrap.platform?.branding || null}
                 footer={(
                     <button
                         type="button"
@@ -4023,6 +4103,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 title="Profile"
                 subtitle="Manage your account."
                 subtitleLines={1}
+                branding={bootstrap.platform?.branding || null}
                 rightContent={(
                     <div className="rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-white backdrop-blur">
                         {isPremium ? 'Premium' : 'Free'}
@@ -4255,7 +4336,7 @@ function ProfileAvatar({ avatarUrl, name, editable = false, onTrigger }) {
     );
 }
 
-function ProfileSubScreen({ title, onBack, children, footer }) {
+function ProfileSubScreen({ title, onBack, children, footer, branding = null }) {
     return (
         <div className="space-y-4 pb-24">
             <AppPageBannerWeb
@@ -4263,6 +4344,7 @@ function ProfileSubScreen({ title, onBack, children, footer }) {
                 subtitle="Manage your account."
                 subtitleLines={1}
                 icon={title === 'Change Password' ? Lock : UserRound}
+                branding={branding}
             />
 
             <div className="flex items-center gap-3">
@@ -5049,11 +5131,18 @@ function buildMockResultSummary(attempt) {
     const totalMarks = Math.max(questionCount * marksPerQuestion, questionCount || safeScore || 1);
     const analysisUi = attempt?.analysis?.ui || {};
     const cutoff = analysisUi.cutoff || {};
-    const weakTopics = analysisUi.weak_topics || [];
+    const weakTopics = (analysisUi.weak_topics || []).map((topic, index) => ({
+        topic_id: topic.topic_id ?? topic.master_topic_id ?? index + 1,
+        topic_name: topic.topic_name ?? topic.name ?? 'Weak topic',
+        name: topic.name ?? topic.topic_name ?? 'Weak topic',
+        subject_name: topic.subject_name ?? '',
+        weakness: topic.weakness ?? null,
+    }));
     const nextSteps = analysisUi.next_steps || [];
     const askAiLines = analysisUi.ask_ai_lines || [];
     const sections = (analysisUi.subject_sections || []).map((section) => ({
         name: section.subject_name,
+        score: Number(section.score ?? section.correct ?? 0),
         correct: Number(section.correct || 0),
         wrong: Number(section.wrong || 0),
         unattempted: Number(section.unattempted || 0),
@@ -5065,8 +5154,16 @@ function buildMockResultSummary(attempt) {
         guessing: '⚡',
         skipping: '⚡',
     };
+    const insightTitles = {
+        easy_mistake: 'Easy Mistakes',
+        time_issue: 'Time Pattern',
+        guessing: 'Guessing Pattern',
+        skipping: 'Skipping Pattern',
+    };
     const insights = (analysisUi.insights || []).map((insight) => ({
         icon: insightIcons[insight.type] || '•',
+        title: insightTitles[insight.type] || 'Insight',
+        subtitle: insight.text,
         text: insight.text,
     }));
     const cutoffAvailable = Boolean(cutoff.available);
@@ -5201,6 +5298,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const aiTypingTimerRef = useRef(null);
     const resultAiTimerRef = useRef(null);
     const visitedAnswerIdsRef = useRef(new Set());
+    const requiresAllAnswers = Boolean(attempt?.mock_test?.meta?.force_all_answered || attempt?.mock_test?.meta?.diagnostic);
 
     useEffect(() => {
         setDraftSelections(Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
@@ -5379,7 +5477,6 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
     const isLightTheme = theme === 'light';
     const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
-    const requiresAllAnswers = Boolean(attempt?.mock_test?.meta?.force_all_answered || attempt?.mock_test?.meta?.diagnostic);
 
     const getProjectedUnattemptedCount = (currentSelectionOverride = undefined) => {
         return (attempt.answers || []).filter((answer) => {

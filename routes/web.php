@@ -13,7 +13,7 @@ use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Admin\SystemAlertSettingController;
 use App\Http\Controllers\Admin\SystemHealthController;
 use App\Http\Controllers\Admin\StudentController;
-use App\Http\Controllers\Admin\MockManagerController;
+use App\Http\Controllers\Admin\TaxonomyWorkspaceController;
 use App\Http\Controllers\Admin\TopicController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\LegalPageController;
@@ -114,13 +114,13 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::delete('/questions/{question}', [QuestionController::class, 'destroy'])->name('questions.destroy');
     Route::post('/questions/bulk-status', [QuestionController::class, 'bulkStatus'])->name('questions.bulk-status');
     Route::get('/questions/export', [QuestionController::class, 'export'])->name('questions.export');
-    Route::get('/mocks', [MockManagerController::class, 'index'])->name('mocks.index');
-    Route::get('/mocks/create', [MockManagerController::class, 'create'])->name('mocks.create');
-    Route::post('/mocks', [MockManagerController::class, 'store'])->name('mocks.store');
-    Route::get('/mocks/{mockTest}/edit', [MockManagerController::class, 'edit'])->name('mocks.edit');
-    Route::put('/mocks/{mockTest}', [MockManagerController::class, 'update'])->name('mocks.update');
-    Route::post('/mocks/{mockTest}/duplicate', [MockManagerController::class, 'duplicate'])->name('mocks.duplicate');
-    Route::post('/mocks/{mockTest}/status', [MockManagerController::class, 'status'])->name('mocks.status');
+    Route::get('/mocks', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.index');
+    Route::get('/mocks/create', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.create');
+    Route::post('/mocks', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.store');
+    Route::get('/mocks/{mockTest}/edit', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.edit');
+    Route::put('/mocks/{mockTest}', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.update');
+    Route::post('/mocks/{mockTest}/duplicate', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.duplicate');
+    Route::post('/mocks/{mockTest}/status', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.status');
     Route::get('/question-imports', [QuestionImportController::class, 'index'])->name('question-imports.index');
     Route::post('/question-imports/preview', [QuestionImportController::class, 'preview'])->name('question-imports.preview');
     Route::post('/question-imports/{questionImportBatch}/commit', [QuestionImportController::class, 'commit'])->name('question-imports.commit');
@@ -148,6 +148,43 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/pricing', [PricingController::class, 'store'])->name('pricing.store');
 
     Route::get('/referrals', [ReferralController::class, 'index'])->name('referrals.index');
+
+    Route::prefix('taxonomy-v2')->name('taxonomy.')->group(function () {
+        Route::get('/', [TaxonomyWorkspaceController::class, 'dashboard'])->name('dashboard');
+        Route::get('/mocks', [TaxonomyWorkspaceController::class, 'mocksIndex'])->name('mocks.index');
+        Route::post('/mocks', [TaxonomyWorkspaceController::class, 'storeMock'])->name('mocks.store');
+        Route::get('/mocks/registry', [TaxonomyWorkspaceController::class, 'mocksRegistry'])->name('mocks.registry');
+        Route::get('/mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'showMock'])->name('mocks.show');
+        Route::get('/mocks/{taxonomyMock}/edit', [TaxonomyWorkspaceController::class, 'editMock'])->name('mocks.edit');
+        Route::put('/mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'updateMock'])->name('mocks.update');
+
+        Route::get('/exams', [TaxonomyWorkspaceController::class, 'examsIndex'])->name('exams.index');
+        Route::post('/exams', [TaxonomyWorkspaceController::class, 'storeExam'])->name('exams.store');
+        Route::put('/exams/{taxonomyExam}', [TaxonomyWorkspaceController::class, 'updateExam'])->name('exams.update');
+        Route::delete('/exams/{taxonomyExam}', [TaxonomyWorkspaceController::class, 'destroyExam'])->name('exams.destroy');
+
+        Route::get('/subjects', [TaxonomyWorkspaceController::class, 'subjectsIndex'])->name('subjects.index');
+        Route::post('/subjects', [TaxonomyWorkspaceController::class, 'storeSubject'])->name('subjects.store');
+        Route::put('/subjects/{taxonomySubject}', [TaxonomyWorkspaceController::class, 'updateSubject'])->name('subjects.update');
+        Route::delete('/subjects/{taxonomySubject}', [TaxonomyWorkspaceController::class, 'destroySubject'])->name('subjects.destroy');
+
+        Route::get('/master-topics', [TaxonomyWorkspaceController::class, 'masterTopicsIndex'])->name('master-topics.index');
+        Route::post('/master-topics', [TaxonomyWorkspaceController::class, 'storeMasterTopic'])->name('master-topics.store');
+        Route::put('/master-topics/{taxonomyMasterTopic}', [TaxonomyWorkspaceController::class, 'updateMasterTopic'])->name('master-topics.update');
+        Route::delete('/master-topics/{taxonomyMasterTopic}', [TaxonomyWorkspaceController::class, 'destroyMasterTopic'])->name('master-topics.destroy');
+
+        Route::get('/category-topics', [TaxonomyWorkspaceController::class, 'categoryTopicsIndex'])->name('categories.index');
+        Route::post('/category-topics', [TaxonomyWorkspaceController::class, 'storeCategoryTopic'])->name('categories.store');
+        Route::put('/category-topics/{taxonomyCategoryTopic}', [TaxonomyWorkspaceController::class, 'updateCategoryTopic'])->name('categories.update');
+        Route::delete('/category-topics/{taxonomyCategoryTopic}', [TaxonomyWorkspaceController::class, 'destroyCategoryTopic'])->name('categories.destroy');
+
+        Route::get('/questions', [TaxonomyWorkspaceController::class, 'questionsIndex'])->name('questions.index');
+        Route::post('/questions', [TaxonomyWorkspaceController::class, 'storeQuestion'])->name('questions.store');
+        Route::put('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'updateQuestion'])->name('questions.update');
+        Route::delete('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'destroyQuestion'])->name('questions.destroy');
+        Route::get('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsIndex'])->name('questions.bulk.index');
+        Route::post('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsStore'])->name('questions.bulk.store');
+    });
 
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
     Route::put('/settings/branding', [SettingsController::class, 'updateBranding'])->name('settings.branding.update');

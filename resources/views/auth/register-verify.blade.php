@@ -18,7 +18,7 @@
             <x-input-error :messages="$errors->get('otp')" class="mt-2" />
         </div>
 
-        <button class="primary-cta w-full justify-center">Verify &amp; Create Account</button>
+        <button class="primary-cta w-full justify-center" style="background: var(--accent); box-shadow: 0 16px 32px color-mix(in srgb, var(--accent) 24%, transparent);">Verify &amp; Create Account</button>
     </form>
 
     <div class="mt-5 rounded-2xl border border-white/8 bg-white/5 px-4 py-4 text-sm text-slate-300">

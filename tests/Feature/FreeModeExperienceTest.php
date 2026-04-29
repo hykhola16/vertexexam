@@ -3,15 +3,18 @@
 namespace Tests\Feature;
 
 use App\Models\Exam;
-use App\Models\MockTest;
 use App\Models\PlanAccessRule;
-use App\Models\Question;
-use App\Models\QuestionOption;
-use App\Models\Subject;
-use App\Models\Topic;
+use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
+use App\Models\TaxonomyMock;
+use App\Models\TaxonomyMockQuestion;
+use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class FreeModeExperienceTest extends TestCase
@@ -35,14 +38,14 @@ class FreeModeExperienceTest extends TestCase
 
     public function test_bootstrap_enables_free_mode_experience_for_expired_trial_users(): void
     {
-        $exam = $this->createExam();
+        [$legacyExam, $taxonomyExam] = $this->createExamPair('free-experience-exam', 'Free Experience Exam', 'FREEQA');
 
         $expiredTrialUser = User::factory()->create([
             'email' => 'expired-trial@vertexexam.ai',
             'role' => 'student',
             'status' => 'active',
             'plan_type' => 'free',
-            'selected_exam_id' => $exam->id,
+            'selected_exam_id' => $legacyExam->id,
             'trial_started_at' => now()->subDays(3),
             'trial_ends_at' => now()->subDay(),
         ]);
@@ -52,7 +55,7 @@ class FreeModeExperienceTest extends TestCase
             'role' => 'student',
             'status' => 'active',
             'plan_type' => 'free',
-            'selected_exam_id' => $exam->id,
+            'selected_exam_id' => $legacyExam->id,
             'trial_started_at' => null,
             'trial_ends_at' => null,
         ]);
@@ -63,6 +66,7 @@ class FreeModeExperienceTest extends TestCase
 
         $expiredTrialResponse
             ->assertOk()
+            ->assertJsonPath('catalog.exam_id', $taxonomyExam->id)
             ->assertJsonPath('ui.free_mode_experience.enabled', true)
             ->assertJsonPath('ui.free_mode_experience.source', 'expired_trial_default')
             ->assertJsonPath('ui.free_mode_experience.home.primary_cta.label', 'Start Free Practice')
@@ -79,33 +83,27 @@ class FreeModeExperienceTest extends TestCase
 
     public function test_expired_trial_free_mode_user_can_start_full_mock_but_not_subject_mock(): void
     {
-        $exam = $this->createExam();
-        [$subject, $topic] = $this->createSubjectTopic($exam);
+        [$legacyExam, $taxonomyExam] = $this->createExamPair('free-mode-start-exam', 'Free Mode Start Exam', 'FREEST');
+        [$subject, $master, $category] = $this->createTaxonomyTree($taxonomyExam, 'General Studies', 'Basics', 'General Basics');
 
         $user = User::factory()->create([
             'email' => 'expired-trial@vertexexam.ai',
             'role' => 'student',
             'status' => 'active',
             'plan_type' => 'free',
-            'selected_exam_id' => $exam->id,
+            'selected_exam_id' => $legacyExam->id,
             'trial_started_at' => now()->subDays(3),
             'trial_ends_at' => now()->subDay(),
         ]);
 
-        $fullMock = $this->createFreeExperienceMock($exam, $subject, $topic, [
-            'title' => 'Free Full Mock',
-            'slug' => 'free-full-mock',
-            'category' => 'full',
+        $fullMock = $this->createTaxonomyMock($taxonomyExam, $subject, $master, $category, [
+            'name' => 'Free Full Mock',
+            'mock_type' => 'full',
         ]);
 
-        $subjectMock = $this->createFreeExperienceMock($exam, $subject, $topic, [
-            'title' => 'Free Subject Mock',
-            'slug' => 'free-subject-mock',
-            'category' => 'sectional',
-            'meta' => [
-                'generated_type' => 'subject',
-                'subject_id' => $subject->id,
-            ],
+        $subjectMock = $this->createTaxonomyMock($taxonomyExam, $subject, $master, $category, [
+            'name' => 'Free Subject Mock',
+            'mock_type' => 'subject',
         ]);
 
         Sanctum::actingAs($user);
@@ -119,80 +117,115 @@ class FreeModeExperienceTest extends TestCase
             ->assertJsonPath('errors.plan.0', 'Free mode currently unlocks only one weekly full mock. Upgrade to access subject, topic, and PYQ tests.');
     }
 
-    protected function createExam(): Exam
+    protected function createExamPair(string $slug, string $name, string $code): array
     {
-        return Exam::query()->create([
-            'name' => 'Free Experience Exam',
-            'slug' => 'free-experience-exam',
-            'code' => 'FREEQA',
+        $legacy = Exam::query()->create([
+            'name' => $name,
+            'slug' => $slug,
+            'code' => $code,
             'status' => 'active',
         ]);
-    }
 
-    protected function createSubjectTopic(Exam $exam): array
-    {
-        $subject = Subject::query()->create([
-            'exam_id' => $exam->id,
-            'name' => 'General Studies',
-            'slug' => 'general-studies',
-            'sort_order' => 1,
-        ]);
-
-        $topic = Topic::query()->create([
-            'subject_id' => $subject->id,
-            'name' => 'Basics',
-            'slug' => 'basics',
-            'sort_order' => 1,
-            'display_order' => 1,
+        $taxonomy = TaxonomyExam::query()->create([
+            'name' => $name,
+            'slug' => $slug,
             'is_active' => true,
-            'planner_enabled' => true,
-            'practice_enabled' => true,
-            'revision_enabled' => true,
-            'mock_enabled' => true,
         ]);
 
-        return [$subject, $topic];
+        return [$legacy, $taxonomy];
     }
 
-    protected function createFreeExperienceMock(Exam $exam, Subject $subject, Topic $topic, array $overrides = []): MockTest
+    protected function createTaxonomyTree(TaxonomyExam $exam, string $subjectName, string $masterName, string $categoryName): array
     {
-        $question = Question::query()->create([
-            'exam_id' => $exam->id,
-            'subject_id' => $subject->id,
-            'topic_id' => $topic->id,
-            'question_type' => 'mcq',
-            'difficulty' => 'medium',
+        $subject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => $subjectName,
+            'slug' => Str::slug($subjectName),
+            'is_active' => true,
+        ]);
+
+        $master = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => $masterName,
+            'slug' => Str::slug($masterName),
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $category = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $master->id,
+            'name' => $categoryName,
+            'slug' => Str::slug($categoryName).'-'.TaxonomyCategoryTopic::query()->count(),
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        return [$subject, $master, $category];
+    }
+
+    protected function createTaxonomyQuestion(TaxonomyCategoryTopic $category, string $text): TaxonomyQuestion
+    {
+        return TaxonomyQuestion::query()->create([
+            'taxonomy_category_topic_id' => $category->id,
+            'question_uid' => 'FREE-'.Str::uuid(),
+            'question_text' => $text,
             'language' => 'english',
-            'is_pyq' => false,
-            'question_text' => ($overrides['title'] ?? 'Mock').' question',
+            'difficulty' => 'medium',
+            'source_name' => 'Free Test',
+            'payload' => [
+                'question_text_en' => $text,
+                'option_a_en' => 'Option A',
+                'option_b_en' => 'Option B',
+                'option_c_en' => 'Option C',
+                'option_d_en' => 'Option D',
+                'correct_option' => 'A',
+                'explanation_en' => 'Explanation',
+            ],
+            'is_active' => true,
+        ]);
+    }
+
+    protected function createTaxonomyMock(
+        TaxonomyExam $exam,
+        TaxonomySubject $subject,
+        TaxonomyMasterTopic $master,
+        TaxonomyCategoryTopic $category,
+        array $overrides = []
+    ): TaxonomyMock {
+        $question = $this->createTaxonomyQuestion($category, ($overrides['name'] ?? 'Mock').' question');
+
+        $mock = TaxonomyMock::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => $overrides['name'] ?? 'Mock Test',
+            'slug' => Str::slug($overrides['name'] ?? 'mock-test').'-'.TaxonomyMock::query()->count(),
+            'mock_type' => $overrides['mock_type'] ?? 'full',
+            'total_questions' => 1,
+            'duration_minutes' => 10,
+            'order_mode' => 'random',
+            'builder_payload' => [
+                'subjects' => [[
+                    'subject_id' => $subject->id,
+                    'question_count' => 1,
+                    'masters' => [[
+                        'master_topic_id' => $master->id,
+                        'question_count' => 1,
+                    ]],
+                ]],
+            ],
+            'summary_payload' => [
+                'primary_subject_id' => $subject->id,
+                'primary_master_topic_id' => $master->id,
+                'difficulty' => 'adaptive',
+            ],
             'is_active' => true,
         ]);
 
-        foreach (['A', 'B', 'C', 'D'] as $index => $optionKey) {
-            QuestionOption::query()->create([
-                'question_id' => $question->id,
-                'option_key' => $optionKey,
-                'option_text' => 'Option '.$optionKey,
-                'is_correct' => $index === 0,
-            ]);
-        }
-
-        $mock = MockTest::query()->create([
-            'exam_id' => $exam->id,
-            'title' => $overrides['title'] ?? 'Mock Test',
-            'slug' => $overrides['slug'] ?? 'mock-test',
-            'category' => $overrides['category'] ?? 'full',
-            'difficulty' => 'adaptive',
-            'duration_minutes' => 10,
-            'question_count' => 1,
-            'visibility_plan' => 'all',
-            'status' => 'active',
-            'labels' => $overrides['labels'] ?? [],
-            'instructions' => [],
-            'meta' => $overrides['meta'] ?? [],
+        TaxonomyMockQuestion::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'taxonomy_question_id' => $question->id,
+            'position' => 1,
+            'selection_meta' => [],
         ]);
-
-        $mock->questions()->attach($question->id, ['position' => 1]);
 
         return $mock;
     }

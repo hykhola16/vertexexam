@@ -31,18 +31,27 @@
                 <nav class="space-y-2 text-sm">
                     @php
                         $items = [
-                            ['route' => 'admin.dashboard', 'label' => 'Dashboard'],
-                            ['route' => 'admin.exams.index', 'label' => 'Exam Management'],
-                            ['route' => 'admin.questions.index', 'label' => 'Question Bank'],
-                            ['route' => 'admin.students.index', 'label' => 'Students'],
-                            ['route' => 'admin.community.index', 'label' => 'Community'],
-                            ['route' => 'admin.pricing.index', 'label' => 'Pricing'],
-                            ['route' => 'admin.referrals.index', 'label' => 'Referrals'],
-                            ['route' => 'admin.settings.index', 'label' => 'Settings'],
+                            ['route' => 'admin.dashboard', 'label' => 'Dashboard', 'active' => 'admin.dashboard'],
+                            ['route' => 'admin.exams.index', 'label' => 'Exam Management', 'active' => 'admin.exams.*'],
+                            ['route' => 'admin.questions.index', 'label' => 'Question Bank', 'active' => 'admin.questions.*'],
+                            ['route' => 'admin.taxonomy.dashboard', 'label' => 'Taxonomy V2', 'active' => 'admin.taxonomy.*'],
+                            ['route' => 'admin.taxonomy.exams.index', 'label' => 'V2 Exams', 'active' => 'admin.taxonomy.exams.*'],
+                            ['route' => 'admin.taxonomy.subjects.index', 'label' => 'V2 Subjects', 'active' => 'admin.taxonomy.subjects.*'],
+                            ['route' => 'admin.taxonomy.master-topics.index', 'label' => 'V2 Master Topics', 'active' => 'admin.taxonomy.master-topics.*'],
+                            ['route' => 'admin.taxonomy.categories.index', 'label' => 'V2 Category Topics', 'active' => 'admin.taxonomy.categories.*'],
+                            ['route' => 'admin.taxonomy.questions.index', 'label' => 'V2 Questions', 'active' => 'admin.taxonomy.questions.index|admin.taxonomy.questions.store|admin.taxonomy.questions.update|admin.taxonomy.questions.destroy'],
+                            ['route' => 'admin.taxonomy.questions.bulk.index', 'label' => 'V2 Bulk Questions', 'active' => 'admin.taxonomy.questions.bulk.*'],
+                            ['route' => 'admin.taxonomy.mocks.index', 'label' => 'V2 Mock Builder', 'active' => 'admin.taxonomy.mocks.index|admin.taxonomy.mocks.edit|admin.taxonomy.mocks.store|admin.taxonomy.mocks.update'],
+                            ['route' => 'admin.taxonomy.mocks.registry', 'label' => 'V2 Mock List', 'active' => 'admin.taxonomy.mocks.registry|admin.taxonomy.mocks.show'],
+                            ['route' => 'admin.students.index', 'label' => 'Students', 'active' => 'admin.students.*'],
+                            ['route' => 'admin.community.index', 'label' => 'Community', 'active' => 'admin.community.*'],
+                            ['route' => 'admin.pricing.index', 'label' => 'Pricing', 'active' => 'admin.pricing.*'],
+                            ['route' => 'admin.referrals.index', 'label' => 'Referrals', 'active' => 'admin.referrals.*'],
+                            ['route' => 'admin.settings.index', 'label' => 'Settings', 'active' => 'admin.settings.*'],
                         ];
                     @endphp
                     @foreach ($items as $item)
-                        <a href="{{ route($item['route']) }}" class="block rounded-2xl px-4 py-3 {{ request()->routeIs($item['route']) ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-200 hover:bg-white/10' }}">
+                        <a href="{{ route($item['route']) }}" class="block rounded-2xl px-4 py-3 {{ request()->routeIs($item['active'] ?? $item['route']) ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-200 hover:bg-white/10' }}">
                             {{ $item['label'] }}
                         </a>
                     @endforeach

@@ -38,7 +38,7 @@ class CoachRecommendationSystemTest extends TestCase
             'plan_type' => 'trial',
             'selected_exam_id' => $exam->id,
             'trial_started_at' => now()->subDay(),
-            'trial_ends_at' => now()->addHours(20),
+            'trial_ends_at' => now()->addHours(12),
         ]);
 
         Sanctum::actingAs($user);
@@ -48,7 +48,7 @@ class CoachRecommendationSystemTest extends TestCase
         $response
             ->assertOk()
             ->assertJsonPath('coach.enabled', true)
-            ->assertJsonPath('coach.version', '1.1.0')
+            ->assertJsonPath('coach.version', '2.0.0')
             ->assertJsonPath('coach.reason_code', 'trial_ending_urgency')
             ->assertJsonPath('coach.weekly_review_preview.headline', 'Weekly review preview')
             ->assertJsonPath('recommendation.title', $response->json('coach.headline'))
@@ -85,7 +85,7 @@ class CoachRecommendationSystemTest extends TestCase
             ->assertOk()
             ->assertJsonPath('coach.enabled', false)
             ->assertJsonPath('coach.reason_code', 'coach_disabled')
-            ->assertJsonPath('coach.version', '1.1.0')
+            ->assertJsonPath('coach.version', '2.0.0')
             ->assertJsonPath('coach.weekly_review_preview.headline', 'Weekly review preview');
 
         $this->assertNotEmpty($response->json('recommendation.title'));

@@ -81,7 +81,7 @@ async function main() {
       await page.fill('#password', 'password');
       await page.click('text=Log In');
       await page.waitForURL('**/app');
-      await page.waitForSelector('.home-mobile', { timeout: 20000 });
+      await page.waitForSelector('.home-stats-strip', { timeout: 20000 });
       await page.waitForSelector('.home-banner-card', { timeout: 20000 });
       await sleep(2500);
       await page.screenshot({ path: outputPath, fullPage: true });
