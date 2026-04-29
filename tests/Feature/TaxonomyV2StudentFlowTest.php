@@ -9,6 +9,7 @@ use App\Models\TaxonomyCategoryTopic;
 use App\Models\TaxonomyExam;
 use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
+use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyMockQuestion;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
@@ -331,6 +332,145 @@ class TaxonomyV2StudentFlowTest extends TestCase
         $this->assertNotEmpty($payload['taxonomy_question_ids']);
 
         Carbon::setTestNow();
+    }
+
+    public function test_bootstrap_prioritizes_last_paused_full_mock_then_first_unattempted_then_last_completed(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $question = $this->createTaxonomyQuestion($categoryA1, 'Priority mock question', 'A', 'medium');
+        $mock01 = $this->createTaxonomyMock($exam, 'Mock 01', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $mock02 = $this->createTaxonomyMock($exam, 'Mock 02', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $mock03 = $this->createTaxonomyMock($exam, 'Mock 03', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $mock01->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 72,
+            'accuracy' => 72.0,
+            'correct_count' => 18,
+            'wrong_count' => 7,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 3200,
+            'started_at' => now()->subDays(5),
+            'submitted_at' => now()->subDays(4),
+            'created_at' => now()->subDays(5),
+            'updated_at' => now()->subDays(4),
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $mock03->id,
+            'user_id' => $user->id,
+            'status' => 'paused',
+            'score' => 0,
+            'accuracy' => 0,
+            'correct_count' => 0,
+            'wrong_count' => 0,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 900,
+            'started_at' => now()->subMinutes(8),
+            'paused_at' => now()->subMinutes(3),
+            'created_at' => now()->subMinutes(8),
+            'updated_at' => now()->subMinutes(3),
+        ]);
+
+        $this->actingAs($user);
+
+        $this->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'Mock 03')
+            ->assertJsonPath('ui.mock_center.full_mocks.0.action_type', 'resume_mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.1.title', 'Mock 02')
+            ->assertJsonPath('ui.mock_center.full_mocks.1.action_type', 'mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.2.title', 'Mock 01')
+            ->assertJsonPath('ui.mock_center.full_mocks.2.action_type', 'submitted_mock')
+            ->assertJsonPath('ui.home.banners.0.title', 'Mock 03');
+    }
+
+    public function test_bootstrap_uses_first_unattempted_then_latest_completed_when_no_paused_full_mock_exists(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $question = $this->createTaxonomyQuestion($categoryA1, 'Fallback mock question', 'A', 'medium');
+        $mock01 = $this->createTaxonomyMock($exam, 'Mock 01', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $mock02 = $this->createTaxonomyMock($exam, 'Mock 02', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $mock03 = $this->createTaxonomyMock($exam, 'Mock 03', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $mock01->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 64,
+            'accuracy' => 64.0,
+            'correct_count' => 16,
+            'wrong_count' => 9,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 3300,
+            'started_at' => now()->subDays(7),
+            'submitted_at' => now()->subDays(6),
+            'created_at' => now()->subDays(7),
+            'updated_at' => now()->subDays(6),
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $mock03->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 78,
+            'accuracy' => 78.0,
+            'correct_count' => 19,
+            'wrong_count' => 6,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 3400,
+            'started_at' => now()->subDays(3),
+            'submitted_at' => now()->subDays(2),
+            'created_at' => now()->subDays(3),
+            'updated_at' => now()->subDays(2),
+        ]);
+
+        $this->actingAs($user);
+
+        $this->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'Mock 02')
+            ->assertJsonPath('ui.mock_center.full_mocks.0.action_type', 'mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.1.title', 'Mock 03')
+            ->assertJsonPath('ui.mock_center.full_mocks.1.action_type', 'submitted_mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.2.title', 'Mock 01')
+            ->assertJsonPath('ui.home.banners.0.title', 'Mock 02');
     }
 
     protected function buildBasicTaxonomy(): array

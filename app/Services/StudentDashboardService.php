@@ -236,14 +236,17 @@ class StudentDashboardService
             ->with('mockTest')
             ->where('user_id', $user->id)
             ->whereIn('status', ['in_progress', 'paused'])
+            ->latest('updated_at')
             ->get()
             ->filter(fn (TaxonomyMockAttempt $attempt) => $attempt->time_remaining_seconds > 0)
+            ->unique('taxonomy_mock_id')
             ->keyBy('taxonomy_mock_id');
         $completedAttempts = TaxonomyMockAttempt::query()
             ->with('mockTest')
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
-            ->latest('id')
+            ->whereNotNull('submitted_at')
+            ->latest('submitted_at')
             ->get()
             ->unique('taxonomy_mock_id')
             ->keyBy('taxonomy_mock_id');
@@ -265,6 +268,13 @@ class StudentDashboardService
                 $activeAttempt = $activeAttempts->get($mock->id);
                 $completedAttempt = $completedAttempts->get($mock->id);
                 $actionType = $activeAttempt ? 'resume_mock' : ($completedAttempt ? 'submitted_mock' : 'mock');
+                $activeAttemptTimestamp = $activeAttempt?->paused_at
+                    ?? $activeAttempt?->updated_at
+                    ?? $activeAttempt?->started_at
+                    ?? $activeAttempt?->created_at;
+                $completedAttemptTimestamp = $completedAttempt?->submitted_at
+                    ?? $completedAttempt?->updated_at
+                    ?? $completedAttempt?->created_at;
                 $category = $mock->mock_type === 'full' ? 'full' : 'sectional';
                 $categoryLabel = match ($mock->mock_type) {
                     'full' => 'Full Mock',
@@ -298,8 +308,13 @@ class StudentDashboardService
                     ],
                     'meta' => sprintf('%d Qs | %d mins', (int) $mock->total_questions, (int) $mock->duration_minutes),
                     'action_type' => $actionType,
-                    'cta_label' => $activeAttempt ? 'Resume Test' : ($completedAttempt ? 'Reattempt' : 'Start Test'),
+                    'cta_label' => $activeAttempt ? 'Resume Test' : ($completedAttempt ? 'Analyse Result' : 'Start Test'),
                     'attempt_status' => $activeAttempt?->status ?? $completedAttempt?->status,
+                    'library_order' => (int) $mock->id,
+                    'active_attempt_at' => $activeAttemptTimestamp?->toIso8601String(),
+                    'active_attempt_ts' => $activeAttemptTimestamp?->timestamp,
+                    'submitted_attempt_at' => $completedAttemptTimestamp?->toIso8601String(),
+                    'submitted_attempt_ts' => $completedAttemptTimestamp?->timestamp,
                     'payload' => [
                         'mock_id' => $mock->id,
                         'attempt_id' => $activeAttempt?->id,
@@ -386,7 +401,7 @@ class StudentDashboardService
             ]];
         }
 
-        $firstMock = $mockLibrary->first();
+        $firstMock = $this->prioritizeFullMocks($mockLibrary)->first();
         $subjectCount = $catalogSubjects->count();
 
         return collect([
@@ -395,10 +410,10 @@ class StudentDashboardService
                 'eyebrow' => 'Live from your library',
                 'title' => $firstMock['title'],
                 'subtitle' => $firstMock['meta'].' with '.$firstMock['difficulty'].' difficulty.',
-                'cta' => 'Start Mock',
+                'cta' => $this->mockPrimaryCtaLabel($firstMock),
                 'tone' => 'blue',
                 'image_url' => null,
-                'action_type' => 'mock',
+                'action_type' => $firstMock['action_type'] ?? 'mock',
                 'payload' => $firstMock['payload'],
             ] : null,
             [
@@ -564,9 +579,7 @@ class StudentDashboardService
 
     protected function buildMockCenterUi(Collection $mockLibrary, Collection $mockAttemptHistory): array
     {
-        $fullMocks = $mockLibrary
-            ->where('category', 'full')
-            ->values()
+        $fullMocks = $this->prioritizeFullMocks($mockLibrary)
             ->take(8)
             ->all();
 
@@ -600,7 +613,7 @@ class StudentDashboardService
             ->exists();
         $mentorLocked = $isTrial && ! $completed;
         $card = $mentorLocked
-            ? $mockLibrary->firstWhere('category', 'full')
+            ? $this->prioritizeFullMocks($mockLibrary)->first()
             : null;
 
         return [
@@ -649,6 +662,69 @@ class StudentDashboardService
         }
 
         return $payload;
+    }
+
+    protected function prioritizeFullMocks(Collection $mockLibrary): Collection
+    {
+        return $mockLibrary
+            ->where('category', 'full')
+            ->sort(function (array $left, array $right) {
+                $leftPriority = $this->fullMockPriorityTuple($left);
+                $rightPriority = $this->fullMockPriorityTuple($right);
+
+                if ($leftPriority['priority'] !== $rightPriority['priority']) {
+                    return $leftPriority['priority'] <=> $rightPriority['priority'];
+                }
+
+                if ($leftPriority['priority'] === 0) {
+                    if ($leftPriority['paused_flag'] !== $rightPriority['paused_flag']) {
+                        return $leftPriority['paused_flag'] ? -1 : 1;
+                    }
+
+                    if ($leftPriority['activity_ts'] !== $rightPriority['activity_ts']) {
+                        return $rightPriority['activity_ts'] <=> $leftPriority['activity_ts'];
+                    }
+                }
+
+                if ($leftPriority['priority'] === 1 && $leftPriority['library_order'] !== $rightPriority['library_order']) {
+                    return $leftPriority['library_order'] <=> $rightPriority['library_order'];
+                }
+
+                if ($leftPriority['priority'] === 2 && $leftPriority['submitted_ts'] !== $rightPriority['submitted_ts']) {
+                    return $rightPriority['submitted_ts'] <=> $leftPriority['submitted_ts'];
+                }
+
+                return $leftPriority['library_order'] <=> $rightPriority['library_order'];
+            })
+            ->values();
+    }
+
+    protected function fullMockPriorityTuple(array $item): array
+    {
+        $actionType = (string) ($item['action_type'] ?? '');
+        $attemptStatus = (string) ($item['attempt_status'] ?? '');
+
+        return [
+            'priority' => match (true) {
+                $actionType === 'resume_mock' => 0,
+                $actionType === 'mock' => 1,
+                $actionType === 'submitted_mock' => 2,
+                default => 3,
+            },
+            'paused_flag' => $attemptStatus === 'paused',
+            'activity_ts' => (int) ($item['active_attempt_ts'] ?? 0),
+            'submitted_ts' => (int) ($item['submitted_attempt_ts'] ?? 0),
+            'library_order' => (int) ($item['library_order'] ?? PHP_INT_MAX),
+        ];
+    }
+
+    protected function mockPrimaryCtaLabel(array $item): string
+    {
+        return match ((string) ($item['action_type'] ?? '')) {
+            'resume_mock' => 'Resume Test',
+            'submitted_mock' => 'Analyse Result',
+            default => 'Start Mock Test',
+        };
     }
 
     protected function masterLaneLabel(Collection $items): string

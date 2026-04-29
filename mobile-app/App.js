@@ -1,13 +1,14 @@
 ﻿import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
   Animated,
   AppState,
+  BackHandler,
   Dimensions,
   Easing,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   LayoutAnimation,
   Linking,
@@ -16,6 +17,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  StatusBar,
   Text,
   TextInput,
   UIManager,
@@ -27,7 +29,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
-import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop, SvgXml } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.9:8000';
@@ -275,6 +277,236 @@ function resolveCoachPrimaryLabel(bootstrap, fallback = 'Improve Now') {
   return resolveCoachPayload(bootstrap)?.primary_cta?.label || fallback;
 }
 
+function clampPercentage(value) {
+  return Math.max(0, Math.min(100, Number(value || 0)));
+}
+
+function getHomeMetricState(type, value) {
+  const numeric = Number(value || 0);
+
+  if (type === 'accuracy') {
+    if (numeric >= 75) {
+      return { tone: 'success', label: 'Strong', footer: "You're answering well" };
+    }
+    if (numeric >= 45) {
+      return { tone: 'warning', label: 'Building up', footer: "Today's plan can lift it" };
+    }
+
+    return { tone: 'danger', label: 'Needs practice', footer: "Improve with today's plan" };
+  }
+
+  if (type === 'readiness') {
+    if (numeric >= 75) {
+      return { tone: 'success', label: 'Exam ready', footer: 'Keep the momentum steady' };
+    }
+    if (numeric >= 45) {
+      return { tone: 'warning', label: 'Building up', footer: 'Keep practicing daily' };
+    }
+
+    return { tone: 'danger', label: 'Needs recovery', footer: 'Focus on weak areas first' };
+  }
+
+  if (numeric >= 14) {
+    return { tone: 'success', label: 'On a roll', footer: 'Consistency is compounding' };
+  }
+  if (numeric >= 5) {
+    return { tone: 'warning', label: 'Keep it going', footer: 'Daily consistency wins' };
+  }
+
+  return { tone: 'warning', label: 'Start the streak', footer: 'Show up again tomorrow' };
+}
+
+function formatStreakValue(value) {
+  const days = Math.max(0, Number(value || 0));
+  return `${days} Day${days === 1 ? '' : 's'}`;
+}
+
+function getHomeBadgeValue(primary, fallback) {
+  const value = `${primary || ''}`.trim();
+  return value || fallback;
+}
+
+function clampPercent(value) {
+  const numeric = Number(value || 0);
+  return Math.max(0, Math.min(100, Math.round(numeric)));
+}
+
+function getAttemptScore(attempt) {
+  const directScore = attempt?.percentage
+    ?? attempt?.score_percent
+    ?? attempt?.result_percentage
+    ?? attempt?.score
+    ?? attempt?.accuracy
+    ?? 0;
+
+  if (Number(directScore) <= 100) {
+    return clampPercent(directScore);
+  }
+
+  const totalQuestions = Number(
+    attempt?.total_questions
+    ?? attempt?.question_count
+    ?? attempt?.mock_test?.question_count
+    ?? attempt?.instruction_snapshot?.question_count
+    ?? 0
+  );
+  const correctAnswers = Number(attempt?.correct_count ?? attempt?.correct ?? 0);
+
+  if (totalQuestions > 0 && correctAnswers >= 0) {
+    return clampPercent((correctAnswers / totalQuestions) * 100);
+  }
+
+  return clampPercent(directScore);
+}
+
+function getAttemptKey(attempt) {
+  return String(
+    attempt?.test_id
+    ?? attempt?.mock_test_id
+    ?? attempt?.mock_id
+    ?? attempt?.payload?.mock_id
+    ?? attempt?.title
+    ?? ''
+  ).toLowerCase().trim();
+}
+
+function getAttemptTimestamp(attempt) {
+  const raw = attempt?.created_at
+    ?? attempt?.submitted_at
+    ?? attempt?.updated_at
+    ?? attempt?.date
+    ?? attempt?.attempted_at
+    ?? '';
+
+  const timestamp = raw ? new Date(raw) : null;
+  return timestamp && !Number.isNaN(timestamp.getTime()) ? timestamp : null;
+}
+
+function buildAttemptTrend(attempt, allAttempts = []) {
+  const score = getAttemptScore(attempt);
+  const key = getAttemptKey(attempt);
+  const targetId = String(attempt?.id ?? '');
+  const sameTestAttempts = (allAttempts || [])
+    .filter((item) => getAttemptKey(item) === key)
+    .sort((left, right) => {
+      const leftTime = getAttemptTimestamp(left)?.getTime() || 0;
+      const rightTime = getAttemptTimestamp(right)?.getTime() || 0;
+      return rightTime - leftTime;
+    });
+
+  const currentIndex = sameTestAttempts.findIndex((item) => String(item?.id ?? '') === targetId);
+  const previous = currentIndex >= 0 ? sameTestAttempts[currentIndex + 1] : null;
+
+  if (!previous) {
+    return {
+      score,
+      delta: 0,
+      label: 'Stable',
+      tone: 'neutral',
+      icon: 'remove-outline',
+    };
+  }
+
+  const previousScore = getAttemptScore(previous);
+  const delta = score - previousScore;
+
+  if (delta > 2) {
+    return {
+      score,
+      delta,
+      label: 'Improving',
+      tone: 'success',
+      icon: 'trending-up-outline',
+    };
+  }
+
+  if (delta < -2) {
+    return {
+      score,
+      delta,
+      label: 'Needs Work',
+      tone: 'danger',
+      icon: 'trending-down-outline',
+    };
+  }
+
+  return {
+    score,
+    delta,
+    label: 'Stable',
+    tone: 'warning',
+    icon: 'remove-outline',
+  };
+}
+
+function getLatestUniqueAttempts(attempts = [], limit = 3) {
+  const map = new Map();
+
+  (attempts || [])
+    .filter(Boolean)
+    .sort((left, right) => {
+      const leftTime = getAttemptTimestamp(left)?.getTime() || 0;
+      const rightTime = getAttemptTimestamp(right)?.getTime() || 0;
+      return rightTime - leftTime;
+    })
+    .forEach((attempt) => {
+      const key = getAttemptKey(attempt);
+      if (key && !map.has(key)) {
+        map.set(key, attempt);
+      }
+    });
+
+  const values = Array.from(map.values());
+  return Number.isFinite(limit) ? values.slice(0, limit) : values;
+}
+
+function formatMockAttemptDateLabel(attempt) {
+  const timestamp = getAttemptTimestamp(attempt);
+  if (!timestamp) {
+    return 'Recent attempt';
+  }
+
+  const now = new Date();
+  const isSameDay = timestamp.getFullYear() === now.getFullYear()
+    && timestamp.getMonth() === now.getMonth()
+    && timestamp.getDate() === now.getDate();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday = timestamp.getFullYear() === yesterday.getFullYear()
+    && timestamp.getMonth() === yesterday.getMonth()
+    && timestamp.getDate() === yesterday.getDate();
+
+  const timeLabel = timestamp.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (isSameDay) {
+    return `Today, ${timeLabel}`;
+  }
+  if (isYesterday) {
+    return `Yesterday, ${timeLabel}`;
+  }
+
+  return timestamp.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function getMockAttemptTypeLabel(attempt) {
+  const normalized = `${attempt?.generated_type || attempt?.category || attempt?.test_type || ''}`.toLowerCase();
+  if (normalized.includes('subject')) return 'Subject Test';
+  if (normalized.includes('topic')) return 'Topic Test';
+  if (normalized.includes('pyq')) return 'PYQ Test';
+  return 'Full Mock';
+}
+
+function getMockHeroMetaParts(item) {
+  const questionCount = Number(item?.question_count || item?.payload?.question_count || 0);
+  const duration = Number(item?.duration || item?.duration_minutes || item?.payload?.duration_minutes || 0);
+  const difficulty = `${item?.difficulty || item?.adaptive_label || ''}`.trim();
+
+  return [
+    questionCount > 0 ? `${questionCount} Questions` : null,
+    duration > 0 ? `${duration} Minutes` : null,
+    difficulty || null,
+  ].filter(Boolean);
+}
+
 const ThemeContext = createContext(null);
 
 const palettes = {
@@ -316,6 +548,37 @@ const palettes = {
 
 function useThemeMode() {
   return useContext(ThemeContext);
+}
+
+function getScreenStatusBarConfig(screen = 'home') {
+  switch (screen) {
+    case 'practice':
+      return { backgroundColor: '#047857', barStyle: 'light-content', tone: 'mentor' };
+    case 'mock':
+      return { backgroundColor: '#1D4ED8', barStyle: 'light-content', tone: 'mock' };
+    case 'profile':
+      return { backgroundColor: '#C2410C', barStyle: 'light-content', tone: 'profile' };
+    case 'home':
+    case 'community':
+    case 'auth':
+    default:
+      return { backgroundColor: '#5B21B6', barStyle: 'light-content', tone: 'home' };
+  }
+}
+
+function getBannerToneColors(tone = 'home') {
+  switch (tone) {
+    case 'mentor':
+      return { start: '#047857', end: '#10B981' };
+    case 'mock':
+      return { start: '#1D4ED8', end: '#3B82F6' };
+    case 'profile':
+      return { start: '#C2410C', end: '#F97316' };
+    case 'home':
+    case 'soft':
+    default:
+      return { start: '#5B21B6', end: '#7C3AED' };
+  }
 }
 
 function resolveUpgradeReturnUrl(baseUrl = '') {
@@ -389,6 +652,83 @@ function parseUpgradeReturnUrl(incomingUrl = '') {
   }
 
   return null;
+}
+
+function deriveNotificationMockView(actionUrl = '') {
+  const match = String(actionUrl || '').toLowerCase().match(/[?&]view=(overview|full|subject|topic|pyq)/);
+  return match?.[1] || 'full';
+}
+
+function getNotificationToneMeta(type = 'info') {
+  switch (`${type || ''}`.toLowerCase()) {
+    case 'success':
+      return { icon: 'checkmark-circle-outline', accent: '#16A34A', background: 'rgba(22,163,74,0.12)' };
+    case 'warning':
+      return { icon: 'alert-circle-outline', accent: '#F59E0B', background: 'rgba(245,158,11,0.14)' };
+    case 'error':
+      return { icon: 'close-circle-outline', accent: '#EF4444', background: 'rgba(239,68,68,0.12)' };
+    case 'info':
+    default:
+      return { icon: 'notifications-outline', accent: '#3B82F6', background: 'rgba(59,130,246,0.12)' };
+  }
+}
+
+function isMeaningfulCommunityPost(item) {
+  const title = String(item?.title || '').trim();
+  const description = String(item?.description || item?.body || '').trim();
+  const combined = `${title} ${description}`.trim();
+
+  if (combined.length < 12) {
+    return false;
+  }
+
+  const lower = combined.toLowerCase();
+  const gibberishPatterns = [
+    /^(h|s|j|x|z){4,}$/i,
+    /hshshs/i,
+    /jssushvd/i,
+    /test\s*test/i,
+    /dummy/i,
+  ];
+
+  return !gibberishPatterns.some((pattern) => pattern.test(lower));
+}
+
+function getCommunityPrimaryMetaTag(doubt) {
+  const tags = Array.isArray(doubt?.tags) ? doubt.tags.filter(Boolean) : [];
+  return tags[0] || 'Community';
+}
+
+function getCommunityItemTimestamp(item) {
+  const raw = item?.createdAt || item?.created_at || item?.date || item?.updatedAt || item?.updated_at || null;
+  const stamp = raw ? new Date(raw).getTime() : 0;
+  return Number.isFinite(stamp) ? stamp : 0;
+}
+
+function getCommunityFeedFilterOptions(items = []) {
+  const subjectLookup = new Map(communityTagGroups.SUBJECT.map((subject) => [subject.toLowerCase(), subject]));
+  const dynamicSubjects = new Set();
+
+  items.forEach((item) => {
+    const candidates = [
+      ...(Array.isArray(item?.tags) ? item.tags : []),
+      getCommunityPrimaryMetaTag(item),
+    ];
+
+    candidates.forEach((candidate) => {
+      const normalized = String(candidate || '').trim().toLowerCase();
+      if (subjectLookup.has(normalized)) {
+        dynamicSubjects.add(subjectLookup.get(normalized));
+      }
+    });
+  });
+
+  return [
+    ['all', 'All'],
+    ['solved', 'Solved'],
+    ['unsolved', 'Unsolved'],
+    ...Array.from(dynamicSubjects).map((subject) => [subject.toLowerCase(), subject]),
+  ];
 }
 
 export default function App() {
@@ -1579,6 +1919,21 @@ function AppBody({
 }) {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
+  const isTinyPhone = screenWidth < 360;
+  const isNormalPhone = screenWidth >= 360 && screenWidth < 430;
+  const HEADER_H = 46;
+  const AI_CARD_H = 210;
+  const DOTS_H = 4;
+  const STATS_H = 118;
+  const MOCK_H = 128;
+  const SECTION_HEADER_H = 24;
+  const EXAM_CARD_H = 68;
+  const REFER_H = 62;
+  const BOTTOM_NAV_H = 66;
+  const ASK_VINI_H = 42;
+  const homeHorizontalPadding = 16;
+  const homeCardRadius = 24;
+  const homeContentWidth = screenWidth - homeHorizontalPadding * 2;
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
   const pageHorizontalPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
@@ -1586,11 +1941,23 @@ function AppBody({
   const contentMaxWidth = isTablet ? 860 : screenWidth - (pageHorizontalPadding * 2);
   const contentWidth = Math.min(screenWidth - (pageHorizontalPadding * 2), contentMaxWidth);
   const compactTabBar = screenWidth < 380;
-  const { palette, theme, themeStyles, toggleTheme } = useThemeMode();
+  const homeShellMaxWidth = Platform.OS === 'web' ? 430 : undefined;
+  const resolvedHomeContentWidth = Platform.OS === 'web'
+    ? Math.min(homeContentWidth, 430 - (homeHorizontalPadding * 2))
+    : homeContentWidth;
+  const bottomTabHeight = BOTTOM_NAV_H;
+  const viniBottomOffset = 82 + insets.bottom;
+  const homeBottomPadding = 92 + insets.bottom;
+  const { palette, theme, themeStyles } = useThemeMode();
+  const statusBarConfig = getScreenStatusBarConfig(screen);
+  const authStatusBarConfig = getScreenStatusBarConfig('auth');
   const [mockView, setMockView] = useState('overview');
+  const [mockSearchQuery, setMockSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('All');
   const [topicFilter, setTopicFilter] = useState('All');
   const [toastMessage, setToastMessage] = useState('');
+  const [notificationsVisible, setNotificationsVisible] = useState(false);
+  const [seenNotificationIds, setSeenNotificationIds] = useState([]);
   const [practiceDetail, setPracticeDetail] = useState(null);
   const [mockIntro, setMockIntro] = useState(null);
   const [practiceScrollY, setPracticeScrollY] = useState(0);
@@ -1615,6 +1982,7 @@ function AppBody({
   const coachPrimaryLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
   const referral = bootstrap?.referral || {};
   const catalog = bootstrap?.catalog || {};
+  const notificationFeed = Array.isArray(bootstrap?.notifications) ? bootstrap.notifications : [];
   const revisionQueue = bootstrap?.revision_queue || [];
   const subjectSummaries = bootstrap?.subjects || [];
   const milestones = bootstrap?.milestones || [];
@@ -1685,21 +2053,169 @@ function AppBody({
   const showSoonMessage = () => setToastMessage('Test attempt will be available soon');
   const isMockSubscreen = mockView !== 'overview';
   const mockViewLabel = getMockViewLabel(mockView);
-  const homeBannerWidth = Math.min(contentWidth, isTablet ? 520 : 388);
+  const homeBannerWidth = resolvedHomeContentWidth;
   const homeBannerSnapInterval = homeBannerWidth + HOME_BANNER_GAP;
   const mockGridGap = 12;
   const mockTypeColumns = isTablet ? 4 : 2;
   const mockTypeCardWidth = Math.floor((contentWidth - (mockGridGap * (mockTypeColumns - 1))) / mockTypeColumns);
   const homeBannerCount = resolvedHomeBanners.length;
+  const unreadNotificationCount = notificationFeed.filter((item) => !seenNotificationIds.includes(String(item?.id))).length;
   const recentAccuracy = Math.round(Number(overview.recent_accuracy || 0));
   const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
   const performanceTrend = overview.performance_trend || {};
-  const homePerformanceCards = [
-    { icon: 'sparkles-outline', label: 'Readiness', value: `${Math.round(Number(readiness.score || 0))}%`, progress: Math.max(0, Math.min(100, Number(readiness.score || 0))) },
-    { icon: 'checkbox-outline', label: 'Recent Accuracy', value: `${recentAccuracy}%`, progress: Math.max(0, Math.min(100, recentAccuracy)) },
-    { icon: 'trophy-outline', label: 'Recent Mock Avg', value: `${recentMockAverage}%`, progress: Math.max(0, Math.min(100, recentMockAverage)) },
-    { icon: 'trending-up-outline', label: 'Trend', value: performanceTrend.label || 'Building', progress: Math.max(0, Math.min(100, Number(performanceTrend.score || 28))) },
+  const readinessScore = Number(readiness.score || 0);
+  const streakDays = Math.max(0, Number(overview.streak || 0));
+  const mockHeroItem = resolvedFullMocks.find((item) => item?.action_type === 'resume_mock')
+    || resolvedPreviousAttempts.find((item) => item?.action_type === 'resume_mock')
+    || resolvedFullMocks[0]
+    || resolvedPreviousAttempts[0]
+    || null;
+  const latestMockAttempts = getLatestUniqueAttempts(resolvedPreviousAttempts, 3);
+  const allUniqueMockAttempts = getLatestUniqueAttempts(resolvedPreviousAttempts, Number.POSITIVE_INFINITY);
+  const homePrimaryMock = resolvedFullMocks[0] || null;
+  const homePrimaryMockActionType = `${homePrimaryMock?.action_type || ''}`;
+  const homePrimaryMockCtaLabel = freeModeEnabled
+    ? 'Open Mock Center'
+    : (homePrimaryMockActionType === 'resume_mock'
+      ? 'Resume Test'
+      : (homePrimaryMockActionType === 'submitted_mock' ? 'Analyse Result' : 'Start Mock Test'));
+  const homePrimaryExamCategory = resolvedExamCategories[0] || null;
+  const homeMockQuestionCount = Number(homePrimaryMock?.question_count || homePrimaryMock?.payload?.question_count || 0);
+  const homeMockDurationMinutes = Number(homePrimaryMock?.duration || homePrimaryMock?.duration_minutes || homePrimaryMock?.payload?.duration_minutes || 0);
+  const homePrimaryMockMeta = homePrimaryMock?.meta
+    || (homeMockQuestionCount > 0 || homeMockDurationMinutes > 0
+      ? [
+          homeMockQuestionCount > 0 ? `${homeMockQuestionCount} Questions` : null,
+          homeMockDurationMinutes > 0 ? `${homeMockDurationMinutes} mins` : null,
+        ].filter(Boolean).join(' | ')
+      : '');
+  const accuracyState = getHomeMetricState('accuracy', recentAccuracy);
+  const readinessState = getHomeMetricState('readiness', readinessScore);
+  const streakState = getHomeMetricState('streak', streakDays);
+  const homeStatsCardWidth = Math.floor((resolvedHomeContentWidth - 16) / 3);
+  const homeStatCardPadding = isTinyPhone ? 7 : 8;
+  const homeStatLabelFontSize = isTinyPhone ? 11 : 11.5;
+  const homeStatStatusFontSize = isTinyPhone ? 9.1 : 9.5;
+  const homeStatFooterFontSize = isTinyPhone ? 9.1 : 9.5;
+  const homeStatFooterLineHeight = isTinyPhone ? 10.5 : 11;
+  const homeStatStatusHeight = isTinyPhone ? 18 : 19;
+  const homeStatStatusPaddingHorizontal = isTinyPhone ? 7 : 8;
+  const homeRingSize = isTinyPhone ? 51 : 53;
+  const homeRingFontSize = isTinyPhone ? 12.5 : 13;
+  const homeBannerBadgeFontSize = 10;
+  const homeStatsCards = [
+    {
+      key: 'accuracy',
+      icon: 'locate-outline',
+      metricLabel: 'Accuracy',
+      value: `${recentAccuracy}%`,
+      progress: clampPercentage(recentAccuracy),
+      tone: accuracyState.tone,
+      statusLabel: accuracyState.label,
+      footer: accuracyState.footer,
+    },
+    {
+      key: 'readiness',
+      icon: 'trending-up-outline',
+      metricLabel: 'Readiness',
+      value: `${Math.round(readinessScore)}%`,
+      progress: clampPercentage(readinessScore),
+      tone: readinessState.tone,
+      statusLabel: readinessState.label,
+      footer: readinessState.footer,
+    },
+    {
+      key: 'streak',
+      icon: 'flame-outline',
+      metricLabel: 'Streak',
+      value: formatStreakValue(streakDays),
+      progress: clampPercentage((streakDays / 30) * 100),
+      tone: streakState.tone,
+      statusLabel: streakState.label,
+      footer: streakState.footer,
+    },
   ];
+  const studentFirstName = `${user?.name || 'Student'}`.trim().split(/\s+/)[0] || 'Student';
+  const homeBannerCardThemeStyle = {
+    backgroundColor: palette.panel,
+    borderColor: palette.borderStrong,
+    shadowColor: palette.textStrong,
+  };
+  const homeSurfaceCardThemeStyle = {
+    backgroundColor: palette.panel,
+    borderColor: palette.borderStrong,
+    shadowColor: palette.textStrong,
+  };
+  const homeMutedTextColor = { color: palette.textSoft };
+  const homeStrongTextColor = { color: palette.textStrong };
+  const appHeaderRightContent = (
+    <View style={styles.appPageBannerActionRow}>
+      <HeaderThemeToggleButton />
+      <Pressable
+        style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12 }, getButtonPressState(pressed)]}
+        onPress={() => setNotificationsVisible(true)}
+      >
+        <Ionicons name="notifications-outline" size={20} color="#FFFFFF" />
+        {unreadNotificationCount > 0 ? <View style={styles.homeHeaderNotifyDot} /> : null}
+      </Pressable>
+      <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12 }, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
+        <Ionicons name="person-outline" size={20} color="#FFFFFF" />
+      </Pressable>
+    </View>
+  );
+  const homeHeaderLeftContent = (
+    <View style={styles.homeHeaderLeftRow}>
+      <View style={[styles.homeHeaderLogoWrap, { width: 34, height: 34, borderRadius: 11 }]}>
+        {currentBranding?.app_logo_url || currentBranding?.website_logo_url ? (
+          <Image source={{ uri: currentBranding?.app_logo_url || currentBranding?.website_logo_url }} style={[styles.homeHeaderLogo, { width: 34, height: 34 }]} />
+        ) : (
+          <Text style={[styles.homeHeaderLogoText, { fontSize: 17 }]}>{(currentBranding?.brand_initial || 'V').slice(0, 1)}</Text>
+        )}
+      </View>
+      <View style={styles.homeHeaderGreetingWrap}>
+        <Text style={styles.homeHeaderGreeting}>Hi,</Text>
+        <Text numberOfLines={1} style={styles.homeHeaderStudentName}>{studentFirstName}</Text>
+      </View>
+    </View>
+  );
+  const mentorHeaderLeftContent = (
+    <View style={styles.homeHeaderLeftRow}>
+      <View style={[styles.homeHeaderLogoWrap, { width: 34, height: 34, borderRadius: 11 }]}>
+        {currentBranding?.app_logo_url || currentBranding?.website_logo_url ? (
+          <Image source={{ uri: currentBranding?.app_logo_url || currentBranding?.website_logo_url }} style={[styles.homeHeaderLogo, { width: 34, height: 34 }]} />
+        ) : (
+          <Text style={[styles.homeHeaderLogoText, { fontSize: 17 }]}>{(currentBranding?.brand_initial || 'V').slice(0, 1)}</Text>
+        )}
+      </View>
+    </View>
+  );
+  const mentorHeaderCenterContent = (
+    <View style={styles.appPageBannerCenterInline}>
+      <View style={styles.appPageBannerCenterIconBadge}>
+        <Ionicons name="hardware-chip-outline" size={14} color="#FFFFFF" />
+      </View>
+      <Text style={styles.appPageBannerCenterInlineTitle}>Mentor</Text>
+    </View>
+  );
+  const homeHeaderRightContent = appHeaderRightContent;
+  const mentorHeaderRightContent = (
+    <View style={styles.appPageBannerActionRow}>
+      <HeaderThemeToggleButton />
+    </View>
+  );
+  const mockHeaderLeftContent = mentorHeaderLeftContent;
+  const mockHeaderRightContent = (
+    <View style={styles.appPageBannerActionRow}>
+      <HeaderThemeToggleButton />
+    </View>
+  );
+  const mentorPageBottomPadding = 110 + insets.bottom;
+  const mentorFabBottomOffset = 81 + insets.bottom;
+  const mockPageBottomPadding = 120 + insets.bottom;
+  const mockFabBottomOffset = 88 + insets.bottom;
+  const mentorTabBarCompact = screen === 'practice';
+  const mockTabBarCompact = screen === 'mock';
+  const homeLikeTabBar = screen === 'home' || mentorTabBarCompact || mockTabBarCompact;
   const appSubjects = catalog.subjects || [];
   const heroPracticePayload = resolvedMentorHero.payload || mentorSmartCard.payload || mentorDiscoveryCard.payload || null;
   const isDarkTheme = theme === 'dark';
@@ -1734,6 +2250,70 @@ function AppBody({
       setBusy(false);
     }
   };
+  const handleNotificationPress = async (notification) => {
+    const actionUrl = `${notification?.action_url || ''}`.trim();
+    setNotificationsVisible(false);
+
+    if (!actionUrl) {
+      return;
+    }
+
+    const routeNotificationPath = (rawPath = '') => {
+      const normalized = `${rawPath || ''}`.toLowerCase();
+
+      if (normalized.includes('/mock')) {
+        setScreen('mock');
+        setMockView(deriveNotificationMockView(actionUrl));
+        return true;
+      }
+
+      if (normalized.includes('/practice') || normalized.includes('/mentor')) {
+        setScreen('practice');
+        return true;
+      }
+
+      if (normalized.includes('/community')) {
+        setScreen('community');
+        return true;
+      }
+
+      if (normalized.includes('/profile')) {
+        setScreen('profile');
+        return true;
+      }
+
+      if (normalized.includes('/revision')) {
+        setScreen('revision');
+        return true;
+      }
+
+      if (normalized.includes('/billing') || normalized.includes('/upgrade') || normalized.includes('/plans')) {
+        openUpgrade(notification?.body || freeModeExperience?.upgrade_notice);
+        return true;
+      }
+
+      return false;
+    };
+
+    try {
+      if (/^[a-z][a-z0-9+.\-]*:\/\//i.test(actionUrl)) {
+        const parsed = new URL(actionUrl);
+        if (routeNotificationPath(parsed.pathname || '')) {
+          return;
+        }
+        await Linking.openURL(actionUrl);
+        return;
+      }
+
+      if (routeNotificationPath(actionUrl)) {
+        return;
+      }
+
+      setMessage('This notification destination is not available in the app yet.');
+    } catch (error) {
+      setMessage(error.message || 'Notification action could not be opened.');
+    }
+  };
   const runFreeModeAction = (action = {}) => {
     if (action?.action_type === 'practice' && action?.payload) {
       startPractice(action.payload);
@@ -1750,6 +2330,10 @@ function AppBody({
   const openPracticeDetail = (card) => {
     setPracticeDetail(card);
     requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: false }));
+  };
+  const closeCommunityThread = () => {
+    setCommunityThread(null);
+    setCommunityReplyDraft({ text: '', image: null, imagePreview: '' });
   };
   const closePracticeDetail = () => {
     setPracticeDetail(null);
@@ -1881,10 +2465,108 @@ function AppBody({
   }, [toastMessage]);
 
   useEffect(() => {
+    if (!message) return undefined;
+
+    const timeout = setTimeout(() => setMessage(''), 2400);
+    return () => clearTimeout(timeout);
+  }, [message, setMessage]);
+
+  useEffect(() => {
+    if (!notificationsVisible || !notificationFeed.length) {
+      return;
+    }
+
+    setSeenNotificationIds((current) => {
+      const next = new Set(current);
+      notificationFeed.forEach((item) => {
+        if (item?.id !== undefined && item?.id !== null) {
+          next.add(String(item.id));
+        }
+      });
+      return Array.from(next);
+    });
+  }, [notificationsVisible, notificationFeed]);
+
+  useEffect(() => {
     if (screen !== 'practice') {
       setPracticeDetail(null);
     }
   }, [screen]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!bootstrap) {
+        if (authMode === 'verify') {
+          switchToRegisterMode();
+          return true;
+        }
+
+        if (authMode === 'register') {
+          setRegistrationVerification(null);
+          setVerificationForm({ otp: '' });
+          setAuthMode('login');
+          setMessage('');
+          return true;
+        }
+
+        return false;
+      }
+
+      if (communityThread) {
+        closeCommunityThread();
+        return true;
+      }
+
+      if (screen === 'practice' && practiceDetail) {
+        closePracticeDetail();
+        return true;
+      }
+
+      if (screen === 'mock' && isMockSubscreen) {
+        setMockView('overview');
+        return true;
+      }
+
+      if (screen === 'community' && (communityShowFilters || communityShowSearch)) {
+        setCommunityShowFilters(false);
+        setCommunityShowSearch(false);
+        return true;
+      }
+
+      if (screen !== 'home') {
+        setScreen('home');
+        if (screen === 'mock') {
+          setMockView('overview');
+        }
+        return true;
+      }
+
+      return false;
+    });
+
+    return () => subscription.remove();
+  }, [
+    authMode,
+    bootstrap,
+    closeCommunityThread,
+    closePracticeDetail,
+    communityShowFilters,
+    communityShowSearch,
+    communityThread,
+    isMockSubscreen,
+    practiceDetail,
+    screen,
+    setAuthMode,
+    setCommunityReplyDraft,
+    setMessage,
+    setRegistrationVerification,
+    setVerificationForm,
+    switchToRegisterMode,
+  ]);
 
   useEffect(() => {
     if (!practiceSession?.session_questions?.length) {
@@ -1946,329 +2628,342 @@ function AppBody({
 
   if (!bootstrap) {
     return (
-      <SafeAreaView style={[styles.safeArea, themeStyles.safeArea]}>
-        <StatusBar style={palette.statusBar} />
-        {!token ? (
-          <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-            <View style={[styles.authShell, themeStyles.authShell]}>
-              <View style={styles.authBrandLockup}>
-                {currentBranding?.app_logo_url ? (
-                  <Image source={{ uri: currentBranding.app_logo_url }} style={styles.authBrandImage} />
-                ) : (
-                  <View style={[styles.authBrandFallback, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-                    <Text style={[styles.authBrandFallbackText, { color: palette.textStrong }]}>{currentBranding?.brand_initial || 'V'}</Text>
-                  </View>
-                )}
-                <View style={styles.authBrandCopy}>
-                  <Text style={[styles.kicker, themeStyles.kicker]}>{currentBranding?.app_name || defaultPlatformBranding.app_name}</Text>
-                  <Text style={[styles.title, themeStyles.title]}>{authMode === 'login' ? (currentBranding?.app_title || defaultPlatformBranding.app_title) : 'Create your account'}</Text>
-                </View>
-              </View>
-              <Text style={[styles.copy, themeStyles.copy]}>
-                {authMode === 'login'
-                  ? (currentBranding?.app_tagline || defaultPlatformBranding.app_tagline)
-                  : authMode === 'register'
-                    ? 'Enter your details, accept the legal terms, and verify the OTP sent to WhatsApp or email fallback.'
-                    : `Enter the OTP sent to your ${registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${registrationVerification?.destination || ''}`}
-              </Text>
-
-              {authMode === 'login' && (
-                <>
-                  <TextInput
-                    style={[styles.input, themeStyles.input]}
-                    autoCapitalize="none"
-                    placeholder="Email"
-                    placeholderTextColor={palette.muted}
-                    value={form.email}
-                    onChangeText={(email) => setForm((current) => ({ ...current, email }))}
-                  />
-                  <View style={styles.authPasswordWrap}>
-                    <TextInput
-                      style={[styles.input, themeStyles.input, styles.authPasswordInput]}
-                      secureTextEntry={!showLoginPassword}
-                      placeholder="Password"
-                      placeholderTextColor={palette.muted}
-                      value={form.password}
-                      onChangeText={(password) => setForm((current) => ({ ...current, password }))}
-                    />
-                    <Pressable style={styles.authPasswordToggle} onPress={() => setShowLoginPassword((current) => !current)}>
-                      <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showLoginPassword ? 'Hide' : 'Show'}</Text>
-                    </Pressable>
-                  </View>
-                  <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={login}>
-                    {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Login</Text>}
-                  </Pressable>
-                  <Pressable
-                    style={[styles.secondaryButton, themeStyles.secondaryButton]}
-                    onPress={() => {
-                      setRegistrationVerification(null);
-                      setVerificationForm({ otp: '' });
-                      setAuthMode('register');
-                      setMessage('');
-                    }}
-                  >
-                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Create Account</Text>
-                  </Pressable>
-                  <Text style={[styles.infoText, themeStyles.infoText]}>Use your verified student credentials to continue.</Text>
-                </>
-              )}
-
-              {authMode === 'register' && (
-                <>
-                  <TextInput
-                    style={[styles.input, themeStyles.input]}
-                    placeholder="Full Name"
-                    placeholderTextColor={palette.muted}
-                    value={registerForm.name}
-                    onChangeText={(name) => setRegisterForm((current) => ({ ...current, name }))}
-                  />
-                  <View style={styles.authExamWrap}>
-                    <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 8 }]}>Choose Exam</Text>
-                    <View style={styles.authExamGrid}>
-                      {publicRegisterConfig.exams.map((exam) => {
-                        const active = String(registerForm.selected_exam_id) === String(exam.id);
-                        return (
-                          <Pressable
-                            key={exam.id}
-                            onPress={() => setRegisterForm((current) => ({ ...current, selected_exam_id: String(exam.id) }))}
-                            style={[
-                              styles.authExamChip,
-                              {
-                                backgroundColor: active ? palette.accentSoft : palette.panelSoft,
-                                borderColor: active ? palette.accent : palette.borderStrong,
-                              },
-                            ]}
-                          >
-                            <Text style={{ color: active ? palette.textStrong : palette.textSoft, fontSize: 12, fontWeight: '700' }}>{exam.name}</Text>
-                          </Pressable>
-                        );
-                      })}
+      <View style={styles.appRoot}>
+        <StatusBar
+          barStyle={authStatusBarConfig.barStyle}
+          backgroundColor={Platform.OS === 'android' ? authStatusBarConfig.backgroundColor : undefined}
+          translucent={false}
+        />
+        {Platform.OS === 'android' && insets.top > 0 ? (
+          <View style={{ height: insets.top, backgroundColor: authStatusBarConfig.backgroundColor }} />
+        ) : null}
+        <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safeArea, themeStyles.safeArea]}>
+          {!token ? (
+            <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+              <View style={[styles.authShell, themeStyles.authShell]}>
+                <View style={styles.authBrandLockup}>
+                  {currentBranding?.app_logo_url ? (
+                    <Image source={{ uri: currentBranding.app_logo_url }} style={styles.authBrandImage} />
+                  ) : (
+                    <View style={[styles.authBrandFallback, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                      <Text style={[styles.authBrandFallbackText, { color: palette.textStrong }]}>{currentBranding?.brand_initial || 'V'}</Text>
                     </View>
+                  )}
+                  <View style={styles.authBrandCopy}>
+                    <Text style={[styles.kicker, themeStyles.kicker]}>{currentBranding?.app_name || defaultPlatformBranding.app_name}</Text>
+                    <Text style={[styles.title, themeStyles.title]}>{authMode === 'login' ? (currentBranding?.app_title || defaultPlatformBranding.app_title) : 'Create your account'}</Text>
                   </View>
-                  <View style={styles.authPhoneRow}>
-                    <View style={[styles.authCountryCodeChip, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
-                      <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '800' }}>
-                        {publicRegisterConfig.default_country_label || `India (${registerForm.country_code || '+91'})`}
+                </View>
+                <Text style={[styles.copy, themeStyles.copy]}>
+                  {authMode === 'login'
+                    ? (currentBranding?.app_tagline || defaultPlatformBranding.app_tagline)
+                    : authMode === 'register'
+                      ? 'Enter your details, accept the legal terms, and verify the OTP sent to WhatsApp or email fallback.'
+                      : `Enter the OTP sent to your ${registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${registrationVerification?.destination || ''}`}
+                </Text>
+
+                {authMode === 'login' && (
+                  <>
+                    <TextInput
+                      style={[styles.input, themeStyles.input]}
+                      autoCapitalize="none"
+                      placeholder="Email"
+                      placeholderTextColor={palette.muted}
+                      value={form.email}
+                      onChangeText={(email) => setForm((current) => ({ ...current, email }))}
+                    />
+                    <View style={styles.authPasswordWrap}>
+                      <TextInput
+                        style={[styles.input, themeStyles.input, styles.authPasswordInput]}
+                        secureTextEntry={!showLoginPassword}
+                        placeholder="Password"
+                        placeholderTextColor={palette.muted}
+                        value={form.password}
+                        onChangeText={(password) => setForm((current) => ({ ...current, password }))}
+                      />
+                      <Pressable style={styles.authPasswordToggle} onPress={() => setShowLoginPassword((current) => !current)}>
+                        <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showLoginPassword ? 'Hide' : 'Show'}</Text>
+                      </Pressable>
+                    </View>
+                    <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={login}>
+                      {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Login</Text>}
+                    </Pressable>
+                    <Pressable
+                      style={[styles.secondaryButton, themeStyles.secondaryButton]}
+                      onPress={() => {
+                        setRegistrationVerification(null);
+                        setVerificationForm({ otp: '' });
+                        setAuthMode('register');
+                        setMessage('');
+                      }}
+                    >
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Create Account</Text>
+                    </Pressable>
+                    <Text style={[styles.infoText, themeStyles.infoText]}>Use your verified student credentials to continue.</Text>
+                  </>
+                )}
+
+                {authMode === 'register' && (
+                  <>
+                    <TextInput
+                      style={[styles.input, themeStyles.input]}
+                      placeholder="Full Name"
+                      placeholderTextColor={palette.muted}
+                      value={registerForm.name}
+                      onChangeText={(name) => setRegisterForm((current) => ({ ...current, name }))}
+                    />
+                    <View style={styles.authExamWrap}>
+                      <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 8 }]}>Choose Exam</Text>
+                      <View style={styles.authExamGrid}>
+                        {publicRegisterConfig.exams.map((exam) => {
+                          const active = String(registerForm.selected_exam_id) === String(exam.id);
+                          return (
+                            <Pressable
+                              key={exam.id}
+                              onPress={() => setRegisterForm((current) => ({ ...current, selected_exam_id: String(exam.id) }))}
+                              style={[
+                                styles.authExamChip,
+                                {
+                                  backgroundColor: active ? palette.accentSoft : palette.panelSoft,
+                                  borderColor: active ? palette.accent : palette.borderStrong,
+                                },
+                              ]}
+                            >
+                              <Text style={{ color: active ? palette.textStrong : palette.textSoft, fontSize: 12, fontWeight: '700' }}>{exam.name}</Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                    <View style={styles.authPhoneRow}>
+                      <View style={[styles.authCountryCodeChip, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                        <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '800' }}>
+                          {publicRegisterConfig.default_country_label || `India (${registerForm.country_code || '+91'})`}
+                        </Text>
+                      </View>
+                      <TextInput
+                        style={[styles.input, themeStyles.input, styles.authPhoneInput]}
+                        keyboardType="phone-pad"
+                        placeholder="WhatsApp Number"
+                        placeholderTextColor={palette.muted}
+                        value={registerForm.phone}
+                        onChangeText={(phone) => setRegisterForm((current) => ({ ...current, phone }))}
+                      />
+                    </View>
+                    <TextInput
+                      style={[styles.input, themeStyles.input]}
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                      placeholder="Email ID"
+                      placeholderTextColor={palette.muted}
+                      value={registerForm.email}
+                      onChangeText={(email) => setRegisterForm((current) => ({ ...current, email }))}
+                    />
+                    <TextInput
+                      style={[styles.input, themeStyles.input]}
+                      autoCapitalize="characters"
+                      placeholder="Referral Code (Optional)"
+                      placeholderTextColor={palette.muted}
+                      value={registerForm.referral_code || ''}
+                      onChangeText={(referral_code) => setRegisterForm((current) => ({ ...current, referral_code }))}
+                    />
+                    <View style={styles.authPasswordWrap}>
+                      <TextInput
+                        style={[styles.input, themeStyles.input, styles.authPasswordInput]}
+                        secureTextEntry={!showRegisterPassword}
+                        placeholder="Password"
+                        placeholderTextColor={palette.muted}
+                        value={registerForm.password}
+                        onChangeText={(password) => setRegisterForm((current) => ({ ...current, password }))}
+                      />
+                      <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPassword((current) => !current)}>
+                        <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showRegisterPassword ? 'Hide' : 'Show'}</Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.authPasswordWrap}>
+                      <TextInput
+                        style={[styles.input, themeStyles.input, styles.authPasswordInput]}
+                        secureTextEntry={!showRegisterPasswordConfirmation}
+                        placeholder="Re-enter Password"
+                        placeholderTextColor={palette.muted}
+                        value={registerForm.password_confirmation}
+                        onChangeText={(password_confirmation) => setRegisterForm((current) => ({ ...current, password_confirmation }))}
+                      />
+                      <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPasswordConfirmation((current) => !current)}>
+                        <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showRegisterPasswordConfirmation ? 'Hide' : 'Show'}</Text>
+                      </Pressable>
+                    </View>
+                    <Pressable
+                      style={[styles.authLegalCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                      onPress={() => setRegisterForm((current) => ({ ...current, accepted_legal: !current.accepted_legal }))}
+                    >
+                      <Ionicons
+                        name={registerForm.accepted_legal ? 'checkbox' : 'square-outline'}
+                        size={20}
+                        color={registerForm.accepted_legal ? palette.accent : palette.textSoft}
+                      />
+                      <Text style={[styles.authLegalText, { color: palette.textSoft }]}>
+                        I agree to the
+                        {' '}
+                        <Text style={{ color: palette.accent }} onPress={() => publicRegisterConfig.terms_url && Linking.openURL(publicRegisterConfig.terms_url)}>Terms & Conditions</Text>
+                        {' '}
+                        and
+                        {' '}
+                        <Text style={{ color: palette.accent }} onPress={() => publicRegisterConfig.privacy_url && Linking.openURL(publicRegisterConfig.privacy_url)}>Privacy Policy</Text>.
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.primaryButton,
+                        { backgroundColor: palette.accent, opacity: registerForm.accepted_legal ? 1 : 0.5 },
+                      ]}
+                      disabled={!registerForm.accepted_legal || busy}
+                      onPress={startRegistration}
+                    >
+                      {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Send OTP</Text>}
+                    </Pressable>
+                    <Pressable
+                      style={[styles.secondaryButton, themeStyles.secondaryButton]}
+                      onPress={() => {
+                        setRegistrationVerification(null);
+                        setVerificationForm({ otp: '' });
+                        setAuthMode('login');
+                        setMessage('');
+                      }}
+                    >
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Back to Login</Text>
+                    </Pressable>
+                  </>
+                )}
+
+                {authMode === 'verify' && (
+                  <>
+                    <View style={[styles.authDeliveryCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}>
+                      <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 6 }]}>
+                        OTP sent to your {registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'}
+                      </Text>
+                      <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '800' }}>
+                        {registrationVerification?.destination || 'Destination unavailable'}
                       </Text>
                     </View>
                     <TextInput
-                      style={[styles.input, themeStyles.input, styles.authPhoneInput]}
-                      keyboardType="phone-pad"
-                      placeholder="WhatsApp Number"
+                      style={[styles.input, themeStyles.input, styles.authOtpInput]}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      placeholder="Enter 6-digit OTP"
                       placeholderTextColor={palette.muted}
-                      value={registerForm.phone}
-                      onChangeText={(phone) => setRegisterForm((current) => ({ ...current, phone }))}
+                      value={verificationForm.otp}
+                      onChangeText={(otp) => setVerificationForm({ otp })}
                     />
-                  </View>
-                  <TextInput
-                    style={[styles.input, themeStyles.input]}
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    placeholder="Email ID"
-                    placeholderTextColor={palette.muted}
-                    value={registerForm.email}
-                    onChangeText={(email) => setRegisterForm((current) => ({ ...current, email }))}
-                  />
-                  <TextInput
-                    style={[styles.input, themeStyles.input]}
-                    autoCapitalize="characters"
-                    placeholder="Referral Code (Optional)"
-                    placeholderTextColor={palette.muted}
-                    value={registerForm.referral_code || ''}
-                    onChangeText={(referral_code) => setRegisterForm((current) => ({ ...current, referral_code }))}
-                  />
-                  <View style={styles.authPasswordWrap}>
-                    <TextInput
-                      style={[styles.input, themeStyles.input, styles.authPasswordInput]}
-                      secureTextEntry={!showRegisterPassword}
-                      placeholder="Password"
-                      placeholderTextColor={palette.muted}
-                      value={registerForm.password}
-                      onChangeText={(password) => setRegisterForm((current) => ({ ...current, password }))}
-                    />
-                    <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPassword((current) => !current)}>
-                      <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showRegisterPassword ? 'Hide' : 'Show'}</Text>
+                    <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={verifyRegistrationOtp}>
+                      {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Verify & Create Account</Text>}
                     </Pressable>
-                  </View>
-                  <View style={styles.authPasswordWrap}>
-                    <TextInput
-                      style={[styles.input, themeStyles.input, styles.authPasswordInput]}
-                      secureTextEntry={!showRegisterPasswordConfirmation}
-                      placeholder="Re-enter Password"
-                      placeholderTextColor={palette.muted}
-                      value={registerForm.password_confirmation}
-                      onChangeText={(password_confirmation) => setRegisterForm((current) => ({ ...current, password_confirmation }))}
-                    />
-                    <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPasswordConfirmation((current) => !current)}>
-                      <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showRegisterPasswordConfirmation ? 'Hide' : 'Show'}</Text>
+                    <Pressable
+                      style={[styles.secondaryButton, themeStyles.secondaryButton, registrationVerification?.resend_available_in_seconds > 0 ? { opacity: 0.5 } : null]}
+                      disabled={registrationVerification?.resend_available_in_seconds > 0}
+                      onPress={resendRegistrationOtp}
+                    >
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
+                        {registrationVerification?.resend_available_in_seconds > 0
+                          ? `Resend in ${registrationVerification.resend_available_in_seconds}s`
+                          : 'Resend OTP'}
+                      </Text>
                     </Pressable>
-                  </View>
-                  <Pressable
-                    style={[styles.authLegalCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
-                    onPress={() => setRegisterForm((current) => ({ ...current, accepted_legal: !current.accepted_legal }))}
-                  >
-                    <Ionicons
-                      name={registerForm.accepted_legal ? 'checkbox' : 'square-outline'}
-                      size={20}
-                      color={registerForm.accepted_legal ? palette.accent : palette.textSoft}
-                    />
-                    <Text style={[styles.authLegalText, { color: palette.textSoft }]}>
-                      I agree to the
-                      {' '}
-                      <Text style={{ color: palette.accent }} onPress={() => publicRegisterConfig.terms_url && Linking.openURL(publicRegisterConfig.terms_url)}>Terms & Conditions</Text>
-                      {' '}
-                      and
-                      {' '}
-                      <Text style={{ color: palette.accent }} onPress={() => publicRegisterConfig.privacy_url && Linking.openURL(publicRegisterConfig.privacy_url)}>Privacy Policy</Text>.
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={[
-                      styles.primaryButton,
-                      { backgroundColor: palette.accent, opacity: registerForm.accepted_legal ? 1 : 0.5 },
-                    ]}
-                    disabled={!registerForm.accepted_legal || busy}
-                    onPress={startRegistration}
-                  >
-                    {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Send OTP</Text>}
-                  </Pressable>
-                  <Pressable
-                    style={[styles.secondaryButton, themeStyles.secondaryButton]}
-                    onPress={() => {
-                      setRegistrationVerification(null);
-                      setVerificationForm({ otp: '' });
-                      setAuthMode('login');
-                      setMessage('');
-                    }}
-                  >
-                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Back to Login</Text>
-                  </Pressable>
-                </>
-              )}
+                    <Pressable style={[styles.secondaryButton, themeStyles.secondaryButton]} onPress={() => switchToRegisterMode()}>
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Edit Details</Text>
+                    </Pressable>
+                  </>
+                )}
 
-              {authMode === 'verify' && (
-                <>
-                  <View style={[styles.authDeliveryCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}>
-                    <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 6 }]}>
-                      OTP sent to your {registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'}
-                    </Text>
-                    <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '800' }}>
-                      {registrationVerification?.destination || 'Destination unavailable'}
-                    </Text>
-                  </View>
-                  <TextInput
-                    style={[styles.input, themeStyles.input, styles.authOtpInput]}
-                    keyboardType="number-pad"
-                    maxLength={6}
-                    placeholder="Enter 6-digit OTP"
-                    placeholderTextColor={palette.muted}
-                    value={verificationForm.otp}
-                    onChangeText={(otp) => setVerificationForm({ otp })}
-                  />
-                  <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={verifyRegistrationOtp}>
-                    {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Verify & Create Account</Text>}
-                  </Pressable>
-                  <Pressable
-                    style={[styles.secondaryButton, themeStyles.secondaryButton, registrationVerification?.resend_available_in_seconds > 0 ? { opacity: 0.5 } : null]}
-                    disabled={registrationVerification?.resend_available_in_seconds > 0}
-                    onPress={resendRegistrationOtp}
-                  >
-                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
-                      {registrationVerification?.resend_available_in_seconds > 0
-                        ? `Resend in ${registrationVerification.resend_available_in_seconds}s`
-                        : 'Resend OTP'}
-                    </Text>
-                  </Pressable>
-                  <Pressable style={[styles.secondaryButton, themeStyles.secondaryButton]} onPress={() => switchToRegisterMode()}>
-                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Edit Details</Text>
-                  </Pressable>
-                </>
-              )}
-
-              {!!message && <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>}
+                {!!message && <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>}
+              </View>
+            </ScrollView>
+          ) : (
+            <View style={styles.centered}>
+              <ActivityIndicator color={palette.accent} />
+              <Text style={[styles.copy, themeStyles.copy]}>Loading your {currentBranding?.website_name || defaultPlatformBranding.website_name} dashboard...</Text>
             </View>
-          </ScrollView>
-        ) : (
-          <View style={styles.centered}>
-            <ActivityIndicator color={palette.accent} />
-            <Text style={[styles.copy, themeStyles.copy]}>Loading your {currentBranding?.website_name || defaultPlatformBranding.website_name} dashboard...</Text>
-          </View>
-        )}
-      </SafeAreaView>
+          )}
+        </SafeAreaView>
+      </View>
     );
   }
   return (
-    <SafeAreaView style={[styles.safeArea, themeStyles.safeArea]}>
-      <StatusBar style={palette.statusBar} />
+    <View style={styles.appRoot}>
+      <StatusBar
+        barStyle={statusBarConfig.barStyle}
+        backgroundColor={Platform.OS === 'android' ? statusBarConfig.backgroundColor : undefined}
+        translucent={false}
+      />
+      {Platform.OS === 'android' && insets.top > 0 ? (
+        <View style={{ height: insets.top, backgroundColor: statusBarConfig.backgroundColor }} />
+      ) : null}
+      <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safeArea, themeStyles.safeArea]}>
 
-      {screen === 'home' && (
-        <AppPageBannerNative
-          title={`Hi, ${bootstrap.user.name.split(' ')[0]}`}
-          subtitle="Stay focused and practice smartly."
-          branding={currentBranding}
-          tone="soft"
-          rightContent={(
-            <View style={styles.appPageBannerActionRow}>
-              <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, getButtonPressState(pressed)]}>
-                <Ionicons name="notifications-outline" size={18} color="#FFFFFF" />
-              </Pressable>
-              <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
-                <Ionicons name="person-outline" size={18} color="#FFFFFF" />
-              </Pressable>
-              <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, getButtonPressState(pressed)]} onPress={toggleTheme}>
-                <Ionicons name={theme === 'dark' ? 'sunny-outline' : 'moon-outline'} size={18} color="#FFFFFF" />
-              </Pressable>
-            </View>
-          )}
-        />
-      )}
+        {screen === 'home' && (
+          <AppPageBannerNative
+            title="Home"
+            subtitle=""
+            branding={currentBranding}
+            tone="home"
+            centeredTitle
+            hideTitle
+            leftContent={homeHeaderLeftContent}
+            rightContent={homeHeaderRightContent}
+            heightOverride={HEADER_H}
+            titleFontSize={20}
+            titleFontWeight="800"
+            sideWidth={148}
+            innerPaddingVertical={4}
+            innerPaddingHorizontal={16}
+            centerVerticalInset={4}
+            marginBottomOverride={0}
+          />
+        )}
 
-      {!!message && (
-        <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>
-      )}
-
-      {screen === 'community' && (
-        <CommunityScreen
-          branding={currentBranding}
-          palette={palette}
-          themeStyles={themeStyles}
-          items={communityItems}
-          pagination={communityPagination}
-          loading={communityLoading}
-          loadingMore={communityLoadingMore}
-          error={communityError}
-          query={communityQuery}
-          setQuery={setCommunityQuery}
-          filter={communityFilter}
-          setFilter={setCommunityFilter}
-          showSearch={communityShowSearch}
-          setShowSearch={setCommunityShowSearch}
-          showFilters={communityShowFilters}
-          setShowFilters={setCommunityShowFilters}
-          composerVisible={communityComposerVisible}
-          setComposerVisible={setCommunityComposerVisible}
-          composer={communityComposer}
-          setComposer={setCommunityComposer}
-          composerBusy={communityComposerBusy}
-          thread={communityThread}
-          setThread={setCommunityThread}
-          threadLoading={communityThreadLoading}
-          threadSort={communityThreadSort}
-          setThreadSort={setCommunityThreadSort}
-          replyDraft={communityReplyDraft}
-          setReplyDraft={setCommunityReplyDraft}
-          replyBusy={communityReplyBusy}
-          onRetry={() => fetchCommunityFeed({ page: 1, append: false })}
-          onLoadMore={loadMoreCommunity}
-          onOpenThread={openCommunityThread}
-          onPickComposerImage={() => pickCommunityImage('composer')}
-          onPickReplyImage={() => pickCommunityImage('reply')}
-          onSubmitDoubt={submitCommunityDoubt}
-          onToggleUpvote={toggleCommunityVote}
-          onToggleSolved={toggleCommunitySolved}
-          onSubmitReply={submitCommunityReply}
-        />
-      )}
+        {screen === 'community' && (
+          <CommunityScreen
+            branding={currentBranding}
+            palette={palette}
+            themeStyles={themeStyles}
+            items={communityItems}
+            pagination={communityPagination}
+            loading={communityLoading}
+            loadingMore={communityLoadingMore}
+            error={communityError}
+            query={communityQuery}
+            setQuery={setCommunityQuery}
+            filter={communityFilter}
+            setFilter={setCommunityFilter}
+            showSearch={communityShowSearch}
+            setShowSearch={setCommunityShowSearch}
+            showFilters={communityShowFilters}
+            setShowFilters={setCommunityShowFilters}
+            composerVisible={communityComposerVisible}
+            setComposerVisible={setCommunityComposerVisible}
+            composer={communityComposer}
+            setComposer={setCommunityComposer}
+            composerBusy={communityComposerBusy}
+            thread={communityThread}
+            setThread={setCommunityThread}
+            threadLoading={communityThreadLoading}
+            threadSort={communityThreadSort}
+            setThreadSort={setCommunityThreadSort}
+            replyDraft={communityReplyDraft}
+            setReplyDraft={setCommunityReplyDraft}
+            replyBusy={communityReplyBusy}
+            onRetry={() => fetchCommunityFeed({ page: 1, append: false })}
+            onLoadMore={loadMoreCommunity}
+            onOpenThread={openCommunityThread}
+            onPickComposerImage={() => pickCommunityImage('composer')}
+            onPickReplyImage={() => pickCommunityImage('reply')}
+            onSubmitDoubt={submitCommunityDoubt}
+            onToggleUpvote={toggleCommunityVote}
+            onToggleSolved={toggleCommunitySolved}
+            onSubmitReply={submitCommunityReply}
+            onDownvoteComingSoon={() => setMessage('Downvote will be available soon.')}
+          />
+        )}
 
       {screen !== 'community' && (
       <ScrollView
@@ -2276,10 +2971,14 @@ function AppBody({
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingHorizontal: pageHorizontalPadding,
-            gap: pageSectionGap,
+            paddingHorizontal: screen === 'home' ? homeHorizontalPadding : pageHorizontalPadding,
+            paddingTop: screen === 'home' ? 0 : 0,
+            paddingBottom: screen === 'home' ? homeBottomPadding : (screen === 'practice' ? mentorPageBottomPadding : (screen === 'mock' ? mockPageBottomPadding : (screen === 'profile' ? (125 + insets.bottom) : 136))),
+            gap: screen === 'home' ? 10 : (screen === 'practice' ? 8 : (screen === 'mock' ? 10 : pageSectionGap)),
             width: '100%',
-            maxWidth: isTablet ? 860 : undefined,
+            maxWidth: screen === 'home'
+              ? (homeShellMaxWidth || (isTablet ? 860 : undefined))
+              : (isTablet ? 860 : undefined),
             alignSelf: 'center',
           },
         ]}
@@ -2292,254 +2991,286 @@ function AppBody({
         }}
       >
         {screen === 'home' && (
-          <View style={styles.homeScreen}>
-              <View>
-                <ScrollView
-                  ref={homeBannerRef}
-                  horizontal
-                  pagingEnabled
-                  showsHorizontalScrollIndicator={false}
-                  snapToInterval={homeBannerSnapInterval}
-                  decelerationRate="fast"
-                  onTouchStart={() => setHomeBannerPaused(true)}
-                  onTouchEnd={() => setHomeBannerPaused(false)}
-                  onMomentumScrollEnd={(event) => {
-                    const nextIndex = Math.round(event.nativeEvent.contentOffset.x / homeBannerSnapInterval);
-                    setHomeBannerIndex(nextIndex);
-                    setHomeBannerPaused(false);
-                  }}
-                  contentContainerStyle={styles.homeBannerTrack}
-                >
-                  {resolvedHomeBanners.map((banner) => {
-                    const bannerToneStyles = getHomeBannerToneStyles(theme, banner.tone || 'blue');
-                    return (
+          <View style={[styles.homeScreen, { gap: 10 }]}>
+            <View>
+              <ScrollView
+                ref={homeBannerRef}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                snapToInterval={homeBannerSnapInterval}
+                decelerationRate="fast"
+                onTouchStart={() => setHomeBannerPaused(true)}
+                onTouchEnd={() => setHomeBannerPaused(false)}
+                onMomentumScrollEnd={(event) => {
+                  const nextIndex = Math.round(event.nativeEvent.contentOffset.x / homeBannerSnapInterval);
+                  setHomeBannerIndex(nextIndex);
+                  setHomeBannerPaused(false);
+                }}
+                contentContainerStyle={styles.homeBannerTrack}
+              >
+                {resolvedHomeBanners.map((banner) => (
+                  <Pressable
+                    key={banner.id || banner.title}
+                    style={({ pressed }) => [
+                      styles.homePremiumAiCard,
+                      homeBannerCardThemeStyle,
+                      {
+                        width: homeBannerWidth,
+                        minHeight: AI_CARD_H,
+                        height: AI_CARD_H,
+                        maxHeight: AI_CARD_H,
+                        borderRadius: 22,
+                        paddingTop: 0.8,
+                        paddingHorizontal: 14,
+                        paddingBottom: 0.8,
+                        overflow: 'hidden',
+                      },
+                      getCardPressState(pressed),
+                    ]}
+                    onPress={() => handleBannerPress(banner)}
+                  >
+                    <Text style={[styles.homePremiumAiEyebrow, { color: palette.accent, fontSize: 12, fontWeight: '800', marginBottom: 2 }]}>{banner.eyebrow || freeHome.eyebrow || 'AI Target'}</Text>
+                    <View style={[styles.homePremiumAiTop, { alignItems: 'flex-start', gap: 6 }]}>
+                      <View style={styles.homePremiumAiCopy}>
+                        <Text numberOfLines={2} style={[styles.homePremiumAiTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 23 }]}>{banner.title || coachHeadline}</Text>
+                        <Text numberOfLines={2} style={[styles.homePremiumAiSubtitle, homeMutedTextColor, { fontSize: 11, lineHeight: 16, marginTop: 4 }]}>{banner.subtitle || coachSummary}</Text>
+                      </View>
+                      <View style={[styles.homePremiumTargetBox, { width: 70, height: 70, marginTop: 0 }]}>
+                        <MentorHeroArtNative size={70} containerStyle={styles.homePremiumTargetArtContainer} />
+                      </View>
+                    </View>
+
+                    <View style={[styles.homePremiumBadgeRow, { height: 30, minHeight: 30, marginTop: 'auto' }]}>
+                      <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6 }]}>
+                        <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize }]}>
+                          Focus:{' '}
+                          <Text style={[styles.homePremiumDanger, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(mentorHeroDisplayTag, 'Priority')}</Text>
+                        </Text>
+                      </View>
+                      <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6 }]}>
+                        <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize }]}>
+                          Trend:{' '}
+                          <Text style={[styles.homePremiumSuccess, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(performanceTrend.label, 'Building')}</Text>
+                        </Text>
+                      </View>
+                    </View>
+
                     <Pressable
-                      key={banner.id || banner.title}
-                      style={({ pressed }) => [
-                        styles.homeBannerCard,
-                        styles[`homeBannerCard${capitalize(banner.tone || 'blue')}`],
-                        bannerToneStyles.card,
-                        { width: homeBannerWidth },
-                        getCardPressState(pressed),
-                      ]}
+                      style={({ pressed }) => [styles.homePremiumPrimaryButtonWrap, getButtonPressState(pressed)]}
                       onPress={() => handleBannerPress(banner)}
                     >
-                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbLarge, bannerToneStyles.orbLarge]} />
-                      <View style={[styles.homeBannerOrb, styles.homeBannerOrbSmall, bannerToneStyles.orbSmall]} />
-                      <View style={styles.homeBannerCopy}>
-                        <Text style={[styles.homeBannerEyebrow, themeStyles.homeBannerEyebrow]}>{banner.eyebrow}</Text>
-                        <Text style={[styles.homeBannerTitle, themeStyles.homeBannerTitle]}>{banner.title}</Text>
-                        <Text style={[styles.homeBannerSubtitle, themeStyles.homeBannerSubtitle]}>{banner.subtitle}</Text>
-                        <View style={[styles.homeBannerCta, bannerToneStyles.cta]}>
-                          <Text style={[styles.homeBannerCtaText, bannerToneStyles.ctaText]}>{banner.cta}</Text>
-                        </View>
-                      </View>
-                      <View style={[styles.homeBannerVisual, themeStyles.homeBannerVisual]}>
-                        <View style={[styles.homeBannerVisualGlow, themeStyles.homeBannerVisualGlow]} />
-                        <View style={[styles.homeBannerVisualScreen, themeStyles.homeBannerVisualScreen]}>
-                          <View style={[styles.homeBannerVisualBar, styles.homeBannerVisualBarWide, themeStyles.homeBannerVisualBar]} />
-                          <View style={[styles.homeBannerVisualBar, themeStyles.homeBannerVisualBar]} />
-                          <View style={[styles.homeBannerVisualBar, styles.homeBannerVisualBarShort, themeStyles.homeBannerVisualBar]} />
-                        </View>
-                        <View style={[styles.homeBannerVisualCard, themeStyles.homeBannerVisualCard]}>
-                          <View style={[styles.homeBannerVisualCardLine, themeStyles.homeBannerVisualBar]} />
-                          <View style={[styles.homeBannerVisualCardLine, styles.homeBannerVisualCardLineShort, themeStyles.homeBannerVisualBar]} />
-                        </View>
-                        <View style={[styles.homeBannerVisualBadge, themeStyles.homeBannerVisualBadge]}>
-                          <Text style={[styles.homeBannerVisualBadgeText, themeStyles.homeBannerVisualBadgeText]}>{bootstrap.user.name.slice(0, 1).toUpperCase()}</Text>
-                        </View>
-                      </View>
+                      <LinearGradient
+                        colors={['#7C3AED', '#9333EA', '#6D28D9']}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={[styles.homePremiumPrimaryCta, { height: 40, marginTop: 0, borderRadius: 12 }]}
+                      >
+                        <Text style={[styles.homePremiumPrimaryCtaText, { fontSize: 14 }]}>{banner.cta || coachPrimaryLabel || 'Improve Now'}</Text>
+                        <Ionicons name="arrow-forward-outline" size={16} color="#FFFFFF" />
+                      </LinearGradient>
                     </Pressable>
-                  )})}
-                </ScrollView>
+                  </Pressable>
+                ))}
+              </ScrollView>
 
-                <View style={styles.homeBannerDots}>
-                  {resolvedHomeBanners.map((banner, index) => (
-                    <Pressable
-                      key={banner.id || banner.title}
-                      style={[
-                        styles.homeBannerDot,
-                        index === homeBannerIndex && styles.homeBannerDotActive,
-                        index === homeBannerIndex && themeStyles.homeBannerDotActive,
-                      ]}
-                      onPress={() => setHomeBannerIndex(index)}
-                    />
-                  ))}
-                </View>
-              </View>
-
-              <View style={styles.homeStatsGrid}>
-                {homePerformanceCards.map((card) => (
-                  <View key={card.label} style={[styles.homeStatCard, themeStyles.homeStatCard]}>
-                    <View style={[styles.homeStatGlow, themeStyles.homeStatGlow]} />
-                    <View style={[styles.homeStatIconWrap, themeStyles.homeStatIconWrap]}>
-                      <Ionicons name={card.icon} size={16} color={palette.accent} />
-                    </View>
-                    <Text style={[styles.homeStatLabel, themeStyles.homeStatLabel]}>{card.label}</Text>
-                    <Text style={[styles.homeStatValue, themeStyles.homeStatValue]}>{card.value}</Text>
-                    <View style={[styles.homeStatProgressTrack, themeStyles.homeStatMiniBar]}>
-                      <View style={[styles.homeStatProgressFill, { width: `${Math.max(0, Math.min(100, Number(card.progress || 0)))}%`, backgroundColor: palette.accent }]} />
-                    </View>
-                  </View>
+              <View style={[styles.homePremiumDots, { height: DOTS_H, marginTop: 1, marginBottom: 0 }]}>
+                {resolvedHomeBanners.map((banner, index) => (
+                  <Pressable
+                    key={banner.id || banner.title}
+                    style={[
+                      styles.homePremiumDot,
+                      { backgroundColor: palette.borderStrong },
+                      { width: 4, height: 4, borderRadius: 4 },
+                      index === homeBannerIndex && styles.homePremiumDotActive,
+                      index === homeBannerIndex && { width: 10, height: 4, borderRadius: 4, backgroundColor: palette.accent },
+                    ]}
+                    onPress={() => setHomeBannerIndex(index)}
+                  />
                 ))}
               </View>
+            </View>
 
-              {freeModeEnabled ? (
-                <View style={[styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard]}>
-                  <View style={styles.homeActionCopy}>
-                    <Text style={[styles.homeBannerEyebrow, themeStyles.homeBannerEyebrow]}>{freeHome.eyebrow || 'Free Mode'}</Text>
-                    <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{freeHome.title || 'Your trial has ended'}</Text>
-                    <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>{freeHome.subtitle}</Text>
-                    {!!freeHome?.chips?.length && (
-                      <View style={[styles.homeCoachPreviewChipRow, { marginTop: 12 }]}>
-                        {freeHome.chips.map((item) => (
-                          <View key={item} style={[styles.homeCoachPreviewChip, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
-                            <Text style={[styles.homeCoachPreviewChipText, { color: palette.textStrong }]}>{item}</Text>
-                          </View>
-                        ))}
+            <View style={[styles.homePremiumStatsRow, { gap: 8, height: STATS_H, maxHeight: STATS_H, marginTop: -7 }]}>
+              {homeStatsCards.map((card) => (
+                <View
+                  key={card.key}
+                  style={[
+                    styles.homePremiumStatCard,
+                    homeSurfaceCardThemeStyle,
+                    {
+                      width: homeStatsCardWidth,
+                      height: STATS_H,
+                      minHeight: STATS_H,
+                      maxHeight: STATS_H,
+                      padding: homeStatCardPadding,
+                      borderRadius: 18,
+                      position: 'relative',
+                      overflow: 'hidden',
+                    },
+                  ]}
+                >
+                  <View style={styles.homePremiumStatCardContent}>
+                    <View>
+                      <View style={styles.homePremiumStatTopRow}>
+                        <View style={[styles.homePremiumStatIcon, { width: 26, height: 26, borderRadius: 8, backgroundColor: palette.accentSoft }]}>
+                          <Ionicons name={card.icon} size={14} color={palette.accent} />
+                        </View>
+                        <View style={[styles.homePremiumRingWrap, { width: homeRingSize, height: homeRingSize }]}>
+                          <HomePremiumProgressRing progress={card.progress} tone={card.tone} valueText={card.value} size={homeRingSize} valueFontSize={homeRingFontSize} strokeWidth={4} />
+                        </View>
                       </View>
-                    )}
-                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
-                      <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => runFreeModeAction(freeHome.primary_cta)}>
-                        <Text style={styles.homeActionButtonText}>{freeHome.primary_cta?.label || 'Start Free Practice'}</Text>
-                      </Pressable>
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.homeActionButton,
+                      <View style={styles.homePremiumStatLabelWrap}>
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.8}
+                          style={[styles.homePremiumStatLabel, homeMutedTextColor, { fontSize: homeStatLabelFontSize, marginTop: 0, paddingRight: 0, width: '100%', textAlign: 'left', lineHeight: 14 }]}
+                        >
+                          {card.metricLabel}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.homePremiumStatMetaBlock}>
+                      <View
+                        style={[
+                          styles.homePremiumStatusPill,
                           {
-                            backgroundColor: 'rgba(255,255,255,0.12)',
-                            borderWidth: 1,
-                            borderColor: 'rgba(255,255,255,0.22)',
+                            height: homeStatStatusHeight,
+                            paddingHorizontal: homeStatStatusPaddingHorizontal,
+                            paddingVertical: 0,
+                            marginTop: 0,
+                            alignSelf: 'flex-start',
+                            maxWidth: '100%',
                           },
-                          getButtonPressState(pressed),
+                          card.tone === 'danger'
+                            ? styles.homePremiumStatusDanger
+                            : card.tone === 'success'
+                              ? styles.homePremiumStatusSuccess
+                              : styles.homePremiumStatusWarning,
                         ]}
-                        onPress={() => runFreeModeAction(freeHome.secondary_cta)}
                       >
-                        <Text style={styles.homeActionButtonText}>{freeHome.secondary_cta?.label || 'Manage Plan'}</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                  <View style={styles.homeActionVisual}>
-                    <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
-                    <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
-                    <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
-                      <View style={styles.homeActionPanelContent}>
-                        <Ionicons name="lock-closed-outline" size={22} color={palette.accent} />
-                        <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
-                        <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                          style={[
+                            styles.homePremiumStatusText,
+                            { fontSize: homeStatStatusFontSize },
+                            card.tone === 'danger'
+                              ? styles.homePremiumStatusDangerText
+                              : card.tone === 'success'
+                                ? styles.homePremiumStatusSuccessText
+                                : styles.homePremiumStatusWarningText,
+                          ]}
+                        >
+                          {card.statusLabel}
+                        </Text>
                       </View>
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.88}
+                          style={[styles.homePremiumStatFooter, homeMutedTextColor, { fontSize: homeStatFooterFontSize, lineHeight: homeStatFooterLineHeight, marginTop: 3, textAlign: 'left', width: '100%' }]}
+                        >
+                          {card.footer}
+                        </Text>
                     </View>
                   </View>
                 </View>
-              ) : (
-                <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMentor, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
-                  <View style={styles.homeActionCopy}>
-                    <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{mentorLocked ? (diagnosticCard?.title || 'Diagnostic Mock') : coachHeadline}</Text>
-                    <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>
-                      {mentorLocked
-                        ? 'Take this 40-minute baseline test to unlock Mentor and your first weak-topic plan.'
-                        : coachSummary}
-                    </Text>
-                    {!mentorLocked && coach && coachWhySummary && coachWhySummary !== coachSummary ? (
-                      <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle, { marginTop: 8 }]}>{coachWhySummary}</Text>
-                    ) : null}
-                    {!mentorLocked && coachWeeklyReview ? (
-                      <View style={[styles.homeCoachPreview, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
-                        <Text style={[styles.homeCoachPreviewLabel, { color: palette.textSoft }]}>{coachWeeklyReview.headline || 'Weekly review preview'}</Text>
-                        <Text style={[styles.homeCoachPreviewText, { color: palette.textStrong }]}>{coachWeeklyReview.summary}</Text>
-                        <View style={styles.homeCoachPreviewChipRow}>
-                          {[coachWeeklyReview.consistency_label, coachWeeklyReview.focus_label, coachWeeklyReview.readiness_band].filter(Boolean).map((item) => (
-                            <View key={item} style={[styles.homeCoachPreviewChip, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
-                              <Text style={[styles.homeCoachPreviewChipText, { color: palette.textStrong }]}>{item}</Text>
-                            </View>
-                          ))}
-                        </View>
-                      </View>
-                    ) : null}
-                    <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => mentorLocked && diagnosticCard ? handleMockItemAction(diagnosticCard) : runCoachAction(coachActionType, coach?.primary_cta?.payload || recommendation.payload || {})}>
-                      <Text style={styles.homeActionButtonText}>{mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : coachPrimaryLabel}</Text>
-                    </Pressable>
-                  </View>
-                  <View style={styles.homeActionVisual}>
-                    <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
-                    <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
-                    <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
-                      <View style={styles.homeActionPanelContent}>
-                        <Ionicons name={mentorLocked ? 'clipboard-outline' : 'sparkles-outline'} size={22} color={palette.accent} />
-                        <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
-                        <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
-                      </View>
-                    </View>
-                  </View>
-                </Pressable>
-              )}
+              ))}
+            </View>
 
-              <Pressable style={({ pressed }) => [styles.homeActionCard, styles.homeActionCardMock, themeStyles.homeActionCard, getCardPressState(pressed)]} onPress={openHomeMock}>
-                <View style={styles.homeActionCopy}>
-                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>{freeModeEnabled ? 'Weekly Full Mock' : 'Full Mock Test'}</Text>
-                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>
-                    {freeModeEnabled ? (freeMockExperience.limit_note || '1 weekly full mock available in free mode.') : '100 Qs | 90 mins'}
+            <View style={[styles.homePremiumMockCard, homeSurfaceCardThemeStyle, { height: MOCK_H, maxHeight: MOCK_H, padding: 12, borderRadius: 20, marginTop: 0, justifyContent: 'space-between' }]}>
+              <View style={[styles.homePremiumMockTop, { gap: 10 }]}>
+                <View style={[styles.homePremiumMockIcon, { width: 44, height: 44, borderRadius: 14 }]}>
+                  <Ionicons name="clipboard-outline" size={22} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.9} style={[styles.homePremiumSectionTitle, homeStrongTextColor, { fontSize: 16, lineHeight: 19 }]}>
+                    {freeModeEnabled ? 'Weekly Full Mock' : (homePrimaryMock?.title || 'Full Mock Test')}
                   </Text>
-                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={openHomeMock}>
-                    <Text style={styles.homeActionButtonText}>{freeModeEnabled ? 'Open Mock Center' : 'Start Mock'}</Text>
-                  </Pressable>
+                  <Text numberOfLines={1} style={[styles.homePremiumMuted, homeMutedTextColor, { fontSize: 11, lineHeight: 14 }]}>
+                    {homePrimaryMockMeta || (freeModeEnabled ? (freeMockExperience.limit_note || '1 weekly full mock available') : '100 Questions | 90 mins')}
+                  </Text>
+                  <Text numberOfLines={2} style={[styles.homePremiumMockSubtitle, homeMutedTextColor, { fontSize: 11, lineHeight: 14, marginTop: 4 }]}>
+                    {recentMockAverage > 0
+                      ? `Recent mock average: ${recentMockAverage}%`
+                      : (freeModeEnabled
+                        ? (freeMockExperience.subtitle || 'Use your weekly full mock carefully.')
+                        : 'Simulate the real exam environment and track your performance.')}
+                  </Text>
                 </View>
-                <View style={styles.homeActionVisual}>
-                  <View style={[styles.homeActionVisualGlow, themeStyles.homeActionVisualGlow]} />
-                  <View style={[styles.homeActionPanel, styles.homeActionPanelBack, themeStyles.homeActionPanel]} />
-                  <View style={[styles.homeActionPanel, styles.homeActionPanelFront, themeStyles.homeActionPanel]}>
-                    <View style={styles.homeActionPanelContent}>
-                      <Ionicons name="clipboard-outline" size={22} color={palette.accent} />
-                      <View style={[styles.homeActionPanelLine, themeStyles.homeActionPanelLine]} />
-                      <View style={[styles.homeActionPanelLine, styles.homeActionPanelLineShort, themeStyles.homeActionPanelLine]} />
-                    </View>
-                  </View>
-                </View>
-              </Pressable>
-
-              <View style={styles.homeCategoriesSection}>
-                <Text style={[styles.homeSectionTitle, themeStyles.homeSectionTitle]}>Exam Categories</Text>
-                <View style={styles.homeCategoriesGrid}>
-                  {resolvedExamCategories.map((category) => (
-                    <Pressable
-                      key={category.id || category.title}
-                      style={({ pressed }) => [styles.homeCategoryCard, themeStyles.homeCategoryCard, getCardPressState(pressed)]}
-                      onPress={() => handleHomeCategoryPress(category)}
-                    >
-                      <View style={styles.homeCategoryArt}>
-                        <View style={[styles.homeCategoryArtGlow, themeStyles.homeCategoryArtGlow]} />
-                        <View style={[styles.homeCategoryIconWrap, themeStyles.homeCategoryIconWrap]}>
-                          <Ionicons name={category.icon} size={18} color={palette.accent} />
-                        </View>
-                        <View style={[styles.homeCategoryArtStrip, themeStyles.homeCategoryArtStrip]} />
-                        <View style={styles.homeCategoryArtDot} />
-                      </View>
-                      <Text style={[styles.homeCategoryTitle, themeStyles.homeCategoryTitle]}>{category.title}</Text>
-                      <Text style={[styles.homeCategoryStatus, category.active ? styles.homeCategoryStatusActive : styles.homeCategoryStatusMuted, category.active ? themeStyles.homeCategoryStatusActive : themeStyles.homeCategoryStatusMuted]}>
-                        {category.status}
-                      </Text>
-                    </Pressable>
-                  ))}
+                <View style={[styles.homePremiumMockIllustration, { width: 38, height: 38 }]}>
+                  <Ionicons name="document-text-outline" size={28} color="#2563EB" />
                 </View>
               </View>
+              <Pressable
+                style={({ pressed }) => [styles.homePremiumPrimaryButtonWrap, getButtonPressState(pressed)]}
+                onPress={() => homePrimaryMock ? handleMockItemAction(homePrimaryMock) : openHomeMock()}
+              >
+                <LinearGradient
+                  colors={['#3B82F6', '#2563EB']}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={[styles.homePremiumMockCta, { height: 38, marginTop: 8, borderRadius: 10 }]}
+                >
+                  <Text style={[styles.homePremiumMockCtaText, { fontSize: 13 }]}>{homePrimaryMockCtaLabel}</Text>
+                  <Ionicons name="play-outline" size={14} color="#FFFFFF" />
+                </LinearGradient>
+              </Pressable>
+            </View>
 
-              <Pressable style={({ pressed }) => [styles.homeReferralCard, themeStyles.homeReferralCard, getCardPressState(pressed)]} onPress={() => setScreen('profile')}>
-                <View style={styles.homeActionCopy}>
-                  <Text style={[styles.homeActionTitle, themeStyles.homeActionTitle]}>Refer &amp; Earn</Text>
-                  <Text style={[styles.homeActionSubtitle, themeStyles.homeActionSubtitle]}>Invite friends and earn AI coins + premium rewards.</Text>
+            <View style={[styles.homePremiumSectionHeader, { marginTop: 0, marginBottom: 0, height: SECTION_HEADER_H }]}>
+              <Text style={[styles.homePremiumSectionTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 22 }]}>Exam Categories</Text>
+              {resolvedExamCategories.length > 1 ? (
+                <Pressable onPress={openHomeMock}>
+                  <Text style={[styles.homePremiumViewAll, { color: palette.accent, fontSize: 13 }]}>View All</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {homePrimaryExamCategory ? (
+              <Pressable
+                style={({ pressed }) => [styles.homePremiumExamCard, homeSurfaceCardThemeStyle, { height: EXAM_CARD_H, minHeight: EXAM_CARD_H, paddingHorizontal: 12, paddingVertical: 0, borderRadius: 18 }, getCardPressState(pressed)]}
+                onPress={() => handleHomeCategoryPress(homePrimaryExamCategory)}
+              >
+                <View style={[styles.homePremiumExamIcon, { width: 42, height: 42, borderRadius: 13, backgroundColor: palette.accentSoft }]}>
+                  <Ionicons name={homePrimaryExamCategory.icon || 'briefcase-outline'} size={21} color={palette.accent} />
                 </View>
-                <View style={styles.homeReferralVisual}>
-                  <View style={[styles.homeReferralVisualGlow, themeStyles.homeReferralVisualGlow]} />
-                  <View style={styles.homeReferralCoin} />
-                  <View style={[styles.homeReferralCoin, styles.homeReferralCoinSmall]} />
-                  <View style={[styles.homeReferralMiniCard, themeStyles.homeReferralMiniCard]}>
-                    <Ionicons name="paper-plane-outline" size={14} color={palette.accent} />
-                  </View>
-                  <Pressable style={({ pressed }) => [styles.homeActionButton, themeStyles.homeActionButton, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
-                    <Text style={styles.homeActionButtonText}>Invite Friends</Text>
-                  </Pressable>
+                <View style={{ flex: 1 }}>
+                  <Text numberOfLines={1} style={[styles.homePremiumExamTitle, homeStrongTextColor, { fontSize: 15 }]}>{homePrimaryExamCategory.title}</Text>
+                  <Text numberOfLines={1} style={[styles.homePremiumMuted, homeMutedTextColor, { fontSize: 11, lineHeight: 13, marginTop: 1 }]}>{homePrimaryExamCategory.status || 'Exam category available'}</Text>
+                  {homePrimaryExamCategory.active ? (
+                    <View style={[styles.homePremiumCurrentBadge, { backgroundColor: palette.accentSoft, marginTop: 4, height: 18, paddingHorizontal: 7, paddingVertical: 0, justifyContent: 'center' }]}>
+                      <Text style={[styles.homePremiumCurrentBadgeText, { color: palette.accent, fontSize: 9 }]}>Current Exam</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <View style={[styles.homePremiumArrowCircle, { width: 32, height: 32, backgroundColor: palette.panelSoft }]}>
+                  <Ionicons name="chevron-forward-outline" size={16} color={palette.textSoft} />
                 </View>
               </Pressable>
+            ) : (
+              <View style={[styles.homePremiumEmptyCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+                <Text style={[styles.homePremiumEmptyTitle, homeStrongTextColor]}>Exam categories will appear here</Text>
+              </View>
+            )}
+
+            <Pressable
+              style={({ pressed }) => [styles.homePremiumReferBanner, homeSurfaceCardThemeStyle, { height: REFER_H, maxHeight: REFER_H, padding: 10, borderRadius: 18, marginTop: 0, marginBottom: 22 }, getCardPressState(pressed)]}
+              onPress={() => setScreen('profile')}
+            >
+              <Text style={[styles.homePremiumReferEmoji, { fontSize: 30 }]}>🎁</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.homePremiumReferTitle, homeStrongTextColor, { fontSize: 14 }]}>Refer &amp; Earn</Text>
+                <Text numberOfLines={2} style={[styles.homePremiumMuted, homeMutedTextColor, { fontSize: 10.5, lineHeight: 13, marginTop: 1 }]}>Invite friends and earn AI coins + premium rewards.</Text>
+              </View>
+              <View style={[styles.homePremiumInviteBtn, { backgroundColor: palette.accent, minHeight: 34, height: 34, width: 122, paddingHorizontal: 12 }]}>
+                <Text style={[styles.homePremiumInviteText, { fontSize: 11.5 }]}>Invite Friends</Text>
+                <Ionicons name="chevron-forward-outline" size={13} color="#FFFFFF" />
+              </View>
+            </Pressable>
           </View>
         )}
 
@@ -2559,7 +3290,8 @@ function AppBody({
                   title="Mentor"
                   subtitle="Premium AI guidance is locked in Free Mode"
                   branding={currentBranding}
-                  tone="soft"
+                  tone="mentor"
+                  rightContent={<HeaderThemeToggleButton />}
                   bleed
                   bleedInset={pageHorizontalPadding}
                   subtitleLines={1}
@@ -2629,6 +3361,9 @@ function AppBody({
                   <MentorScreenNative
                     branding={currentBranding}
                     busy={busy}
+                    headerLeftContent={mentorHeaderLeftContent}
+                    headerCenterContent={mentorHeaderCenterContent}
+                    headerRightContent={mentorHeaderRightContent}
                     heroTitle={mentorHeroDisplayTitle}
                     heroTopic={mentorHeroDisplayTopic}
                     heroTag={mentorHeroDisplayTag}
@@ -2685,148 +3420,67 @@ function AppBody({
         {screen === 'mock' && (
           <>
             <AppPageBannerNative
-              title="Mock Center"
-              subtitle={isMockSubscreen ? mockViewLabel : 'Pick the right test and attempt.'}
+              title="Mock Test"
+              subtitle=""
               branding={currentBranding}
-              tone="soft"
+              tone="mock"
+              centeredTitle
+              leftContent={mockHeaderLeftContent}
+              rightContent={mockHeaderRightContent}
+              heightOverride={46}
+              titleFontSize={20}
+              titleFontWeight="800"
+              sideWidth={148}
+              innerPaddingVertical={4}
+              innerPaddingHorizontal={16}
+              centerVerticalInset={4}
+              marginBottomOverride={0}
               bleed
               bleedInset={pageHorizontalPadding}
-              subtitleLines={1}
-              icon="clipboard-outline"
             />
 
-            {freeModeEnabled ? (
-              <View style={{
-                borderRadius: 22,
-                padding: 18,
-                backgroundColor: palette.panel,
-                borderWidth: 1,
-                borderColor: palette.borderStrong,
-                shadowColor: palette.textStrong,
-                shadowOpacity: 0.06,
-                shadowRadius: 16,
-                shadowOffset: { width: 0, height: 8 },
-                elevation: 2,
-              }}>
-                <Text style={{ color: '#2563eb', fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.4 }}>Free Mode</Text>
-                <Text style={{ marginTop: 8, color: palette.textStrong, fontSize: 22, fontWeight: '800' }}>
-                  {freeMockExperience.title || '1 weekly full mock stays active'}
-                </Text>
-                <Text style={{ marginTop: 8, color: palette.textSoft, fontSize: 14, lineHeight: 22 }}>
-                  {freeMockExperience.subtitle || 'Use your weekly full mock carefully. Subject, topic, and PYQ tests are locked in this experience.'}
-                </Text>
-                <View style={{ marginTop: 14, flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-                  <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: palette.accentSoft }}>
-                    <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '700' }}>{freeMockExperience.limit_note || '1 weekly full mock available'}</Text>
-                  </View>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.secondaryButton,
-                      themeStyles.secondaryButton,
-                      { marginTop: 0, paddingHorizontal: 16 },
-                      getButtonPressState(pressed),
-                    ]}
-                    onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}
-                  >
-                    <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
-                      {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : null}
-
-            <View style={styles.searchRow}>
-              {isMockSubscreen && (
-                <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setMockView('overview')}>
-                  <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
-                  <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
-                </Pressable>
-              )}
-              <View style={styles.searchWrap}>
-                <TextInput
-                  style={[styles.searchInput, themeStyles.searchInput]}
-                  placeholder="Search Tests..."
-                  placeholderTextColor={palette.muted}
-                />
-                <Ionicons name="search" size={18} color={palette.muted} style={styles.searchIcon} />
-              </View>
-            </View>
-
             {!isMockSubscreen && (
-              <>
-                <View style={styles.liveTestCard}>
-                  <View style={styles.liveTestHead}>
-                    <Text style={styles.liveTestTitle}>{resolvedFullMocks[0]?.title || 'Mock Library'}</Text>
-                    <View style={styles.liveBadge}>
-                      <Text style={styles.liveBadgeText}>{resolvedFullMocks[0]?.action_type === 'resume_mock' ? 'PAUSED' : resolvedFullMocks[0] ? 'READY' : 'BUILDING'}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.liveTestMeta}>{resolvedFullMocks[0]?.meta || 'Active mocks from your admin library will appear here.'}</Text>
-                  <Text style={styles.liveTestSmall}>{resolvedFullMocks[0]?.difficulty ? `${resolvedFullMocks[0].difficulty} difficulty` : 'Real exam data is now wired here.'}</Text>
-                  <Text style={styles.liveTestSmall}>{resolvedFullMocks[0]?.action_type === 'resume_mock' ? 'Resume your saved mock attempt from where you paused.' : resolvedFullMocks[0]?.action_type === 'mock' ? 'Start a real mock attempt from the live library.' : 'Publish mocks from admin to activate this section.'}</Text>
-                  {resolvedFullMocks[0]?.action_type === 'resume_mock' ? (
-                    <View style={{ alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.24)' }}>
-                      <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1 }}>Paused • Resume Test</Text>
-                    </View>
-                  ) : null}
-                  {resolvedFullMocks[0]?.action_type === 'submitted_mock' ? (
-                    <View style={{ marginTop: 12, gap: 8 }}>
-                      <Pressable style={styles.registerButton} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'reattempt')}>
-                        <Text style={styles.registerButtonText}>Reattempt</Text>
-                      </Pressable>
-                      <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'result')}>
-                          <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
-                        </Pressable>
-                        <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(196,181,253,0.2)', borderWidth: 1, borderColor: 'rgba(196,181,253,0.32)' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(resolvedFullMocks[0], 'explanation')}>
-                          <Text style={{ color: '#F5F3FF', fontSize: 12, fontWeight: '700' }}>Explanation</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ) : (
-                    <Pressable style={styles.registerButton} onPress={() => handleMockItemAction(resolvedFullMocks[0])}>
-                      <Text style={styles.registerButtonText}>{resolvedFullMocks[0]?.cta_label || (resolvedFullMocks[0]?.action_type === 'resume_mock' ? 'Resume Test' : resolvedFullMocks[0]?.action_type === 'mock' ? 'Start Mock' : 'Open Library')}</Text>
-                    </Pressable>
-                  )}
-                </View>
-
-                <View style={styles.mockGrid}>
-                  {[
-                    ['clipboard-outline', '#7C3AED', 'Full Mock', '100 Qs | 90 mins', 'full'],
-                    ['book-outline', '#3B82F6', 'Subject', '30 Qs | 25 mins', 'subject'],
-                    ['layers-outline', '#8B5CF6', 'Topic', '10 Qs | 8 mins', 'topic'],
-                    ['time-outline', '#14B8A6', 'PYQ', 'Previous year Qs', 'pyq'],
-                  ].map(([icon, color, title, subtitle, viewKey]) => (
-                    <Pressable
-                      key={title}
-                      style={({ pressed }) => [
-                        styles.mockTypeCard,
-                        themeStyles.mockTypeCard,
-                        { width: mockTypeCardWidth, opacity: freeModeEnabled && viewKey !== (freeMockExperience.allowed_view || 'full') ? 0.68 : 1 },
-                        getCardPressState(pressed),
-                      ]}
-                      onPress={() => {
-                        if (freeModeEnabled && viewKey !== (freeMockExperience.allowed_view || 'full')) {
-                          setToastMessage(freeMockExperience.locked_message || 'This test type is locked in free mode.');
-                          return;
-                        }
-                        setMockView(viewKey);
-                      }}
-                    >
-                      <Ionicons name={icon} size={20} color={color} style={{ marginBottom: 8 }} />
-                      <Text style={[styles.mockTypeTitle, themeStyles.mockTypeTitle]}>{title}</Text>
-                        <Text style={[styles.mockTypeSubtitle, themeStyles.mockTypeSubtitle]}>
-                        {freeModeEnabled && viewKey !== (freeMockExperience.allowed_view || 'full')
-                          ? 'Premium only in Free Mode'
-                          : subtitle}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </>
+              <MockCenterCompactOverview
+                heroItem={mockHeroItem}
+                fullMocks={resolvedFullMocks}
+                previousAttempts={resolvedPreviousAttempts}
+                freeModeEnabled={freeModeEnabled}
+                freeMockExperience={freeMockExperience}
+                mockSearchQuery={mockSearchQuery}
+                setMockSearchQuery={setMockSearchQuery}
+                onTypeSelect={(viewKey) => {
+                  if (freeModeEnabled && viewKey !== (freeMockExperience.allowed_view || 'full')) {
+                    setToastMessage(freeMockExperience.locked_message || 'This test type is locked in free mode.');
+                    return;
+                  }
+                  setMockView(viewKey);
+                }}
+                onHeroPress={(item) => handleMockItemAction(item, item?.action_type === 'submitted_mock' ? 'result' : null)}
+                onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
+                onAttemptPress={(item) => handleMockItemAction(item, item?.action_type === 'submitted_mock' ? 'result' : null)}
+                onViewAllAttempts={() => setMockView('attempts')}
+              />
             )}
-            {isLockedFreeMockView ? (
+
+            {isMockSubscreen ? (
+              <>
+                <View style={styles.searchRow}>
+                  <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setMockView('overview')}>
+                    <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
+                    <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
+                  </Pressable>
+                  <View style={styles.searchWrap}>
+                    <TextInput
+                      style={[styles.searchInput, themeStyles.searchInput]}
+                      placeholder="Search Tests..."
+                      placeholderTextColor={palette.muted}
+                      value={mockSearchQuery}
+                      onChangeText={setMockSearchQuery}
+                    />
+                    <Ionicons name="search" size={18} color={palette.muted} style={styles.searchIcon} />
+                  </View>
+                </View>
+                {isLockedFreeMockView ? (
               <View style={{
                 borderRadius: 24,
                 padding: 20,
@@ -2853,7 +3507,7 @@ function AppBody({
                   </Pressable>
                 </View>
               </View>
-            ) : (
+                ) : (
               <MockCenterContent
                 branding={currentBranding}
                 mockView={mockView}
@@ -2869,7 +3523,9 @@ function AppBody({
                 onStartTest={handleMockItemAction}
                 onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
               />
-            )}
+                )}
+              </>
+            ) : null}
           </>
         )}
 
@@ -2956,11 +3612,15 @@ function AppBody({
           styles.tabBar,
           themeStyles.tabBar,
           {
-            left: compactTabBar ? 8 : 12,
-            right: compactTabBar ? 8 : 12,
-            bottom: Math.max(compactTabBar ? 8 : 12, insets.bottom ? insets.bottom + 4 : 12),
+            left: homeLikeTabBar ? 14 : (compactTabBar ? 8 : 12),
+            right: homeLikeTabBar ? 14 : (compactTabBar ? 8 : 12),
+            bottom: homeLikeTabBar ? (8 + insets.bottom) : Math.max(compactTabBar ? 8 : 12, insets.bottom ? insets.bottom + 4 : 12),
+            height: homeLikeTabBar || screen === 'profile' ? BOTTOM_NAV_H : undefined,
+            minHeight: homeLikeTabBar || screen === 'profile' ? BOTTOM_NAV_H : undefined,
+            borderRadius: homeLikeTabBar || screen === 'profile' ? 24 : undefined,
             paddingVertical: compactTabBar ? 8 : 10,
             paddingHorizontal: compactTabBar ? 4 : 6,
+            zIndex: homeLikeTabBar ? 40 : undefined,
           },
         ]}
       >
@@ -2969,7 +3629,12 @@ function AppBody({
           return (
             <Pressable
               key={key}
-              style={[styles.tabButton, active && styles.tabButtonActive, compactTabBar && styles.tabButtonCompact]}
+              style={[
+                styles.tabButton,
+                active && styles.tabButtonActive,
+                compactTabBar && styles.tabButtonCompact,
+                homeLikeTabBar && { minHeight: 50, height: 50, paddingVertical: 4, borderRadius: 18, width: active ? 52 : undefined },
+              ]}
               onPress={() => {
                 setScreen(key);
                 if (key === 'mock') {
@@ -2977,7 +3642,7 @@ function AppBody({
                 }
               }}
             >
-              <Ionicons name={icon} size={18} color={active ? '#311A8B' : palette.muted} />
+              <Ionicons name={icon} size={homeLikeTabBar ? 19 : 18} color={active ? '#311A8B' : palette.muted} />
               <Text
                 numberOfLines={1}
                 style={[
@@ -2985,10 +3650,14 @@ function AppBody({
                   themeStyles.tabLabel,
                   active && styles.tabLabelActive,
                   compactTabBar && styles.tabLabelCompact,
+                  homeLikeTabBar && { fontSize: 10.5, lineHeight: 12 },
                 ]}
               >
                 {label}
               </Text>
+              {homeLikeTabBar && active ? (
+                <View style={{ marginTop: 2, width: 18, height: 2, borderRadius: 999, backgroundColor: '#311A8B' }} />
+              ) : null}
             </Pressable>
           );
         })}
@@ -3000,7 +3669,15 @@ function AppBody({
           style={[
             styles.viniFabPulseWrap,
             {
-              bottom: Math.max(compactTabBar ? 76 : 82, insets.bottom ? insets.bottom + 72 : 82),
+              bottom: screen === 'home'
+                ? (80 + insets.bottom)
+                : (screen === 'practice'
+                  ? mentorFabBottomOffset
+                  : (screen === 'mock'
+                    ? mockFabBottomOffset
+                    : (screen === 'profile' ? (88 + insets.bottom) : viniBottomOffset))),
+              right: screen === 'home' || screen === 'practice' || screen === 'profile' ? 16 : 14,
+              zIndex: screen === 'home' || screen === 'practice' || screen === 'profile' ? 30 : undefined,
               transform: [{
                 translateY: -2,
               }, {
@@ -3015,6 +3692,7 @@ function AppBody({
           <Pressable
             style={({ pressed }) => [
               styles.viniFab,
+              (screen === 'home' || screen === 'practice') && { minHeight: ASK_VINI_H, height: ASK_VINI_H, minWidth: 130, width: 130, paddingHorizontal: 14, paddingVertical: 0 },
               getButtonPressState(pressed),
             ]}
             onPress={() => setViniVisible(true)}
@@ -3027,14 +3705,14 @@ function AppBody({
             />
             <View pointerEvents="none" style={styles.viniFabHighlight} />
             <View style={styles.viniFabContent}>
-              <Ionicons name="sparkles" size={18} color="#ffffff" />
-              <Text style={styles.viniFabText}>Ask Vini</Text>
+              <Ionicons name="sparkles" size={screen === 'home' || screen === 'practice' ? 15 : 18} color="#ffffff" />
+              <Text style={[styles.viniFabText, (screen === 'home' || screen === 'practice') && { fontSize: 13 }]}>Ask Vini</Text>
             </View>
           </Pressable>
         </Animated.View>
       )}
 
-      <Modal visible={!!practiceSession} animationType="slide">
+      <Modal visible={!!practiceSession} animationType="slide" onRequestClose={() => setPracticeSession(null)}>
         <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
           <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}>
             <View style={[styles.questionCard, themeStyles.questionCard, { paddingBottom: 16 }]}>
@@ -3205,13 +3883,23 @@ function AppBody({
         onRegisterViolation={() => mockAttempt?.id && registerMockViolation(mockAttempt.id)}
       />
 
-      {!!toastMessage && (
+      {!!(toastMessage || message) && (
         <View pointerEvents="none" style={styles.toastWrap}>
           <View style={[styles.toastCard, themeStyles.toastCard]}>
-            <Text style={[styles.toastText, themeStyles.toastText]}>{toastMessage}</Text>
+            <Text style={[styles.toastText, themeStyles.toastText]}>{toastMessage || message}</Text>
           </View>
         </View>
       )}
+
+      <NotificationsModalNative
+        visible={notificationsVisible}
+        palette={palette}
+        themeStyles={themeStyles}
+        notifications={notificationFeed}
+        unreadCount={unreadNotificationCount}
+        onClose={() => setNotificationsVisible(false)}
+        onOpenItem={handleNotificationPress}
+      />
 
       <ViniChatModalNative
         visible={viniVisible}
@@ -3225,7 +3913,100 @@ function AppBody({
         onSend={sendViniMessage}
         sending={viniSending}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+function NotificationsModalNative({ visible, palette, themeStyles, notifications, unreadCount, onClose, onOpenItem }) {
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.viniSheetWrap}>
+          <View style={[styles.viniSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+            <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.viniEyebrow, { color: palette.accent }]}>Notification Center</Text>
+                <Text style={[styles.viniTitle, { color: palette.textStrong }]}>Notifications</Text>
+                <Text style={[styles.viniIntroSubtext, { color: palette.textSoft, marginTop: 4 }]}>
+                  {unreadCount > 0 ? `${unreadCount} new update${unreadCount === 1 ? '' : 's'}` : 'You are all caught up.'}
+                </Text>
+              </View>
+              <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={onClose}>
+                <Ionicons name="close-outline" size={20} color={palette.textStrong} />
+              </Pressable>
+            </View>
+
+            <ScrollView style={styles.viniMessages} contentContainerStyle={[styles.viniMessagesContent, { gap: 12 }]} showsVerticalScrollIndicator={false}>
+              {!notifications.length ? (
+                <View style={[styles.viniIntroCard, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                  <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>No notifications yet.</Text>
+                  <Text style={[styles.viniIntroSubtext, { color: palette.textSoft }]}>Admin announcements and in-app updates will appear here.</Text>
+                </View>
+              ) : notifications.map((item) => {
+                const tone = getNotificationToneMeta(item?.type);
+                const hasAction = Boolean(`${item?.action_url || ''}`.trim());
+
+                return (
+                  <Pressable
+                    key={String(item?.id || `${item?.title || 'notification'}-${item?.type || 'info'}`)}
+                    style={({ pressed }) => [
+                      {
+                        borderRadius: 20,
+                        padding: 14,
+                        borderWidth: 1,
+                        borderColor: palette.borderStrong,
+                        backgroundColor: palette.panelSoft,
+                      },
+                      getCardPressState(pressed),
+                    ]}
+                    disabled={!hasAction}
+                    onPress={() => onOpenItem(item)}
+                  >
+                    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+                      <View style={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: 14,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: tone.background,
+                      }}>
+                        <Ionicons name={tone.icon} size={20} color={tone.accent} />
+                      </View>
+                      <View style={{ flex: 1, gap: 8 }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+                          <Text style={{ flex: 1, color: palette.textStrong, fontSize: 15, lineHeight: 20, fontWeight: '800' }}>
+                            {item?.title || 'Notification'}
+                          </Text>
+                          <View style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            backgroundColor: tone.background,
+                          }}>
+                            <Text style={{ color: tone.accent, fontSize: 10, fontWeight: '800' }}>{labelize(item?.type || 'info')}</Text>
+                          </View>
+                        </View>
+                        <Text style={{ color: palette.textSoft, fontSize: 13, lineHeight: 19 }}>
+                          {item?.body || 'No details available for this update.'}
+                        </Text>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                          <Text style={{ color: palette.muted, fontSize: 12, fontWeight: '600' }}>
+                            {hasAction ? 'Tap to open' : 'In-app update'}
+                          </Text>
+                          {hasAction ? <Ionicons name="chevron-forward-outline" size={16} color={palette.textSoft} /> : null}
+                        </View>
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -3268,12 +4049,69 @@ function CommunityScreen({
   onToggleUpvote,
   onToggleSolved,
   onSubmitReply,
+  onDownvoteComingSoon,
 }) {
   const { width: screenWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
   const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
   const filteredTags = useMemo(() => communityTagOptions.filter((tag) => tag.toLowerCase().includes((composer.tagSearch || '').trim().toLowerCase())), [composer.tagSearch]);
+  const visibleCommunityItems = useMemo(() => items
+    .filter(isMeaningfulCommunityPost)
+    .slice()
+    .sort((a, b) => getCommunityItemTimestamp(b) - getCommunityItemTimestamp(a)), [items]);
+  const communityFeedFilterOptions = useMemo(() => getCommunityFeedFilterOptions(visibleCommunityItems), [visibleCommunityItems]);
+  const communityBottomSpace = 125 + insets.bottom;
+  const replyInputMinHeight = 44;
+  const replyInputMaxHeight = 136;
+  const feedListRef = useRef(null);
+  const previousTopItemRef = useRef(null);
+  const [isReplyKeyboardVisible, setIsReplyKeyboardVisible] = useState(false);
+  const [replyInputHeight, setReplyInputHeight] = useState(replyInputMinHeight);
+  const communityReplyDockBottom = isReplyKeyboardVisible ? 8 : (88 + insets.bottom);
+  const communityReplyBarHeight = Math.max(56, replyInputHeight + 16);
+  const communityReplyPreviewBottom = communityReplyDockBottom + communityReplyBarHeight + 8;
+  const communityThreadBottomPadding = communityReplyDockBottom + communityReplyBarHeight + (replyDraft.imagePreview ? 168 : 20);
+  const closeCommunityThread = () => {
+    setThread(null);
+    setReplyDraft({ text: '', image: null, imagePreview: '' });
+  };
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSubscription = Keyboard.addListener(showEvent, () => {
+      setIsReplyKeyboardVisible(true);
+    });
+    const hideSubscription = Keyboard.addListener(hideEvent, () => {
+      setIsReplyKeyboardVisible(false);
+    });
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (thread || !visibleCommunityItems.length) return;
+
+    const topItemId = String(visibleCommunityItems[0]?.id || '');
+    if (!topItemId || previousTopItemRef.current === topItemId) return;
+    previousTopItemRef.current = topItemId;
+
+    requestAnimationFrame(() => {
+      if (typeof feedListRef.current?.scrollToOffset === 'function') {
+        feedListRef.current.scrollToOffset({ offset: 0, animated: true });
+        return;
+      }
+      if (typeof feedListRef.current?.scrollTo === 'function') {
+        feedListRef.current.scrollTo({ y: 0, animated: true });
+      }
+    });
+  }, [thread, visibleCommunityItems]);
 
   useEffect(() => {
     if (thread?.doubt?.id) {
@@ -3281,13 +4119,19 @@ function CommunityScreen({
     }
   }, [threadSort]);
 
+  useEffect(() => {
+    if (!replyDraft.text.trim()) {
+      setReplyInputHeight(replyInputMinHeight);
+    }
+  }, [replyDraft.text]);
+
   const renderFeedCard = ({ item }) => (
     <CommunityDoubtCard
       doubt={item}
       palette={palette}
-      themeStyles={themeStyles}
       onOpen={() => onOpenThread(item.id, threadSort)}
       onUpvote={() => onToggleUpvote({ doubtId: item.id })}
+      onDownvote={onDownvoteComingSoon}
     />
   );
 
@@ -3295,60 +4139,47 @@ function CommunityScreen({
     <CommunityReplyCard
       reply={item}
       palette={palette}
-      themeStyles={themeStyles}
       onUpvote={() => onToggleUpvote({ replyId: item.id })}
+      onDownvote={onDownvoteComingSoon}
     />
   );
 
   return (
-    <View style={[styles.communityScreen, { paddingHorizontal: contentPadding, width: '100%', maxWidth: isTablet ? 860 : undefined, alignSelf: 'center' }]}>
+    <View style={[styles.communityScreen, { backgroundColor: palette.appBg, paddingHorizontal: contentPadding, paddingTop: 0, width: '100%', maxWidth: isTablet ? 860 : undefined, alignSelf: 'center' }]}>
         <View style={styles.communityHeading}>
           <AppPageBannerNative
             title="Community"
-            subtitle="Ask doubt and keep track of discussions."
+            subtitle=""
             branding={branding}
-            tone="soft"
+            tone="home"
+            rightContent={<HeaderThemeToggleButton />}
             bleed
             bleedInset={contentPadding}
             subtitleLines={1}
             icon="people-outline"
+            heightOverride={46}
+            titleFontSize={20}
+            titleFontWeight="800"
+            innerPaddingVertical={4}
+            marginBottomOverride={0}
           />
         </View>
 
       {thread ? (
         <View style={styles.communityBackRow}>
-          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => {
-            setThread(null);
-            setReplyDraft({ text: '', image: null, imagePreview: '' });
-          }}>
+          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={closeCommunityThread}>
             <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
             <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
           </Pressable>
         </View>
       ) : null}
 
-      {!thread && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.communityFilterRow}>
-          {communityFilterOptions.map(([value, label]) => (
-            <Pressable
-              key={value}
-              style={[
-                styles.communityFilterChip,
-                {
-                  backgroundColor: filter === value ? palette.accentSoft : palette.panel,
-                  borderColor: palette.borderStrong,
-                },
-              ]}
-              onPress={() => setFilter(value)}
-            >
-              <Text style={[styles.communityFilterChipText, { color: filter === value ? palette.textStrong : palette.textSoft }]}>{label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      )}
-
       {thread ? (
-        <View style={styles.communityThreadContainer}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 8) : 0}
+          style={styles.communityThreadContainer}
+        >
           {threadLoading ? (
             <View style={styles.communityLoadingWrap}>
               <ActivityIndicator color={palette.accent} />
@@ -3356,10 +4187,11 @@ function CommunityScreen({
           ) : (
             <>
               <FlatList
+                style={styles.communityThreadListView}
                 data={thread.replies}
                 keyExtractor={(item) => item.id}
                 renderItem={renderReplyCard}
-                contentContainerStyle={styles.communityThreadList}
+                contentContainerStyle={[styles.communityThreadList, { paddingBottom: communityThreadBottomPadding }]}
                 ListHeaderComponent={(
                   <View>
                     <CommunityDoubtCard
@@ -3398,13 +4230,31 @@ function CommunityScreen({
                 ) : null}
               />
 
-              <View style={[styles.communityReplyBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+              {replyDraft.imagePreview ? (
+                <View style={[styles.communityReplyPreview, { bottom: communityReplyPreviewBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+                  <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
+                  <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '' }))}>
+                    <Ionicons name="close" size={14} color={palette.textStrong} />
+                  </Pressable>
+                </View>
+              ) : null}
+
+              <View style={[styles.communityReplyBar, { bottom: communityReplyDockBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
                 <TextInput
-                  style={[styles.communityReplyInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                  style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
                   placeholder="Write a reply"
                   placeholderTextColor={palette.muted}
+                  multiline
+                  blurOnSubmit={false}
+                  textAlignVertical="top"
+                  scrollEnabled={replyInputHeight >= replyInputMaxHeight}
                   value={replyDraft.text}
                   onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
+                  onContentSizeChange={(event) => {
+                    const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
+                    const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
+                    setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
+                  }}
                 />
                 <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
                   <Ionicons name="image-outline" size={20} color={palette.textStrong} />
@@ -3413,55 +4263,81 @@ function CommunityScreen({
                   <Ionicons name="send" size={16} color={palette.inverse} />
                 </Pressable>
               </View>
-
-              {replyDraft.imagePreview ? (
-                <View style={[styles.communityReplyPreview, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
-                  <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
-                  <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '' }))}>
-                    <Ionicons name="close" size={14} color={palette.textStrong} />
-                  </Pressable>
-                </View>
-              ) : null}
             </>
           )}
-        </View>
+        </KeyboardAvoidingView>
       ) : (
         <>
-          {loading ? (
-            <FlatList
-              data={communitySkeletonItems}
-              keyExtractor={(item) => item.id}
-              renderItem={() => <View style={[styles.communitySkeletonCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]} />}
-              contentContainerStyle={styles.communityFeedList}
-            />
-          ) : error ? (
-            <View style={styles.communityEmptyState}>
-              <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>Could not load doubts</Text>
-              <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>{error}</Text>
-              <Pressable style={[styles.communityRetryButton, { backgroundColor: palette.accent }]} onPress={onRetry}>
-                <Text style={styles.communityRetryButtonText}>Retry</Text>
-              </Pressable>
-            </View>
-          ) : !items.length ? (
-            <View style={styles.communityEmptyState}>
-              <Ionicons name="people-outline" size={48} color={palette.muted} />
-              <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>No doubts yet</Text>
-              <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>Start the first thread from the plus button below.</Text>
-            </View>
-          ) : (
-            <FlatList
-              data={items}
-              keyExtractor={(item) => item.id}
-              renderItem={renderFeedCard}
-              contentContainerStyle={styles.communityFeedList}
-              onEndReached={onLoadMore}
-              onEndReachedThreshold={0.35}
-              ListFooterComponent={loadingMore ? <Text style={[styles.communityLoadingMoreText, { color: palette.muted }]}>Loading more...</Text> : <View style={styles.communityListSpacer} />}
-            />
-          )}
+          <ScrollView
+            ref={feedListRef}
+            contentContainerStyle={[styles.communityBodyContent, { paddingBottom: communityBottomSpace }]}
+            showsVerticalScrollIndicator={false}
+            style={styles.communityFeedFlatList}
+            scrollEventThrottle={16}
+            onScroll={(event) => {
+              const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+              const threshold = 120;
+              if ((contentOffset.y + layoutMeasurement.height + threshold) >= contentSize.height) {
+                onLoadMore?.();
+              }
+            }}
+          >
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.communityFilterScroller} contentContainerStyle={styles.communityFilterRow}>
+              {communityFeedFilterOptions.map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  style={[
+                    styles.communityFilterChip,
+                    {
+                      backgroundColor: filter === value ? '#6D28D9' : '#FFFFFF',
+                      borderColor: filter === value ? '#6D28D9' : '#E5E7EB',
+                    },
+                  ]}
+                  onPress={() => setFilter(value)}
+                >
+                  <Text style={[styles.communityFilterChipText, { color: filter === value ? '#FFFFFF' : '#64748B' }]}>{label}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
 
-          <Pressable style={[styles.communityFab, { backgroundColor: palette.accent }]} onPress={() => setComposerVisible(true)}>
-            <Ionicons name="add" size={28} color={palette.inverse} />
+            {loading ? (
+              communitySkeletonItems.map((item) => (
+                <View key={item.id} style={[styles.communitySkeletonCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]} />
+              ))
+            ) : error ? (
+              <View style={styles.communityEmptyState}>
+                <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>Could not load doubts</Text>
+                <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>{error}</Text>
+                <Pressable style={[styles.communityRetryButton, { backgroundColor: palette.accent }]} onPress={onRetry}>
+                  <Text style={styles.communityRetryButtonText}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : !visibleCommunityItems.length ? (
+              <View style={styles.communityEmptyState}>
+                <Ionicons name="people-outline" size={48} color={palette.muted} />
+                <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>No doubts yet</Text>
+                <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>Ask the community and get help.</Text>
+                <Pressable style={[styles.communityRetryButton, { backgroundColor: palette.accent }]} onPress={() => setComposerVisible(true)}>
+                  <Text style={styles.communityRetryButtonText}>Ask Doubt</Text>
+                </Pressable>
+              </View>
+            ) : (
+              visibleCommunityItems.map((item) => (
+                <CommunityDoubtCard
+                  key={item.id}
+                  doubt={item}
+                  palette={palette}
+                  onOpen={() => onOpenThread(item.id, threadSort)}
+                  onUpvote={() => onToggleUpvote({ doubtId: item.id })}
+                  onDownvote={onDownvoteComingSoon}
+                />
+              ))
+            )}
+            {loadingMore ? <Text style={[styles.communityLoadingMoreText, { color: palette.muted }]}>Loading more...</Text> : <View style={styles.communityListSpacer} />}
+          </ScrollView>
+
+          <Pressable style={[styles.communityFab, { backgroundColor: palette.accent, borderColor: palette.borderStrong }]} onPress={() => setComposerVisible(true)}>
+            <Ionicons name="add" size={24} color={palette.inverse} />
           </Pressable>
         </>
       )}
@@ -3642,9 +4518,61 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
   );
 }
 
+function formatProfilePlanLabel(planType) {
+  const normalized = String(planType || '').toLowerCase();
+
+  if (normalized === 'premium') return 'Premium';
+  if (normalized === 'free') return 'Free';
+  if (normalized === 'trial') return 'Trial';
+
+  return normalized ? capitalize(normalized) : '--';
+}
+
+function formatProfileDateLabel(value) {
+  if (!value) {
+    return '--';
+  }
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return '--';
+  }
+
+  return parsed.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function getProfileDailyLimitLabel(planRule = {}) {
+  const subjectLimit = Number(planRule?.daily_subject_practice_limit || 0);
+  const randomLimit = Number(planRule?.daily_random_practice_limit || 0);
+  const mockLimit = Number(planRule?.daily_mock_limit || 0);
+  const weeklyMockLimit = Number(planRule?.weekly_mock_limit || 0);
+
+  if (subjectLimit > 0) return `${subjectLimit} Q/Day`;
+  if (randomLimit > 0) return `${randomLimit} Q/Day`;
+  if (mockLimit > 0) return `${mockLimit} Mock/Day`;
+  if (weeklyMockLimit > 0) return `${weeklyMockLimit} Mock/Week`;
+
+  return '--';
+}
+
+function buildProfileWebUrl(path) {
+  const trimmed = String(API_BASE_URL || '').trim();
+
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+
+  try {
+    return new URL(path, trimmed).toString();
+  } catch {
+    return null;
+  }
+}
+
 function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onOpenUpgrade, onToast, branding = null }) {
   const { width: screenWidth } = useWindowDimensions();
-  const { palette, themeStyles } = useThemeMode();
+  const insets = useSafeAreaInsets();
+  const { palette, themeStyles, theme } = useThemeMode();
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
   const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
@@ -3672,10 +4600,116 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
     confirm_password: '',
   });
   const [passwordErrors, setPasswordErrors] = useState({});
+  const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
 
   const isPremium = bootstrap.user.plan_type === 'premium';
   const examOptions = getMobileProfileExamOptions(bootstrap);
   const districtOptions = useMemo(() => profileStateDistricts[profileForm.state] || [], [profileForm.state]);
+  const resolvedContentPadding = 16;
+  const isDarkTheme = theme === 'dark';
+  const planLabel = formatProfilePlanLabel(bootstrap.user.plan_type);
+  const planEndsAt = formatProfileDateLabel(bootstrap.user.premium_ends_at || bootstrap.user.trial_ends_at || null);
+  const coinsBalance = Math.max(0, Number(bootstrap.wallet?.coins_balance ?? bootstrap.referral?.coins ?? 0));
+  const coinsLine = `${coinsBalance} coin${coinsBalance === 1 ? '' : 's'} left`;
+  const dailyLimitLabel = getProfileDailyLimitLabel(bootstrap.plan_rule);
+  const termsUrl = buildProfileWebUrl('/terms-and-conditions');
+  const privacyUrl = buildProfileWebUrl('/privacy-policy');
+  const supportEmail = `${branding?.support_email || bootstrap?.platform?.branding?.support_email || ''}`.trim();
+  const supportWhatsapp = `${branding?.support_whatsapp || bootstrap?.platform?.branding?.support_whatsapp || ''}`.trim();
+  const faqUrl = `${branding?.faq_url || bootstrap?.platform?.branding?.faq_url || ''}`.trim();
+  const supportWhatsappUrl = supportWhatsapp
+    ? `https://wa.me/${supportWhatsapp.replace(/\D+/g, '')}`
+    : '';
+  const neutralCardStyle = {
+    backgroundColor: palette.panel,
+    borderColor: palette.borderStrong,
+    shadowColor: palette.textStrong,
+  };
+  const heroCardStyle = {
+    backgroundColor: palette.panel,
+    borderColor: palette.borderStrong,
+    shadowColor: palette.textStrong,
+  };
+  const heroMetaCardStyle = {
+    backgroundColor: palette.panelSoft,
+    borderColor: palette.borderStrong,
+  };
+  const heroBadgeStyle = {
+    backgroundColor: isDarkTheme ? 'rgba(245,158,11,0.18)' : '#FEF3C7',
+  };
+  const heroBadgeTextColor = isDarkTheme ? '#FCD34D' : '#B45309';
+  const heroActionButtonStyle = {
+    backgroundColor: isDarkTheme ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
+    borderColor: isDarkTheme ? 'rgba(216,180,254,0.32)' : '#D8B4FE',
+  };
+  const heroActionTextColor = isDarkTheme ? '#C4B5FD' : '#7C3AED';
+  const summaryCardStyle = {
+    backgroundColor: isDarkTheme ? 'rgba(249,115,22,0.12)' : '#FFF7ED',
+    borderColor: isDarkTheme ? 'rgba(249,115,22,0.24)' : '#FED7AA',
+    shadowColor: isDarkTheme ? '#000000' : '#FDBA74',
+  };
+  const summaryBlockStyle = {
+    backgroundColor: isDarkTheme ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.72)',
+    borderColor: isDarkTheme ? 'rgba(249,115,22,0.18)' : '#FED7AA',
+  };
+  const summaryLabelColor = isDarkTheme ? '#FDBA74' : '#9A3412';
+  const destructiveButtonStyle = {
+    backgroundColor: palette.panel,
+    borderColor: '#EF4444',
+  };
+  const modalSurfaceStyle = {
+    backgroundColor: palette.panel,
+    borderColor: palette.borderStrong,
+  };
+  const modalCancelButtonStyle = {
+    backgroundColor: palette.panelSoft,
+    borderColor: palette.borderStrong,
+  };
+
+  const openExternalUrl = async (url, fallbackMessage) => {
+    if (!url) {
+      onToast(fallbackMessage);
+      return;
+    }
+
+    try {
+      await Linking.openURL(url);
+    } catch (error) {
+      onToast(error.message || fallbackMessage);
+    }
+  };
+
+  const handleContactSupport = () => {
+    if (supportWhatsappUrl) {
+      openExternalUrl(supportWhatsappUrl, 'Support contact is not configured yet.');
+      return;
+    }
+
+    if (supportEmail) {
+      openExternalUrl(`mailto:${supportEmail}`, 'Support contact is not configured yet.');
+      return;
+    }
+
+    onToast('Support contact is not configured yet.');
+  };
+
+  const handleReportIssue = () => {
+    if (supportEmail) {
+      openExternalUrl(`mailto:${supportEmail}?subject=${encodeURIComponent('Vertex Exam App Issue')}`, 'Issue reporting is not configured yet.');
+      return;
+    }
+
+    onToast('Issue reporting is not configured yet.');
+  };
+
+  const handleLogoutConfirm = async () => {
+    try {
+      await onLogout();
+      setLogoutConfirmVisible(false);
+    } catch {
+      setLogoutConfirmVisible(false);
+    }
+  };
 
   useEffect(() => {
     setOpenDropdown(null);
@@ -3689,6 +4723,19 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
       } : current);
     }
   }, [districtOptions, profileForm.district]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || subScreen === 'main') {
+      return undefined;
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSubScreen('main');
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [subScreen]);
 
   const toggleAccordion = (value) => {
     setOpenAccordion((current) => current === value ? null : value);
@@ -3775,11 +4822,17 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
           title="Profile"
           subtitle="Manage your account."
           branding={branding}
-          tone="soft"
+          tone="profile"
+          rightContent={<HeaderThemeToggleButton />}
           bleed
-          bleedInset={contentPadding}
+          bleedInset={resolvedContentPadding}
           subtitleLines={1}
           icon="person-outline"
+          heightOverride={46}
+          titleFontSize={20}
+          titleFontWeight="800"
+          innerPaddingVertical={4}
+          marginBottomOverride={0}
         />
         <View style={styles.profileSubHeader}>
           <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
@@ -3850,11 +4903,17 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
           title="Security"
           subtitle="Manage your account."
           branding={branding}
-          tone="soft"
+          tone="profile"
+          rightContent={<HeaderThemeToggleButton />}
           bleed
-          bleedInset={contentPadding}
+          bleedInset={resolvedContentPadding}
           subtitleLines={1}
           icon="shield-checkmark-outline"
+          heightOverride={46}
+          titleFontSize={20}
+          titleFontWeight="800"
+          innerPaddingVertical={4}
+          marginBottomOverride={0}
         />
         <View style={styles.profileSubHeader}>
           <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
@@ -3886,124 +4945,258 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
   }
 
   return (
-    <View style={styles.profileScreen}>
+    <View style={[styles.profileScreen, { gap: 10, paddingBottom: 0 }]}>
       <AppPageBannerNative
         title="Profile"
         subtitle="Manage your account."
         branding={branding}
-        tone="soft"
+        tone="profile"
+        rightContent={<HeaderThemeToggleButton />}
         bleed
-        bleedInset={contentPadding}
+        bleedInset={resolvedContentPadding}
         subtitleLines={1}
         icon="person-outline"
+        heightOverride={46}
+        titleFontSize={20}
+        titleFontWeight="800"
+        innerPaddingVertical={4}
+        marginBottomOverride={0}
       />
-      <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-        <View style={styles.profileHeaderRow}>
+      <View
+        style={[
+          styles.profileCard,
+          {
+            minHeight: 112,
+            borderRadius: 22,
+            padding: 14,
+            ...heroCardStyle,
+          },
+        ]}
+      >
+        <View style={[styles.profileHeaderRow, { alignItems: 'center', gap: 12 }]}>
           <ProfileAvatarNative avatarUrl={avatarPreview} name={bootstrap.user.name} onPress={pickProfileImage} palette={palette} />
-          <View style={{ flex: 1 }}>
-            <View style={styles.profileHeaderTop}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.profileHeaderName, { color: palette.textStrong }]} numberOfLines={1}>{bootstrap.user.name}</Text>
-                <Text style={[styles.profileSecondaryText, { color: palette.textSoft }]}>{bootstrap.user.selected_exam || 'Competitive Exam'} Aspirant</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={[styles.profileHeaderName, { color: palette.textStrong, fontSize: 20, fontWeight: '900', lineHeight: 24 }]}>
+              {bootstrap.user.name}
+            </Text>
+            <Text numberOfLines={1} style={[styles.profileSecondaryText, { color: palette.textSoft, fontSize: 12.5, lineHeight: 16, marginTop: 2 }]}>
+              {(bootstrap.user.selected_exam || 'Competitive Exam')} Aspirant
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <View style={[styles.profilePremiumBadge, heroBadgeStyle, { minHeight: 24, paddingHorizontal: 10, paddingVertical: 0, justifyContent: 'center' }]}>
+                <Text style={[styles.profilePremiumBadgeText, { color: heroBadgeTextColor, fontSize: 11, fontWeight: '800' }]}>
+                  {isPremium ? 'Premium User' : `${planLabel} Plan`}
+                </Text>
               </View>
-              {isPremium ? (
-                <View style={[styles.profilePremiumBadge, { backgroundColor: palette.accentSoft }]}>
-                  <Text style={[styles.profilePremiumBadgeText, { color: palette.textStrong }]}>Premium User</Text>
-                </View>
-              ) : (
-                <Pressable style={({ pressed }) => [styles.profileUpgradeButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => onOpenUpgrade?.()}>
-                  <Text style={[styles.profileUpgradeText, { color: palette.textStrong }]}>Manage Plan</Text>
-                </Pressable>
-              )}
+              <View style={[styles.profileCoinsRow, { marginTop: 0, gap: 5 }]}>
+                <Ionicons name="cash-outline" size={13} color="#F59E0B" />
+                <Text style={[styles.profileCoinsText, { color: palette.textSoft, fontSize: 12, lineHeight: 16 }]}>
+                  {coinsLine}
+                </Text>
+              </View>
             </View>
-
-            {isPremium ? (
-              <View style={styles.profileCoinsRow}>
-                <Ionicons name="wallet-outline" size={14} color={palette.textSoft} />
-                <Text style={[styles.profileCoinsText, { color: palette.textSoft }]}>{bootstrap.referral.coins} Coins | Daily Usage: -5/day</Text>
-              </View>
-            ) : null}
+          </View>
+          <View
+            style={{
+              width: 108,
+              minHeight: 84,
+              borderRadius: 18,
+              borderWidth: 1,
+              paddingHorizontal: 10,
+              paddingVertical: 10,
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              ...heroMetaCardStyle,
+            }}
+          >
+            <Ionicons name={isPremium ? 'sparkles' : 'shield-half-outline'} size={20} color="#7C3AED" />
+            <View style={{ alignItems: 'center', gap: 2 }}>
+              <Text style={{ color: palette.textSoft, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                Valid Till
+              </Text>
+              <Text style={{ color: palette.textStrong, fontSize: 12.5, fontWeight: '800', textAlign: 'center' }}>
+                {planEndsAt}
+              </Text>
+            </View>
+            <Pressable
+              style={({ pressed }) => [
+                styles.profileUpgradeButton,
+                {
+                  width: '100%',
+                  minHeight: 30,
+                  borderRadius: 12,
+                  paddingHorizontal: 10,
+                  paddingVertical: 0,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  ...heroActionButtonStyle,
+                },
+                getButtonPressState(pressed),
+              ]}
+              onPress={() => onOpenUpgrade?.()}
+            >
+              <Text style={[styles.profileUpgradeText, { color: heroActionTextColor, fontSize: 11.5, fontWeight: '800' }]}>
+                {bootstrap.upgrade?.cta_label || 'Manage Plan'}
+              </Text>
+            </Pressable>
           </View>
         </View>
       </View>
 
-      <ProfileAccordionNative title="My Stats" open={openAccordion === 'stats'} onToggle={() => toggleAccordion('stats')} palette={palette}>
-        <View style={styles.profileStatsList}>
+      <View
+        style={[
+          styles.profileCard,
+          {
+            minHeight: 78,
+            borderRadius: 20,
+            paddingHorizontal: 12,
+            paddingVertical: 12,
+            ...summaryCardStyle,
+          },
+        ]}
+      >
+        <View style={{ flexDirection: 'row', gap: 10 }}>
           {[
-            ['flame-outline', `${bootstrap.overview.streak} Day Streak`],
-            ['book-outline', `${bootstrap.overview.attempted} Questions Solved`],
-            ['checkbox-outline', `Accuracy: ${bootstrap.overview.accuracy}%`],
-          ].map(([icon, label]) => (
-            <View key={label} style={styles.profileStatRow}>
-              <Ionicons name={icon} size={16} color={palette.accent} />
-              <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>{label}</Text>
+            ['wallet-outline', 'Coins Left', `${coinsBalance}`],
+            ['shield-checkmark-outline', 'Plan Status', planLabel],
+            ['speedometer-outline', 'Daily Limit', dailyLimitLabel],
+          ].map(([icon, label, value]) => (
+            <View
+              key={label}
+              style={{
+                flex: 1,
+                minHeight: 54,
+                borderRadius: 16,
+                borderWidth: 1,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                justifyContent: 'space-between',
+                ...summaryBlockStyle,
+              }}
+            >
+              <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(249,115,22,0.12)' }}>
+                <Ionicons name={icon} size={14} color="#EA580C" />
+              </View>
+              <Text numberOfLines={1} style={{ color: summaryLabelColor, fontSize: 10, fontWeight: '700', marginTop: 6 }}>
+                {label}
+              </Text>
+              <Text numberOfLines={1} style={{ color: palette.textStrong, fontSize: 13.5, fontWeight: '800', marginTop: 2 }}>
+                {value || '--'}
+              </Text>
             </View>
           ))}
-          <View style={[styles.profileProgressTrack, { backgroundColor: palette.panelSoft }]}>
-            <View style={[styles.profileProgressFill, { width: `${Math.min(100, bootstrap.overview.accuracy)}%`, backgroundColor: palette.accent }]} />
-          </View>
         </View>
-      </ProfileAccordionNative>
+      </View>
 
-      <ProfileSectionNative title="Account" palette={palette}>
-        <ProfileListRowNative icon="create-outline" label="Edit Profile" palette={palette} onPress={() => setSubScreen('edit')} />
-        <ProfileListRowNative icon="key-outline" label="Change Password" palette={palette} onPress={() => setSubScreen('password')} border />
+      <ProfileSectionNative
+        title="Account"
+        palette={palette}
+        style={{ minHeight: 104, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <ProfileListRowNative icon="create-outline" label="Edit Profile" palette={palette} onPress={() => setSubScreen('edit')} iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
+        <ProfileListRowNative icon="key-outline" label="Change Password" palette={palette} onPress={() => setSubScreen('password')} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
       </ProfileSectionNative>
 
-      <ProfileAccordionNative title="Learning Experience" open={openAccordion === 'learning'} onToggle={() => toggleAccordion('learning')} palette={palette}>
-        <View style={styles.profileLearningRow}>
-          <View style={styles.profileLearningLabelWrap}>
-            <Ionicons name={muteVoiceAssistant ? 'volume-mute-outline' : 'volume-high-outline'} size={18} color={palette.textStrong} />
-            <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>Voice Assistant</Text>
-          </View>
-          <Pressable style={({ pressed }) => [styles.profileToggle, { backgroundColor: muteVoiceAssistant ? palette.accent : palette.panelSoft }, getButtonPressState(pressed)]} onPress={() => setMuteVoiceAssistant((current) => !current)}>
-            <View style={[styles.profileToggleKnob, { alignSelf: muteVoiceAssistant ? 'flex-end' : 'flex-start' }]} />
-          </Pressable>
-        </View>
-        <View style={styles.profileLearningRow}>
-          <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>Playback Speed</Text>
-          <View style={styles.profileSpeedGroup}>
-            {['0.75x', '1x', '1.5x'].map((speed) => (
+      <ProfileSectionNative
+        title="Support"
+        palette={palette}
+        style={{ minHeight: 122, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <ProfileListRowNative icon="chatbubble-ellipses-outline" label="Contact Support" palette={palette} onPress={handleContactSupport} iconColor="#2563EB" textColor={palette.textStrong} minHeight={34} fontSize={13} />
+        <ProfileListRowNative icon="alert-circle-outline" label="Report an Issue" palette={palette} onPress={handleReportIssue} border iconColor="#EA580C" textColor={palette.textStrong} minHeight={34} fontSize={13} />
+        <ProfileListRowNative icon="help-circle-outline" label="FAQ" palette={palette} onPress={() => openExternalUrl(faqUrl, 'FAQ is not configured yet.')} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={34} fontSize={13} />
+      </ProfileSectionNative>
+
+      <ProfileSectionNative
+        title="About"
+        palette={palette}
+        style={{ minHeight: 104, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <ProfileListRowNative icon="information-circle-outline" label={`Version ${profileVersion}`} palette={palette} onPress={() => onToast(`App version ${profileVersion}`)} iconColor={palette.textSoft} textColor={palette.text} minHeight={30} fontSize={12.5} chevronSize={17} />
+        <ProfileListRowNative icon="document-text-outline" label="Terms & Conditions" palette={palette} onPress={() => openExternalUrl(termsUrl, 'Terms page is not available.')} border iconColor="#7C3AED" textColor={palette.text} minHeight={30} fontSize={12.5} chevronSize={17} />
+        {privacyUrl ? (
+          <ProfileListRowNative icon="shield-checkmark-outline" label="Privacy Policy" palette={palette} onPress={() => openExternalUrl(privacyUrl, 'Privacy policy is not available.')} border iconColor={palette.textSoft} textColor={palette.text} minHeight={30} fontSize={12.5} chevronSize={17} />
+        ) : null}
+      </ProfileSectionNative>
+
+      <Pressable
+        style={({ pressed }) => [
+          {
+            minHeight: 42,
+            borderRadius: 14,
+            borderWidth: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            marginTop: 0,
+            marginBottom: 10,
+            ...destructiveButtonStyle,
+          },
+          getButtonPressState(pressed),
+        ]}
+        onPress={() => setLogoutConfirmVisible(true)}
+      >
+        <Ionicons name="log-out-outline" size={18} color="#DC2626" />
+        <Text style={{ color: '#DC2626', fontSize: 14, fontWeight: '700' }}>Logout</Text>
+      </Pressable>
+
+      <Modal visible={logoutConfirmVisible} transparent animationType="fade" onRequestClose={() => setLogoutConfirmVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.44)', justifyContent: 'center', paddingHorizontal: 24 }}>
+          <View style={{ borderRadius: 22, padding: 18, borderWidth: 1, ...modalSurfaceStyle }}>
+            <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '800' }}>Logout?</Text>
+            <Text style={{ color: palette.textSoft, fontSize: 13.5, lineHeight: 20, marginTop: 8 }}>
+              Are you sure you want to logout?
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
               <Pressable
-                key={speed}
                 style={({ pressed }) => [
-                  styles.profileSpeedChip,
                   {
-                    backgroundColor: playbackSpeed === speed ? palette.accentSoft : palette.panelSoft,
-                    borderColor: palette.borderStrong,
+                    flex: 1,
+                    height: 42,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    ...modalCancelButtonStyle,
                   },
                   getButtonPressState(pressed),
                 ]}
-                onPress={() => setPlaybackSpeed(speed)}
+                onPress={() => setLogoutConfirmVisible(false)}
               >
-                <Text style={[styles.profileSpeedChipText, { color: palette.textStrong }]}>{speed}</Text>
+                <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: '700' }}>Cancel</Text>
               </Pressable>
-            ))}
+              <Pressable
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    height: 42,
+                    borderRadius: 14,
+                    backgroundColor: '#DC2626',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: busy ? 0.6 : 1,
+                  },
+                  getButtonPressState(pressed),
+                ]}
+                disabled={busy}
+                onPress={handleLogoutConfirm}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' }}>
+                  {busy ? 'Logging out...' : 'Logout'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </View>
-      </ProfileAccordionNative>
-
-      <ProfileSectionNative title="Security" palette={palette}>
-        <ProfileListRowNative icon="log-out-outline" label="Logout" palette={palette} onPress={onLogout} />
-      </ProfileSectionNative>
-
-      <ProfileSectionNative title="Support" palette={palette}>
-        <ProfileListRowNative icon="chatbubble-ellipses-outline" label="Contact Support" palette={palette} onPress={() => onToast('Support contact will be available soon.')} />
-        <ProfileListRowNative icon="alert-circle-outline" label="Report Issue" palette={palette} onPress={() => onToast('Issue reporting will be available soon.')} border />
-        <ProfileListRowNative icon="help-circle-outline" label="FAQ" palette={palette} onPress={() => onToast('FAQ screen will be available soon.')} border />
-      </ProfileSectionNative>
-
-      <ProfileSectionNative title="About" palette={palette}>
-        <ProfileListRowNative icon="information-circle-outline" label={`Version: ${profileVersion}`} palette={palette} onPress={() => onToast(`App version ${profileVersion}`)} />
-        <ProfileListRowNative icon="document-text-outline" label="Terms & Conditions" palette={palette} onPress={() => onToast('Terms & Conditions page will be available soon.')} border />
-      </ProfileSectionNative>
+      </Modal>
     </View>
   );
 }
 
-function ProfileSectionNative({ title, palette, children }) {
+function ProfileSectionNative({ title, palette, children, style = null }) {
   return (
-    <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+    <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }, style]}>
       <Text style={[styles.profileSectionTitle, { color: palette.textStrong }]}>{title}</Text>
       {children}
     </View>
@@ -4044,21 +5237,35 @@ function ProfileAccordionNative({ title, open, onToggle, palette, children }) {
   );
 }
 
-function ProfileListRowNative({ icon, label, onPress, palette, border = false }) {
+function ProfileListRowNative({
+  icon,
+  label,
+  onPress,
+  palette,
+  border = false,
+  iconColor = null,
+  textColor = null,
+  minHeight = 52,
+  fontSize = 14,
+  chevronSize = 18,
+}) {
   return (
     <Pressable
       style={({ pressed }) => [
         styles.profileListRow,
         border && { borderTopWidth: 1, borderTopColor: palette.border },
+        { minHeight, paddingVertical: 0 },
         getButtonPressState(pressed),
       ]}
       onPress={onPress}
     >
       <View style={styles.profileListRowLeft}>
-        <Ionicons name={icon} size={18} color={palette.textSoft} />
-        <Text style={[styles.profileRowLabel, { color: palette.textStrong }]}>{label}</Text>
+        <View style={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name={icon} size={18} color={iconColor || palette.textSoft} />
+        </View>
+        <Text style={[styles.profileRowLabel, { color: textColor || palette.textStrong, fontSize, lineHeight: fontSize + 4, fontWeight: '600' }]}>{label}</Text>
       </View>
-      <Ionicons name="chevron-forward-outline" size={18} color={palette.textSoft} />
+      <Ionicons name="chevron-forward-outline" size={chevronSize} color="#94A3B8" />
     </Pressable>
   );
 }
@@ -4072,11 +5279,11 @@ function ProfileAvatarNative({ avatarUrl, name, onPress, palette }) {
         <Image source={{ uri: avatarUrl }} style={styles.profileAvatarImage} />
       ) : (
         <View style={[styles.profileAvatarImage, { backgroundColor: palette.accentSoft }]}>
-          <Text style={[styles.profileAvatarText, { color: palette.textStrong }]}>{getInitials(name)}</Text>
+          <Text style={[styles.profileAvatarText, { color: palette.accent, fontSize: 22, fontWeight: '800' }]}>{getInitials(name)}</Text>
         </View>
       )}
       <View style={[styles.profileAvatarOverlay, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
-        <Ionicons name={hasAvatar ? 'create-outline' : 'add'} size={12} color={palette.textStrong} />
+        <Ionicons name={hasAvatar ? 'create-outline' : 'add'} size={12} color={palette.accent} />
       </View>
     </Pressable>
   );
@@ -4148,6 +5355,61 @@ function ProfileSelectField({ label, value, onChange, options, labels, palette, 
   );
 }
 
+function HeaderThemeToggleButton() {
+  const { theme, toggleTheme } = useThemeMode();
+
+  return (
+    <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12 }, getButtonPressState(pressed)]} onPress={toggleTheme}>
+      <Ionicons name={theme === 'dark' ? 'sunny-outline' : 'moon-outline'} size={20} color="#FFFFFF" />
+    </Pressable>
+  );
+}
+
+function HomePremiumProgressRing({ progress, tone = 'warning', valueText, size = 74, valueFontSize = 18, strokeWidth = 7 }) {
+  const { palette } = useThemeMode();
+  const normalized = clampPercentage(progress);
+  const radius = (size - (strokeWidth * 2) - 6) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - ((normalized / 100) * circumference);
+  const accent = tone === 'danger' ? '#EF4444' : tone === 'success' ? '#16A34A' : '#F59E0B';
+  const center = size / 2;
+
+  return (
+    <View style={[styles.homePremiumRingInner, { width: size, height: size }]}>
+      <Svg width={size} height={size} style={styles.homePremiumRingSvg} viewBox={`0 0 ${size} ${size}`}>
+        <Circle
+          cx={center}
+          cy={center}
+          r={radius}
+          stroke={palette.borderStrong}
+          strokeWidth={strokeWidth}
+          fill="none"
+        />
+        <Circle
+          cx={center}
+          cy={center}
+          r={radius}
+          stroke={accent}
+          strokeWidth={strokeWidth}
+          fill="none"
+          strokeLinecap="round"
+          strokeDasharray={`${circumference} ${circumference}`}
+          strokeDashoffset={dashOffset}
+          transform={`rotate(-90 ${center} ${center})`}
+        />
+      </Svg>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.72}
+        style={[styles.homePremiumRingValue, { color: palette.textStrong, fontSize: valueFontSize }]}
+      >
+        {valueText}
+      </Text>
+    </View>
+  );
+}
+
 function getMobileProfileExamOptions(bootstrap) {
   const exams = bootstrap.catalog.exams || [];
   if (exams.length > 0) {
@@ -4182,7 +5444,7 @@ function validateMobileProfilePassword(passwordForm) {
   return errors;
 }
 
-function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onToggleSolved, expanded = false }) {
+function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onToggleSolved, expanded = false }) {
   const metaTags = Array.from(new Set([
     ...(doubt.isAdminPost ? ['Admin'] : []),
     ...(doubt.postType === 'announcement' ? ['Announcement'] : []),
@@ -4190,35 +5452,50 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onToggleSolved, 
     ...(doubt.pinSlot === 'doubt' ? ['Pinned Doubt'] : []),
     ...(doubt.tags || []),
   ]));
-
-  return (
-    <View style={[styles.communityCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+  const visibleTags = metaTags.slice(0, 3);
+  const hasImage = Boolean(doubt.imageUrl);
+  const statusTone = doubt.isSolved
+    ? { backgroundColor: '#DCFCE7', color: '#16A34A', label: 'Solved' }
+    : { backgroundColor: palette.panelSoft, color: palette.textSoft, label: 'Unsolved' };
+  const metaLabel = `${formatRelativeTime(doubt.createdAt)} • ${getCommunityPrimaryMetaTag(doubt)}`;
+  const cardContent = (
+    <>
       <View style={styles.communityCardHeader}>
         <View style={styles.communityCardUserRow}>
           <View style={[styles.communityAvatar, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-            <Text style={[styles.communityAvatarText, { color: palette.textStrong }]}>{getInitials(doubt.user?.name)}</Text>
+            <Text style={[styles.communityAvatarText, { color: palette.accent }]}>{getInitials(doubt.user?.name)}</Text>
           </View>
           <View style={styles.communityCardIdentity}>
-            <Text style={[styles.communityUserName, { color: palette.textStrong }]}>{doubt.user?.name}</Text>
-            <Text style={[styles.communityTimeText, { color: palette.muted }]}>{formatRelativeTime(doubt.createdAt)}</Text>
+            <Text numberOfLines={1} style={[styles.communityUserName, { color: palette.textStrong }]}>{doubt.user?.name}</Text>
+            <Text numberOfLines={1} style={[styles.communityTimeText, { color: palette.textSoft }]}>{metaLabel}</Text>
           </View>
         </View>
-        <Ionicons name="ellipsis-horizontal" size={20} color={palette.muted} />
+        <View style={styles.communityCardHeaderRight}>
+          <View style={[styles.communityStatusPill, { backgroundColor: statusTone.backgroundColor }]}>
+            <Text style={[styles.communityStatusPillText, { color: statusTone.color }]}>{statusTone.label}</Text>
+          </View>
+          <Ionicons name="ellipsis-horizontal" size={18} color={palette.muted} />
+        </View>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.communityTagRow}>
-        {metaTags.map((tag, index) => (
-          <View key={`${tag}-${index}`} style={[styles.communityListTag, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
-            <Text style={[styles.communityListTagText, { color: palette.textSoft }]}>{tag}</Text>
-          </View>
-        ))}
-      </ScrollView>
+      <View style={[styles.communityCardContentRow, hasImage && !expanded ? styles.communityCardContentRowWithImage : null]}>
+        <View style={styles.communityCardCopy}>
+          <Text style={[styles.communityCardTitle, { color: palette.textStrong }]} numberOfLines={expanded ? 0 : 2}>{doubt.title}</Text>
+          <Text style={[styles.communityCardDescription, { color: palette.textSoft }]} numberOfLines={expanded ? 0 : (hasImage ? 1 : 2)}>{doubt.description}</Text>
+        </View>
+        {!!doubt.imageUrl && !expanded ? <CommunityMedia uri={doubt.imageUrl} compact /> : null}
+      </View>
 
-      <Text style={[styles.communityCardTitle, { color: palette.textStrong }]} numberOfLines={expanded ? 0 : 2}>{doubt.title}</Text>
-      <Text style={[styles.communityCardDescription, { color: palette.textSoft }]} numberOfLines={expanded ? 0 : 3}>{doubt.description}</Text>
+      {!!doubt.imageUrl && expanded ? <CommunityMedia uri={doubt.imageUrl} /> : null}
 
-      {!!doubt.imageUrl && (
-        <CommunityMedia uri={doubt.imageUrl} />
+      {!!visibleTags.length && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.communityTagRow}>
+          {visibleTags.map((tag, index) => (
+            <View key={`${tag}-${index}`} style={[styles.communityListTag, { backgroundColor: palette.accentSoft }]}>
+              <Text numberOfLines={1} style={[styles.communityListTagText, { color: palette.accent }]}>{tag}</Text>
+            </View>
+          ))}
+        </ScrollView>
       )}
 
       <View style={styles.communityCardFooter}>
@@ -4226,34 +5503,58 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onToggleSolved, 
           event.stopPropagation?.();
           onUpvote();
         }}>
-          <Ionicons name="trending-up-outline" size={20} color={doubt.hasUpvoted ? palette.textStrong : palette.textSoft} />
-          <Text style={[styles.communityFooterText, { color: doubt.hasUpvoted ? palette.textStrong : palette.textSoft }]}>{doubt.upvotesCount}</Text>
+          <Ionicons name="arrow-up-outline" size={17} color={doubt.hasUpvoted ? palette.accent : palette.textSoft} />
+          <Text style={[styles.communityFooterText, { color: doubt.hasUpvoted ? palette.accent : palette.textSoft }]}>{doubt.upvotesCount}</Text>
+        </Pressable>
+        <Pressable style={styles.communityFooterAction} onPress={(event) => {
+          event.stopPropagation?.();
+          onDownvote?.();
+        }}>
+          <Ionicons name="arrow-down-outline" size={17} color={palette.textSoft} />
+          <Text style={[styles.communityFooterText, { color: palette.textSoft }]}>Down</Text>
         </Pressable>
         <Pressable style={styles.communityFooterAction} onPress={onOpen} disabled={!onOpen}>
-          <Ionicons name="chatbubble-outline" size={20} color={palette.textSoft} />
-          <Text style={[styles.communityFooterText, { color: palette.textSoft }]}>{doubt.repliesCount}</Text>
+          <Ionicons name="chatbubble-outline" size={17} color={palette.textSoft} />
+          <Text style={[styles.communityFooterText, { color: palette.textSoft }]}>{doubt.repliesCount} Answers</Text>
         </Pressable>
         {doubt.isSolved ? (
-          <View style={[styles.communitySolvedBadge, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-            <Ionicons name="checkmark-circle-outline" size={16} color={palette.textStrong} />
-            <Text style={[styles.communitySolvedText, { color: palette.textStrong }]}>Solved</Text>
+          <View style={[styles.communitySolvedBadge, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]}>
+            <Ionicons name="star" size={14} color="#D97706" />
+            <Text style={[styles.communitySolvedText, { color: '#B45309' }]}>Top Answer</Text>
           </View>
         ) : onToggleSolved ? (
           <Pressable style={[styles.communitySolveButton, { backgroundColor: palette.accentSoft }]} onPress={(event) => {
             event.stopPropagation?.();
             onToggleSolved();
           }}>
-            <Text style={[styles.communitySolveButtonText, { color: palette.textStrong }]}>Mark as solved</Text>
+            <Text style={[styles.communitySolveButtonText, { color: palette.accent }]}>{'Mark solved'}</Text>
           </Pressable>
         ) : (
-          <View style={styles.communityFooterSpacer} />
+          <View style={[styles.communitySolvedBadge, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.communitySolvedText, { color: palette.textSoft }]}>Open</Text>
+          </View>
         )}
       </View>
-    </View>
+    </>
+  );
+
+  return (
+    onOpen ? (
+      <Pressable
+        style={[styles.communityCard, expanded ? styles.communityCardExpanded : null, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}
+        onPress={onOpen}
+      >
+        {cardContent}
+      </Pressable>
+    ) : (
+      <View style={[styles.communityCard, expanded ? styles.communityCardExpanded : null, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+        {cardContent}
+      </View>
+    )
   );
 }
 
-function CommunityReplyCard({ reply, palette, onUpvote }) {
+function CommunityReplyCard({ reply, palette, onUpvote, onDownvote }) {
   return (
     <View style={[styles.communityReplyCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
       <View style={styles.communityReplyHeader}>
@@ -4267,25 +5568,31 @@ function CommunityReplyCard({ reply, palette, onUpvote }) {
       </View>
       <Text style={[styles.communityReplyText, { color: palette.textSoft }]}>{reply.text}</Text>
       {!!reply.imageUrl && <CommunityMedia uri={reply.imageUrl} />}
-      <Pressable style={[styles.communityFooterAction, styles.communityReplyVote]} onPress={onUpvote}>
-        <Ionicons name="trending-up-outline" size={20} color={reply.hasUpvoted ? palette.textStrong : palette.textSoft} />
-        <Text style={[styles.communityFooterText, { color: reply.hasUpvoted ? palette.textStrong : palette.textSoft }]}>{reply.upvotesCount}</Text>
-      </Pressable>
+      <View style={[styles.communityReplyVoteRow, styles.communityReplyVote]}>
+        <Pressable style={styles.communityFooterAction} onPress={onUpvote}>
+          <Ionicons name="arrow-up-outline" size={17} color={reply.hasUpvoted ? palette.accent : palette.textSoft} />
+          <Text style={[styles.communityFooterText, { color: reply.hasUpvoted ? palette.accent : palette.textSoft }]}>{reply.upvotesCount}</Text>
+        </Pressable>
+        <Pressable style={styles.communityFooterAction} onPress={onDownvote}>
+          <Ionicons name="arrow-down-outline" size={17} color={palette.textSoft} />
+          <Text style={[styles.communityFooterText, { color: palette.textSoft }]}>Down</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
 
-function CommunityMedia({ uri }) {
+function CommunityMedia({ uri, compact = false }) {
   if (/\.svg(\?|$)/i.test(uri)) {
     return (
-      <View style={[styles.communityCardImage, styles.communitySvgFallback]}>
+      <View style={[styles.communityCardImage, compact ? styles.communityCardImageCompact : null, styles.communitySvgFallback]}>
         <Ionicons name="image-outline" size={22} color="#94a3b8" />
         <Text style={styles.communitySvgFallbackText}>Diagram preview available on web</Text>
       </View>
     );
   }
 
-  return <Image source={{ uri }} style={styles.communityCardImage} />;
+  return <Image source={{ uri }} style={[styles.communityCardImage, compact ? styles.communityCardImageCompact : null]} />;
 }
 
 function formatRelativeTime(timestamp) {
@@ -4364,7 +5671,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
         title={detail.title}
         subtitle="Improve this subject with AI guidance"
         branding={branding}
-        tone="soft"
+        tone="mentor"
         bleed
         bleedInset={contentPadding}
         icon="book-outline"
@@ -4661,9 +5968,33 @@ function MockCenterContent({
   const { palette, themeStyles } = useThemeMode();
   const subjectTabsResolved = ['All', ...Object.keys(subjectGroups || {})];
   const topicTabsResolved = ['All', ...Object.keys(topicGroups || {})];
+  const uniqueAttempts = getLatestUniqueAttempts(previousAttempts, Number.POSITIVE_INFINITY);
 
   if (mockView === 'result') {
     return <MockResultScreen branding={branding} />;
+  }
+
+  if (mockView === 'attempts') {
+    return (
+      <View style={styles.previousAttemptsSection}>
+        <View style={styles.headerRow}>
+          <Text style={[styles.sectionHeaderTitle, themeStyles.sectionHeaderTitle]}>All Attempts</Text>
+          <Pressable style={({ pressed }) => [styles.aiAnalysisButton, themeStyles.aiAnalysisButton, getButtonPressState(pressed)]} onPress={onAiAnalysis}>
+            <Text style={[styles.aiAnalysisButtonText, themeStyles.aiAnalysisButtonText]}>AI Analysis</Text>
+          </Pressable>
+        </View>
+        <View style={styles.listContainer}>
+          {uniqueAttempts.map((item) => (
+            <MockCompactAttemptRowNative
+              key={item?.id || getAttemptKey(item) || getMockAttemptTitle(item)}
+              attempt={item}
+              allAttempts={previousAttempts}
+              onPress={() => onStartTest(item, item?.action_type === 'submitted_mock' ? 'result' : null)}
+            />
+          ))}
+        </View>
+      </View>
+    );
   }
 
   if (mockView === 'full') {
@@ -4835,6 +6166,7 @@ function getMockViewLabel(mockView) {
   if (mockView === 'subject') return 'Subject';
   if (mockView === 'topic') return 'Topic';
   if (mockView === 'pyq') return 'PYQ';
+  if (mockView === 'attempts') return 'Attempts';
   if (mockView === 'result') return 'Result Analysis';
   return '';
 }
@@ -4884,10 +6216,30 @@ function orderMentorSubjectCards(cards = []) {
 }
 
 function buildMentorDisplaySubjectCards(cards = []) {
-  const filtered = (cards || []).filter((card) => `${card?.title || ''}`.trim());
-  const ordered = orderMentorSubjectCards(filtered);
-  const used = new Set(ordered.map((card) => `${card?.subject_id || card?.title || ''}`));
-  const remaining = filtered.filter((card) => !used.has(`${card?.subject_id || card?.title || ''}`));
+  const deduped = [];
+  const seen = new Set();
+
+  (cards || []).forEach((card) => {
+    const title = `${card?.title || ''}`.trim();
+    if (!title) {
+      return;
+    }
+
+    const key = card?.subject_id
+      ? `id:${card.subject_id}`
+      : `title:${title.toLowerCase()}`;
+
+    if (seen.has(key)) {
+      return;
+    }
+
+    seen.add(key);
+    deduped.push(card);
+  });
+
+  const ordered = orderMentorSubjectCards(deduped);
+  const used = new Set(ordered.map((card) => card?.subject_id ? `id:${card.subject_id}` : `title:${`${card?.title || ''}`.trim().toLowerCase()}`));
+  const remaining = deduped.filter((card) => !used.has(card?.subject_id ? `id:${card.subject_id}` : `title:${`${card?.title || ''}`.trim().toLowerCase()}`));
   return [...ordered, ...remaining];
 }
 
@@ -4961,6 +6313,9 @@ function getMentorSubjectVisual(title = '') {
 function MentorScreenNative({
   branding = null,
   busy,
+  headerLeftContent = null,
+  headerCenterContent = null,
+  headerRightContent = null,
   heroTitle,
   heroTopic,
   heroTag,
@@ -4989,10 +6344,14 @@ function MentorScreenNative({
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
   const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
-  const subjectGridGap = 12;
-  const subjectColumns = isTablet ? 3 : 2;
-  const subjectContentWidth = Math.min(screenWidth - (contentPadding * 2), isTablet ? 860 : screenWidth - (contentPadding * 2));
-  const subjectCardWidth = Math.floor((subjectContentWidth - (subjectGridGap * (subjectColumns - 1))) / subjectColumns);
+  const MENTOR_HERO_H = 210;
+  const SMART_CARD_H = 116;
+  const COVERAGE_ROW_H = 122;
+  const SUBJECT_HEADER_H = 24;
+  const SUBJECT_CARD_H = 89.5;
+  const SUBJECT_GRID_GAP = 4;
+  const subjectGridWidth = screenWidth - (contentPadding * 2);
+  const SUBJECT_CARD_W = Math.floor((subjectGridWidth - (SUBJECT_GRID_GAP * 2)) / 3);
   const isDark = theme === 'dark';
   const mentorCardSurface = isDark ? 'rgba(15,23,42,0.94)' : '#FFFFFF';
   const mentorCardBorder = isDark ? 'rgba(148,163,184,0.18)' : '#E2E8F0';
@@ -5012,6 +6371,7 @@ function MentorScreenNative({
     textStrong: palette.textStrong,
     textMuted: mentorMutedText,
   };
+  const allSubjectCards = subjectCards || [];
   const safePrimaryTitle = heroTitle || 'Recommended Practice';
   const safeSecondaryTitle = heroTopic && heroTopic !== heroTitle ? heroTopic : '';
   const safeWeakLabel = heroTag || 'Weakest Topic';
@@ -5020,148 +6380,155 @@ function MentorScreenNative({
   const safeProgressValue = Math.max(0, Math.min(100, Number(heroProgress || 0)));
 
   return (
-    <View style={styles.mentorLiveScreen}>
+    <View style={styles.mentorCompactScreen}>
       <AppPageBannerNative
         title="Mentor"
-        subtitle="Improve your performance with AI guidance"
+        subtitle=""
         branding={branding}
-        tone="soft"
+        tone="mentor"
+        centeredTitle
+        leftContent={headerLeftContent}
+        centerContent={headerCenterContent}
+        rightContent={headerRightContent}
+        heightOverride={46}
+        titleFontSize={20}
+        titleFontWeight="800"
+        sideWidth={148}
+        innerPaddingVertical={4}
+        innerPaddingHorizontal={16}
+        centerVerticalInset={4}
+        marginBottomOverride={0}
         bleed
         bleedInset={contentPadding}
-        rightContent={(
-          <View style={styles.appPageBannerIconWrapBold}>
-            <Ionicons name="hardware-chip-outline" size={24} color="#FFFFFF" />
-          </View>
-        )}
       />
 
-      <View style={[styles.mentorLiveHeroCard, { backgroundColor: mentorCardSurface, borderColor: mentorCardBorder, shadowColor: isDark ? '#000000' : '#000000' }]}>
-        <View style={styles.mentorLiveBadge}>
-          <Ionicons name="sparkles" size={12} color="#FFFFFF" />
-          <Text style={styles.mentorLiveBadgeText}>AI Recommended</Text>
-        </View>
-
-        <View style={styles.mentorLiveHeroMainRow}>
-          <View style={styles.mentorLiveHeroLeftZone}>
-            <View style={[styles.mentorLiveBookCircle, { backgroundColor: mentorBookBg }]}>
-              <Ionicons name="book-outline" size={24} color="#7C3AED" />
-            </View>
-            <View style={styles.mentorLiveHeroCopy}>
-              <Text numberOfLines={2} style={[styles.mentorLiveHeroTitle, { color: palette.textStrong }]}>{safePrimaryTitle}</Text>
-              {safeSecondaryTitle ? (
-                <Text numberOfLines={2} style={[styles.mentorLiveHeroSubtitle, { color: mentorMutedText }]}>{safeSecondaryTitle}</Text>
-              ) : null}
-              <View style={[styles.mentorLiveWeakPill, { backgroundColor: mentorWeakBg }]}>
-                <Text numberOfLines={1} style={styles.mentorLiveWeakPillText}>{safeWeakLabel}</Text>
+      <View style={styles.mentorCompactContent}>
+        <View style={[styles.mentorCompactHeroCard, { height: MENTOR_HERO_H, backgroundColor: mentorCardSurface, borderColor: '#BBF7D0', shadowColor: palette.textStrong }]}>
+          <View style={styles.mentorCompactHeroBody}>
+            <View style={styles.mentorCompactHeroBadgeRow}>
+              <View style={styles.mentorCompactHeroBadge}>
+                <Ionicons name="sparkles" size={11} color="#FFFFFF" />
+                <Text numberOfLines={1} style={styles.mentorCompactHeroBadgeText}>AI Recommended</Text>
               </View>
             </View>
-            <View style={styles.mentorLiveMetaRow}>
-              <View style={styles.mentorLiveMetaItem}>
-                <Ionicons name="help-circle-outline" size={12} color={mentorSoftText} />
-                <Text style={[styles.mentorLiveMetaText, { color: mentorMutedText }]}>{safeQuestionLabel}</Text>
+
+            <View style={styles.mentorCompactHeroTopRow}>
+              <View style={styles.mentorCompactHeroLeft}>
+                <View style={[styles.mentorCompactHeroIconBox, { backgroundColor: mentorBookBg }]}>
+                  <Ionicons name="book-outline" size={18} color="#7C3AED" />
+                </View>
+                <View style={styles.mentorCompactHeroCopy}>
+                  <Text numberOfLines={1} style={[styles.mentorCompactHeroTitle, { color: palette.textStrong }]}>{safePrimaryTitle}</Text>
+                  {safeSecondaryTitle ? (
+                    <Text numberOfLines={1} style={[styles.mentorCompactHeroSubtitle, { color: mentorMutedText }]}>{safeSecondaryTitle}</Text>
+                  ) : null}
+                  <View style={styles.mentorCompactHeroChipRow}>
+                    <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroWeakChip, { backgroundColor: mentorWeakBg }]}>
+                      <Text numberOfLines={1} style={styles.mentorCompactHeroWeakChipText}>{safeWeakLabel}</Text>
+                    </View>
+                    <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroCountChip, { backgroundColor: palette.panelSoft, borderColor: mentorCardBorder }]}>
+                      <Text numberOfLines={1} style={[styles.mentorCompactHeroChipText, { color: mentorMutedText }]}>{safeQuestionLabel}</Text>
+                    </View>
+                  </View>
+                </View>
               </View>
-              <Text style={[styles.mentorLiveMetaPipe, { color: mentorSoftText }]}>|</Text>
-              <Text style={[styles.mentorLiveMetaText, styles.mentorLiveMetaFlex, { color: mentorMutedText }]}>{safeFocusText}</Text>
+            </View>
+
+            <Text numberOfLines={2} style={[styles.mentorCompactHeroDescription, { color: mentorMutedText }]}>{safeFocusText}</Text>
+          </View>
+
+          <View style={styles.mentorCompactHeroFooter}>
+            <View style={styles.mentorCompactHeroProgressHead}>
+              <Text numberOfLines={1} style={[styles.mentorCompactHeroProgressLabel, { color: mentorMutedText }]}>Current Progress</Text>
+              <Text numberOfLines={1} style={styles.mentorCompactHeroProgressValue}>{Math.round(safeProgressValue)}%</Text>
+            </View>
+            <View style={[styles.mentorCompactHeroProgressTrack, { backgroundColor: mentorProgressTrack }]}>
+              <View style={[styles.mentorCompactHeroProgressFill, { width: `${safeProgressValue}%` }]} />
+            </View>
+            <Pressable
+              disabled={busy || !heroPayload}
+              style={({ pressed }) => [styles.mentorCompactHeroButton, (busy || !heroPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
+              onPress={() => onStart(heroPayload)}
+            >
+              <Text numberOfLines={1} style={styles.mentorCompactHeroButtonText}>Start Practice</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={[styles.mentorCompactSmartCard, { height: SMART_CARD_H, backgroundColor: mentorSmartSurface, borderColor: mentorCardBorder, shadowColor: palette.textStrong }]}>
+          <View style={styles.mentorCompactSmartHeader}>
+            <Text numberOfLines={1} style={[styles.mentorCompactSmartTitle, { color: palette.textStrong }]}>Smart Practice Set</Text>
+            <View style={[styles.mentorCompactSmartChip, { backgroundColor: palette.panelSoft, borderColor: mentorCardBorder }]}>
+              <Text numberOfLines={1} style={[styles.mentorCompactSmartChipText, { color: mentorMutedText }]}>How it works</Text>
             </View>
           </View>
 
-          <View style={styles.mentorLiveHeroRightZone}>
-            <MentorHeroArtNative />
+          <View style={styles.mentorCompactMetricsRow}>
+            <MentorMetricCardNative icon="clipboard-outline" label="Coverage Topics" value={smartCoverageCount || 0} subtext="covered" compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
+            <MentorMetricCardNative icon="locate-outline" label="Weak Topics" value={smartWeakCount || 0} subtext="focus" compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
+            <MentorMetricCardNative icon="help-circle-outline" label="Total Questions" value={smartQuestionCount || 0} subtext="ready" compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
+            <Pressable
+              disabled={busy || !smartPayload}
+              style={({ pressed }) => [styles.mentorCompactBoostCard, { backgroundColor: mentorBoostBg }, (busy || !smartPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
+              onPress={() => onStart(smartPayload)}
+            >
+              <Text numberOfLines={2} style={styles.mentorCompactBoostText}>Boost{'\n'}Score</Text>
+            </Pressable>
           </View>
         </View>
 
-        <View style={styles.mentorLiveProgressWrap}>
-          <View style={styles.mentorLiveProgressHead}>
-            <Text style={[styles.mentorLiveProgressLabel, { color: mentorMutedText }]}>Your Current Progress</Text>
-            <Text style={styles.mentorLiveProgressValue}>{Math.round(safeProgressValue)}%</Text>
-          </View>
-          <View style={[styles.mentorLiveProgressTrack, { backgroundColor: mentorProgressTrack }]}>
-            <View style={[styles.mentorLiveProgressFill, { width: `${safeProgressValue}%` }]} />
-          </View>
+        <View style={[styles.mentorCompactCoverageRow, { height: COVERAGE_ROW_H }]}>
+          <MentorRecommendationCardNative
+            tone="green"
+            eyebrow="Suggested by AI"
+            title="New Coverage"
+            topics={discoveryTopics}
+            questionCount={discoveryQuestionCount}
+            secondaryCount={discoveryUnlockedCount}
+            secondaryLabel="Topics"
+            cta="Start New Topics"
+            onPress={() => onStart(discoveryPayload)}
+            disabled={busy || !discoveryPayload}
+            palette={mentorRecommendationPalette}
+            emptyTitle={!discoveryTopics.length ? 'No new topics yet' : null}
+            emptyText={!discoveryTopics.length ? 'You are already covering fresh topics well.' : null}
+          />
+          <MentorRecommendationCardNative
+            tone="orange"
+            eyebrow="Suggested by AI"
+            title="Review Gaps"
+            topics={coverageTopics}
+            questionCount={coverageQuestionCount}
+            secondaryCount={coverageTopics.length}
+            secondaryLabel="Gaps"
+            cta={showCoverageGapSuccess ? 'All Clear' : 'Review Gaps'}
+            onPress={() => onStart(coveragePayload)}
+            disabled={busy || !coveragePayload || showCoverageGapSuccess}
+            emptyTitle={showCoverageGapSuccess ? 'No gaps found 🎉' : null}
+            emptyText={showCoverageGapSuccess ? "You're fully covered right now." : null}
+            palette={mentorRecommendationPalette}
+          />
         </View>
 
-        <Pressable
-          disabled={busy || !heroPayload}
-          style={({ pressed }) => [styles.mentorLivePrimaryButton, (busy || !heroPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
-          onPress={() => onStart(heroPayload)}
-        >
-          <Ionicons name="play-circle" size={22} color="#FFFFFF" />
-          <Text style={styles.mentorLivePrimaryButtonText}>Start Practice</Text>
-        </Pressable>
-      </View>
-
-      <View style={[styles.mentorLiveSmartCard, { backgroundColor: mentorSmartSurface, borderColor: mentorCardBorder, shadowColor: isDark ? '#000000' : '#000000' }]}>
-        <View style={styles.mentorLiveSmartHead}>
-          <View style={styles.mentorLiveSmartTitleWrap}>
-            <View style={[styles.mentorLiveSmartIconCircle, { backgroundColor: mentorMetricIconBg }]}>
-              <Ionicons name="hardware-chip-outline" size={28} color="#3B82F6" />
+        {!!allSubjectCards.length && (
+          <View style={styles.mentorCompactSubjectSection}>
+            <View style={[styles.mentorCompactSubjectHeader, { height: SUBJECT_HEADER_H }]}>
+              <Text numberOfLines={1} style={[styles.mentorCompactSubjectHeaderTitle, { color: palette.textStrong }]}>Improve by Subject</Text>
             </View>
-            <Text style={[styles.mentorLiveSectionTitle, { color: palette.textStrong }]}>Smart Practice Set</Text>
+            <View style={[styles.mentorCompactSubjectGrid, { gap: SUBJECT_GRID_GAP }]}>
+              {allSubjectCards.map((card) => (
+                <MentorSubjectCardNative
+                  key={card.subject_id || card.title}
+                  card={card}
+                  cardWidth={SUBJECT_CARD_W}
+                  cardHeight={SUBJECT_CARD_H}
+                  onPress={() => onOpenSubject(card)}
+                  palette={{ surface: mentorCardSurface, border: mentorCardBorder, textStrong: palette.textStrong, textSoft: palette.textSoft }}
+                />
+              ))}
+            </View>
           </View>
-          <View style={[styles.mentorLiveGoalCircle, { backgroundColor: mentorMetricIconBg }]}>
-            <MentorGoalBadgeNative />
-          </View>
-        </View>
-
-        <View style={styles.mentorLiveMetricsRow}>
-          <MentorMetricCardNative icon="clipboard-outline" label="Coverage Topics" value={smartCoverageCount || 0} compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
-          <MentorMetricCardNative icon="locate-outline" label="Weak Topics" value={smartWeakCount || 0} compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
-          <MentorMetricCardNative icon="help-circle-outline" label="Total Questions" value={smartQuestionCount || 0} compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
-          <Pressable
-            disabled={busy || !smartPayload}
-            style={({ pressed }) => [styles.mentorLiveBoostCard, { backgroundColor: mentorBoostBg }, (busy || !smartPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
-            onPress={() => onStart(smartPayload)}
-          >
-            <Text style={styles.mentorLiveBoostText}>Boost{'\n'}Score</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.mentorLiveRecommendationStack}>
-        <MentorRecommendationCardNative
-          tone="green"
-          eyebrow="Suggested by AI"
-          title="New Coverage"
-          topics={discoveryTopics}
-          questionCount={discoveryQuestionCount}
-          secondaryCount={discoveryUnlockedCount}
-          secondaryLabel="New Topics Unlocked"
-          cta="Start New Topics"
-          onPress={() => onStart(discoveryPayload)}
-          disabled={busy || !discoveryPayload}
-          palette={mentorRecommendationPalette}
-          emptyTitle={!discoveryTopics.length ? 'No new topics right now' : null}
-          emptyText={!discoveryTopics.length ? 'You are well covered for the moment. Check back after more activity.' : null}
-        />
-        <MentorRecommendationCardNative
-          tone="orange"
-          eyebrow="Suggested by AI"
-          title="Coverage Gap"
-          topics={coverageTopics}
-          questionCount={coverageQuestionCount}
-          secondaryCount={coverageTopics.length}
-          secondaryLabel="Topics to Review"
-          cta={showCoverageGapSuccess ? 'No Gaps Yet' : 'Review Gaps'}
-          onPress={() => onStart(coveragePayload)}
-          disabled={busy || !coveragePayload || showCoverageGapSuccess}
-          emptyTitle={showCoverageGapSuccess ? 'No revision gaps right now' : null}
-          emptyText={showCoverageGapSuccess ? "Great job! You're all up to date." : null}
-          palette={mentorRecommendationPalette}
-        />
-      </View>
-
-      <View style={styles.mentorLiveSubjectSection}>
-        <Text style={[styles.mentorLiveSubjectHeading, { color: palette.textStrong }]}>Improve by Subject</Text>
-        <View style={styles.mentorLiveSubjectGrid}>
-          {subjectCards.map((card) => (
-            <MentorSubjectCardNative
-              key={card.subject_id || card.title}
-              card={{ ...card, responsiveWidth: subjectCardWidth }}
-              onPress={() => onOpenSubject(card)}
-              palette={{ surface: mentorCardSurface, border: mentorCardBorder, textStrong: palette.textStrong }}
-            />
-          ))}
-        </View>
+        )}
       </View>
     </View>
   );
@@ -5250,8 +6617,31 @@ function MentorGoalBadgeNative() {
   );
 }
 
-function AppPageBannerNative({ title, subtitle, icon = 'sparkles-outline', rightContent = null, tone = 'soft', bleed = false, bleedInset = 0, subtitleLines = 2, branding = null }) {
+function AppPageBannerNative({
+  title,
+  subtitle,
+  icon = 'sparkles-outline',
+  rightContent = null,
+  leftContent = null,
+  centerContent = null,
+  centeredTitle = false,
+  hideTitle = false,
+  tone = 'soft',
+  bleed = false,
+  bleedInset = 0,
+  subtitleLines = 2,
+  branding = null,
+  heightOverride = null,
+  titleFontSize = null,
+  titleFontWeight = null,
+  sideWidth = null,
+  innerPaddingVertical = null,
+  innerPaddingHorizontal = null,
+  centerVerticalInset = null,
+  marginBottomOverride = null,
+}) {
   const gradientId = 'appPageBannerGradientMentor';
+  const toneColors = getBannerToneColors(tone);
   const titleColor = '#FFFFFF';
   const subtitleColor = 'rgba(255,255,255,0.9)';
   const iconWrapStyle = styles.appPageBannerIconWrapBold;
@@ -5259,47 +6649,115 @@ function AppPageBannerNative({ title, subtitle, icon = 'sparkles-outline', right
   const resolvedBranding = branding || defaultPlatformBranding;
   const logoUri = resolvedBranding?.app_logo_url || resolvedBranding?.website_logo_url || null;
   const brandInitial = resolvedBranding?.brand_initial || 'V';
+  const isHomeBanner = centeredTitle && title === 'Home';
+  const resolvedHeight = heightOverride || (isHomeBanner ? 96 : null);
+  const resolvedSideWidth = sideWidth || (isHomeBanner ? 108 : null);
+  const resolvedVerticalPadding = innerPaddingVertical ?? (isHomeBanner ? 18 : null);
+  const resolvedCenterInset = centerVerticalInset ?? (isHomeBanner ? 18 : null);
 
   return (
-    <View style={[styles.appPageBanner, bleed && { marginHorizontal: -bleedInset }]}>
+    <View style={[
+      styles.appPageBanner,
+      isHomeBanner && styles.appPageBannerHome,
+      resolvedHeight ? { minHeight: resolvedHeight, height: resolvedHeight } : null,
+      typeof marginBottomOverride === 'number' ? { marginBottom: marginBottomOverride } : null,
+      bleed && { marginHorizontal: -bleedInset },
+    ]}>
       <Svg style={styles.appPageBannerGradient} width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
         <Defs>
           <SvgLinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <Stop offset="0%" stopColor="#1E1B4B" />
-            <Stop offset="100%" stopColor="#4C1D95" />
+            <Stop offset="0%" stopColor={toneColors.start} />
+            <Stop offset="100%" stopColor={toneColors.end} />
           </SvgLinearGradient>
         </Defs>
         <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradientId})`} />
       </Svg>
-      <View style={styles.appPageBannerInner}>
-        <View style={styles.appPageBannerBrandRow}>
-          <View style={styles.appPageBannerBrandMark}>
-            {logoUri ? (
-              <Image source={{ uri: logoUri }} style={styles.appPageBannerBrandImage} />
-            ) : (
-              <Text style={styles.appPageBannerBrandInitial}>{brandInitial}</Text>
+      <View style={[
+        styles.appPageBannerInner,
+        isHomeBanner && styles.appPageBannerInnerHome,
+        resolvedHeight ? { minHeight: resolvedHeight, height: resolvedHeight } : null,
+        innerPaddingHorizontal !== null ? { paddingHorizontal: innerPaddingHorizontal } : null,
+        resolvedVerticalPadding !== null ? { paddingTop: resolvedVerticalPadding, paddingBottom: resolvedVerticalPadding } : null,
+      ]}>
+        {centeredTitle ? (
+          <>
+            <View style={[styles.appPageBannerSide, isHomeBanner && styles.appPageBannerSideHome, resolvedSideWidth ? { minWidth: resolvedSideWidth } : null]}>{leftContent || (
+              <View style={styles.appPageBannerBrandRow}>
+                <View style={styles.appPageBannerBrandMark}>
+                  {logoUri ? (
+                    <Image source={{ uri: logoUri }} style={styles.appPageBannerBrandImage} />
+                  ) : (
+                    <Text style={styles.appPageBannerBrandInitial}>{brandInitial}</Text>
+                  )}
+                </View>
+              </View>
+            )}</View>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.appPageBannerCenterContent,
+                isHomeBanner && styles.appPageBannerCenterContentHome,
+                resolvedSideWidth ? { left: resolvedSideWidth, right: resolvedSideWidth } : null,
+                resolvedCenterInset !== null ? { top: resolvedCenterInset, bottom: resolvedCenterInset } : null,
+              ]}
+            >
+              {centerContent ? centerContent : (
+                <>
+                  {!hideTitle ? (
+                    <Text style={[styles.appPageBannerTitle, styles.appPageBannerTitleCentered, isHomeBanner && styles.appPageBannerTitleHome, titleFontSize ? { fontSize: titleFontSize, lineHeight: titleFontSize + 4 } : null, titleFontWeight ? { fontWeight: titleFontWeight } : null, { color: titleColor }]}>{title}</Text>
+                  ) : null}
+                  {!!subtitle ? (
+                    <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, styles.appPageBannerSubtitleCentered, { color: subtitleColor }]}>{subtitle}</Text>
+                  ) : null}
+                </>
+              )}
+            </View>
+            <View style={[styles.appPageBannerSide, styles.appPageBannerSideRight, isHomeBanner && styles.appPageBannerSideHome, resolvedSideWidth ? { minWidth: resolvedSideWidth } : null]}>
+              {rightContent || (
+                <View style={iconWrapStyle}>
+                  <Ionicons name={icon} size={24} color={iconColor} />
+                </View>
+              )}
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={styles.appPageBannerBrandRow}>
+              {leftContent || (
+                <>
+                  <View style={styles.appPageBannerBrandMark}>
+                    {logoUri ? (
+                      <Image source={{ uri: logoUri }} style={styles.appPageBannerBrandImage} />
+                    ) : (
+                      <Text style={styles.appPageBannerBrandInitial}>{brandInitial}</Text>
+                    )}
+                  </View>
+                  <View style={styles.appPageBannerCopy}>
+                    <Text style={[styles.appPageBannerTitle, { color: titleColor }]}>{title}</Text>
+                    {!!subtitle ? (
+                      <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
+                    ) : null}
+                  </View>
+                </>
+              )}
+            </View>
+            {rightContent || (
+              <View style={iconWrapStyle}>
+                <Ionicons name={icon} size={24} color={iconColor} />
+              </View>
             )}
-          </View>
-          <View style={styles.appPageBannerCopy}>
-            <Text style={[styles.appPageBannerTitle, { color: titleColor }]}>{title}</Text>
-            <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
-          </View>
-        </View>
-        {rightContent || (
-          <View style={iconWrapStyle}>
-            <Ionicons name={icon} size={24} color={iconColor} />
-          </View>
+          </>
         )}
       </View>
     </View>
   );
 }
 
-function MentorHeroArtNative() {
+function MentorHeroArtNative({ size = 96, containerStyle = null }) {
   return (
-    <View style={styles.mentorHeroArtWrap}>
+    <View style={[styles.mentorHeroArtWrap, containerStyle]}>
       {normalizedMentorTargetSvg ? (
-        <SvgXml xml={normalizedMentorTargetSvg} width={96} height={96} />
+        <SvgXml xml={normalizedMentorTargetSvg} width={size} height={size} />
       ) : (
         <View style={styles.mentorHeroArtFallback}>
           <View style={styles.mentorHeroShadow} />
@@ -5367,113 +6825,358 @@ function MentorTargetArtNative() {
   );
 }
 
-function MentorMetricCardNative({ icon, label, value, compact = false, palette = null }) {
+function MentorMetricCardNative({ icon, label, value, subtext = '', compact = false, palette = null }) {
   return (
-    <View style={[compact ? styles.mentorLiveMetricCard : styles.mentorRevampMetricCard, palette && compact ? { backgroundColor: palette.surface, borderColor: palette.border } : null]}>
-      <View style={[compact ? styles.mentorLiveMetricIconCircle : styles.mentorRevampMetricIconCircle, palette && compact ? { backgroundColor: palette.iconBg } : null]}>
-        <Ionicons name={icon} size={24} color="#1666FF" />
+    <View style={[compact ? styles.mentorCompactMetricCard : styles.mentorRevampMetricCard, palette && compact ? { backgroundColor: palette.surface, borderColor: palette.border } : null]}>
+      <View style={[compact ? styles.mentorCompactMetricIconCircle : styles.mentorRevampMetricIconCircle, palette && compact ? { backgroundColor: palette.iconBg } : null]}>
+        <Ionicons name={icon} size={14} color="#1666FF" />
       </View>
-      <Text style={[compact ? styles.mentorLiveMetricLabel : styles.mentorRevampMetricLabel, palette && compact ? { color: palette.textSoft } : null]}>{label}</Text>
-      <Text style={[compact ? styles.mentorLiveMetricValue : styles.mentorRevampMetricValue, palette && compact ? { color: palette.textStrong } : null]}>{value}</Text>
+      <Text numberOfLines={2} style={[compact ? styles.mentorCompactMetricLabel : styles.mentorRevampMetricLabel, palette && compact ? { color: palette.textSoft } : null]}>{label}</Text>
+      <Text numberOfLines={1} style={[compact ? styles.mentorCompactMetricValue : styles.mentorRevampMetricValue, palette && compact ? { color: palette.textStrong } : null]}>{value}</Text>
+      {compact && subtext ? (
+        <Text numberOfLines={1} style={[styles.mentorCompactMetricSubtext, { color: palette?.textSoft || '#64748B' }]}>{subtext}</Text>
+      ) : null}
     </View>
   );
 }
 
 function MentorRecommendationCardNative({ tone, eyebrow, title, topics, questionCount, secondaryCount, secondaryLabel, cta, onPress, disabled, emptyTitle, emptyText, palette }) {
   const isGreen = tone === 'green';
+  const isEmptyState = Boolean(emptyTitle);
   const accentColor = isGreen ? '#0D9F45' : '#FF9800';
   const badgeBg = isGreen ? '#EFFCF4' : '#FFF6E8';
   const iconBg = isGreen ? '#E7F8EE' : '#FFF0DB';
   const buttonBg = disabled ? '#E2E3EA' : (isGreen ? '#0A9B41' : '#0F63F6');
   const buttonText = disabled ? '#7C8294' : '#FFFFFF';
+  const previewTopics = (topics || []).filter(Boolean).slice(0, 2);
+  const metaText = isEmptyState ? '' : `${questionCount || 0} Qs • ${secondaryCount || 0} ${secondaryLabel}`;
 
   return (
-    <View style={[styles.mentorRevampRecommendationCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-      <View style={[styles.mentorRevampRecommendationBadge, { backgroundColor: badgeBg }]}>
-        <Ionicons name="sparkles-outline" size={12} color={accentColor} />
-        <Text style={[styles.mentorRevampRecommendationBadgeText, { color: accentColor }]}>{eyebrow}</Text>
-      </View>
-
-      <View style={styles.mentorRevampRecommendationTitleRow}>
-        <View style={[styles.mentorRevampRecommendationIconCircle, { backgroundColor: iconBg }]}>
-          <Ionicons name={isGreen ? 'sparkles-outline' : 'stats-chart-outline'} size={24} color={accentColor} />
+    <View style={[styles.mentorCompactRecommendationCard, isEmptyState && styles.mentorCompactRecommendationCardEmpty, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+      <View style={styles.mentorCompactRecommendationTopRow}>
+        <View style={[styles.mentorCompactRecommendationBadge, { backgroundColor: badgeBg }]}>
+          <Text numberOfLines={1} style={[styles.mentorCompactRecommendationBadgeText, { color: accentColor }]}>{eyebrow}</Text>
         </View>
-        <Text style={[styles.mentorRevampRecommendationTitle, { color: palette.textStrong }]}>{title}</Text>
+        <View style={[styles.mentorCompactRecommendationIconCircle, { backgroundColor: iconBg }]}>
+          <Ionicons name={isGreen ? 'sparkles-outline' : 'stats-chart-outline'} size={18} color={accentColor} />
+        </View>
       </View>
 
-      {emptyTitle ? (
-        <View style={styles.mentorRevampEmptyState}>
-          <View style={styles.mentorRevampEmptyCheckCircle}>
-            <Ionicons name="checkmark" size={34} color="#12A24A" />
-          </View>
-          <Text style={styles.mentorRevampEmptyTitle}>{emptyTitle}</Text>
-          <Text style={[styles.mentorRevampEmptyText, { color: palette.textMuted }]}>{emptyText}</Text>
+      <Text numberOfLines={1} style={[styles.mentorCompactRecommendationTitle, { color: palette.textStrong }]}>{emptyTitle || title}</Text>
+
+      {previewTopics.length && !isEmptyState ? (
+        <View style={styles.mentorCompactRecommendationTopicList}>
+          {previewTopics.map((topic) => (
+            <View key={topic} style={styles.mentorCompactRecommendationTopicRow}>
+              <View style={[styles.mentorCompactRecommendationTopicBullet, { backgroundColor: accentColor }]} />
+              <Text numberOfLines={1} style={[styles.mentorCompactRecommendationTopicText, { color: palette.textStrong }]}>{topic}</Text>
+            </View>
+          ))}
         </View>
       ) : (
-        <>
-          <View style={styles.mentorRevampTopicsList}>
-            {topics.map((topic) => (
-              <View key={topic} style={styles.mentorRevampTopicRow}>
-                <View style={[styles.mentorRevampTopicBullet, { backgroundColor: accentColor }]} />
-                <Text style={[styles.mentorRevampTopicText, { color: palette.textStrong }]}>{topic}</Text>
-              </View>
-            ))}
-          </View>
-          <View style={[styles.mentorRevampDivider, { backgroundColor: palette.border }]} />
-          <View style={styles.mentorRevampStatsStack}>
-            <View style={styles.mentorRevampStatLine}>
-              <Ionicons name="help-circle-outline" size={16} color={accentColor} />
-              <Text style={[styles.mentorRevampStatLineText, { color: palette.textStrong }]}>{questionCount} Questions</Text>
-            </View>
-            <View style={styles.mentorRevampStatLine}>
-              <Ionicons name="clipboard-outline" size={16} color={accentColor} />
-              <Text style={[styles.mentorRevampStatLineText, { color: palette.textStrong }]}>{secondaryCount} {secondaryLabel}</Text>
-            </View>
-          </View>
-        </>
+        <Text numberOfLines={2} style={[styles.mentorCompactRecommendationEmptyText, { color: palette.textMuted }]}>{emptyText || 'No updates available right now.'}</Text>
       )}
 
-      <Pressable disabled={disabled} style={({ pressed }) => [styles.mentorRevampRecommendationButton, { backgroundColor: buttonBg }, getButtonPressState(pressed)]} onPress={onPress}>
-        <Text style={[styles.mentorRevampRecommendationButtonText, { color: buttonText }]}>{cta}</Text>
-      </Pressable>
+      {metaText ? (
+        <Text numberOfLines={1} style={[styles.mentorCompactRecommendationMeta, { color: palette.textMuted }]}>{metaText}</Text>
+      ) : null}
+
+      {!isEmptyState ? (
+        <Pressable disabled={disabled} style={({ pressed }) => [styles.mentorCompactRecommendationButton, { backgroundColor: buttonBg }, getButtonPressState(pressed)]} onPress={onPress}>
+          <Text numberOfLines={1} style={[styles.mentorCompactRecommendationButtonText, { color: buttonText }]}>{cta}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-function MentorSubjectCardNative({ card, onPress, palette }) {
+function MentorSubjectCardNative({ card, onPress, palette, cardWidth = 120, cardHeight = 88 }) {
   const visual = getMentorSubjectVisual(card.title);
-  const trendBg = card.trendDirection === 'down'
-    ? '#FEF2F2'
-    : card.trendDirection === 'up'
-      ? '#ECFDF3'
-      : '#F8FAFC';
-  const trendColor = card.trendDirection === 'down'
-    ? '#DC2626'
-    : card.trendDirection === 'up'
-      ? '#059669'
-      : '#475569';
+  const readiness = Math.max(0, Math.min(100, Number(card?.readiness || 0)));
 
   return (
-    <Pressable style={({ pressed }) => [styles.mentorRevampSubjectCard, { backgroundColor: palette.surface, borderColor: palette.border }, card.responsiveWidth ? { width: card.responsiveWidth } : null, getCardPressState(pressed)]} onPress={onPress}>
-      <View style={[styles.mentorRevampSubjectIconCircle, { backgroundColor: visual.iconBg }]}>
-        {visual.letter ? (
-          <Text style={[styles.mentorRevampSubjectLetter, visual.letter.length > 2 && styles.mentorRevampSubjectLetterWide, { color: visual.iconColor }]}>{visual.letter}</Text>
-        ) : (
-          <Ionicons name={visual.iconName} size={26} color={visual.iconColor} />
-        )}
-      </View>
-      <Text style={[styles.mentorRevampSubjectTitle, { color: palette.textStrong }]}>{card.title}</Text>
-      <View style={styles.mentorRevampSubjectMetaRow}>
-        <View style={[styles.mentorRevampSubjectMetaPill, { backgroundColor: '#F8FAFC', borderColor: palette.border }]}>
-          <Text style={[styles.mentorRevampSubjectMetaText, { color: palette.textStrong }]}>{card.readiness}% Ready</Text>
+    <Pressable style={({ pressed }) => [styles.mentorCompactSubjectCard, { width: cardWidth, height: cardHeight, backgroundColor: palette.surface, borderColor: palette.border }, getCardPressState(pressed)]} onPress={onPress}>
+      <View style={styles.mentorCompactSubjectTopRow}>
+        <View style={[styles.mentorCompactSubjectIconCircle, { backgroundColor: visual.iconBg }]}>
+          {visual.letter ? (
+            <Text style={[styles.mentorCompactSubjectLetter, visual.letter.length > 2 && styles.mentorCompactSubjectLetterWide, { color: visual.iconColor }]}>{visual.letter}</Text>
+          ) : (
+            <Ionicons name={visual.iconName} size={16} color={visual.iconColor} />
+          )}
         </View>
-        <View style={[styles.mentorRevampSubjectMetaPill, { backgroundColor: trendBg, borderColor: trendBg }]}>
-          <Text style={[styles.mentorRevampSubjectMetaText, { color: trendColor }]}>{card.trendLabel}</Text>
+        <View style={[styles.mentorCompactSubjectReadyBadge, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          <Text numberOfLines={1} style={[styles.mentorCompactSubjectReadyText, { color: palette.textStrong }]}>{readiness}%</Text>
         </View>
       </View>
-      <Text style={[styles.mentorRevampSubjectStudyText, { color: palette.textSoft || '#64748B' }]}>Study time: {card.studyTime}</Text>
-      <View style={[styles.mentorRevampSubjectButton, { borderColor: visual.buttonBorder }]}>
-        <Text style={[styles.mentorRevampSubjectButtonText, { color: visual.buttonText }]}>Practice</Text>
+      <Text numberOfLines={2} style={[styles.mentorCompactSubjectTitle, { color: palette.textStrong }]}>
+        {card.title}
+      </Text>
+      <View style={[styles.mentorCompactSubjectButton, { borderColor: visual.buttonBorder }]}>
+        <Text numberOfLines={1} style={[styles.mentorCompactSubjectButtonText, { color: visual.buttonText }]}>Practice</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function getMockHeroStatusLabel(item) {
+  if (item?.action_type === 'resume_mock' || item?.attempt_status === 'paused') {
+    return 'PAUSED';
+  }
+
+  return item ? 'READY' : 'BUILDING';
+}
+
+function getMockHeroCtaLabel(item) {
+  if (!item) return 'Open Library';
+  if (item?.action_type === 'resume_mock' || item?.attempt_status === 'paused') return 'Resume Test';
+  if (item?.action_type === 'submitted_mock') return 'Analyse Result';
+  return 'Start Test';
+}
+
+function getMockHeroDescription(item) {
+  if (!item) {
+    return 'Mock library items will appear here as soon as they are available.';
+  }
+
+  if (item?.action_type === 'resume_mock' || item?.attempt_status === 'paused') {
+    return 'Resume your saved mock attempt from where you paused and continue in the real exam flow.';
+  }
+
+  if (item?.action_type === 'submitted_mock') {
+    return 'Open your latest submitted attempt to review score, trend, and detailed explanations.';
+  }
+
+  return 'Start a real mock attempt from the live library and experience the real exam environment.';
+}
+
+function getMockAttemptTrendToneMeta(tone = 'neutral') {
+  if (tone === 'success') {
+    return {
+      tint: '#16A34A',
+      chipBg: 'rgba(22,163,74,0.12)',
+      icon: 'trending-up-outline',
+    };
+  }
+
+  if (tone === 'danger') {
+    return {
+      tint: '#EF4444',
+      chipBg: 'rgba(239,68,68,0.12)',
+      icon: 'trending-down-outline',
+    };
+  }
+
+  return {
+    tint: '#D97706',
+    chipBg: 'rgba(217,119,6,0.12)',
+    icon: 'remove-outline',
+  };
+}
+
+function getMockAttemptTitle(attempt) {
+  return `${attempt?.title || attempt?.mock_test?.title || 'Mock Attempt'}`.trim() || 'Mock Attempt';
+}
+
+function MockCenterCompactOverview({
+  heroItem,
+  fullMocks,
+  previousAttempts,
+  freeModeEnabled,
+  freeMockExperience,
+  mockSearchQuery,
+  setMockSearchQuery,
+  onTypeSelect,
+  onHeroPress,
+  onAiAnalysis,
+  onAttemptPress,
+  onViewAllAttempts,
+}) {
+  const { palette } = useThemeMode();
+  const SEARCH_H = 44;
+  const HERO_CARD_H = 180;
+  const TEST_TYPE_ROW_H = 100;
+  const PREVIOUS_HEADER_H = 24;
+  const ATTEMPTS_LIST_H = 210;
+  const query = `${mockSearchQuery || ''}`.trim().toLowerCase();
+  const heroCandidates = [heroItem, ...(fullMocks || []), ...(previousAttempts || [])].filter(Boolean);
+  const resolvedHero = query
+    ? heroCandidates.find((item) => `${item?.title || ''} ${item?.meta || ''}`.toLowerCase().includes(query)) || heroItem
+    : heroItem;
+  const uniqueAttempts = getLatestUniqueAttempts(previousAttempts, 3).filter((attempt) => {
+    if (!query) return true;
+    const haystack = `${getMockAttemptTitle(attempt)} ${getMockAttemptTypeLabel(attempt)} ${formatMockAttemptDateLabel(attempt)}`.toLowerCase();
+    return haystack.includes(query);
+  });
+  const allUniqueAttempts = getLatestUniqueAttempts(previousAttempts, Number.POSITIVE_INFINITY);
+  const typeCards = [
+    ['full', 'clipboard-outline', '#4F46E5', 'Full Mock', '100 Q | 90 mins'],
+    ['subject', 'book-outline', '#2563EB', 'Subject Test', '30 Q | 25 mins'],
+    ['topic', 'layers-outline', '#16A34A', 'Topic Test', '10 Q | 8 mins'],
+    ['pyq', 'time-outline', '#EA580C', 'PYQ Test', 'Previous year questions'],
+  ];
+  const heroMetaParts = getMockHeroMetaParts(resolvedHero);
+  const heroStatus = getMockHeroStatusLabel(resolvedHero);
+  const heroIsPaused = heroStatus === 'PAUSED';
+
+  return (
+    <View style={styles.mockCompactScreen}>
+      <View style={[styles.mockCompactSearchWrap, { height: SEARCH_H, backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+        <Ionicons name="search-outline" size={18} color={palette.textSoft} />
+        <TextInput
+          value={mockSearchQuery}
+          onChangeText={setMockSearchQuery}
+          placeholder="Search tests by name, subject or topic..."
+          placeholderTextColor={palette.muted}
+          style={[styles.mockCompactSearchInput, { color: palette.textStrong }]}
+        />
+        <View style={[styles.mockCompactFilterButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+          <Ionicons name="options-outline" size={18} color={palette.textSoft} />
+        </View>
+      </View>
+
+      <Pressable
+        disabled={!resolvedHero}
+        style={({ pressed }) => [
+          styles.mockCompactHeroCard,
+          { height: HERO_CARD_H, minHeight: HERO_CARD_H, maxHeight: HERO_CARD_H },
+          getCardPressState(pressed),
+        ]}
+        onPress={() => resolvedHero && onHeroPress(resolvedHero)}
+      >
+        <LinearGradient colors={['#1D4ED8', '#312E81']} start={{ x: 0, y: 0.1 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFillObject} />
+        <View style={styles.mockCompactHeroTopRow}>
+          <View style={styles.mockCompactHeroArt}>
+            <View style={styles.mockCompactHeroClipboard}>
+              <Ionicons name="document-text-outline" size={26} color="#FFFFFF" />
+            </View>
+            <View style={styles.mockCompactHeroClock}>
+              <Ionicons name="time-outline" size={16} color="#4F46E5" />
+            </View>
+          </View>
+          <View style={styles.mockCompactHeroContent}>
+            <View style={styles.mockCompactHeroHead}>
+              <Text numberOfLines={1} style={styles.mockCompactHeroTitle}>{resolvedHero?.title || 'Mock Library'}</Text>
+              <View style={[styles.mockCompactHeroBadge, heroIsPaused ? styles.mockCompactHeroBadgePaused : styles.mockCompactHeroBadgeReady]}>
+                <Text numberOfLines={1} style={styles.mockCompactHeroBadgeText}>{heroStatus}</Text>
+              </View>
+            </View>
+            <View style={styles.mockCompactHeroMetaRow}>
+              {heroMetaParts.slice(0, 3).map((part, index) => (
+                <View key={`${part}-${index}`} style={styles.mockCompactHeroMetaChip}>
+                  <Ionicons name={index === 0 ? 'document-text-outline' : index === 1 ? 'time-outline' : 'layers-outline'} size={12} color={index === 1 ? '#F59E0B' : '#93C5FD'} />
+                  <Text numberOfLines={1} style={styles.mockCompactHeroMetaText}>{part}</Text>
+                </View>
+              ))}
+            </View>
+            <Text numberOfLines={2} style={styles.mockCompactHeroDescription}>{getMockHeroDescription(resolvedHero)}</Text>
+          </View>
+        </View>
+        <View style={styles.mockCompactHeroFooter}>
+          <View style={styles.mockCompactHeroCta}>
+            <Text numberOfLines={1} style={styles.mockCompactHeroCtaText}>{getMockHeroCtaLabel(resolvedHero)}</Text>
+            <Ionicons name={heroIsPaused ? 'play-outline' : 'arrow-forward-outline'} size={16} color="#312E81" />
+          </View>
+        </View>
+      </Pressable>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ height: TEST_TYPE_ROW_H }}
+        contentContainerStyle={styles.mockCompactTypeScroller}
+      >
+        {typeCards.map(([viewKey, icon, tint, title, subtitle]) => {
+          const locked = freeModeEnabled && viewKey !== (freeMockExperience?.allowed_view || 'full');
+          return (
+            <Pressable
+              key={viewKey}
+              style={({ pressed }) => [
+                styles.mockCompactTypeCard,
+                (viewKey === 'full' || viewKey === 'topic') ? styles.mockCompactTypeCardNarrow : null,
+                (viewKey === 'subject' || viewKey === 'topic') ? styles.mockCompactTypeCardTightSides : null,
+                {
+                  opacity: locked ? 0.7 : 1,
+                  backgroundColor: palette.panel,
+                  borderColor: palette.borderStrong,
+                  shadowColor: palette.textStrong,
+                },
+                getCardPressState(pressed),
+              ]}
+              onPress={() => onTypeSelect(viewKey)}
+            >
+              <View style={[styles.mockCompactTypeIconBox, { backgroundColor: `${tint}14` }]}>
+                <Ionicons name={icon} size={17} color={tint} />
+              </View>
+              <Text numberOfLines={1} style={[styles.mockCompactTypeTitle, { color: palette.textStrong }]}>{title}</Text>
+              <Text numberOfLines={2} style={[styles.mockCompactTypeMeta, { color: palette.textSoft }]}>
+                {locked ? 'Premium only in Free Mode' : subtitle}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <View style={[styles.mockCompactAttemptsHeader, { height: PREVIOUS_HEADER_H }]}>
+        <Text numberOfLines={1} style={[styles.mockCompactAttemptsTitle, { color: palette.textStrong }]}>Previous Attempts</Text>
+        <Pressable style={({ pressed }) => [styles.mockCompactAiButton, { backgroundColor: palette.accentSoft }, getButtonPressState(pressed)]} onPress={onAiAnalysis}>
+          <Ionicons name="stats-chart-outline" size={14} color={palette.accent} />
+          <Text numberOfLines={1} style={[styles.mockCompactAiButtonText, { color: palette.accent }]}>AI Analysis</Text>
+        </Pressable>
+      </View>
+
+      <View style={[styles.mockCompactAttemptsList, { minHeight: ATTEMPTS_LIST_H, maxHeight: ATTEMPTS_LIST_H }]}>
+        {uniqueAttempts.map((attempt) => (
+          <MockCompactAttemptRowNative
+            key={attempt?.id || getAttemptKey(attempt) || getMockAttemptTitle(attempt)}
+            attempt={attempt}
+            allAttempts={previousAttempts}
+            onPress={() => onAttemptPress(attempt)}
+          />
+        ))}
+      </View>
+      {allUniqueAttempts.length > 3 ? (
+        <Pressable style={({ pressed }) => [styles.mockCompactViewAll, getButtonPressState(pressed)]} onPress={onViewAllAttempts}>
+          <Text numberOfLines={1} style={[styles.mockCompactViewAllText, { color: palette.accent }]}>View All Attempts</Text>
+          <Ionicons name="chevron-forward-outline" size={14} color={palette.accent} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function MockCompactAttemptRowNative({ attempt, allAttempts, onPress }) {
+  const { palette } = useThemeMode();
+  const trend = buildAttemptTrend(attempt, allAttempts);
+  const trendMeta = getMockAttemptTrendToneMeta(trend.tone);
+  const title = getMockAttemptTitle(attempt);
+  const meta = `${formatMockAttemptDateLabel(attempt)} • ${getMockAttemptTypeLabel(attempt)}`;
+
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        styles.mockCompactAttemptRow,
+        { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong },
+        getCardPressState(pressed),
+      ]}
+      onPress={onPress}
+    >
+      <View style={styles.mockCompactAttemptLeft}>
+        <View style={[styles.mockCompactAttemptIconBox, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+          <Ionicons name="clipboard-outline" size={17} color={palette.accent} />
+        </View>
+        <View style={styles.mockCompactAttemptCopy}>
+          <Text numberOfLines={1} style={[styles.mockCompactAttemptTitle, { color: palette.textStrong }]}>{title}</Text>
+          <Text numberOfLines={1} style={[styles.mockCompactAttemptMeta, { color: palette.textSoft }]}>{meta}</Text>
+        </View>
+      </View>
+      <View style={styles.mockCompactAttemptRight}>
+        <View style={styles.mockCompactAttemptScoreRow}>
+          <Text numberOfLines={1} style={[styles.mockCompactAttemptScore, { color: trendMeta.tint }]}>{trend.score}%</Text>
+          <Ionicons name={trendMeta.icon} size={14} color={trendMeta.tint} />
+        </View>
+        <View style={[styles.mockCompactAttemptTrendChip, { backgroundColor: trendMeta.chipBg }]}>
+          <Text numberOfLines={1} style={[styles.mockCompactAttemptTrendText, { color: trendMeta.tint }]}>{trend.label}</Text>
+        </View>
       </View>
     </Pressable>
   );
@@ -5692,7 +7395,7 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   const instructions = mock?.instruction_snapshot || {};
 
   return (
-    <Modal visible={visible} animationType="slide" transparent>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.92)' }}>
         <View style={{ flex: 1, paddingHorizontal: 16, paddingVertical: 16, justifyContent: 'center' }}>
           <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
@@ -6106,8 +7809,34 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
     }, 1500);
   };
 
+  const handleRequestClose = () => {
+    if (attempt.status === 'submitted') {
+      if (submittedTab === 'explanation') {
+        setSubmittedTab('result');
+        return;
+      }
+
+      if (resultAiOpen) {
+        setResultAiOpen(false);
+        return;
+      }
+
+      onClose();
+      return;
+    }
+
+    if (summaryOpen) {
+      if (!summaryReason.startsWith('Time is over') && !summaryReason.includes('submitted automatically')) {
+        setSummaryOpen(false);
+      }
+      return;
+    }
+
+    onPause?.();
+  };
+
   return (
-    <Modal visible={visible} animationType="slide">
+    <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.overlay }}>
         {attempt.status === 'submitted' ? (
           submittedTab === 'explanation' && reviewCurrent ? (
@@ -8145,6 +9874,445 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  mentorCompactScreen: {
+    gap: 0,
+  },
+  mentorCompactContent: {
+    paddingTop: 8,
+    gap: 8,
+  },
+  mentorCompactHeroCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 12,
+    overflow: 'hidden',
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  mentorCompactHeroBody: {
+    flex: 1,
+    position: 'relative',
+  },
+  mentorCompactHeroBadgeRow: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    zIndex: 2,
+  },
+  mentorCompactHeroBadge: {
+    minHeight: 26,
+    borderRadius: 999,
+    backgroundColor: '#10B981',
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  mentorCompactHeroBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  mentorCompactHeroTopRow: {
+    marginTop: 0,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  mentorCompactHeroLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  mentorCompactHeroIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  mentorCompactHeroCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  mentorCompactHeroTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    lineHeight: 20,
+  },
+  mentorCompactHeroSubtitle: {
+    marginTop: 2,
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  mentorCompactHeroChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    gap: 4,
+    marginTop: 5,
+  },
+  mentorCompactHeroChip: {
+    minHeight: 22,
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactHeroWeakChip: {
+    flexShrink: 1,
+    maxWidth: '64%',
+  },
+  mentorCompactHeroCountChip: {
+    flexShrink: 0,
+    maxWidth: '34%',
+  },
+  mentorCompactHeroChipText: {
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  mentorCompactHeroWeakChipText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#BE185D',
+  },
+  mentorCompactHeroArtWrap: {
+    width: 64,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-start',
+    flexShrink: 0,
+  },
+  mentorCompactHeroArtContainer: {
+    width: 64,
+    height: 64,
+    marginTop: 0,
+    justifyContent: 'flex-start',
+  },
+  mentorCompactHeroDescription: {
+    marginTop: 6,
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  mentorCompactHeroFooter: {
+    marginTop: 6,
+    gap: 6,
+  },
+  mentorCompactHeroProgressHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mentorCompactHeroProgressLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  mentorCompactHeroProgressValue: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#047857',
+  },
+  mentorCompactHeroProgressTrack: {
+    width: '100%',
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  mentorCompactHeroProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#10B981',
+  },
+  mentorCompactHeroButton: {
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#047857',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactHeroButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  mentorCompactSmartCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 10,
+    overflow: 'hidden',
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  mentorCompactSmartHeader: {
+    height: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mentorCompactSmartTitle: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '800',
+    lineHeight: 18,
+  },
+  mentorCompactSmartChip: {
+    minHeight: 22,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactSmartChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  mentorCompactMetricsRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 6,
+  },
+  mentorCompactMetricCard: {
+    flex: 1,
+    minWidth: 0,
+    height: 66,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 4,
+    paddingTop: 6,
+    paddingBottom: 5,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  mentorCompactMetricIconCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 3,
+  },
+  mentorCompactMetricLabel: {
+    minHeight: 18,
+    fontSize: 8.5,
+    lineHeight: 10,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  mentorCompactMetricValue: {
+    marginTop: 0.8,
+    fontSize: 17,
+    lineHeight: 19,
+    fontWeight: '800',
+  },
+  mentorCompactMetricSubtext: {
+    marginTop: 0.8,
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: '600',
+  },
+  mentorCompactBoostCard: {
+    width: 70,
+    height: 66,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  mentorCompactBoostText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    lineHeight: 14,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  mentorCompactCoverageRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+  },
+  mentorCompactRecommendationCard: {
+    flex: 1,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 9,
+    overflow: 'hidden',
+    justifyContent: 'space-between',
+    shadowColor: '#2C3E78',
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  mentorCompactRecommendationCardEmpty: {
+    justifyContent: 'flex-start',
+  },
+  mentorCompactRecommendationTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  mentorCompactRecommendationBadge: {
+    minHeight: 18,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactRecommendationBadgeText: {
+    fontSize: 8.5,
+    fontWeight: '800',
+  },
+  mentorCompactRecommendationIconCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  mentorCompactRecommendationTitle: {
+    marginTop: 3,
+    fontSize: 13,
+    fontWeight: '800',
+    lineHeight: 15,
+  },
+  mentorCompactRecommendationTopicList: {
+    marginTop: 3,
+    gap: 1,
+  },
+  mentorCompactRecommendationTopicRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  mentorCompactRecommendationTopicBullet: {
+    width: 5,
+    height: 5,
+    borderRadius: 999,
+  },
+  mentorCompactRecommendationTopicText: {
+    flex: 1,
+    fontSize: 9.5,
+    lineHeight: 11,
+  },
+  mentorCompactRecommendationEmptyText: {
+    marginTop: 5,
+    fontSize: 9.5,
+    lineHeight: 12,
+  },
+  mentorCompactRecommendationMeta: {
+    marginTop: 3,
+    fontSize: 8.5,
+    lineHeight: 10,
+    fontWeight: '600',
+  },
+  mentorCompactRecommendationButton: {
+    marginTop: 4,
+    height: 24,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  mentorCompactRecommendationButtonText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  mentorCompactSubjectSection: {
+    gap: 6,
+  },
+  mentorCompactSubjectHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactSubjectHeaderTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    lineHeight: 18,
+  },
+  mentorCompactSubjectGrid: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
+  },
+  mentorCompactSubjectCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingTop: 9,
+    paddingBottom: 0.5,
+    paddingHorizontal: 7,
+    marginBottom: 8,
+    shadowColor: '#2C3E78',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  mentorCompactSubjectTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  mentorCompactSubjectIconCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactSubjectLetter: {
+    fontSize: 13,
+    fontWeight: '800',
+    lineHeight: 14,
+  },
+  mentorCompactSubjectLetterWide: {
+    fontSize: 10,
+    lineHeight: 11,
+  },
+  mentorCompactSubjectReadyBadge: {
+    minHeight: 18,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactSubjectReadyText: {
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  mentorCompactSubjectTitle: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 13,
+  },
+  mentorCompactSubjectButton: {
+    height: 24,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorCompactSubjectButtonText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
 
   mentorLiveScreen: {
     gap: 24,
@@ -8565,38 +10733,38 @@ const styles = StyleSheet.create({
   mentorLiveMetricCard: {
     flex: 1,
     minWidth: 0,
-    minHeight: 116,
+    height: 62,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 6,
-    paddingVertical: 10,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
   mentorLiveMetricIconCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 999,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    marginBottom: 4,
   },
   mentorLiveMetricLabel: {
-    minHeight: 32,
+    minHeight: 20,
     color: '#64748B',
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: 9,
+    fontWeight: '700',
     textAlign: 'center',
-    lineHeight: 14,
+    lineHeight: 10,
   },
   mentorLiveMetricValue: {
-    marginTop: 4,
+    marginTop: 2,
     color: '#1E293B',
-    fontSize: 24,
-    fontWeight: '700',
+    fontSize: 18,
+    fontWeight: '800',
   },
   mentorLiveBoostCard: {
     flex: 1,
@@ -9306,6 +11474,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
   },
+  appRoot: {
+    flex: 1,
+  },
   safeArea: {
     flex: 1,
   },
@@ -9440,6 +11611,9 @@ const styles = StyleSheet.create({
     position: 'relative',
     minHeight: 84,
   },
+  appPageBannerHome: {
+    minHeight: 96,
+  },
   appPageBannerGradient: {
     ...StyleSheet.absoluteFillObject,
   },
@@ -9452,6 +11626,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  appPageBannerInnerHome: {
+    minHeight: 96,
+    paddingTop: 18,
+    paddingBottom: 18,
   },
   appPageBannerBrandRow: {
     flex: 1,
@@ -9490,6 +11669,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 24,
   },
+  appPageBannerTitleHome: {
+    fontSize: 22,
+    lineHeight: 28,
+  },
   appPageBannerSubtitle: {
     marginTop: 4,
     fontSize: 12,
@@ -9520,10 +11703,65 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  appPageBannerSide: {
+    minWidth: 92,
+    minHeight: 42,
+    justifyContent: 'center',
+  },
+  appPageBannerSideHome: {
+    minWidth: 108,
+    minHeight: 42,
+  },
+  appPageBannerSideRight: {
+    alignItems: 'flex-end',
+  },
+  appPageBannerCenterContent: {
+    position: 'absolute',
+    left: 92,
+    right: 92,
+    top: 14,
+    bottom: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPageBannerCenterContentHome: {
+    left: 108,
+    right: 108,
+    top: 18,
+    bottom: 18,
+  },
+  appPageBannerCenterInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  appPageBannerCenterIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPageBannerCenterInlineTitle: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    lineHeight: 24,
+    fontWeight: '800',
+  },
+  appPageBannerTitleCentered: {
+    textAlign: 'center',
+  },
+  appPageBannerSubtitleCentered: {
+    textAlign: 'center',
+  },
   appPageBannerActionButtonSoft: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     backgroundColor: 'rgba(255,255,255,0.14)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
@@ -9575,11 +11813,468 @@ const styles = StyleSheet.create({
     paddingBottom: 136,
     gap: 20,
   },
+  homeHeaderLeftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  homeHeaderGreetingWrap: {
+    minWidth: 0,
+    flexShrink: 1,
+  },
+  homeHeaderLogoWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  homeHeaderLogo: {
+    width: 42,
+    height: 42,
+    resizeMode: 'contain',
+  },
+  homeHeaderLogoText: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  homeHeaderGreeting: {
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 13,
+  },
+  homeHeaderStudentName: {
+    marginTop: 1,
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+    lineHeight: 18,
+  },
+  homeHeaderNotifyDot: {
+    position: 'absolute',
+    top: 7,
+    right: 8,
+    width: 9,
+    height: 9,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+  },
   homeScreen: {
-    gap: 18,
+    paddingTop: 0,
   },
   homeBannerTrack: {
     gap: 12,
+  },
+  homePremiumAiCard: {
+    backgroundColor: '#FAF5FF',
+    borderRadius: 26,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#E9D5FF',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 20,
+    elevation: 5,
+  },
+  homePremiumAiTop: {
+    width: '100%',
+    position: 'relative',
+    minHeight: 70,
+  },
+  homePremiumAiCopy: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 82,
+  },
+  homePremiumAiEyebrow: {
+    color: '#6D28D9',
+    fontSize: 13,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+    marginBottom: 12,
+    textTransform: 'uppercase',
+  },
+  homePremiumAiTitle: {
+    color: '#111827',
+    fontSize: 24,
+    fontWeight: '900',
+    lineHeight: 30,
+  },
+  homePremiumAiSubtitle: {
+    color: '#64748B',
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 10,
+  },
+  homePremiumTargetBox: {
+    width: 70,
+    height: 70,
+    position: 'absolute',
+    top: -8,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  homePremiumTargetArtContainer: {
+    width: 70,
+    height: 70,
+    marginTop: -2,
+    justifyContent: 'flex-start',
+  },
+  homePremiumBadgeRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 16,
+    alignItems: 'stretch',
+  },
+  homePremiumBadge: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homePremiumBadgeText: {
+    color: '#111827',
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  homePremiumDanger: {
+    color: '#EF4444',
+    fontWeight: '900',
+  },
+  homePremiumSuccess: {
+    color: '#16A34A',
+    fontWeight: '900',
+  },
+  homePremiumPrimaryButtonWrap: {
+    marginTop: 1,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  homePremiumPrimaryCta: {
+    height: 56,
+    borderRadius: 16,
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  homePremiumPrimaryCtaText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  homePremiumDots: {
+    flexDirection: 'row',
+    alignSelf: 'center',
+    gap: 4,
+    marginVertical: 0,
+  },
+  homePremiumDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 4,
+    backgroundColor: '#CBD5E1',
+  },
+  homePremiumDotActive: {
+    backgroundColor: '#6D28D9',
+    width: 10,
+  },
+  homePremiumStatsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  homePremiumStatsRowWrap: {
+    flexWrap: 'wrap',
+  },
+  homePremiumStatCard: {
+    flex: 1,
+    minHeight: 170,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.07,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  homePremiumStatCardContent: {
+    flex: 1,
+  },
+  homePremiumStatIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 14,
+    backgroundColor: '#F3E8FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homePremiumStatTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    width: '100%',
+  },
+  homePremiumStatLabelWrap: {
+    minHeight: 14,
+    marginTop: 2,
+    width: '100%',
+    justifyContent: 'center',
+  },
+  homePremiumStatLabel: {
+    marginTop: 10,
+    color: '#334155',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  homePremiumRingWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homePremiumRingInner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homePremiumRingSvg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+  },
+  homePremiumRingValue: {
+    color: '#111827',
+    fontSize: 20,
+    fontWeight: '900',
+    textAlign: 'center',
+    paddingHorizontal: 2,
+  },
+  homePremiumStatusPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginTop: 6,
+  },
+  homePremiumStatMetaBlock: {
+    width: '100%',
+    alignItems: 'flex-start',
+    paddingHorizontal: 2,
+    marginTop: 4,
+  },
+  homePremiumStatusDanger: {
+    backgroundColor: '#FEE2E2',
+  },
+  homePremiumStatusWarning: {
+    backgroundColor: '#FEF3C7',
+  },
+  homePremiumStatusSuccess: {
+    backgroundColor: '#DCFCE7',
+  },
+  homePremiumStatusText: {
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  homePremiumStatusDangerText: {
+    color: '#DC2626',
+  },
+  homePremiumStatusWarningText: {
+    color: '#B45309',
+  },
+  homePremiumStatusSuccessText: {
+    color: '#15803D',
+  },
+  homePremiumStatFooter: {
+    color: '#334155',
+    fontSize: 11,
+    marginTop: 10,
+    lineHeight: 15,
+  },
+  homePremiumMockCard: {
+    marginTop: 18,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 24,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.07,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  homePremiumMockTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  homePremiumMockIcon: {
+    width: 62,
+    height: 62,
+    borderRadius: 22,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homePremiumMockIllustration: {
+    width: 70,
+    alignItems: 'center',
+  },
+  homePremiumSectionTitle: {
+    color: '#111827',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  homePremiumMuted: {
+    color: '#64748B',
+    fontSize: 13,
+    marginTop: 4,
+    lineHeight: 18,
+  },
+  homePremiumMockSubtitle: {
+    color: '#475569',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 8,
+  },
+  homePremiumMockCta: {
+    height: 54,
+    borderRadius: 15,
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  homePremiumMockCtaText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  homePremiumSectionHeader: {
+    marginTop: 20,
+    marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  homePremiumViewAll: {
+    color: '#6D28D9',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  homePremiumExamCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 16,
+    minHeight: 96,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 15,
+    elevation: 3,
+  },
+  homePremiumExamIcon: {
+    width: 58,
+    height: 58,
+    borderRadius: 18,
+    backgroundColor: '#F3E8FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homePremiumExamTitle: {
+    color: '#111827',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  homePremiumCurrentBadge: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    backgroundColor: '#EDE9FE',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  homePremiumCurrentBadgeText: {
+    color: '#5B21B6',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  homePremiumArrowCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 42,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homePremiumEmptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  homePremiumEmptyTitle: {
+    color: '#111827',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  homePremiumReferBanner: {
+    marginTop: 16,
+    backgroundColor: '#FFFBEB',
+    borderRadius: 22,
+    padding: 14,
+    minHeight: 84,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#FEF3C7',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    elevation: 3,
+  },
+  homePremiumReferEmoji: {
+    fontSize: 38,
+  },
+  homePremiumReferTitle: {
+    color: '#111827',
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  homePremiumInviteBtn: {
+    minHeight: 46,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    backgroundColor: '#6D28D9',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  homePremiumInviteText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
   },
   homeBannerCard: {
     borderRadius: 24,
@@ -10015,17 +12710,17 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   profileScreen: {
-    gap: 14,
-    paddingBottom: 112,
+    gap: 10,
+    paddingBottom: 125,
   },
   profileCard: {
-    borderRadius: 16,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 16,
+    padding: 14,
     shadowOpacity: 0.05,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   profileHeaderRow: {
     flexDirection: 'row',
@@ -10039,8 +12734,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   profileHeaderName: {
-    fontSize: 19,
-    fontWeight: '700',
+    fontSize: 20,
+    fontWeight: '800',
     lineHeight: 24,
   },
   profileSecondaryText: {
@@ -10051,7 +12746,7 @@ const styles = StyleSheet.create({
   profilePremiumBadge: {
     borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 5,
   },
   profilePremiumBadgeText: {
     fontSize: 11,
@@ -10068,7 +12763,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   profileCoinsRow: {
-    marginTop: 10,
+    marginTop: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -10090,8 +12785,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   profileAvatarText: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 22,
+    fontWeight: '800',
   },
   profileAvatarOverlay: {
     position: 'absolute',
@@ -10114,8 +12809,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   profileSectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: 15,
+    fontWeight: '900',
+    lineHeight: 19,
+    marginBottom: 4,
   },
   profileStatsList: {
     gap: 10,
@@ -10136,11 +12833,11 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   profileListRow: {
-    minHeight: 52,
+    minHeight: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
+    paddingVertical: 0,
   },
   profileListRowLeft: {
     flexDirection: 'row',
@@ -10148,8 +12845,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   profileRowLabel: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13.5,
+    lineHeight: 18,
   },
   profileLearningRow: {
     minHeight: 44,
@@ -10198,7 +12895,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 2,
+    marginBottom: 4,
   },
   profileSubTitle: {
     fontSize: 22,
@@ -10297,9 +12994,11 @@ const styles = StyleSheet.create({
   },
   communityScreen: {
     flex: 1,
+    gap: 0,
+    justifyContent: 'flex-start',
   },
   communityHeading: {
-    marginBottom: 10,
+    marginBottom: 0,
   },
   communityBackRow: {
     marginBottom: 12,
@@ -10334,46 +13033,66 @@ const styles = StyleSheet.create({
     fontSize: 14,
     paddingVertical: 0,
   },
+  communityFilterScroller: {
+    height: 48,
+    marginTop: 0,
+    marginBottom: 8,
+  },
   communityFilterRow: {
-    paddingHorizontal: 16,
-    paddingRight: 28,
+    minHeight: 48,
     gap: 8,
-    marginBottom: 12,
-    paddingBottom: 4,
+    paddingVertical: 6,
+    alignItems: 'center',
   },
   communityFilterChip: {
-    borderRadius: 999,
+    height: 36,
+    borderRadius: 16,
     borderWidth: 1,
-    minHeight: 36,
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     justifyContent: 'center',
     alignSelf: 'flex-start',
     flexShrink: 0,
   },
   communityFilterChipText: {
-    fontSize: 12,
-    lineHeight: 17,
-    fontWeight: '600',
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '700',
   },
   communityFeedList: {
-    paddingTop: 12,
-    paddingBottom: 156,
+    paddingTop: 0,
+    paddingBottom: 0,
+    justifyContent: 'flex-start',
+    flexGrow: 0,
+  },
+  communityBodyContent: {
+    paddingTop: 0,
+    justifyContent: 'flex-start',
+  },
+  communityFeedFlatList: {
+    width: '100%',
+    alignSelf: 'stretch',
+    flexGrow: 0,
   },
   communityCard: {
-    marginHorizontal: 10,
-    marginBottom: 12,
-    padding: 16,
-    borderRadius: 12,
+    height: 155,
+    marginBottom: 10,
+    padding: 12,
+    borderRadius: 18,
     borderWidth: 1,
     shadowOpacity: 0.06,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 1,
+    overflow: 'hidden',
+  },
+  communityCardExpanded: {
+    height: undefined,
   },
   communityCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 34,
   },
   communityCardUserRow: {
     flexDirection: 'row',
@@ -10381,61 +13100,100 @@ const styles = StyleSheet.create({
     gap: 8,
     flex: 1,
   },
+  communityCardHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 8,
+  },
   communityCardIdentity: {
     flex: 1,
   },
   communityAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   communityAvatarText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   communityUserName: {
-    fontSize: 14,
-    fontWeight: '600',
-    lineHeight: 20,
+    fontSize: 13.5,
+    fontWeight: '700',
+    lineHeight: 17,
   },
   communityTimeText: {
-    fontSize: 12,
-    lineHeight: 17,
+    marginTop: 2,
+    fontSize: 10.5,
+    lineHeight: 13,
+  },
+  communityStatusPill: {
+    minHeight: 24,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityStatusPillText: {
+    fontSize: 10,
+    fontWeight: '700',
   },
   communityTagRow: {
     gap: 6,
     marginTop: 8,
+    minHeight: 22,
   },
   communityListTag: {
     borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    backgroundColor: '#F5F3FF',
+    paddingHorizontal: 8,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   communityListTagText: {
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 9.5,
+    lineHeight: 12,
+    color: '#6D28D9',
+    fontWeight: '700',
+  },
+  communityCardContentRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'flex-start',
+  },
+  communityCardContentRowWithImage: {
+    minHeight: 72,
+  },
+  communityCardCopy: {
+    flex: 1,
+    minWidth: 0,
   },
   communityCardTitle: {
-    marginTop: 8,
-    fontSize: 17,
-    fontWeight: '600',
-    lineHeight: 24,
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 18,
   },
   communityCardDescription: {
     marginTop: 6,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 12,
+    lineHeight: 15,
   },
   communityCardImage: {
-    marginTop: 10,
     width: '100%',
-    aspectRatio: 16 / 9,
-    borderRadius: 12,
+    height: 72,
+    maxHeight: 72,
+    borderRadius: 14,
     overflow: 'hidden',
+  },
+  communityCardImageCompact: {
+    width: 72,
+    flexShrink: 0,
   },
   communitySvgFallback: {
     alignItems: 'center',
@@ -10451,11 +13209,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   communityCardFooter: {
-    marginTop: 12,
+    marginTop: 'auto',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+    minHeight: 26,
   },
   communityFooterAction: {
     flexDirection: 'row',
@@ -10463,8 +13222,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   communityFooterText: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 11,
+    lineHeight: 14,
   },
   communitySolvedBadge: {
     flexDirection: 'row',
@@ -10473,20 +13232,22 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    minHeight: 24,
+    justifyContent: 'center',
   },
   communitySolvedText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 10,
+    fontWeight: '700',
   },
   communitySolveButton: {
-    borderRadius: 10,
+    minHeight: 24,
+    borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    justifyContent: 'center',
   },
   communitySolveButtonText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 10,
+    fontWeight: '700',
   },
   communityFooterSpacer: {
     width: 12,
@@ -10494,9 +13255,11 @@ const styles = StyleSheet.create({
   communityThreadContainer: {
     flex: 1,
   },
+  communityThreadListView: {
+    flex: 1,
+  },
   communityThreadList: {
     paddingTop: 12,
-    paddingBottom: 196,
   },
   communitySortRow: {
     flexDirection: 'row',
@@ -10554,6 +13317,11 @@ const styles = StyleSheet.create({
   communityReplyVote: {
     marginTop: 12,
   },
+  communityReplyVoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
   communityReplyBar: {
     position: 'absolute',
     left: 16,
@@ -10563,7 +13331,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 8,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     gap: 8,
     shadowOpacity: 0.08,
     shadowRadius: 10,
@@ -10572,11 +13340,14 @@ const styles = StyleSheet.create({
   },
   communityReplyInput: {
     flex: 1,
-    height: 40,
+    minHeight: 44,
+    maxHeight: 136,
     borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: 12,
+    paddingVertical: 10,
     fontSize: 14,
+    lineHeight: 20,
   },
   communityReplyIconButton: {
     width: 40,
@@ -10585,6 +13356,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    alignSelf: 'flex-end',
   },
   communityReplySend: {
     width: 40,
@@ -10592,12 +13364,13 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    alignSelf: 'flex-end',
   },
   communityReplyPreview: {
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 152,
+    bottom: 154,
     borderRadius: 12,
     borderWidth: 1,
     padding: 8,
@@ -10624,41 +13397,40 @@ const styles = StyleSheet.create({
   },
   communityEmptyState: {
     flex: 1,
-    minHeight: 320,
+    minHeight: 160,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
     paddingHorizontal: 24,
-    paddingBottom: 96,
+    paddingBottom: 24,
   },
   communityEmptyTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    lineHeight: 24,
+    fontSize: 16,
+    fontWeight: '700',
+    lineHeight: 20,
     textAlign: 'center',
   },
   communityEmptyCopy: {
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 12,
+    lineHeight: 18,
     textAlign: 'center',
   },
   communityRetryButton: {
-    height: 48,
+    height: 40,
     paddingHorizontal: 16,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   communityRetryButtonText: {
     color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '700',
   },
   communitySkeletonCard: {
-    marginHorizontal: 16,
-    marginBottom: 12,
-    height: 220,
-    borderRadius: 12,
+    marginBottom: 10,
+    height: 150,
+    borderRadius: 18,
     borderWidth: 1,
   },
   communityLoadingMoreText: {
@@ -10668,7 +13440,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   communityListSpacer: {
-    height: 20,
+    height: 10,
   },
   communityFab: {
     position: 'absolute',
@@ -10677,6 +13449,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     shadowOpacity: 0.12,
@@ -11254,6 +14027,322 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 12,
     top: 12,
+  },
+  mockCompactScreen: {
+    gap: 8,
+    paddingTop: 4,
+  },
+  mockCompactSearchWrap: {
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  mockCompactSearchInput: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  mockCompactFilterButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mockCompactHeroCard: {
+    borderRadius: 20,
+    padding: 14,
+    overflow: 'hidden',
+    justifyContent: 'space-between',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4,
+  },
+  mockCompactHeroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  mockCompactHeroArt: {
+    width: 54,
+    height: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    flexShrink: 0,
+  },
+  mockCompactHeroClipboard: {
+    width: 42,
+    height: 50,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mockCompactHeroClock: {
+    position: 'absolute',
+    right: -2,
+    bottom: 2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mockCompactHeroContent: {
+    flex: 1,
+    minWidth: 0,
+  },
+  mockCompactHeroHead: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  mockCompactHeroTitle: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 16,
+    lineHeight: 19,
+    fontWeight: '800',
+  },
+  mockCompactHeroBadge: {
+    minHeight: 24,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mockCompactHeroBadgeReady: {
+    backgroundColor: '#16A34A',
+  },
+  mockCompactHeroBadgePaused: {
+    backgroundColor: '#F59E0B',
+  },
+  mockCompactHeroBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  mockCompactHeroMetaRow: {
+    height: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  mockCompactHeroMetaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minWidth: 0,
+  },
+  mockCompactHeroMetaText: {
+    color: 'rgba(255,255,255,0.86)',
+    fontSize: 10.5,
+    lineHeight: 13,
+    fontWeight: '600',
+    includeFontPadding: false,
+  },
+  mockCompactHeroDescription: {
+    marginTop: 8,
+    color: 'rgba(255,255,255,0.86)',
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  mockCompactHeroFooter: {
+    marginTop: 10,
+  },
+  mockCompactHeroCta: {
+    height: 36,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  mockCompactHeroCtaText: {
+    color: '#312E81',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  mockCompactTypeScroller: {
+    gap: 8,
+    paddingRight: 4,
+  },
+  mockCompactTypeCard: {
+    width: 93,
+    height: 90,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingBottom: 10,
+    paddingTop: 0,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  mockCompactTypeCardTightSides: {
+    paddingHorizontal: 5,
+  },
+  mockCompactTypeCardNarrow: {
+    width: 89,
+  },
+  mockCompactTypeIconBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mockCompactTypeTitle: {
+    marginTop: 10,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '800',
+  },
+  mockCompactTypeMeta: {
+    marginTop: 4,
+    fontSize: 10.5,
+    lineHeight: 13,
+  },
+  mockCompactTypeArrow: {
+    marginTop: 'auto',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'flex-end',
+  },
+  mockCompactAttemptsHeader: {
+    marginTop: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  mockCompactAttemptsTitle: {
+    flex: 1,
+    fontSize: 17,
+    lineHeight: 20,
+    fontWeight: '800',
+  },
+  mockCompactAiButton: {
+    height: 28,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  mockCompactAiButtonText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  mockCompactAttemptsList: {
+    gap: 6,
+  },
+  mockCompactAttemptRow: {
+    minHeight: 62,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingLeft: 0,
+    paddingRight: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  mockCompactAttemptLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 0,
+    flex: 1,
+    minWidth: 0,
+  },
+  mockCompactAttemptIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  mockCompactAttemptCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  mockCompactAttemptTitle: {
+    fontSize: 12.5,
+    lineHeight: 16,
+    fontWeight: '800',
+  },
+  mockCompactAttemptMeta: {
+    marginTop: 2,
+    fontSize: 10,
+    lineHeight: 12,
+  },
+  mockCompactAttemptRight: {
+    minWidth: 82,
+    alignItems: 'flex-end',
+    gap: 4,
+    marginLeft: 10,
+  },
+  mockCompactAttemptScoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  mockCompactAttemptScore: {
+    fontSize: 15,
+    lineHeight: 18,
+    fontWeight: '800',
+  },
+  mockCompactAttemptTrendChip: {
+    minHeight: 20,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mockCompactAttemptTrendText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+  },
+  mockCompactViewAll: {
+    height: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    alignSelf: 'flex-end',
+    marginTop: 2,
+  },
+  mockCompactViewAllText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   liveTestCard: {
     borderRadius: 28,
