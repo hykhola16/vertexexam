@@ -233,15 +233,32 @@ class MockService
         $meta = $attempt->mockTest?->meta ?? [];
         $markPerQuestion = (float) ($meta['mark_per_question'] ?? 4);
         $negativeMark = (float) ($meta['negative_mark'] ?? 1);
+        $unselectedPenalty = (float) ($meta['unselected_penalty'] ?? 0);
 
         return [
-            'score' => (int) round(($correct * $markPerQuestion) - ($wrong * $negativeMark)),
+            'score' => $this->compileScore($attempt, $correct, $wrong, $skipped, $markPerQuestion, $negativeMark, $unselectedPenalty),
             'accuracy' => round(($correct / $total) * 100, 1),
             'correct_count' => $correct,
             'wrong_count' => $wrong,
             'skipped_count' => $skipped,
             'analysis' => app(TaxonomyWeaknessDetectionService::class)->analyze($attempt),
         ];
+    }
+
+    protected function compileScore(
+        TaxonomyMockAttempt $attempt,
+        int $correct,
+        int $wrong,
+        int $skipped,
+        float $markPerQuestion,
+        float $negativeMark,
+        float $unselectedPenalty
+    ): int {
+        if ((string) ($attempt->mockTest?->exam?->slug ?? '') === 'hssc-group-d') {
+            return (int) round($correct - $skipped);
+        }
+
+        return (int) round(($correct * $markPerQuestion) - ($wrong * $negativeMark) - ($skipped * $unselectedPenalty));
     }
 
     protected function hasWeaknessAnalysis(TaxonomyMockAttempt $attempt): bool

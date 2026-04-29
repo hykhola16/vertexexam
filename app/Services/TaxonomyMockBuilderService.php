@@ -100,6 +100,7 @@ class TaxonomyMockBuilderService
             $resolvedSubjects,
             (string) $input['order_mode']
         );
+        $scoring = $this->resolveScoringConfig($exam, $input);
 
         return [
             'exam' => $exam,
@@ -116,6 +117,11 @@ class TaxonomyMockBuilderService
                 'total_questions' => (int) $input['total_questions'],
                 'duration_minutes' => (int) $input['duration_minutes'],
                 'order_mode' => (string) $input['order_mode'],
+                'mark_per_question' => $scoring['mark_per_question'],
+                'negative_mark_enabled' => $scoring['negative_mark_enabled'],
+                'negative_mark' => $scoring['negative_mark'],
+                'unselected_penalty' => $scoring['unselected_penalty'],
+                'scoring_rule' => $scoring['scoring_rule'],
                 'comment' => filled($input['comment'] ?? null) ? trim((string) $input['comment']) : null,
                 'subjects' => $resolvedSubjects->map(fn (array $subject) => Arr::only($subject, [
                     'subject_id',
@@ -135,8 +141,37 @@ class TaxonomyMockBuilderService
                     'subject_random_fill_count' => $subject['subject_random_fill_count'],
                 ])->values()->all(),
                 'question_count' => count($selectedQuestions),
+                'mark_per_question' => $scoring['mark_per_question'],
+                'negative_mark_enabled' => $scoring['negative_mark_enabled'],
+                'negative_mark' => $scoring['negative_mark'],
+                'unselected_penalty' => $scoring['unselected_penalty'],
+                'scoring_rule' => $scoring['scoring_rule'],
             ],
             'selected_questions' => $selectedQuestions,
+        ];
+    }
+
+    protected function resolveScoringConfig(TaxonomyExam $exam, array $input): array
+    {
+        if ((string) $exam->slug === 'hssc-group-d') {
+            return [
+                'mark_per_question' => 1.0,
+                'negative_mark_enabled' => false,
+                'negative_mark' => 0.0,
+                'unselected_penalty' => 1.0,
+                'scoring_rule' => 'hssc_group_d_fixed',
+            ];
+        }
+
+        $markPerQuestion = max(0.01, (float) ($input['mark_per_question'] ?? 1));
+        $negativeMarkEnabled = filter_var($input['negative_mark_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        return [
+            'mark_per_question' => $markPerQuestion,
+            'negative_mark_enabled' => $negativeMarkEnabled,
+            'negative_mark' => $negativeMarkEnabled ? max(0.0, (float) ($input['negative_mark'] ?? 0)) : 0.0,
+            'unselected_penalty' => 0.0,
+            'scoring_rule' => 'standard',
         ];
     }
 

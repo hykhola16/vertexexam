@@ -11,6 +11,7 @@ use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyMockQuestion;
+use App\Models\TaxonomyPracticeSession;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
 use App\Models\TaxonomyUserMasterTopicWeakness;
@@ -473,6 +474,456 @@ class TaxonomyV2StudentFlowTest extends TestCase
             ->assertJsonPath('ui.home.banners.0.title', 'Mock 02');
     }
 
+    public function test_mentor_hero_uses_ten_weighted_questions_for_top_weak_master_topic(): void
+    {
+        [$exam, $subject, $masterA, $masterB, $categoryA1, $categoryA2, $categoryB1] = $this->buildBasicTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        foreach (range(1, 7) as $index) {
+            $this->createTaxonomyQuestion($categoryA1, 'A1 weighted question '.$index, 'A', 'medium');
+        }
+
+        foreach (range(1, 5) as $index) {
+            $this->createTaxonomyQuestion($categoryA2, 'A2 weighted question '.$index, 'A', 'medium');
+        }
+
+        foreach (range(1, 5) as $index) {
+            $this->createTaxonomyQuestion($categoryB1, 'B1 weighted question '.$index, 'A', 'medium');
+        }
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+            'preferred_language' => 'english',
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 82, 90, 18);
+        $this->createCategoryWeakness($user, $categoryA2, 48, 36, 10);
+        $this->createCategoryWeakness($user, $categoryB1, 34, 20, 8);
+        $this->createMasterWeakness($user, $masterA, 81, 2, 2, 1.0);
+        $this->createMasterWeakness($user, $masterB, 44, 1, 1, 1.0);
+
+        $this->actingAs($user);
+
+        $response = $this->getJson('/student-api/bootstrap')->assertOk();
+        $hero = $response->json('ui.mentor.hero');
+
+        $this->assertSame($masterA->name, $hero['topic']);
+        $this->assertSame(10, (int) data_get($hero, 'payload.question_count'));
+        $this->assertCount(10, data_get($hero, 'payload.taxonomy_question_ids', []));
+
+        $allocations = collect(data_get($hero, 'payload.mentor.category_allocations', []));
+        $a1Allocation = (int) ($allocations->firstWhere('category_topic_id', $categoryA1->id)['planned_questions'] ?? 0);
+        $a2Allocation = (int) ($allocations->firstWhere('category_topic_id', $categoryA2->id)['planned_questions'] ?? 0);
+
+        $this->assertSame(10, (int) $allocations->sum('planned_questions'));
+        $this->assertGreaterThan($a2Allocation, $a1Allocation);
+    }
+
+    public function test_mentor_hero_rotates_to_next_weak_topic_after_qualified_top_weak_recovery(): void
+    {
+        [$exam, $subject, $masterA, $masterB, $categoryA1, $categoryA2, $categoryB1] = $this->buildBasicTaxonomy();
+        $masterC = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => 'Geometry',
+            'slug' => 'geometry',
+            'sort_order' => 3,
+            'is_active' => true,
+        ]);
+        $categoryC1 = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $masterC->id,
+            'name' => 'Triangles',
+            'slug' => 'triangles',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        foreach (range(1, 10) as $index) {
+            $this->createTaxonomyQuestion($categoryA1, 'A1 recovery question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryA2, 'A2 recovery question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryB1, 'B1 recovery question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryC1, 'C1 recovery question '.$index, 'A', 'medium');
+        }
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 82, 90, 18);
+        $this->createCategoryWeakness($user, $categoryA2, 58, 46, 12);
+        $this->createCategoryWeakness($user, $categoryB1, 51, 44, 10);
+        $this->createCategoryWeakness($user, $categoryC1, 47, 38, 9);
+        $this->createMasterWeakness($user, $masterA, 82, 2, 2, 1.0);
+        $this->createMasterWeakness($user, $masterB, 64, 1, 1, 1.0);
+        $this->createMasterWeakness($user, $masterC, 56, 1, 1, 1.0);
+
+        TaxonomyPracticeSession::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_exam_id' => $exam->id,
+            'taxonomy_subject_id' => $subject->id,
+            'taxonomy_master_topic_id' => $masterA->id,
+            'mode' => 'mentor_weak_topic',
+            'difficulty' => null,
+            'status' => 'completed',
+            'question_count' => 10,
+            'answered_count' => 8,
+            'correct_count' => 5,
+            'wrong_count' => 3,
+            'skipped_count' => 2,
+            'time_spent_seconds' => 320,
+            'timed' => false,
+            'started_at' => now()->subDay()->subMinutes(8),
+            'completed_at' => now()->subDay(),
+            'meta' => [
+                'mentor' => [
+                    'kind' => 'weakest_master_topic',
+                    'master_topic_id' => $masterA->id,
+                ],
+            ],
+        ]);
+
+        $this->actingAs($user);
+
+        $response = $this->getJson('/student-api/bootstrap')->assertOk();
+        $hero = $response->json('ui.mentor.hero');
+
+        $this->assertSame($masterB->name, $hero['topic']);
+        $this->assertSame('Next Weak Area', $hero['tag']);
+        $this->assertStringContainsString($masterA->name, (string) $hero['reason']);
+    }
+
+    public function test_mentor_hero_returns_to_top_weak_topic_after_two_alternate_recovery_sets_without_validation(): void
+    {
+        [$exam, $subject, $masterA, $masterB, $categoryA1, $categoryA2, $categoryB1] = $this->buildBasicTaxonomy();
+        $masterC = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => 'Geometry',
+            'slug' => 'geometry',
+            'sort_order' => 3,
+            'is_active' => true,
+        ]);
+        $categoryC1 = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $masterC->id,
+            'name' => 'Triangles',
+            'slug' => 'triangles',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        foreach (range(1, 10) as $index) {
+            $this->createTaxonomyQuestion($categoryA1, 'A1 return question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryA2, 'A2 return question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryB1, 'B1 return question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryC1, 'C1 return question '.$index, 'A', 'medium');
+        }
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 82, 90, 18);
+        $this->createCategoryWeakness($user, $categoryA2, 58, 46, 12);
+        $this->createCategoryWeakness($user, $categoryB1, 51, 44, 10);
+        $this->createCategoryWeakness($user, $categoryC1, 47, 38, 9);
+        $this->createMasterWeakness($user, $masterA, 82, 2, 2, 1.0);
+        $this->createMasterWeakness($user, $masterB, 64, 1, 1, 1.0);
+        $this->createMasterWeakness($user, $masterC, 56, 1, 1, 1.0);
+
+        foreach ([
+            [$masterA->id, now()->subDays(3), 5],
+            [$masterB->id, now()->subDays(2), 6],
+            [$masterC->id, now()->subDay(), 7],
+        ] as [$masterTopicId, $completedAt, $correctCount]) {
+            TaxonomyPracticeSession::query()->create([
+                'user_id' => $user->id,
+                'taxonomy_exam_id' => $exam->id,
+                'taxonomy_subject_id' => $subject->id,
+                'taxonomy_master_topic_id' => $masterTopicId,
+                'mode' => 'mentor_weak_topic',
+                'difficulty' => null,
+                'status' => 'completed',
+                'question_count' => 10,
+                'answered_count' => 8,
+                'correct_count' => $correctCount,
+                'wrong_count' => 8 - $correctCount,
+                'skipped_count' => 2,
+                'time_spent_seconds' => 320,
+                'timed' => false,
+                'started_at' => $completedAt->copy()->subMinutes(8),
+                'completed_at' => $completedAt,
+                'meta' => [
+                    'mentor' => [
+                        'kind' => 'weakest_master_topic',
+                        'master_topic_id' => $masterTopicId,
+                    ],
+                ],
+            ]);
+        }
+
+        $this->actingAs($user);
+
+        $response = $this->getJson('/student-api/bootstrap')->assertOk();
+        $hero = $response->json('ui.mentor.hero');
+
+        $this->assertSame($masterA->name, $hero['topic']);
+        $this->assertSame('Still Highest Priority', $hero['tag']);
+    }
+
+    public function test_mentor_hero_identified_progress_starts_at_zero_with_caption(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+        $this->createTaxonomyQuestion($categoryA1, 'Recovery intro question', 'A', 'medium');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 80, 82, 12);
+        $this->createMasterWeakness($user, $masterA, 82, 1, 1, 1.0);
+
+        $this->actingAs($user);
+
+        $hero = $this->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->json('ui.mentor.hero');
+
+        $this->assertSame(0, $hero['progress']);
+        $this->assertSame('0%', $hero['progress_display']);
+        $this->assertSame('Start your recovery', $hero['progress_caption']);
+        $this->assertSame('identified', $hero['progress_state']);
+    }
+
+    public function test_mentor_hero_single_qualified_recovery_session_caps_progress_at_sixty(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+        $this->createTaxonomyQuestion($categoryA1, 'Perfect recovery question', 'A', 'medium');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 80, 82, 12);
+        $this->createMasterWeakness($user, $masterA, 82, 1, 1, 1.0);
+
+        TaxonomyPracticeSession::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_exam_id' => $exam->id,
+            'taxonomy_subject_id' => $subject->id,
+            'taxonomy_master_topic_id' => $masterA->id,
+            'mode' => 'mentor_weak_topic',
+            'difficulty' => null,
+            'status' => 'completed',
+            'question_count' => 10,
+            'answered_count' => 10,
+            'correct_count' => 10,
+            'wrong_count' => 0,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 450,
+            'timed' => false,
+            'started_at' => now()->subHour()->subMinutes(8),
+            'completed_at' => now()->subHour(),
+            'meta' => [
+                'mentor' => [
+                    'kind' => 'weakest_master_topic',
+                    'master_topic_id' => $masterA->id,
+                    'final_rank' => 82,
+                    'anchor_final_rank' => 82,
+                ],
+            ],
+        ]);
+
+        $this->actingAs($user);
+
+        $hero = $this->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->json('ui.mentor.hero');
+
+        $this->assertSame(60, $hero['progress']);
+        $this->assertSame('60%', $hero['progress_display']);
+        $this->assertSame('Recovery Progress (mock to confirm)', $hero['progress_caption']);
+        $this->assertSame('awaiting_validation', $hero['progress_state']);
+    }
+
+    public function test_mentor_hero_uses_mock_verified_progress_after_validation(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+        $question = $this->createTaxonomyQuestion($categoryA1, 'Verified progress question', 'A', 'medium');
+        $mock = $this->createTaxonomyMock($exam, 'Verified Progress Mock', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 32, 60, 10);
+        $this->createMasterWeakness($user, $masterA, 30, 1, 1, 1.0);
+
+        TaxonomyPracticeSession::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_exam_id' => $exam->id,
+            'taxonomy_subject_id' => $subject->id,
+            'taxonomy_master_topic_id' => $masterA->id,
+            'mode' => 'mentor_weak_topic',
+            'difficulty' => null,
+            'status' => 'completed',
+            'question_count' => 10,
+            'answered_count' => 10,
+            'correct_count' => 8,
+            'wrong_count' => 2,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 320,
+            'timed' => false,
+            'started_at' => now()->subDays(2)->subMinutes(8),
+            'completed_at' => now()->subDays(2),
+            'meta' => [
+                'mentor' => [
+                    'kind' => 'weakest_master_topic',
+                    'master_topic_id' => $masterA->id,
+                    'final_rank' => 80,
+                    'anchor_final_rank' => 80,
+                ],
+            ],
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_mock_id' => $mock->id,
+            'status' => 'submitted',
+            'time_spent_seconds' => 600,
+            'correct_count' => 6,
+            'wrong_count' => 4,
+            'skipped_count' => 0,
+            'score' => 24,
+            'accuracy' => 60,
+            'submitted_at' => now()->subDay(),
+            'meta' => [],
+        ]);
+
+        $this->actingAs($user);
+
+        $hero = $this->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->json('ui.mentor.hero');
+
+        $this->assertSame('verified', $hero['progress_state']);
+        $this->assertSame('Mock-Verified Improvement', $hero['progress_caption']);
+        $this->assertGreaterThanOrEqual(73, $hero['progress']);
+        $this->assertLessThanOrEqual(74, $hero['progress']);
+    }
+
+    public function test_hssc_group_d_mock_uses_fixed_scoring_rule_with_unanswered_penalty(): void
+    {
+        Exam::query()->firstOrCreate(
+            ['slug' => 'hssc-group-d'],
+            [
+                'name' => 'HSSC Group D',
+                'code' => 'HSSCGD',
+                'status' => 'active',
+            ]
+        );
+
+        $exam = TaxonomyExam::query()->firstOrCreate(
+            ['slug' => 'hssc-group-d'],
+            [
+                'name' => 'HSSC Group D',
+                'is_active' => true,
+            ]
+        );
+
+        $subject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => 'General Awareness',
+            'slug' => 'general-awareness',
+            'is_active' => true,
+        ]);
+
+        $master = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => 'Static GK',
+            'slug' => 'static-gk',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $category = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $master->id,
+            'name' => 'India',
+            'slug' => 'india',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $q1 = $this->createTaxonomyQuestion($category, 'Q1', 'A', 'easy');
+        $q2 = $this->createTaxonomyQuestion($category, 'Q2', 'A', 'easy');
+        $q3 = $this->createTaxonomyQuestion($category, 'Q3', 'A', 'easy');
+        $mock = $this->createTaxonomyMock($exam, 'HSSC GD Mock', 'full', [$q1, $q2, $q3], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $master->id,
+        ]);
+
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->actingAs($user);
+
+        $attempt = $this->postJson("/student-api/mock-tests/{$mock->id}/start")->assertCreated()->json();
+
+        $this->assertSame(1.0, (float) data_get($attempt, 'instruction_snapshot.mark_per_question'));
+        $this->assertSame(0.0, (float) data_get($attempt, 'instruction_snapshot.negative_mark'));
+        $this->assertSame(1.0, (float) data_get($attempt, 'instruction_snapshot.unselected_penalty'));
+
+        $correctOption = collect($attempt['answers'][0]['question']['options'])->firstWhere('option_key', 'A');
+        $wrongOption = collect($attempt['answers'][1]['question']['options'])->firstWhere('option_key', 'B');
+
+        $this->postJson("/student-api/mock-attempts/{$attempt['id']}/answer", [
+            'answer_id' => $attempt['answers'][0]['id'],
+            'selected_option_id' => $correctOption['id'],
+            'time_spent_seconds' => 30,
+        ])->assertOk();
+
+        $this->postJson("/student-api/mock-attempts/{$attempt['id']}/answer", [
+            'answer_id' => $attempt['answers'][1]['id'],
+            'selected_option_id' => $wrongOption['id'],
+            'time_spent_seconds' => 30,
+        ])->assertOk();
+
+        $submitted = $this->postJson("/student-api/mock-attempts/{$attempt['id']}/submit")->assertOk()->json();
+
+        $this->assertSame(1, $submitted['correct_count']);
+        $this->assertSame(1, $submitted['wrong_count']);
+        $this->assertSame(1, $submitted['skipped_count']);
+        $this->assertSame(0, $submitted['score']);
+    }
+
     protected function buildBasicTaxonomy(): array
     {
         Exam::query()->create([
@@ -667,5 +1118,46 @@ class TaxonomyV2StudentFlowTest extends TestCase
         }
 
         return $mock;
+    }
+
+    protected function createCategoryWeakness(
+        User $user,
+        TaxonomyCategoryTopic $category,
+        float $globalWeakness,
+        float $finalRank,
+        int $questionsSeen
+    ): TaxonomyUserCategoryGlobalWeakness {
+        return TaxonomyUserCategoryGlobalWeakness::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_category_topic_id' => $category->id,
+            'global_weakness' => $globalWeakness,
+            'normalized_weakness' => $globalWeakness,
+            'evidence' => 0.8,
+            'recency' => 0.9,
+            'final_rank' => $finalRank,
+            'total_questions_seen' => $questionsSeen,
+            'observation_count' => max(1, (int) ceil($questionsSeen / 2)),
+            'meta' => [],
+        ]);
+    }
+
+    protected function createMasterWeakness(
+        User $user,
+        TaxonomyMasterTopic $master,
+        float $weaknessIndex,
+        int $touchedCategories,
+        int $totalCategories,
+        float $coverageRatio
+    ): TaxonomyUserMasterTopicWeakness {
+        return TaxonomyUserMasterTopicWeakness::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_subject_id' => $master->taxonomy_subject_id,
+            'taxonomy_master_topic_id' => $master->id,
+            'weakness_index' => $weaknessIndex,
+            'touched_categories_count' => $touchedCategories,
+            'total_categories_count' => $totalCategories,
+            'coverage_ratio' => $coverageRatio,
+            'meta' => [],
+        ]);
     }
 }

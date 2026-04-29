@@ -233,7 +233,7 @@ class StudentDashboardService
     {
         $subjectNameMap = $catalogSubjects->pluck('name', 'id');
         $activeAttempts = TaxonomyMockAttempt::query()
-            ->with('mockTest')
+            ->with(['mockTest', 'answers'])
             ->where('user_id', $user->id)
             ->whereIn('status', ['in_progress', 'paused'])
             ->latest('updated_at')
@@ -275,6 +275,28 @@ class StudentDashboardService
                 $completedAttemptTimestamp = $completedAttempt?->submitted_at
                     ?? $completedAttempt?->updated_at
                     ?? $completedAttempt?->created_at;
+                $instructionSnapshot = [
+                    'question_count' => (int) $mock->total_questions,
+                    'options_per_question' => 4,
+                    'duration_minutes' => (int) $mock->duration_minutes,
+                    'mark_per_question' => (float) ($mock->meta['mark_per_question'] ?? 4),
+                    'negative_mark' => (float) ($mock->meta['negative_mark'] ?? 1),
+                    'negative_mark_enabled' => (bool) ($mock->meta['negative_mark_enabled'] ?? true),
+                    'unselected_penalty' => (float) ($mock->meta['unselected_penalty'] ?? 0),
+                    'scoring_rule' => (string) ($mock->meta['scoring_rule'] ?? 'standard'),
+                ];
+                $answeredProgressCount = $activeAttempt
+                    ? $activeAttempt->answers
+                        ->filter(fn ($answer) => $answer->selected_option_key !== null || $answer->is_marked_for_review || (int) $answer->time_spent_seconds > 0)
+                        ->count()
+                    : 0;
+                $progressPercent = $activeAttempt && (int) $mock->total_questions > 0
+                    ? (int) round(($answeredProgressCount / max(1, (int) $mock->total_questions)) * 100)
+                    : 0;
+                $lastQuestionIndex = $activeAttempt && $answeredProgressCount > 0
+                    ? min((int) $mock->total_questions, $answeredProgressCount + 1)
+                    : null;
+                $totalMarks = (int) round(((float) ($instructionSnapshot['mark_per_question'] ?? 1)) * max(1, (int) $mock->total_questions));
                 $category = $mock->mock_type === 'full' ? 'full' : 'sectional';
                 $categoryLabel = match ($mock->mock_type) {
                     'full' => 'Full Mock',
@@ -299,17 +321,24 @@ class StudentDashboardService
                     'subject_name' => $subjectId ? $subjectNameMap->get($subjectId) : null,
                     'generated_type' => $mock->mock_type,
                     'is_pyq' => false,
-                    'instruction_snapshot' => [
-                        'question_count' => (int) $mock->total_questions,
-                        'options_per_question' => 4,
-                        'duration_minutes' => (int) $mock->duration_minutes,
-                        'mark_per_question' => 4,
-                        'negative_mark' => 1,
-                    ],
+                    'instruction_snapshot' => $instructionSnapshot,
                     'meta' => sprintf('%d Qs | %d mins', (int) $mock->total_questions, (int) $mock->duration_minutes),
                     'action_type' => $actionType,
                     'cta_label' => $activeAttempt ? 'Resume Test' : ($completedAttempt ? 'Analyse Result' : 'Start Test'),
                     'attempt_status' => $activeAttempt?->status ?? $completedAttempt?->status,
+                    'progress_percent' => $progressPercent,
+                    'last_question_index' => $lastQuestionIndex,
+                    'answered_count' => $answeredProgressCount,
+                    'score' => $completedAttempt?->score,
+                    'accuracy' => $completedAttempt?->accuracy,
+                    'rank' => $completedAttempt?->rank,
+                    'percentile' => $completedAttempt?->percentile,
+                    'correct_count' => $completedAttempt?->correct_count,
+                    'wrong_count' => $completedAttempt?->wrong_count,
+                    'skipped_count' => $completedAttempt?->skipped_count,
+                    'marks_obtained' => $completedAttempt?->score,
+                    'total_marks' => $totalMarks,
+                    'total_candidates' => data_get($completedAttempt?->analysis, 'ui.total_candidates'),
                     'library_order' => (int) $mock->id,
                     'active_attempt_at' => $activeAttemptTimestamp?->toIso8601String(),
                     'active_attempt_ts' => $activeAttemptTimestamp?->timestamp,
@@ -467,10 +496,10 @@ class StudentDashboardService
     {
         $coverageGapService = app(TaxonomyCoverageGapService::class);
         $mentorPracticeService = app(TaxonomyMentorPracticeService::class);
-        $heroRecommendation = $mentorPracticeService->weakestMasterRecommendation($user);
+        $heroRecommendation = $mentorPracticeService->heroRecommendation($user);
         $heroMaster = $heroRecommendation['master'];
         $heroPayload = $heroRecommendation['payload'];
-        $heroQuestionCount = (int) ($heroPayload['question_count'] ?? 4);
+        $heroQuestionCount = (int) ($heroPayload['question_count'] ?? 10);
         $coverageGap = $coverageGapService->getCoverageGap($user);
         $coveragePayload = $coverageGapService->buildPracticePayload($user, $coverageGap);
         $discoveryLane = $coverageGapService->getDiscoveryLane($user);
@@ -506,12 +535,12 @@ class StudentDashboardService
                     'subject_name' => $subject['name'],
                     'topic_name' => $subjectHero['label'] ?? 'Focused practice',
                     'readiness' => (int) ($stats['subject_readiness'] ?? round(max(25, min(98, $accuracy > 0 ? $accuracy : 48)))),
-                    'readinessMeta' => ($subjectHero['meta'] ?? '4 Questions | Weakest master topic focus'),
+                    'readinessMeta' => ($subjectHero['meta'] ?? '10 Questions | Weakest master topic focus'),
                     'trendLabel' => $trend['label'] ?? ($stats['mastery'] ?? 'Recovering'),
                     'trendDirection' => $trend['direction'] ?? 'flat',
                     'studyTime' => ($studyHours > 0 ? rtrim(rtrim(number_format($studyHours, 1), '0'), '.') : '0').' hrs',
                     'recentAccuracy' => round($recentAccuracy, 1),
-                    'heroMeta' => $subjectHero['meta'] ?? '4 Questions | Weakest master topic focus',
+                    'heroMeta' => $subjectHero['meta'] ?? '10 Questions | Weakest master topic focus',
                     'discoverySystem' => $this->discoveryLaneNote($subjectDiscovery),
                     'coverageSystem' => $this->coverageGapNote($subjectCoverage),
                     'fullMeta' => $subjectImprovement['meta'] ?? '10 Questions | Improvement mix',
@@ -534,12 +563,17 @@ class StudentDashboardService
                 'copy' => 'Based on your recent performance',
                 'subject' => $heroMaster?->subject?->name ?? 'General Practice',
                 'topic' => $heroMaster?->masterTopic?->name ?? 'Weakest Master Topic',
-                'tag' => $heroMaster ? 'Weakest Master Topic' : 'Next Best Step',
+                'tag' => $heroRecommendation['tag'] ?? ($heroMaster ? 'Weakest Master Topic' : 'Next Best Step'),
                 'meta' => $heroRecommendation['meta'] ?? ($heroQuestionCount.' Questions | Weakest master topic focus'),
-                'progress' => max(22, min(92, (int) round($heroMaster?->weakness_index ?? 42))),
-                'reason' => $heroMaster
-                    ? 'This master topic is your highest-priority weak area based on the final weakness index.'
-                    : 'A guided practice burst will sharpen your score faster.',
+                'progress' => $heroRecommendation['progress'] ?? null,
+                'progress_display' => $heroRecommendation['progress_display'] ?? '--',
+                'progress_caption' => $heroRecommendation['progress_caption'] ?? 'Start your recovery',
+                'progress_state' => $heroRecommendation['progress_state'] ?? 'identified',
+                'reason' => $heroRecommendation['reason'] ?? (
+                    $heroMaster
+                        ? 'This master topic is your highest-priority weak area based on submitted mock performance.'
+                        : 'A guided practice burst will sharpen your score faster.'
+                ),
                 'payload' => $heroPayload,
             ],
             'mini_cards' => [

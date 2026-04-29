@@ -6,6 +6,9 @@
             'mock_type' => old('mock_type'),
             'total_questions' => old('total_questions'),
             'duration_minutes' => old('duration_minutes'),
+            'mark_per_question' => old('mark_per_question'),
+            'negative_mark_enabled' => old('negative_mark_enabled'),
+            'negative_mark' => old('negative_mark'),
             'order_mode' => old('order_mode', 'random'),
             'comment' => old('comment'),
             'builder_state' => json_decode(old('builder_state'), true),
@@ -63,7 +66,7 @@
                 <div class="flex items-start justify-between gap-4">
                     <div>
                         <p class="text-sm font-semibold text-white">Step 1: Core Details</p>
-                        <p class="mt-1 text-sm text-slate-300">Exam, type, name, total questions, total time, and optional creator comment set karo.</p>
+                        <p class="mt-1 text-sm text-slate-300">Exam, type, name, total questions, total time, marking rules, and optional creator comment set karo.</p>
                     </div>
                     <div class="rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3 text-sm text-slate-300">
                         Created on: <span class="text-white">{{ $creationTimestamp }}</span>
@@ -107,6 +110,26 @@
                     </label>
                 </div>
 
+                <div class="mt-4 grid gap-4 lg:grid-cols-[0.8fr,0.8fr,1fr]">
+                    <label class="block text-sm text-slate-200">
+                        <span>Marks Per Question</span>
+                        <input id="mock-mark-per-question" name="mark_per_question" class="admin-input mt-2 w-full" type="number" min="0.01" step="0.01" placeholder="e.g. 1">
+                    </label>
+
+                    <div class="block text-sm text-slate-200">
+                        <span>Negative Marking</span>
+                        <label class="mt-2 flex min-h-[44px] items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                            <input id="negative-mark-enabled" name="negative_mark_enabled" value="1" type="checkbox" class="h-4 w-4 border-white/20 bg-slate-950 text-orange-400">
+                            <span class="text-sm text-slate-200">Deduct marks for wrong answers</span>
+                        </label>
+                    </div>
+
+                    <label class="block text-sm text-slate-200">
+                        <span>Deduct Per Wrong Question</span>
+                        <input id="negative-mark-input" name="negative_mark" class="admin-input mt-2 w-full" type="number" min="0" step="0.01" placeholder="e.g. 0.25">
+                    </label>
+                </div>
+
                 <div class="mt-4 grid gap-4 lg:grid-cols-[1fr,1fr]">
                     <label class="block text-sm text-slate-200">
                         <span>Optional Comment</span>
@@ -121,6 +144,10 @@
                         <div class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
                             <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Reminder</p>
                             <p class="mt-2 text-sm text-slate-200">Final save par actual questions taxonomy-v2 bank se pull honge. Subject totals ko exact mock total tak pahunchna zaroori hai.</p>
+                        </div>
+                        <div id="scoring-rule-box" class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                            <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Scoring Rule</p>
+                            <p class="mt-2 text-sm text-slate-200">Marks per question aur negative marking rule yahan explain hoga.</p>
                         </div>
                     </div>
                 </div>
@@ -383,6 +410,9 @@
         const mockNameInput = document.getElementById('mock-name');
         const mockTotalQuestionsInput = document.getElementById('mock-total-questions');
         const mockDurationInput = document.getElementById('mock-duration');
+        const mockMarkPerQuestionInput = document.getElementById('mock-mark-per-question');
+        const negativeMarkEnabledInput = document.getElementById('negative-mark-enabled');
+        const negativeMarkInput = document.getElementById('negative-mark-input');
         const mockCommentInput = document.getElementById('mock-comment');
         const addSubjectLaneButton = document.getElementById('add-subject-lane');
         const subjectLanes = document.getElementById('subject-lanes');
@@ -390,6 +420,7 @@
         const builderAllocationStatus = document.getElementById('builder-allocation-status');
         const typeCopy = document.getElementById('mock-type-copy');
         const publishRuleBox = document.getElementById('publish-rule-box');
+        const scoringRuleBox = document.getElementById('scoring-rule-box');
 
         const toInt = (value) => {
             const parsed = Number.parseInt(value, 10);
@@ -400,6 +431,15 @@
         const currentMockType = () => mockTypeSelect.value;
         const currentMockTotal = () => toInt(mockTotalQuestionsInput.value);
         const currentOrderMode = () => document.querySelector('input[name="order_mode"]:checked')?.value || 'random';
+        const currentMarkPerQuestion = () => {
+            const parsed = Number.parseFloat(mockMarkPerQuestionInput.value || '0');
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        };
+        const currentNegativeMark = () => {
+            const parsed = Number.parseFloat(negativeMarkInput.value || '0');
+            return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+        };
+        const isHsscGroupDExam = () => currentExam()?.slug === 'hssc-group-d';
         const getSubjectLanes = () => [...subjectLanes.querySelectorAll('[data-subject-lane]')];
         const getMasterCards = (lane) => [...lane.querySelectorAll('[data-master-card]')];
         const getCategoryRows = (masterCard) => [...masterCard.querySelectorAll('[data-category-row]')];
@@ -463,6 +503,30 @@
             }
 
             setMessageState(publishRuleBox, 'success', 'Random Shuffle active hai. Final pull par saare selected questions globally random order me distribute honge.');
+        };
+
+        const syncScoringControls = () => {
+            if (isHsscGroupDExam()) {
+                mockMarkPerQuestionInput.value = '1';
+                mockMarkPerQuestionInput.readOnly = true;
+                negativeMarkEnabledInput.checked = false;
+                negativeMarkEnabledInput.disabled = true;
+                negativeMarkInput.value = '0';
+                negativeMarkInput.disabled = true;
+                setMessageState(scoringRuleBox, 'success', 'HSSC Group D fixed rule active hai: correct answer par 1 mark milega, wrong selected answer par koi negative marking nahi hogi, aur har unanswered question par 1 mark deduct hoga.');
+                return;
+            }
+
+            mockMarkPerQuestionInput.readOnly = false;
+            negativeMarkEnabledInput.disabled = false;
+            negativeMarkInput.disabled = !negativeMarkEnabledInput.checked;
+            setMessageState(
+                scoringRuleBox,
+                'success',
+                negativeMarkEnabledInput.checked
+                    ? `Each correct answer par ${currentMarkPerQuestion() || 0} marks aur har wrong answer par ${currentNegativeMark() || 0} marks deduct honge.`
+                    : `Each correct answer par ${currentMarkPerQuestion() || 0} marks milenge. Wrong answer par abhi koi negative marking nahi hai.`
+            );
         };
 
         const syncBuilderAccess = () => {
@@ -801,6 +865,7 @@
                 <p><span class="text-slate-400">Type:</span> ${mockTypes.find((item) => item.value === currentMockType())?.label || 'Not set'}</p>
                 <p><span class="text-slate-400">Questions:</span> ${currentMockTotal()}</p>
                 <p><span class="text-slate-400">Time:</span> ${mockDurationInput.value || 0} minutes</p>
+                <p><span class="text-slate-400">Marks:</span> ${currentMarkPerQuestion() || 0} / question${negativeMarkEnabledInput.checked ? ` | -${currentNegativeMark() || 0} wrong` : ''}${isHsscGroupDExam() ? ' | -1 unanswered' : ''}</p>
             `;
 
             document.querySelector('[data-preview-order]').innerHTML = currentOrderMode() === 'subject_ordered'
@@ -852,8 +917,12 @@
                 : 'Exam aur mock type abhi pending hain.';
 
             const orderLabel = orderModes.find((item) => item.value === currentOrderMode())?.label || 'Random Shuffle';
-            document.querySelector('[data-summary-meta]').textContent = `${currentMockTotal()} questions | ${mockDurationInput.value || 0} minutes | ${orderLabel}`;
+            const scoringLabel = isHsscGroupDExam()
+                ? '1 mark/Q | no wrong negative | -1 unanswered'
+                : `${currentMarkPerQuestion() || 0} mark/Q${negativeMarkEnabledInput.checked ? ` | -${currentNegativeMark() || 0} wrong` : ' | no negative'}`;
+            document.querySelector('[data-summary-meta]').textContent = `${currentMockTotal()} questions | ${mockDurationInput.value || 0} minutes | ${orderLabel} | ${scoringLabel}`;
             document.querySelector('[data-summary-comment]').textContent = mockCommentInput.value.trim() || 'No comment added.';
+            syncScoringControls();
 
             const subjectTotal = getSubjectLanes().reduce((sum, lane) => sum + subjectQuestionCount(lane), 0);
             const remaining = Math.max(0, currentMockTotal() - subjectTotal);
@@ -1005,6 +1074,9 @@
             mockNameInput.value = persisted.name || '';
             mockTotalQuestionsInput.value = persisted.total_questions || '';
             mockDurationInput.value = persisted.duration_minutes || '';
+            mockMarkPerQuestionInput.value = persisted.mark_per_question || '';
+            negativeMarkEnabledInput.checked = Boolean(Number(persisted.negative_mark_enabled ?? 0) || persisted.negative_mark_enabled === true);
+            negativeMarkInput.value = persisted.negative_mark || '';
             mockCommentInput.value = persisted.comment || '';
             document.querySelector(`input[name="order_mode"][value="${persisted.order_mode || 'random'}"]`)?.click();
 
@@ -1047,7 +1119,8 @@
             }
             updateSummary();
         });
-        [mockNameInput, mockTotalQuestionsInput, mockDurationInput, mockCommentInput].forEach((input) => input.addEventListener('input', updateSummary));
+        [mockNameInput, mockTotalQuestionsInput, mockDurationInput, mockMarkPerQuestionInput, negativeMarkInput, mockCommentInput].forEach((input) => input.addEventListener('input', updateSummary));
+        negativeMarkEnabledInput.addEventListener('change', updateSummary);
         document.querySelectorAll('input[name="order_mode"]').forEach((input) => input.addEventListener('change', updateSummary));
         addSubjectLaneButton.addEventListener('click', () => buildSubjectLane());
         document.getElementById('open-preview').addEventListener('click', renderPreview);

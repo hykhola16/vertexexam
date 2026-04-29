@@ -754,6 +754,9 @@ class TaxonomyWorkspaceController extends Controller
             'mock_type' => ['required', Rule::in(['full', 'subject', 'topic'])],
             'total_questions' => ['required', 'integer', 'min:1'],
             'duration_minutes' => ['required', 'integer', 'min:1'],
+            'mark_per_question' => ['required', 'numeric', 'min:0.01'],
+            'negative_mark_enabled' => ['nullable', 'boolean'],
+            'negative_mark' => ['nullable', 'numeric', 'min:0'],
             'order_mode' => ['required', Rule::in(['random', 'subject_ordered'])],
             'comment' => ['nullable', 'string'],
             'builder_state' => ['required', 'string'],
@@ -813,6 +816,9 @@ class TaxonomyWorkspaceController extends Controller
                     'mock_type' => $editingMock->mock_type,
                     'total_questions' => $editingMock->total_questions,
                     'duration_minutes' => $editingMock->duration_minutes,
+                    'mark_per_question' => data_get($editingMock->summary_payload, 'mark_per_question', data_get($editingMock->meta, 'mark_per_question', 4)),
+                    'negative_mark_enabled' => data_get($editingMock->summary_payload, 'negative_mark_enabled', data_get($editingMock->meta, 'negative_mark_enabled', true)),
+                    'negative_mark' => data_get($editingMock->summary_payload, 'negative_mark', data_get($editingMock->meta, 'negative_mark', 1)),
                     'order_mode' => $editingMock->order_mode,
                     'comment' => $editingMock->comment,
                     'builder_state' => $editingMock->builder_payload,
@@ -838,6 +844,7 @@ class TaxonomyWorkspaceController extends Controller
             return [
                 'id' => $exam->id,
                 'name' => $exam->name,
+                'slug' => $exam->slug,
                 'subjects' => $exam->subjects->map(function (TaxonomySubject $subject) use ($questionStats) {
                     $subjectLabel = strtolower($subject->name.' '.$subject->slug);
 

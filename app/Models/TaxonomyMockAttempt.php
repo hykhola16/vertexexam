@@ -95,14 +95,19 @@ class TaxonomyMockAttempt extends Model
 
     public function getInstructionSnapshotAttribute(): array
     {
+        $meta = $this->mockTest?->meta ?? [];
+
         return [
             'title' => $this->mockTest?->name,
             'exam' => $this->mockTest?->exam?->name,
             'question_count' => (int) ($this->mockTest?->total_questions ?? $this->answers()->count()),
             'options_per_question' => 4,
             'duration_minutes' => (int) ($this->mockTest?->duration_minutes ?? 0),
-            'mark_per_question' => 4,
-            'negative_mark' => 1,
+            'mark_per_question' => (float) ($meta['mark_per_question'] ?? 4),
+            'negative_mark' => (float) ($meta['negative_mark'] ?? 1),
+            'negative_mark_enabled' => (bool) ($meta['negative_mark_enabled'] ?? true),
+            'unselected_penalty' => (float) ($meta['unselected_penalty'] ?? 0),
+            'scoring_rule' => (string) ($meta['scoring_rule'] ?? 'standard'),
         ];
     }
 

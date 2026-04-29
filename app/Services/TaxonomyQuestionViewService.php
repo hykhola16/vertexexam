@@ -18,6 +18,8 @@ class TaxonomyQuestionViewService
             'topic_id' => $masterTopic?->id,
             'difficulty' => $question->difficulty,
             'question_text' => $this->resolveQuestionText($payload, $preferredLanguage, $question->question_text),
+            'question_text_en' => $this->resolveQuestionVariant($payload, 'question_text_en', $question->question_text),
+            'question_text_hi' => $this->resolveQuestionVariant($payload, 'question_text_hi', ''),
             'metadata' => [
                 'question_uid' => $question->question_uid,
                 'category_topic_id' => $question->categoryTopic?->id,
@@ -38,6 +40,8 @@ class TaxonomyQuestionViewService
             'explanation' => $includeReviewFields
                 ? $this->resolveExplanation($payload, $preferredLanguage)
                 : null,
+            'explanation_en' => $includeReviewFields ? $this->resolveQuestionVariant($payload, 'explanation_en', '') : null,
+            'explanation_hi' => $includeReviewFields ? $this->resolveQuestionVariant($payload, 'explanation_hi', '') : null,
         ];
     }
 
@@ -88,6 +92,8 @@ class TaxonomyQuestionViewService
                 'question_id' => $question->id,
                 'option_key' => $optionKey,
                 'option_text' => $text,
+                'option_text_en' => $this->resolveOptionVariant($payload, $optionKey, 'en'),
+                'option_text_hi' => $this->resolveOptionVariant($payload, $optionKey, 'hi'),
                 'is_correct' => $includeReviewFields ? $correctKey === $optionKey : null,
             ];
         }
@@ -105,6 +111,13 @@ class TaxonomyQuestionViewService
         }
 
         return $english !== '' ? $english : ($hindi !== '' ? $hindi : $fallback);
+    }
+
+    protected function resolveQuestionVariant(array $payload, string $key, string $fallback = ''): string
+    {
+        $value = trim((string) ($payload[$key] ?? ''));
+
+        return $value !== '' ? $value : trim((string) $fallback);
     }
 
     protected function resolveExplanation(array $payload, string $preferredLanguage): ?string
@@ -132,5 +145,12 @@ class TaxonomyQuestionViewService
         }
 
         return $value !== '' ? $value : null;
+    }
+
+    protected function resolveOptionVariant(array $payload, string $optionKey, string $languageSuffix): string
+    {
+        $suffix = strtolower($optionKey);
+
+        return trim((string) ($payload["option_{$suffix}_{$languageSuffix}"] ?? ''));
     }
 }

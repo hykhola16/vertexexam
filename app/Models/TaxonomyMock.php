@@ -74,14 +74,22 @@ class TaxonomyMock extends Model
     {
         $summary = $this->summary_payload ?? [];
         $builder = $this->builder_payload ?? [];
+        $isHsscGroupD = (string) ($this->exam?->slug ?? '') === 'hssc-group-d';
+        $markPerQuestion = $isHsscGroupD ? 1.0 : (float) data_get($summary, 'mark_per_question', 4);
+        $negativeMarkEnabled = $isHsscGroupD ? false : (bool) data_get($summary, 'negative_mark_enabled', true);
+        $negativeMark = $isHsscGroupD ? 0.0 : (float) data_get($summary, 'negative_mark', 1);
+        $unselectedPenalty = $isHsscGroupD ? 1.0 : (float) data_get($summary, 'unselected_penalty', 0);
 
         return [
             'generated_type' => (string) ($this->mock_type ?? ''),
             'subject_id' => data_get($summary, 'primary_subject_id'),
             'topic_id' => data_get($summary, 'primary_master_topic_id'),
             'options_per_question' => 4,
-            'mark_per_question' => (float) data_get($summary, 'mark_per_question', 4),
-            'negative_mark' => (float) data_get($summary, 'negative_mark', 1),
+            'mark_per_question' => $markPerQuestion,
+            'negative_mark' => $negativeMark,
+            'negative_mark_enabled' => $negativeMarkEnabled,
+            'unselected_penalty' => $unselectedPenalty,
+            'scoring_rule' => (string) data_get($summary, 'scoring_rule', $isHsscGroupD ? 'hssc_group_d_fixed' : 'standard'),
             'force_all_answered' => (bool) data_get($summary, 'force_all_answered', false),
             'diagnostic' => (bool) data_get($builder, 'is_diagnostic', false),
         ];
