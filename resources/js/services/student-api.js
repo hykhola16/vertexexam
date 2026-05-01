@@ -125,6 +125,27 @@ export async function createDoubt(payload) {
     return data;
 }
 
+export async function updateDoubt(doubtId, payload) {
+    if (payload instanceof FormData) {
+        if (!payload.has('_method')) {
+            payload.append('_method', 'PUT');
+        }
+
+        const { data } = await axios.post(`${apiBase}/doubt/${doubtId}`, payload, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return data;
+    }
+
+    const { data } = await axios.put(`${apiBase}/doubt/${doubtId}`, payload);
+    return data;
+}
+
+export async function deleteDoubt(doubtId) {
+    const { data } = await axios.delete(`${apiBase}/doubt/${doubtId}`);
+    return data;
+}
+
 export async function loadDoubtThread(doubtId, params = {}) {
     const { data } = await axios.get(`${apiBase}/doubt/${doubtId}`, { params });
     return data;
@@ -137,13 +158,44 @@ export async function createReply(payload) {
     return data;
 }
 
+export async function updateReply(replyId, payload) {
+    if (payload instanceof FormData) {
+        if (!payload.has('_method')) {
+            payload.append('_method', 'PUT');
+        }
+
+        const { data } = await axios.post(`${apiBase}/reply/${replyId}`, payload, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return data;
+    }
+
+    const { data } = await axios.put(`${apiBase}/reply/${replyId}`, payload);
+    return data;
+}
+
+export async function deleteReply(replyId) {
+    const { data } = await axios.delete(`${apiBase}/reply/${replyId}`);
+    return data;
+}
+
 export async function toggleCommunityUpvote(payload) {
     const { data } = await axios.post(`${apiBase}/upvote`, payload);
     return data;
 }
 
+export async function toggleCommunityDownvote(payload) {
+    const { data } = await axios.post(`${apiBase}/downvote`, payload);
+    return data;
+}
+
 export async function toggleSolved(doubtId) {
     const { data } = await axios.post(`${apiBase}/mark-solved`, { doubt_id: doubtId });
+    return data;
+}
+
+export async function reportCommunityContent(payload) {
+    const { data } = await axios.post(`${apiBase}/report`, payload);
     return data;
 }
 

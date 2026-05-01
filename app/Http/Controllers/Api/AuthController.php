@@ -5,11 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\RegistrationVerification;
 use App\Models\User;
+use App\Services\PasswordResetVerificationService;
 use App\Services\RegistrationVerificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
@@ -17,7 +17,6 @@ class AuthController extends Controller
 {
     public function login(Request $request): JsonResponse
     {
-        $startedAt = microtime(true);
         $credentials = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
@@ -32,13 +31,6 @@ class AuthController extends Controller
         }
 
         $token = $user->createToken('mobile-app')->plainTextToken;
-
-        if (app()->isLocal()) {
-            Log::info('perf.mobile.login', [
-                'user_id' => $user->id,
-                'ms' => round((microtime(true) - $startedAt) * 1000, 2),
-            ]);
-        }
 
         return response()->json([
             'token' => $token,
@@ -118,5 +110,65 @@ class AuthController extends Controller
         $request->user()?->currentAccessToken()?->delete();
 
         return response()->json(['status' => 'ok']);
+    }
+
+    public function requestPasswordReset(Request $request, PasswordResetVerificationService $passwordResetVerificationService): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email'],
+        ]);
+
+        return response()->json([
+            'status' => 'otp_sent',
+            'verification' => $passwordResetVerificationService->start($data['email']),
+        ], 202);
+    }
+
+    public function resendPasswordResetOtp(Request $request, PasswordResetVerificationService $passwordResetVerificationService): JsonResponse
+    {
+        $data = $request->validate([
+            'verification_token' => ['required', 'string', 'exists:password_reset_verifications,public_token'],
+        ]);
+
+        return response()->json([
+            'status' => 'otp_sent',
+            'verification' => $passwordResetVerificationService->resend(
+                $passwordResetVerificationService->fromToken($data['verification_token'])
+            ),
+        ]);
+    }
+
+    public function verifyPasswordResetOtp(Request $request, PasswordResetVerificationService $passwordResetVerificationService): JsonResponse
+    {
+        $data = $request->validate([
+            'verification_token' => ['required', 'string', 'exists:password_reset_verifications,public_token'],
+            'otp' => ['required', 'digits:6'],
+        ]);
+
+        $verification = $passwordResetVerificationService->fromToken($data['verification_token']);
+        $passwordResetVerificationService->verifyOtp($verification, $data['otp']);
+
+        return response()->json([
+            'status' => 'otp_verified',
+            'verification' => $passwordResetVerificationService->payload($verification->fresh()),
+        ]);
+    }
+
+    public function resetPasswordWithOtp(Request $request, PasswordResetVerificationService $passwordResetVerificationService): JsonResponse
+    {
+        $data = $request->validate([
+            'verification_token' => ['required', 'string', 'exists:password_reset_verifications,public_token'],
+            'password' => ['required', 'confirmed', Password::defaults()],
+        ]);
+
+        $passwordResetVerificationService->reset(
+            $passwordResetVerificationService->fromToken($data['verification_token']),
+            $data['password'],
+        );
+
+        return response()->json([
+            'status' => 'password_reset',
+            'message' => 'Password updated successfully.',
+        ]);
     }
 }

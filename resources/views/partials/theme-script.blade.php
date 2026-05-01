@@ -13,7 +13,7 @@
                 const state = button.querySelector('[data-theme-toggle-state]');
 
                 if (label) {
-                    label.textContent = theme === 'light' ? 'Dark mode' : 'Light mode';
+                    label.textContent = 'theme';
                 }
 
                 if (state) {

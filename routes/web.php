@@ -67,8 +67,13 @@ Route::prefix('student-api')->middleware(['force-json', 'auth'])->group(function
     Route::get('/doubts', [\App\Http\Controllers\Api\CommunityController::class, 'index']);
     Route::post('/doubt', [\App\Http\Controllers\Api\CommunityController::class, 'store']);
     Route::get('/doubt/{doubt}', [\App\Http\Controllers\Api\CommunityController::class, 'show']);
+    Route::put('/doubt/{doubt}', [\App\Http\Controllers\Api\CommunityController::class, 'updateDoubt']);
+    Route::delete('/doubt/{doubt}', [\App\Http\Controllers\Api\CommunityController::class, 'destroyDoubt']);
     Route::post('/reply', [\App\Http\Controllers\Api\CommunityController::class, 'reply']);
+    Route::put('/reply/{doubtReply}', [\App\Http\Controllers\Api\CommunityController::class, 'updateReply']);
+    Route::delete('/reply/{doubtReply}', [\App\Http\Controllers\Api\CommunityController::class, 'destroyReply']);
     Route::post('/upvote', [\App\Http\Controllers\Api\CommunityController::class, 'upvote']);
+    Route::post('/downvote', [\App\Http\Controllers\Api\CommunityController::class, 'downvote']);
     Route::post('/mark-solved', [\App\Http\Controllers\Api\CommunityController::class, 'markSolved']);
     Route::post('/practice-sessions', [\App\Http\Controllers\Api\PracticeSessionController::class, 'store']);
     Route::get('/practice-sessions/{practiceSession}', [\App\Http\Controllers\Api\PracticeSessionController::class, 'show']);
@@ -140,7 +145,9 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/community', [AdminCommunityController::class, 'index'])->name('community.index');
     Route::post('/community', [AdminCommunityController::class, 'store'])->name('community.store');
     Route::post('/community/{doubt}/pin', [AdminCommunityController::class, 'pin'])->name('community.pin');
+    Route::post('/community/{doubt}/review', [AdminCommunityController::class, 'reviewPost'])->name('community.review');
     Route::delete('/community/{doubt}', [AdminCommunityController::class, 'destroy'])->name('community.destroy');
+    Route::post('/community/replies/{doubtReply}/review', [AdminCommunityController::class, 'reviewReply'])->name('community.replies.review');
     Route::delete('/community/replies/{doubtReply}', [AdminCommunityController::class, 'destroyReply'])->name('community.replies.destroy');
     Route::put('/community/users/{user}', [AdminCommunityController::class, 'toggleUser'])->name('community.users.toggle');
 

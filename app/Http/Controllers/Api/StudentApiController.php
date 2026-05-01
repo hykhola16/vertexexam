@@ -12,23 +12,13 @@ use App\Services\StudentDashboardService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rules\Password;
 
 class StudentApiController extends Controller
 {
     public function bootstrap(Request $request, StudentDashboardService $dashboardService): JsonResponse
     {
-        $startedAt = microtime(true);
         $payload = $dashboardService->bootstrap($request->user());
-
-        if (app()->isLocal()) {
-            Log::info('perf.student.bootstrap', [
-                'user_id' => $request->user()?->id,
-                'ms' => round((microtime(true) - $startedAt) * 1000, 2),
-                'payload_bytes' => strlen((string) json_encode($payload)),
-            ]);
-        }
 
         return response()->json($payload);
     }

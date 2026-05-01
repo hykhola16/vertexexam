@@ -80,6 +80,7 @@
                                     @if ($post->pin_slot)
                                         <span class="rounded-full bg-orange-500/15 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-orange-100">Pinned {{ $post->pin_slot }}</span>
                                     @endif
+                                    <span class="rounded-full bg-white/10 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-slate-200">{{ $post->moderation_status }}</span>
                                 </div>
                                 <p class="mt-1 text-xs text-slate-300">{{ $post->user?->name }} • {{ $post->created_at?->diffForHumans() }}</p>
                                 <p class="mt-3 text-sm text-slate-200">{{ \Illuminate\Support\Str::limit($post->description, 180) }}</p>
@@ -131,6 +132,78 @@
     <section class="admin-card mt-6">
         <div class="flex items-start justify-between gap-4">
             <div>
+                <p class="text-lg font-semibold text-white">Moderation Review Queue</p>
+                <p class="mt-1 text-sm text-slate-300">Doubt = hold means it never reaches the public feed until an admin approves it here.</p>
+            </div>
+        </div>
+
+        <div class="mt-5 grid gap-6 xl:grid-cols-2">
+            <div class="space-y-4">
+                <p class="text-sm font-semibold uppercase tracking-[0.2em] text-slate-300">Posts</p>
+                @forelse ($reviewPosts as $post)
+                    <div class="rounded-[24px] border border-amber-400/20 bg-white/5 p-4">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <p class="text-base font-semibold text-white">{{ $post->title }}</p>
+                                    <span class="rounded-full bg-amber-500/15 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-amber-100">{{ $post->moderation_status }}</span>
+                                    <span class="rounded-full bg-slate-900/60 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-slate-200">{{ $post->visibility_status }}</span>
+                                </div>
+                                <p class="mt-1 text-xs text-slate-300">{{ $post->user?->name }} • {{ $post->created_at?->diffForHumans() }}</p>
+                                <p class="mt-3 text-sm text-slate-200">{{ \Illuminate\Support\Str::limit($post->description, 180) }}</p>
+                                <p class="mt-2 text-xs text-amber-100/80">{{ $post->moderation_reason ?: 'Review required' }}</p>
+                            </div>
+                        </div>
+                        <div class="mt-4 flex flex-wrap gap-2">
+                            @foreach (['approve' => 'Approve', 'hold' => 'Hold', 'block' => 'Block', 'hide' => 'Hide'] as $value => $label)
+                                <form method="POST" action="{{ route('admin.community.review', $post) }}">
+                                    @csrf
+                                    <input type="hidden" name="decision" value="{{ $value }}">
+                                    <button class="{{ $value === 'approve' ? 'secondary-cta' : 'primary-cta' }}">{{ $label }}</button>
+                                </form>
+                            @endforeach
+                        </div>
+                    </div>
+                @empty
+                    <div class="rounded-[24px] border border-white/8 bg-white/5 p-4 text-sm text-slate-300">No posts are waiting for moderation.</div>
+                @endforelse
+            </div>
+
+            <div class="space-y-4">
+                <p class="text-sm font-semibold uppercase tracking-[0.2em] text-slate-300">Replies</p>
+                @forelse ($reviewReplies as $reply)
+                    <div class="rounded-[24px] border border-amber-400/20 bg-white/5 p-4">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <p class="text-base font-semibold text-white">{{ \Illuminate\Support\Str::limit($reply->doubt?->title, 48) }}</p>
+                                    <span class="rounded-full bg-amber-500/15 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-amber-100">{{ $reply->moderation_status }}</span>
+                                </div>
+                                <p class="mt-1 text-xs text-slate-300">{{ $reply->user?->name }} • {{ $reply->created_at?->diffForHumans() }}</p>
+                                <p class="mt-3 text-sm text-slate-200">{{ \Illuminate\Support\Str::limit($reply->text, 180) }}</p>
+                                <p class="mt-2 text-xs text-amber-100/80">{{ $reply->moderation_reason ?: 'Review required' }}</p>
+                            </div>
+                        </div>
+                        <div class="mt-4 flex flex-wrap gap-2">
+                            @foreach (['approve' => 'Approve', 'hold' => 'Hold', 'block' => 'Block', 'hide' => 'Hide'] as $value => $label)
+                                <form method="POST" action="{{ route('admin.community.replies.review', $reply) }}">
+                                    @csrf
+                                    <input type="hidden" name="decision" value="{{ $value }}">
+                                    <button class="{{ $value === 'approve' ? 'secondary-cta' : 'primary-cta' }}">{{ $label }}</button>
+                                </form>
+                            @endforeach
+                        </div>
+                    </div>
+                @empty
+                    <div class="rounded-[24px] border border-white/8 bg-white/5 p-4 text-sm text-slate-300">No replies are waiting for moderation.</div>
+                @endforelse
+            </div>
+        </div>
+    </section>
+
+    <section class="admin-card mt-6">
+        <div class="flex items-start justify-between gap-4">
+            <div>
                 <p class="text-lg font-semibold text-white">Latest Comments</p>
                 <p class="mt-1 text-sm text-slate-300">Quick cleanup for spam, low-value replies, or abusive activity without leaving the community desk.</p>
             </div>
@@ -176,6 +249,47 @@
                             </td>
                         </tr>
                     @endforeach
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="admin-card mt-6">
+        <div class="flex items-start justify-between gap-4">
+            <div>
+                <p class="text-lg font-semibold text-white">Reports</p>
+                <p class="mt-1 text-sm text-slate-300">Weighted user reports auto-hide risky content and leave an audit trail for admin review.</p>
+            </div>
+        </div>
+
+        <div class="mt-5 overflow-hidden rounded-[24px] border border-white/8 bg-white/5">
+            <table class="admin-table w-full">
+                <thead>
+                    <tr>
+                        <th>Reason</th>
+                        <th>Reporter</th>
+                        <th>Target User</th>
+                        <th>Weight</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($reports as $report)
+                        <tr class="border-t border-white/8">
+                            <td>
+                                <p class="text-sm text-white">{{ $report->reason }}</p>
+                                <p class="mt-1 text-xs text-slate-400">{{ \Illuminate\Support\Str::limit($report->details, 70) }}</p>
+                            </td>
+                            <td class="text-slate-200">{{ $report->reporter?->name }}</td>
+                            <td class="text-slate-200">{{ $report->targetUser?->name ?: 'Unknown' }}</td>
+                            <td>{{ $report->weight }}</td>
+                            <td class="text-slate-200">{{ $report->status }}</td>
+                        </tr>
+                    @empty
+                        <tr class="border-t border-white/8">
+                            <td colspan="5" class="px-4 py-5 text-sm text-slate-300">No reports yet.</td>
+                        </tr>
+                    @endforelse
                 </tbody>
             </table>
         </div>

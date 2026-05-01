@@ -15,6 +15,10 @@ Route::post('/mobile/login', [AuthController::class, 'login']);
 Route::post('/mobile/register', [AuthController::class, 'register']);
 Route::post('/mobile/register/verify', [AuthController::class, 'verifyRegistration']);
 Route::post('/mobile/register/resend', [AuthController::class, 'resendRegistrationOtp']);
+Route::post('/mobile/password/forgot', [AuthController::class, 'requestPasswordReset']);
+Route::post('/mobile/password/resend', [AuthController::class, 'resendPasswordResetOtp']);
+Route::post('/mobile/password/verify', [AuthController::class, 'verifyPasswordResetOtp']);
+Route::post('/mobile/password/reset', [AuthController::class, 'resetPasswordWithOtp']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);
@@ -24,11 +28,17 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
     Route::put('/student/password', [StudentApiController::class, 'updatePassword']);
     Route::get('/doubts', [CommunityController::class, 'index']);
-    Route::post('/doubt', [CommunityController::class, 'store']);
+    Route::post('/doubt', [CommunityController::class, 'store'])->middleware('throttle:12,1');
     Route::get('/doubt/{doubt}', [CommunityController::class, 'show']);
-    Route::post('/reply', [CommunityController::class, 'reply']);
+    Route::put('/doubt/{doubt}', [CommunityController::class, 'updateDoubt']);
+    Route::delete('/doubt/{doubt}', [CommunityController::class, 'destroyDoubt']);
+    Route::post('/reply', [CommunityController::class, 'reply'])->middleware('throttle:20,1');
+    Route::put('/reply/{doubtReply}', [CommunityController::class, 'updateReply']);
+    Route::delete('/reply/{doubtReply}', [CommunityController::class, 'destroyReply']);
     Route::post('/upvote', [CommunityController::class, 'upvote']);
+    Route::post('/downvote', [CommunityController::class, 'downvote']);
     Route::post('/mark-solved', [CommunityController::class, 'markSolved']);
+    Route::post('/report', [CommunityController::class, 'report'])->middleware('throttle:20,1');
 
     Route::post('/practice-sessions', [PracticeSessionController::class, 'store']);
     Route::get('/practice-sessions/{practiceSession}', [PracticeSessionController::class, 'show']);

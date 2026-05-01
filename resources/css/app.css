@@ -3132,15 +3132,32 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        gap: 6px;
         border-radius: 10px;
         background: var(--accent);
         color: white;
     }
 
     .community-replybar__send {
-        width: 40px;
+        min-width: 40px;
         height: 40px;
+        padding: 0 12px;
         flex: 0 0 auto;
+    }
+
+    .community-replybar__cancel {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 64px;
+        height: 40px;
+        padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-soft);
+        color: var(--text-strong);
+        font-size: 12px;
+        font-weight: 700;
     }
 
     .community-replybar__send:disabled,
@@ -10604,6 +10621,10 @@
     flex: 0 0 auto;
 }
 
+.ve-community-card__menu-wrap {
+    position: relative;
+}
+
 .ve-community-card__avatar,
 .ve-community-reply__avatar,
 .ve-community-contributor__avatar {
@@ -10634,6 +10655,13 @@
 .ve-community-card__identity,
 .ve-community-reply__meta,
 .ve-community-contributor__copy {
+    min-width: 0;
+}
+
+.ve-community-reply__header-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     min-width: 0;
 }
 
@@ -10684,6 +10712,40 @@
     align-items: center;
     justify-content: center;
     color: #94a3b8;
+}
+
+.ve-community-card__menu-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 5;
+    min-width: 148px;
+    padding: 6px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: 0 18px 32px rgba(15, 23, 42, 0.12);
+}
+
+.ve-community-card__menu-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 9px 12px;
+    border-radius: 10px;
+    color: #0f172a;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-align: left;
+}
+
+.ve-community-card__menu-item:hover {
+    background: #f8fafc;
+}
+
+.ve-community-card__menu-item.is-danger {
+    color: #dc2626;
 }
 
 .ve-community-card__body {
@@ -10761,6 +10823,20 @@
     justify-content: flex-end;
 }
 
+.ve-community-card__image-button {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    border-radius: 14px;
+    overflow: hidden;
+}
+
+.ve-community-card__image-button--thumb {
+    width: auto;
+    margin-top: 0;
+    border-radius: 12px;
+}
+
 .ve-community-card__thumb {
     width: 86px;
     height: 64px;
@@ -10771,11 +10847,49 @@
 
 .ve-community-card__image {
     width: 100%;
-    margin-top: 10px;
     border-radius: 14px;
     border: 1px solid #e5e7eb;
     object-fit: cover;
     aspect-ratio: 16 / 9;
+}
+
+.ve-community-image-viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+}
+
+.ve-community-image-viewer__backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.92);
+}
+
+.ve-community-image-viewer__panel {
+    position: absolute;
+    inset: 24px;
+    display: flex;
+    flex-direction: column;
+}
+
+.ve-community-image-viewer__close {
+    display: inline-flex;
+    width: 40px;
+    height: 40px;
+    align-items: center;
+    justify-content: center;
+    align-self: flex-end;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.ve-community-image-viewer__image {
+    width: 100%;
+    height: calc(100% - 52px);
+    margin-top: 12px;
+    border-radius: 18px;
+    object-fit: contain;
 }
 
 .ve-community-card__footer {
@@ -11125,6 +11239,25 @@
     border-color: #ddd6fe;
     background: rgba(255, 255, 255, 0.96);
     box-shadow: 0 18px 40px rgba(15, 23, 42, 0.12);
+}
+
+.ve-community-page .community-replybar--locked {
+    display: flex;
+    justify-content: center;
+    padding: 10px;
+}
+
+.ve-community-page .community-replybar__gate {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 46px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 800;
 }
 
 .ve-community-page .community-replybar__send,
@@ -11794,12 +11927,14 @@
 .ve-profile-summary__block {
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    min-height: 64px;
-    padding: 9px;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 74px;
+    padding: 11px 12px;
     border-radius: 14px;
     border: 1px solid #fed7aa;
-    background: rgba(255, 255, 255, 0.75);
+    background: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 8px 18px rgba(249, 115, 22, 0.08);
 }
 
 .ve-profile-summary__icon-wrap {
@@ -11813,21 +11948,27 @@
     color: #ea580c;
 }
 
+.ve-profile-summary__copy {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
 .ve-profile-summary__label {
     color: #9a3412;
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 800;
     line-height: 1.2;
 }
 
 .ve-profile-summary__value {
     color: #111827;
-    font-size: 16px;
+    font-size: 18px;
     font-weight: 900;
-    line-height: 1.1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.15;
+    word-break: break-word;
+    text-wrap: balance;
 }
 
 .ve-profile-card {
@@ -12114,6 +12255,11 @@
     color: #ffffff;
 }
 
+.ve-profile-modal__button.is-primary {
+    background: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%);
+    color: #ffffff;
+}
+
 @media (max-width: 370px) {
     .ve-profile-hero {
         grid-template-columns: 60px minmax(0, 1fr);
@@ -12125,6 +12271,10 @@
         margin-top: 4px;
         flex-direction: row;
         min-height: 78px;
+    }
+
+    .ve-profile-summary__value {
+        font-size: 16px;
     }
 }
 
@@ -12200,9 +12350,13 @@
         padding: 14px;
     }
 
+    .ve-profile-summary__grid {
+        gap: 10px;
+    }
+
     .ve-profile-summary__block {
-        min-height: 90px;
-        padding: 12px;
+        min-height: 94px;
+        padding: 14px;
     }
 
     .ve-profile-summary__value {
@@ -12308,13 +12462,17 @@
         padding: 18px;
     }
 
+    .ve-profile-summary__grid {
+        gap: 14px;
+    }
+
     .ve-profile-summary__icon-wrap {
-        width: 32px;
-        height: 32px;
+        width: 34px;
+        height: 34px;
     }
 
     .ve-profile-summary__label {
-        font-size: 12px;
+        font-size: 12.5px;
     }
 
     .ve-profile-summary__value {
@@ -12436,6 +12594,33 @@
     .ve-home-shell,
     .ve-mentor-shell__content {
         width: 100%;
+    }
+
+    .ve-profile-summary__grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .ve-profile-summary__block {
+        min-height: 92px;
+        padding: 12px;
+    }
+
+    .ve-profile-summary__block:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+
+    .ve-profile-summary__icon-wrap {
+        width: 28px;
+        height: 28px;
+    }
+
+    .ve-profile-summary__label {
+        font-size: 11.5px;
+    }
+
+    .ve-profile-summary__value {
+        font-size: 17px;
     }
 }
 

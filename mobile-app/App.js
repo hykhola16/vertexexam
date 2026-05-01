@@ -1,6 +1,7 @@
 ﻿import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   AppState,
   BackHandler,
@@ -29,7 +30,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
-import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Rect, Stop, SvgXml } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.232.21.186:8000';
@@ -40,6 +41,8 @@ const normalizedMentorTargetSvg = mentorTargetSvg
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512">',
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid meet">',
   );
+const localAppLogo = require('./assets/app-icon-live.png');
+const localLandingMascot = require('./assets/ai_robot_mascot.png');
 
 const tabs = [
   ['home', 'Home', 'home-outline'],
@@ -391,6 +394,36 @@ function getAttemptScore(attempt) {
   return clampPercent(rawScore);
 }
 
+function getBackendAttemptTrendNative(label) {
+  const normalized = `${label || ''}`.trim().toLowerCase();
+
+  if (normalized === 'improving') {
+    return {
+      label: 'Improving',
+      tone: 'success',
+      icon: 'trending-up-outline',
+    };
+  }
+
+  if (normalized === 'needs work' || normalized === 'needs focus') {
+    return {
+      label: 'Needs Work',
+      tone: 'danger',
+      icon: 'trending-down-outline',
+    };
+  }
+
+  if (normalized === 'stable') {
+    return {
+      label: 'Stable',
+      tone: 'warning',
+      icon: 'remove-outline',
+    };
+  }
+
+  return null;
+}
+
 function getAttemptKey(attempt) {
   return String(
     attempt?.test_id
@@ -416,6 +449,18 @@ function getAttemptTimestamp(attempt) {
 
 function buildAttemptTrend(attempt, allAttempts = []) {
   const score = getAttemptScore(attempt);
+  const backendTrend = getBackendAttemptTrendNative(attempt?.trend);
+
+  if (backendTrend) {
+    return {
+      score,
+      delta: 0,
+      label: backendTrend.label,
+      tone: backendTrend.tone,
+      icon: backendTrend.icon,
+    };
+  }
+
   const key = getAttemptKey(attempt);
   const targetId = String(attempt?.id ?? '');
   const sameTestAttempts = (allAttempts || [])
@@ -598,6 +643,587 @@ function getScreenStatusBarConfig(screen = 'home') {
   }
 }
 
+function getAuthStatusBarConfig(authMode = 'login', onboardingIndex = 0) {
+  if (authMode === 'landing') {
+    if (onboardingIndex === 1) {
+      return { backgroundColor: '#FFFFFF', barStyle: 'dark-content' };
+    }
+
+    return { backgroundColor: '#12004D', barStyle: 'light-content' };
+  }
+
+  return { backgroundColor: '#6D28D9', barStyle: 'light-content' };
+}
+
+function buildLoginAlert(title, body = '') {
+  return { title, body };
+}
+
+function getFriendlyLoginError(error) {
+  const rawMessage = `${error?.message || ''}`.trim();
+  const normalized = rawMessage.toLowerCase();
+
+  if (__DEV__) {
+    console.log('Login error:', error);
+  }
+
+  if (
+    normalized.includes('invalid credentials')
+    || normalized.includes('incorrect')
+    || normalized.includes('unauthor')
+    || normalized.includes('these credentials do not match')
+    || normalized.includes('password')
+    || normalized.includes('user not found')
+  ) {
+    return buildLoginAlert(
+      'Email or password is incorrect.',
+      'Please try again or reset your password.',
+    );
+  }
+
+  return buildLoginAlert(
+    'Unable to connect right now.',
+    'Please check your internet and try again.',
+  );
+}
+
+function LandingFeatureIllustration({ type, size = 34, color = '#7C3AED' }) {
+  if (type === 'target') {
+    return <SvgXml xml={normalizedMentorTargetSvg} width={size} height={size} />;
+  }
+
+  const iconName = {
+    bot: 'hardware-chip-outline',
+    mock: 'clipboard-outline',
+    book: 'book-outline',
+    chart: 'bar-chart-outline',
+    community: 'people-outline',
+    shield: 'shield-checkmark-outline',
+    rocket: 'rocket-outline',
+    star: 'star',
+    lock: 'lock-closed-outline',
+    heart: 'heart',
+    globe: 'globe-outline',
+    back: 'arrow-back-outline',
+    sparkles: 'sparkles-outline',
+    students: 'people',
+    check: 'checkmark-circle',
+  }[type] || 'ellipse-outline';
+
+  return <Ionicons name={iconName} size={size} color={color} />;
+}
+
+function VertexRobotHeadIcon({ size = 34 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 64 64">
+      <Defs>
+        <SvgLinearGradient id="botHead" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#FFFFFF" />
+          <Stop offset="100%" stopColor="#E9E7FF" />
+        </SvgLinearGradient>
+        <SvgLinearGradient id="botFace" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#0B1024" />
+          <Stop offset="100%" stopColor="#050814" />
+        </SvgLinearGradient>
+        <SvgLinearGradient id="botAccent" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#8B5CF6" />
+          <Stop offset="100%" stopColor="#4C1D95" />
+        </SvgLinearGradient>
+        <SvgLinearGradient id="botEye" x1="0%" y1="0%" x2="100%" y2="100%">
+          <Stop offset="0%" stopColor="#CFFAFE" />
+          <Stop offset="100%" stopColor="#22D3EE" />
+        </SvgLinearGradient>
+      </Defs>
+      <Path d="M32 7c8.5 0 16.4 2.7 21.4 7.5C58.1 18.9 61 25 61 31.8 61 45.3 48 56 32 56S3 45.3 3 31.8c0-6.8 2.9-12.9 7.6-17.3C15.6 9.7 23.5 7 32 7Z" fill="url(#botHead)" />
+      <Rect x="12" y="19" width="40" height="23" rx="11.5" fill="url(#botFace)" />
+      <Circle cx="19" cy="30" r="6.5" fill="url(#botAccent)" />
+      <Circle cx="45" cy="30" r="6.5" fill="url(#botAccent)" />
+      <Circle cx="26" cy="30" r="4.5" fill="url(#botEye)" />
+      <Circle cx="38" cy="30" r="4.5" fill="url(#botEye)" />
+      <Path d="M25.5 37.1c1.7 2 4.1 3.1 6.5 3.1 2.4 0 4.8-1.1 6.5-3.1" stroke="#22D3EE" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+      <Rect x="30" y="3" width="4" height="8" rx="2" fill="#22D3EE" />
+      <Circle cx="32" cy="3" r="3" fill="#BAE6FD" />
+    </Svg>
+  );
+}
+
+function VertexRobotMascot({ size = 210, floatingStyle = null }) {
+  return (
+    <Animated.View style={floatingStyle}>
+      <Svg width={size} height={size} viewBox="0 0 240 240">
+        <Defs>
+          <SvgLinearGradient id="mentorHalo" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#EEE7FF" />
+            <Stop offset="100%" stopColor="#D9CCFF" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="mentorHaloInner" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
+            <Stop offset="100%" stopColor="#EDE9FE" stopOpacity="0.3" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="heroHead" x1="10%" y1="0%" x2="90%" y2="100%">
+            <Stop offset="0%" stopColor="#FFFFFF" />
+            <Stop offset="100%" stopColor="#E9E7FF" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="heroBody" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#FFFFFF" />
+            <Stop offset="100%" stopColor="#EDE9FE" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="heroFace" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#070B1F" />
+            <Stop offset="100%" stopColor="#030712" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="heroAccent" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#8B5CF6" />
+            <Stop offset="100%" stopColor="#4C1D95" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="heroEye" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#CFFAFE" />
+            <Stop offset="100%" stopColor="#22D3EE" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="heroTablet" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#7C3AED" />
+            <Stop offset="100%" stopColor="#312EED" />
+          </SvgLinearGradient>
+          <SvgLinearGradient id="heroOrb" x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#A78BFA" />
+            <Stop offset="100%" stopColor="#6D28D9" />
+          </SvgLinearGradient>
+        </Defs>
+        <Circle cx="121" cy="108" r="88" fill="url(#mentorHalo)" />
+        <Circle cx="121" cy="108" r="82" fill="url(#mentorHaloInner)" />
+        <Path d="M52 60l4 9 9 4-9 4-4 9-4-9-9-4 9-4 4-9Z" fill="#FFFFFF" opacity="0.92" />
+        <Path d="M191 44l3 7 7 3-7 3-3 7-3-7-7-3 7-3 3-7Z" fill="#FFFFFF" opacity="0.95" />
+        <Path d="M197 135l4 9 9 4-9 4-4 9-4-9-9-4 9-4 4-9Z" fill="#FFFFFF" opacity="0.88" />
+        <Path d="M58 151l3 7 7 3-7 3-3 7-3-7-7-3 7-3 3-7Z" fill="#FFFFFF" opacity="0.72" />
+        <Path d="M131 20c4 0 7 3.1 7 7.1v17.4h-14V27.1c0-4 3-7.1 7-7.1Z" fill="#22D3EE" />
+        <Circle cx="131" cy="17" r="10" fill="#BAE6FD" />
+        <Path d="M131 42c43 0 78 24.7 78 58.8 0 20.9-13.6 39.5-34.4 50.8-12.4 6.9-27.6 10.7-43.6 10.7s-31.2-3.8-43.6-10.7C66.6 140.3 53 121.7 53 100.8 53 66.7 88 42 131 42Z" fill="url(#heroHead)" />
+        <Rect x="76" y="74" width="110" height="60" rx="27" fill="url(#heroFace)" />
+        <Circle cx="60" cy="106" r="16" fill="url(#heroAccent)" />
+        <Circle cx="201" cy="106" r="16" fill="url(#heroAccent)" />
+        <Circle cx="108" cy="104" r="10.5" fill="url(#heroEye)" />
+        <Circle cx="151" cy="104" r="10.5" fill="url(#heroEye)" />
+        <Path d="M118 125c4.6 5.1 8.8 7.3 13 7.3s8.4-2.2 13-7.3" stroke="#22D3EE" strokeWidth="5.4" strokeLinecap="round" fill="none" />
+        <Rect x="92" y="145" width="78" height="47" rx="22" fill="url(#heroBody)" />
+        <Path d="M94 154c-12 5.6-22 16.4-27.8 31 7.1-2.2 15-1.4 22.6 2.4 3.7-11.6 9.1-20.7 15.8-27.6L94 154Z" fill="url(#heroBody)" />
+        <Path d="M167 159c6.7 6.9 12.1 16 15.8 27.6 7.6-3.8 15.5-4.6 22.6-2.4-5.8-14.6-15.8-25.4-27.8-31L167 159Z" fill="url(#heroBody)" />
+        <Path d="M81 151l-6 39c-1.1 7 5.5 13.1 12.4 11.5l44-10.5c4.8-1.1 7.9-5.6 7.3-10.5l-3.9-34.7c-.7-6.2-5.9-10.8-12.2-10.8H92.5c-5.7 0-10.4 4-11.5 9.8Z" fill="url(#heroTablet)" />
+        <Path d="M107 161l7.6 8.7 8.4-14.7 8 14.7 8-8.7 2.1 22.3h-35.9l1.8-22.3Z" fill="#DBCCFF" opacity="0.95" />
+        <Path d="M117.5 163.5l5.8-9.8 5.8 9.8-5.8 3.8-5.8-3.8Z" fill="#F3F0FF" />
+        <Path d="M123.3 152l8.5 6.2-8.5 5.4-8.5-5.4 8.5-6.2Z" fill="#8B5CF6" opacity="0.46" />
+        <Ellipse cx="131" cy="206" rx="27" ry="25" fill="url(#heroOrb)" opacity="0.48" />
+        <Ellipse cx="131" cy="207" rx="13" ry="10" fill="#E9D5FF" opacity="0.68" />
+        <Ellipse cx="131" cy="229" rx="40" ry="10" fill="#7C3AED" opacity="0.16" />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+function OnboardingDot({ active, dark = false }) {
+  return (
+    <View
+      style={[
+        styles.onboardingDot,
+        active
+          ? [
+              styles.onboardingDotActive,
+              { backgroundColor: dark ? '#FFFFFF' : '#6D28D9' },
+            ]
+          : { backgroundColor: dark ? 'rgba(255,255,255,0.3)' : '#E9D5FF' },
+      ]}
+    />
+  );
+}
+
+function AndroidAuthOnboarding({
+  insets,
+  onOpenLogin,
+  pageIndex,
+  setPageIndex,
+  onStartFreeTrial,
+  onContinueFreePlan,
+}) {
+  const { width, height } = useWindowDimensions();
+  const isCompactWidth = width <= 360;
+  const isTallWidth = width >= 390;
+  const isShortHeight = height <= 720;
+  const isVeryShortHeight = height <= 680;
+  const pagerRef = useRef(null);
+  const entryOpacity = useRef(new Animated.Value(0)).current;
+  const entryTranslateY = useRef(new Animated.Value(20)).current;
+  const mascotFloat = useRef(new Animated.Value(0)).current;
+
+  const heroTitleSize = isVeryShortHeight ? (isCompactWidth ? 33 : 35) : (isCompactWidth ? 38 : (isTallWidth ? 42 : 40));
+  const heroLineHeight = heroTitleSize + (isVeryShortHeight ? 5 : 6);
+  const mascotSize = isVeryShortHeight ? (isCompactWidth ? 198 : 220) : (isCompactWidth ? 240 : 265);
+  const featureCardHeight = isVeryShortHeight ? (isCompactWidth ? 118 : 124) : (isCompactWidth ? 130 : 138);
+  const heroFeatureMarginTop = isVeryShortHeight ? (isCompactWidth ? 56 : 68) : (isCompactWidth ? 84 : 96);
+  const trustStripHeight = isVeryShortHeight ? 48 : (isShortHeight ? 52 : 58);
+  const heroCtaHeight = isVeryShortHeight ? 46 : (isShortHeight ? 50 : 54);
+  const screenTwoFeatureHeight = isVeryShortHeight ? (isCompactWidth ? 88 : 92) : (isShortHeight ? 88 : (isCompactWidth ? 98 : 102));
+  const planPriceSize = isVeryShortHeight ? (isCompactWidth ? 38 : 42) : (isCompactWidth ? 42 : 46);
+  const footerTextSize = isVeryShortHeight ? 8.1 : (isCompactWidth ? 8.5 : 8.8);
+  const screenWidth = width;
+  const heroHorizontalPadding = isCompactWidth ? 16 : 20;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(entryOpacity, {
+        toValue: 1,
+        duration: 250,
+        useNativeDriver: true,
+      }),
+      Animated.timing(entryTranslateY, {
+        toValue: 0,
+        duration: 250,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [entryOpacity, entryTranslateY]);
+
+  useEffect(() => {
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.timing(mascotFloat, {
+          toValue: -4,
+          duration: 1250,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(mascotFloat, {
+          toValue: 4,
+          duration: 1250,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    animation.start();
+
+    return () => animation.stop();
+  }, [mascotFloat]);
+
+  const heroCards = [
+    {
+      title: 'AI Mentor',
+      desc: 'Instant answers and guidance',
+      type: 'bot',
+      iconColor: '#8B5CF6',
+    },
+    {
+      title: 'Mock Tests',
+      desc: 'Latest pattern mock tests',
+      type: 'mock',
+      iconColor: '#60A5FA',
+    },
+    {
+      title: 'Weak Topics',
+      desc: 'Focus on what you need',
+      type: 'target',
+      iconColor: '#FACC15',
+    },
+  ];
+
+  const screenTwoFeatures = [
+    {
+      title: 'Ask Vini AI',
+      desc: 'Get instant answers and smart guidance',
+      type: 'bot',
+      iconBg: '#F3E8FF',
+      iconColor: '#7C3AED',
+    },
+    {
+      title: 'Smart Practice',
+      desc: 'Practice what matters on your weak topics',
+      type: 'book',
+      iconBg: '#DBEAFE',
+      iconColor: '#2563EB',
+    },
+    {
+      title: 'Mock Analysis',
+      desc: 'Detailed analysis to boost your score',
+      type: 'chart',
+      iconBg: '#DCFCE7',
+      iconColor: '#16A34A',
+    },
+    {
+      title: 'Community Doubts',
+      desc: 'Ask, discuss and learn together',
+      type: 'community',
+      iconBg: '#FFEDD5',
+      iconColor: '#F97316',
+    },
+  ];
+
+  const goToPage = (nextIndex) => {
+    const target = Math.max(0, Math.min(1, nextIndex));
+    pagerRef.current?.scrollTo({ x: target * screenWidth, animated: true });
+    setPageIndex(target);
+  };
+
+  const heroAnimatedStyle = {
+    opacity: entryOpacity,
+    transform: [{ translateY: entryTranslateY }],
+  };
+
+  const heroTrustItems = [
+    { type: 'students', color: '#16A34A', title: '10K+', subtitle: 'Students' },
+    { type: 'star', color: '#FACC15', title: 'Trusted by', subtitle: 'Aspirants' },
+    { type: 'shield', color: '#2563EB', title: 'Safe & Secure', subtitle: 'Your data is always safe' },
+  ];
+
+  const footerTrustItems = [
+    {
+      type: 'shield',
+      color: '#16A34A',
+      bg: '#DCFCE7',
+      title: '2-Day Trial',
+      subtitle: 'No hidden charges',
+    },
+    {
+      type: 'lock',
+      color: '#6D28D9',
+      bg: '#F3E8FF',
+      title: 'Safe & Secure',
+      subtitle: 'Your data is protected',
+    },
+    {
+      type: 'heart',
+      color: '#E11D48',
+      bg: '#FCE7F3',
+      title: 'Made with ❤️',
+      subtitle: 'in India for Indians',
+    },
+  ];
+
+  return (
+    <Animated.View style={[styles.onboardingRoot, heroAnimatedStyle]}>
+      <ScrollView
+        horizontal
+        pagingEnabled
+        ref={pagerRef}
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={(event) => {
+          const next = Math.round(event.nativeEvent.contentOffset.x / Math.max(1, screenWidth));
+          setPageIndex(next);
+        }}
+        scrollEventThrottle={16}
+        contentContainerStyle={{ width: screenWidth * 2 }}
+      >
+        <LinearGradient
+          colors={['#08002E', '#16005F', '#24008C']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[
+            styles.onboardingPage,
+            {
+              width: screenWidth,
+              paddingTop: insets.top + (isVeryShortHeight ? 4 : (isShortHeight ? 8 : 14)),
+              paddingBottom: insets.bottom + (isVeryShortHeight ? 8 : (isShortHeight ? 12 : 18)),
+              paddingHorizontal: heroHorizontalPadding,
+            },
+          ]}
+        >
+          <View style={styles.onboardingHeader}>
+            <View style={styles.onboardingHeaderBrand}>
+              <Image source={localAppLogo} style={styles.onboardingHeaderLogo} resizeMode="cover" />
+              <View style={styles.onboardingHeaderCopy}>
+                <Text style={styles.onboardingHeaderTitle}>VERTEX EXAM</Text>
+                <Text style={styles.onboardingHeaderSubtitle}>AI Govt Exam Preparation</Text>
+              </View>
+            </View>
+            <Pressable style={({ pressed }) => [styles.onboardingLoginButton, getButtonPressState(pressed)]} onPress={onOpenLogin}>
+              <Text style={styles.onboardingLoginButtonText}>Login</Text>
+            </Pressable>
+          </View>
+
+          <View style={[styles.onboardingHero, { marginTop: isVeryShortHeight ? 10 : (isShortHeight ? 18 : 26) }]}>
+            <View style={styles.onboardingBadge}>
+              <LandingFeatureIllustration type="sparkles" size={14} color="#FACC15" />
+              <Text style={styles.onboardingBadgeText}>AI Guided Exam Preparation</Text>
+            </View>
+
+            <View style={[styles.onboardingHeroBody, { maxWidth: isVeryShortHeight ? 194 : (isCompactWidth ? 206 : 220) }]}>
+              <Text style={[styles.onboardingHeroTitle, { fontSize: heroTitleSize, lineHeight: heroLineHeight }]}>
+                Crack{'\n'}
+                <Text style={styles.onboardingHeroTitleHighlight}>Govt Job</Text>{'\n'}
+                Exam
+              </Text>
+              <Text style={styles.onboardingHeroSubtitle}>
+                Smart practice, AI guidance and real exam experience to help you succeed.
+              </Text>
+            </View>
+
+            <Animated.View style={[styles.onboardingMascotWrap, { right: isVeryShortHeight ? (isCompactWidth ? -10 : -6) : (isCompactWidth ? -24 : -16), top: isVeryShortHeight ? (isCompactWidth ? 118 : 98) : (isCompactWidth ? 106 : 90), transform: [{ translateY: mascotFloat }] }]}>
+              <Image source={localLandingMascot} style={{ width: mascotSize, height: mascotSize }} resizeMode="contain" />
+            </Animated.View>
+          </View>
+
+          <View style={[styles.onboardingHeroFeatureRow, { marginTop: heroFeatureMarginTop }]}>
+            {heroCards.map((card, index) => (
+              <Animated.View
+                key={card.title}
+                style={[
+                  styles.onboardingHeroFeatureCard,
+                  {
+                    height: featureCardHeight,
+                    opacity: entryOpacity,
+                    transform: [{ translateY: Animated.add(entryTranslateY, new Animated.Value(index * 2)) }],
+                  },
+                ]}
+              >
+                <View style={styles.onboardingHeroFeatureIconCircle}>
+                  {card.type === 'bot' ? <VertexRobotHeadIcon size={34} /> : <LandingFeatureIllustration type={card.type} size={34} color={card.iconColor} />}
+                </View>
+                <Text style={styles.onboardingHeroFeatureTitle}>{card.title}</Text>
+                <Text style={styles.onboardingHeroFeatureDesc}>{card.desc}</Text>
+              </Animated.View>
+            ))}
+          </View>
+
+          <View style={[styles.onboardingTrustStrip, { height: trustStripHeight }]}>
+            {heroTrustItems.map((item, index) => (
+              <React.Fragment key={item.title}>
+                <View style={styles.onboardingTrustItem}>
+                  <LandingFeatureIllustration type={item.type} size={22} color={item.color} />
+                  <Text style={styles.onboardingTrustText}>
+                    <Text style={styles.onboardingTrustTextStrong}>{item.title}{'\n'}</Text>
+                    {item.subtitle}
+                  </Text>
+                </View>
+                {index < heroTrustItems.length - 1 ? <View style={styles.onboardingTrustDivider} /> : null}
+              </React.Fragment>
+            ))}
+          </View>
+
+          <Pressable
+            style={({ pressed }) => [styles.onboardingPrimaryLightCta, { height: heroCtaHeight }, getButtonPressState(pressed)]}
+            onPress={onStartFreeTrial}
+          >
+            <LandingFeatureIllustration type="rocket" size={22} color="#6D28D9" />
+            <Text style={styles.onboardingPrimaryLightCtaText}>Start 2-Day Free Trial</Text>
+          </Pressable>
+
+          <Text style={styles.onboardingLoginHint}>
+            Already have an account?{' '}
+            <Text style={styles.onboardingLoginHintLink} onPress={onOpenLogin}>Login</Text>
+          </Text>
+
+          <View style={styles.onboardingDots}>
+            <OnboardingDot active={pageIndex === 0} dark />
+            <OnboardingDot active={pageIndex === 1} dark />
+          </View>
+        </LinearGradient>
+
+        <View
+          style={[
+            styles.onboardingPage,
+            styles.onboardingLightPage,
+            {
+              width: screenWidth,
+              paddingTop: isVeryShortHeight ? 4 : 7,
+              paddingBottom: Math.max(insets.bottom, isVeryShortHeight ? 2 : (isShortHeight ? 4 : 8)),
+              paddingHorizontal: isCompactWidth ? 14 : 16,
+            },
+          ]}
+        >
+          <View style={styles.onboardingScreenTwoHeader}>
+            <Pressable style={({ pressed }) => [styles.onboardingBackButton, getButtonPressState(pressed)]} onPress={() => goToPage(0)}>
+              <LandingFeatureIllustration type="back" size={20} color="#4C1D95" />
+            </Pressable>
+            <Text style={styles.onboardingScreenTwoTitle}>Why Vertex Exam?</Text>
+            <Text style={styles.onboardingScreenTwoSkip} onPress={onContinueFreePlan}>Skip</Text>
+          </View>
+
+          <ScrollView
+            style={styles.onboardingScreenTwoScroll}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            contentContainerStyle={styles.onboardingScreenTwoScrollContent}
+          >
+            <View style={styles.onboardingScreenTwoMain}>
+              <View style={styles.onboardingFeatureGrid}>
+                {screenTwoFeatures.map((item) => (
+                  <View key={item.title} style={[styles.onboardingFeatureGridCard, { height: screenTwoFeatureHeight }]}>
+                    <View style={[styles.onboardingFeatureGridIconCircle, { backgroundColor: item.iconBg }]}>
+                      {item.type === 'bot' ? <VertexRobotHeadIcon size={26} /> : <LandingFeatureIllustration type={item.type} size={26} color={item.iconColor} />}
+                    </View>
+                    <View style={styles.onboardingFeatureGridCopy}>
+                      <Text numberOfLines={1} style={styles.onboardingFeatureGridTitle}>{item.title}</Text>
+                      <Text numberOfLines={3} style={styles.onboardingFeatureGridDesc}>{item.desc}</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+
+              <View style={[styles.onboardingTrialCard, { padding: isShortHeight ? 14 : 16 }]}>
+                <View style={styles.onboardingTrialBadge}>
+                  <Text style={styles.onboardingTrialBadgeText}>BEST START</Text>
+                </View>
+                <View style={styles.onboardingTrialTopRow}>
+                  <View style={styles.onboardingTrialLeft}>
+                    <Text style={styles.onboardingTrialTitle}>2-Day Trial</Text>
+                    <Text style={[styles.onboardingTrialPrice, { fontSize: planPriceSize, lineHeight: planPriceSize + 8 }]}>₹0</Text>
+                    <Text style={styles.onboardingTrialSubtitle}>All premium features{'\n'}unlocked</Text>
+                  </View>
+                  <View style={styles.onboardingTrialDivider} />
+                  <View style={styles.onboardingTrialBenefits}>
+                    {['AI Mentor Access', 'Full Mock Tests', 'Smart Practice', 'Detailed Analysis', 'Priority Doubt Support'].map((benefit) => (
+                      <View key={benefit} style={styles.onboardingBenefitRow}>
+                        <LandingFeatureIllustration type="check" size={16} color="#16A34A" />
+                        <Text style={styles.onboardingBenefitText}>{benefit}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+
+                <View style={styles.onboardingTrialNote}>
+                  <LandingFeatureIllustration type="globe" size={24} color="#6D28D9" />
+                  <View style={styles.onboardingTrialNoteCopy}>
+                    <Text style={styles.onboardingTrialNoteTitle}>After trial, manage your plan from our website</Text>
+                    <Text style={styles.onboardingTrialNoteSubtitle}>Flexible plans available</Text>
+                  </View>
+                </View>
+              </View>
+
+              <LinearGradient colors={['#6D28D9', '#2563EB']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.onboardingPrimaryGradientCta}>
+                <Pressable style={({ pressed }) => [styles.onboardingPrimaryGradientCtaPressable, getButtonPressState(pressed)]} onPress={onStartFreeTrial}>
+                  <LandingFeatureIllustration type="rocket" size={20} color="#FFFFFF" />
+                  <Text style={styles.onboardingPrimaryGradientCtaText}>Start 2-Day Free Trial</Text>
+                </Pressable>
+              </LinearGradient>
+
+              <Pressable style={({ pressed }) => [styles.onboardingSecondaryCta, getButtonPressState(pressed)]} onPress={onContinueFreePlan}>
+                <Text style={styles.onboardingSecondaryCtaText}>Continue with Free Plan</Text>
+              </Pressable>
+            </View>
+
+            <View style={[styles.onboardingDots, { marginTop: 14 }]}>
+              <OnboardingDot active={pageIndex === 0} />
+              <OnboardingDot active={pageIndex === 1} />
+            </View>
+
+            <View style={styles.onboardingFooterTrust}>
+              {footerTrustItems.map((item) => (
+                <View key={item.title} style={styles.onboardingFooterTrustItem}>
+                  <View style={[styles.onboardingFooterTrustIconCircle, { backgroundColor: item.bg }]}>
+                    <LandingFeatureIllustration type={item.type} size={18} color={item.color} />
+                  </View>
+                  <View style={styles.onboardingFooterTrustCopy}>
+                    <Text style={styles.onboardingFooterTrustTitle}>{item.title}</Text>
+                    <Text style={[styles.onboardingFooterTrustSubtitle, { fontSize: footerTextSize }]}>{item.subtitle}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      </ScrollView>
+    </Animated.View>
+  );
+}
+
 function getBannerToneColors(tone = 'home') {
   switch (tone) {
     case 'mentor':
@@ -764,6 +1390,7 @@ function getCommunityFeedFilterOptions(items = []) {
 }
 
 export default function App() {
+  const supportsAndroidAuthLanding = Platform.OS === 'android';
   const [token, setToken] = useState('');
   const tokenRef = useRef('');
   const bootstrapRequestRef = useRef(null);
@@ -773,6 +1400,7 @@ export default function App() {
   const [screen, setScreen] = useState('home');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [loginAlert, setLoginAlert] = useState(null);
   const [practiceSession, setPracticeSession] = useState(null);
   const [mockAttempt, setMockAttempt] = useState(null);
   const [mockSubmittedView, setMockSubmittedView] = useState('result');
@@ -783,7 +1411,8 @@ export default function App() {
     email: '',
     password: '',
   });
-  const [authMode, setAuthMode] = useState('login');
+  const [authMode, setAuthMode] = useState(supportsAndroidAuthLanding ? 'landing' : 'login');
+  const [authLandingPage, setAuthLandingPage] = useState(0);
   const [registerForm, setRegisterForm] = useState({
     name: '',
     selected_exam_id: '',
@@ -798,7 +1427,14 @@ export default function App() {
   const [verificationForm, setVerificationForm] = useState({
     otp: '',
   });
+  const [passwordResetForm, setPasswordResetForm] = useState({
+    email: '',
+    otp: '',
+    password: '',
+    password_confirmation: '',
+  });
   const [registrationVerification, setRegistrationVerification] = useState(null);
+  const [passwordResetVerification, setPasswordResetVerification] = useState(null);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
   const [showRegisterPasswordConfirmation, setShowRegisterPasswordConfirmation] = useState(false);
@@ -822,23 +1458,31 @@ export default function App() {
   const [communityShowFilters, setCommunityShowFilters] = useState(false);
   const [communityComposerVisible, setCommunityComposerVisible] = useState(false);
   const [communityComposerBusy, setCommunityComposerBusy] = useState(false);
-  const [communityComposer, setCommunityComposer] = useState({
+  const emptyCommunityComposer = {
     title: '',
     description: '',
     tags: [],
     image: null,
     imagePreview: '',
+    existingImageUrl: '',
+    removeImage: false,
     tagSearch: '',
-  });
+  };
+  const [communityComposer, setCommunityComposer] = useState(emptyCommunityComposer);
   const [communityThread, setCommunityThread] = useState(null);
   const [communityThreadLoading, setCommunityThreadLoading] = useState(false);
   const [communityThreadSort, setCommunityThreadSort] = useState('top');
-  const [communityReplyDraft, setCommunityReplyDraft] = useState({
+  const emptyCommunityReplyDraft = {
     text: '',
     image: null,
     imagePreview: '',
-  });
+    existingImageUrl: '',
+    removeImage: false,
+  };
+  const [communityReplyDraft, setCommunityReplyDraft] = useState(emptyCommunityReplyDraft);
   const [communityReplyBusy, setCommunityReplyBusy] = useState(false);
+  const [communityEditingDoubtId, setCommunityEditingDoubtId] = useState(null);
+  const [communityEditingReplyId, setCommunityEditingReplyId] = useState(null);
   const [viniVisible, setViniVisible] = useState(false);
   const [viniDraft, setViniDraft] = useState('');
   const [viniSending, setViniSending] = useState(false);
@@ -1068,17 +1712,40 @@ export default function App() {
   }, []);
 
   async function login() {
+    const normalizedEmail = `${form.email || ''}`.trim();
+    const password = `${form.password || ''}`;
+
+    if (!normalizedEmail) {
+      setLoginAlert(buildLoginAlert('Please enter your email.'));
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setLoginAlert(buildLoginAlert('Please enter a valid email address.'));
+      return;
+    }
+
+    if (!password) {
+      setLoginAlert(buildLoginAlert('Please enter your password.'));
+      return;
+    }
+
     setBusy(true);
     try {
       const data = await fetchJson('/api/mobile/login', {
         method: 'POST',
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          email: normalizedEmail,
+          password,
+        }),
       }, '');
       setToken(data.token);
+      setLoginAlert(null);
       setMessage('');
       await refreshBootstrap(data.token);
     } catch (error) {
-      setMessage(`${error.message}. API URL: ${API_BASE_URL}. Check EXPO_PUBLIC_API_URL and ensure your phone is on the same Wi-Fi as Laravel.`);
+      setLoginAlert(getFriendlyLoginError(error));
     } finally {
       setBusy(false);
     }
@@ -1199,6 +1866,26 @@ export default function App() {
     return () => clearInterval(interval);
   }, [authMode, registrationVerification?.verification_token]);
 
+  useEffect(() => {
+    if (authMode !== 'forgot-verify' || !passwordResetVerification?.resend_available_in_seconds) {
+      return undefined;
+    }
+
+    const interval = setInterval(() => {
+      setPasswordResetVerification((current) => {
+        if (!current) return current;
+        const next = Math.max(0, Number(current.resend_available_in_seconds || 0) - 1);
+        if (next === Number(current.resend_available_in_seconds || 0)) return current;
+        return {
+          ...current,
+          resend_available_in_seconds: next,
+        };
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [authMode, passwordResetVerification?.verification_token]);
+
   function switchToRegisterMode(verification = registrationVerification) {
     if (verification?.registration) {
       setRegisterForm((current) => ({
@@ -1216,6 +1903,207 @@ export default function App() {
     setAuthMode('register');
     setVerificationForm({ otp: '' });
     setMessage('');
+  }
+
+  function openRegisterFromLanding() {
+    setAuthLandingPage(0);
+    setRegistrationVerification(null);
+    setVerificationForm({ otp: '' });
+    setLoginAlert(null);
+    setAuthMode('register');
+    setMessage('');
+  }
+
+  function openLoginFromLanding() {
+    setAuthLandingPage(0);
+    setRegistrationVerification(null);
+    setVerificationForm({ otp: '' });
+    setLoginAlert(null);
+    setAuthMode('login');
+    setMessage('');
+  }
+
+  function returnToAuthEntry() {
+    setAuthLandingPage(0);
+    setRegistrationVerification(null);
+    setPasswordResetVerification(null);
+    setVerificationForm({ otp: '' });
+    setPasswordResetForm({
+      email: '',
+      otp: '',
+      password: '',
+      password_confirmation: '',
+    });
+    setLoginAlert(null);
+    setAuthMode(supportsAndroidAuthLanding ? 'landing' : 'login');
+    setMessage('');
+  }
+
+  function openForgotPassword() {
+    setLoginAlert(null);
+    setRegistrationVerification(null);
+    setPasswordResetVerification(null);
+    setVerificationForm({ otp: '' });
+    setPasswordResetForm({
+      email: `${form.email || ''}`.trim(),
+      otp: '',
+      password: '',
+      password_confirmation: '',
+    });
+    setAuthMode('forgot-request');
+    setMessage('');
+  }
+
+  async function requestPasswordResetOtp() {
+    const normalizedEmail = `${passwordResetForm.email || ''}`.trim();
+
+    if (!normalizedEmail) {
+      setLoginAlert(buildLoginAlert('Please enter your email.'));
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setLoginAlert(buildLoginAlert('Please enter a valid email address.'));
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/mobile/password/forgot', {
+        method: 'POST',
+        body: JSON.stringify({ email: normalizedEmail }),
+      }, '');
+      setPasswordResetVerification(data.verification);
+      setPasswordResetForm((current) => ({
+        ...current,
+        email: normalizedEmail,
+        otp: '',
+        password: '',
+        password_confirmation: '',
+      }));
+      setAuthMode('forgot-verify');
+      setLoginAlert(null);
+      setMessage('OTP sent to your WhatsApp number and email address.');
+    } catch (error) {
+      if (__DEV__) {
+        console.log('Password reset request error:', error);
+      }
+      setLoginAlert(buildLoginAlert(error?.message || 'Unable to start password reset right now.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resendPasswordResetOtp() {
+    if (!passwordResetVerification?.verification_token) {
+      setLoginAlert(buildLoginAlert('Password reset session not found. Please start again.'));
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/mobile/password/resend', {
+        method: 'POST',
+        body: JSON.stringify({
+          verification_token: passwordResetVerification.verification_token,
+        }),
+      }, '');
+      setPasswordResetVerification(data.verification);
+      setLoginAlert(null);
+      setMessage('OTP sent again to your WhatsApp number and email address.');
+    } catch (error) {
+      if (__DEV__) {
+        console.log('Password reset resend error:', error);
+      }
+      setLoginAlert(buildLoginAlert(error?.message || 'Unable to resend reset OTP right now.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyPasswordResetOtp() {
+    if (!passwordResetVerification?.verification_token) {
+      setLoginAlert(buildLoginAlert('Password reset session not found. Please start again.'));
+      return;
+    }
+
+    if (!`${passwordResetForm.otp || ''}`.trim()) {
+      setLoginAlert(buildLoginAlert('Please enter the 6-digit OTP.'));
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/mobile/password/verify', {
+        method: 'POST',
+        body: JSON.stringify({
+          verification_token: passwordResetVerification.verification_token,
+          otp: `${passwordResetForm.otp || ''}`.trim(),
+        }),
+      }, '');
+      setPasswordResetVerification(data.verification);
+      setLoginAlert(null);
+      setAuthMode('forgot-change');
+      setMessage('OTP verified. Please choose your new password.');
+    } catch (error) {
+      if (__DEV__) {
+        console.log('Password reset OTP verify error:', error);
+      }
+      setLoginAlert(buildLoginAlert(error?.message || 'Unable to verify OTP right now.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetPasswordWithOtp() {
+    if (!passwordResetVerification?.verification_token) {
+      setLoginAlert(buildLoginAlert('Password reset session not found. Please start again.'));
+      return;
+    }
+
+    if (!`${passwordResetForm.password || ''}`) {
+      setLoginAlert(buildLoginAlert('Please enter your new password.'));
+      return;
+    }
+
+    if (`${passwordResetForm.password || ''}` !== `${passwordResetForm.password_confirmation || ''}`) {
+      setLoginAlert(buildLoginAlert('Passwords do not match. Please re-enter them.'));
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await fetchJson('/api/mobile/password/reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          verification_token: passwordResetVerification.verification_token,
+          password: passwordResetForm.password,
+          password_confirmation: passwordResetForm.password_confirmation,
+        }),
+      }, '');
+      setForm((current) => ({
+        ...current,
+        email: passwordResetForm.email,
+        password: '',
+      }));
+      setPasswordResetVerification(null);
+      setPasswordResetForm({
+        email: passwordResetForm.email,
+        otp: '',
+        password: '',
+        password_confirmation: '',
+      });
+      setLoginAlert(null);
+      setAuthMode('login');
+      setMessage('Password updated successfully. You can log in now.');
+    } catch (error) {
+      if (__DEV__) {
+        console.log('Password reset confirm error:', error);
+      }
+      setLoginAlert(buildLoginAlert(error?.message || 'Unable to reset password right now.'));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function startPractice(payload) {
@@ -1250,7 +2138,7 @@ export default function App() {
   }
 
   async function finishPractice() {
-    if (!practiceSession) return;
+    if (!practiceSession || busy) return;
     setBusy(true);
     try {
       await fetchJson(`/api/practice-sessions/${practiceSession.id}/complete`, { method: 'POST' });
@@ -1406,7 +2294,28 @@ export default function App() {
           },
         } : current);
       }
-      await refreshBootstrap(tokenRef.current || token, { force: true });
+      const refreshed = await refreshBootstrap(tokenRef.current || token, { force: true });
+      if (refreshed?.user?.avatar_url) {
+        const refreshedAvatarUrl = appendClientAssetVersion(resolveApiAssetUrl(refreshed.user.avatar_url || ''), Date.now());
+        const refreshedBootstrap = {
+          ...refreshed,
+          user: {
+            ...refreshed.user,
+            avatar_url: refreshedAvatarUrl,
+          },
+        };
+        setBootstrap((current) => current ? {
+          ...current,
+          ...refreshedBootstrap,
+          user: {
+            ...current.user,
+            ...refreshedBootstrap.user,
+          },
+        } : refreshedBootstrap);
+        return refreshedBootstrap;
+      }
+
+      return refreshed;
     } catch (error) {
       throw error;
     } finally {
@@ -1599,7 +2508,90 @@ export default function App() {
     }
   }
 
+  function resetCommunityComposer() {
+    setCommunityComposer(emptyCommunityComposer);
+    setCommunityEditingDoubtId(null);
+  }
+
+  function closeCommunityComposer() {
+    setCommunityComposerVisible(false);
+    resetCommunityComposer();
+  }
+
+  function resetCommunityReplyDraft() {
+    setCommunityReplyDraft(emptyCommunityReplyDraft);
+    setCommunityEditingReplyId(null);
+  }
+
+  function startCommunityDoubtEdit(doubt) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
+    setCommunityEditingDoubtId(String(doubt.id));
+    setCommunityComposer({
+      title: doubt.title || '',
+      description: doubt.description || '',
+      tags: Array.isArray(doubt.tags) ? doubt.tags : [],
+      image: null,
+      imagePreview: doubt.imageUrl || '',
+      existingImageUrl: doubt.imageUrl || '',
+      removeImage: false,
+      tagSearch: '',
+    });
+    setCommunityComposerVisible(true);
+  }
+
+  function startCommunityReplyEdit(reply) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
+    setCommunityEditingReplyId(String(reply.id));
+    setCommunityReplyDraft({
+      text: reply.text || '',
+      image: null,
+      imagePreview: reply.imageUrl || '',
+      existingImageUrl: reply.imageUrl || '',
+      removeImage: false,
+    });
+  }
+
+  function confirmDeleteCommunityDoubt(doubtId) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
+    Alert.alert('Delete Post', 'Delete this post permanently?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => deleteCommunityDoubt(doubtId),
+      },
+    ]);
+  }
+
+  function confirmDeleteCommunityReply(replyId) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
+    Alert.alert('Delete Reply', 'Delete this reply permanently?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => deleteCommunityReply(replyId),
+      },
+    ]);
+  }
+
   async function pickCommunityImage(target) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       setMessage('Media permission is required to attach an image.');
@@ -1609,8 +2601,7 @@ export default function App() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       quality: 0.8,
-      allowsEditing: true,
-      aspect: [16, 9],
+      allowsEditing: false,
     });
 
     if (result.canceled || !result.assets?.[0]) {
@@ -1624,6 +2615,7 @@ export default function App() {
         ...current,
         image: asset,
         imagePreview: asset.uri,
+        removeImage: false,
       }));
       return;
     }
@@ -1632,33 +2624,51 @@ export default function App() {
       ...current,
       image: asset,
       imagePreview: asset.uri,
+      removeImage: false,
     }));
   }
 
   async function submitCommunityDoubt() {
-    const tempId = `temp-doubt-${Date.now()}`;
-    const optimisticItem = {
-      id: tempId,
-      userId: 'self',
-      title: communityComposer.title.trim(),
-      description: communityComposer.description.trim(),
-      imageUrl: communityComposer.imagePreview || '',
-      tags: communityComposer.tags,
-      upvotesCount: 0,
-      repliesCount: 0,
-      isSolved: false,
-      createdAt: new Date().toISOString(),
-      hasUpvoted: false,
-      canMarkSolved: true,
-      user: {
-        id: 'self',
-        name: 'You',
-        avatar: null,
-      },
-    };
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
+    if (communityEditingDoubtId) {
+      setCommunityComposerBusy(true);
+
+      try {
+        const body = new FormData();
+        body.append('_method', 'PUT');
+        body.append('title', communityComposer.title.trim());
+        body.append('description', communityComposer.description.trim());
+        communityComposer.tags.forEach((tag, index) => body.append(`tags[${index}]`, tag));
+        const imagePayload = buildCommunityImagePayload(communityComposer.image, `community-doubt-${Date.now()}.jpg`);
+        if (imagePayload) {
+          body.append('image', imagePayload);
+        } else if (communityComposer.removeImage) {
+          body.append('remove_image', '1');
+        }
+
+        const data = await fetchJson(`/api/doubt/${communityEditingDoubtId}`, { method: 'POST', body });
+        if (data.doubt) {
+          updateCommunityItem(communityEditingDoubtId, () => data.doubt);
+        }
+        setCommunityThread((current) => current?.doubt?.id === String(communityEditingDoubtId) ? {
+          ...current,
+          doubt: data.doubt,
+        } : current);
+        closeCommunityComposer();
+        setMessage(data.message || 'Post updated.');
+      } catch (error) {
+        setMessage(error.message);
+      } finally {
+        setCommunityComposerBusy(false);
+      }
+
+      return;
+    }
 
     setCommunityComposerBusy(true);
-    setCommunityItems((current) => [optimisticItem, ...current]);
 
     try {
       const body = new FormData();
@@ -1671,48 +2681,50 @@ export default function App() {
       }
 
       const data = await fetchJson('/api/doubt', { method: 'POST', body });
-      setCommunityItems((current) => current.map((item) => item.id === tempId ? data.doubt : item));
-      setCommunityComposerVisible(false);
-      setCommunityComposer({
-        title: '',
-        description: '',
-        tags: [],
-        image: null,
-        imagePreview: '',
-        tagSearch: '',
-      });
-      setMessage('Doubt posted to community.');
+      closeCommunityComposer();
+      if (data.published) {
+        await fetchCommunityFeed({ page: 1, append: false });
+      }
+      setMessage(data.message || 'Post published');
     } catch (error) {
-      setCommunityItems((current) => current.filter((item) => item.id !== tempId));
       setMessage(error.message);
     } finally {
       setCommunityComposerBusy(false);
     }
   }
 
-  async function toggleCommunityVote({ doubtId = null, replyId = null }) {
+  async function toggleCommunityVote({ doubtId = null, replyId = null, voteType = 'upvote' }) {
     let previousDoubt = null;
     let previousReply = null;
+    const isUpvote = voteType === 'upvote';
 
     if (doubtId) {
       updateCommunityItem(doubtId, (item) => {
         previousDoubt = item;
+        const nextHasUpvoted = isUpvote ? !item.hasUpvoted : false;
+        const nextHasDownvoted = isUpvote ? false : !item.hasDownvoted;
         return {
           ...item,
-          hasUpvoted: !item.hasUpvoted,
-          upvotesCount: item.upvotesCount + (item.hasUpvoted ? -1 : 1),
+          hasUpvoted: nextHasUpvoted,
+          hasDownvoted: nextHasDownvoted,
+          upvotesCount: Math.max(0, item.upvotesCount + (item.hasUpvoted ? -1 : 0) + (nextHasUpvoted ? 1 : 0)),
+          downvotesCount: Math.max(0, (item.downvotesCount || 0) + (item.hasDownvoted ? -1 : 0) + (nextHasDownvoted ? 1 : 0)),
         };
       });
 
       setCommunityThread((current) => {
         if (!current || current.doubt.id !== String(doubtId)) return current;
         previousDoubt = previousDoubt || current.doubt;
+        const nextHasUpvoted = isUpvote ? !current.doubt.hasUpvoted : false;
+        const nextHasDownvoted = isUpvote ? false : !current.doubt.hasDownvoted;
         return {
           ...current,
           doubt: {
             ...current.doubt,
-            hasUpvoted: !current.doubt.hasUpvoted,
-            upvotesCount: current.doubt.upvotesCount + (current.doubt.hasUpvoted ? -1 : 1),
+            hasUpvoted: nextHasUpvoted,
+            hasDownvoted: nextHasDownvoted,
+            upvotesCount: Math.max(0, current.doubt.upvotesCount + (current.doubt.hasUpvoted ? -1 : 0) + (nextHasUpvoted ? 1 : 0)),
+            downvotesCount: Math.max(0, (current.doubt.downvotesCount || 0) + (current.doubt.hasDownvoted ? -1 : 0) + (nextHasDownvoted ? 1 : 0)),
           },
         };
       });
@@ -1726,10 +2738,14 @@ export default function App() {
           replies: current.replies.map((reply) => {
             if (reply.id !== String(replyId)) return reply;
             previousReply = reply;
+            const nextHasUpvoted = isUpvote ? !reply.hasUpvoted : false;
+            const nextHasDownvoted = isUpvote ? false : !reply.hasDownvoted;
             return {
               ...reply,
-              hasUpvoted: !reply.hasUpvoted,
-              upvotesCount: reply.upvotesCount + (reply.hasUpvoted ? -1 : 1),
+              hasUpvoted: nextHasUpvoted,
+              hasDownvoted: nextHasDownvoted,
+              upvotesCount: Math.max(0, reply.upvotesCount + (reply.hasUpvoted ? -1 : 0) + (nextHasUpvoted ? 1 : 0)),
+              downvotesCount: Math.max(0, (reply.downvotesCount || 0) + (reply.hasDownvoted ? -1 : 0) + (nextHasDownvoted ? 1 : 0)),
             };
           }),
         };
@@ -1737,7 +2753,7 @@ export default function App() {
     }
 
     try {
-      const data = await fetchJson('/api/upvote', {
+      const data = await fetchJson(isUpvote ? '/api/upvote' : '/api/downvote', {
         method: 'POST',
         body: JSON.stringify({
           doubt_id: doubtId || null,
@@ -1746,13 +2762,15 @@ export default function App() {
       });
 
       if (data.targetType === 'doubt') {
-        updateCommunityItem(data.targetId, (item) => ({ ...item, hasUpvoted: data.hasUpvoted, upvotesCount: data.upvotesCount }));
+        updateCommunityItem(data.targetId, (item) => ({ ...item, hasUpvoted: data.hasUpvoted, hasDownvoted: data.hasDownvoted, upvotesCount: data.upvotesCount, downvotesCount: data.downvotesCount }));
         setCommunityThread((current) => current?.doubt?.id === data.targetId ? {
           ...current,
           doubt: {
             ...current.doubt,
             hasUpvoted: data.hasUpvoted,
+            hasDownvoted: data.hasDownvoted,
             upvotesCount: data.upvotesCount,
+            downvotesCount: data.downvotesCount,
           },
         } : current);
       }
@@ -1763,7 +2781,9 @@ export default function App() {
           replies: current.replies.map((reply) => reply.id === data.targetId ? {
             ...reply,
             hasUpvoted: data.hasUpvoted,
+            hasDownvoted: data.hasDownvoted,
             upvotesCount: data.upvotesCount,
+            downvotesCount: data.downvotesCount,
           } : reply),
         } : current);
       }
@@ -1783,6 +2803,10 @@ export default function App() {
   }
 
   async function toggleCommunitySolved(doubtId) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
     let previous = null;
 
     updateCommunityItem(doubtId, (item) => {
@@ -1819,24 +2843,43 @@ export default function App() {
   }
 
   async function submitCommunityReply() {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
     if (!communityThread) return;
 
-    const tempId = `temp-reply-${Date.now()}`;
-    const optimisticReply = {
-      id: tempId,
-      doubtId: communityThread.doubt.id,
-      userId: 'self',
-      text: communityReplyDraft.text.trim(),
-      imageUrl: communityReplyDraft.imagePreview || '',
-      upvotesCount: 0,
-      createdAt: new Date().toISOString(),
-      hasUpvoted: false,
-      user: { id: 'self', name: 'You', avatar: null },
-    };
+    if (communityEditingReplyId) {
+      setCommunityReplyBusy(true);
+
+      try {
+        const body = new FormData();
+        body.append('_method', 'PUT');
+        body.append('text', communityReplyDraft.text.trim());
+        const imagePayload = buildCommunityImagePayload(communityReplyDraft.image, `community-reply-${Date.now()}.jpg`);
+        if (imagePayload) {
+          body.append('image', imagePayload);
+        } else if (communityReplyDraft.removeImage) {
+          body.append('remove_image', '1');
+        }
+
+        const data = await fetchJson(`/api/reply/${communityEditingReplyId}`, { method: 'POST', body });
+        setCommunityThread((current) => current ? {
+          ...current,
+          replies: current.replies.map((reply) => reply.id === String(communityEditingReplyId) ? data.reply : reply),
+        } : current);
+        resetCommunityReplyDraft();
+        setMessage(data.message || 'Reply updated.');
+      } catch (error) {
+        setMessage(error.message);
+      } finally {
+        setCommunityReplyBusy(false);
+      }
+
+      return;
+    }
 
     setCommunityReplyBusy(true);
-    setCommunityThread((current) => current ? { ...current, replies: [optimisticReply, ...current.replies] } : current);
-    updateCommunityItem(communityThread.doubt.id, (item) => ({ ...item, repliesCount: item.repliesCount + 1 }));
 
     try {
       const body = new FormData();
@@ -1848,20 +2891,63 @@ export default function App() {
       }
 
       const data = await fetchJson('/api/reply', { method: 'POST', body });
-      setCommunityThread((current) => current ? {
-        ...current,
-        replies: current.replies.map((reply) => reply.id === tempId ? data.reply : reply),
-      } : current);
-      setCommunityReplyDraft({ text: '', image: null, imagePreview: '' });
+      if (data.published && data.reply) {
+        setCommunityThread((current) => current ? {
+          ...current,
+          replies: [data.reply, ...current.replies],
+        } : current);
+        updateCommunityItem(communityThread.doubt.id, (item) => ({ ...item, repliesCount: item.repliesCount + 1 }));
+      }
+      resetCommunityReplyDraft();
+      setMessage(data.message || 'Reply published');
     } catch (error) {
-      setCommunityThread((current) => current ? {
-        ...current,
-        replies: current.replies.filter((reply) => reply.id !== tempId),
-      } : current);
-      updateCommunityItem(communityThread.doubt.id, (item) => ({ ...item, repliesCount: Math.max(0, item.repliesCount - 1) }));
       setMessage(error.message);
     } finally {
       setCommunityReplyBusy(false);
+    }
+  }
+
+  async function deleteCommunityDoubt(doubtId) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
+    try {
+      await fetchJson(`/api/doubt/${doubtId}`, { method: 'DELETE' });
+      setCommunityItems((current) => current.filter((item) => item.id !== String(doubtId)));
+      setCommunityThread((current) => current?.doubt?.id === String(doubtId) ? null : current);
+      resetCommunityReplyDraft();
+      setMessage('Post deleted.');
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  async function deleteCommunityReply(replyId) {
+    if (communityWriteLocked) {
+      requestCommunityWriteAccess();
+      return;
+    }
+    const parentDoubtId = communityThread?.doubt?.id || null;
+
+    try {
+      await fetchJson(`/api/reply/${replyId}`, { method: 'DELETE' });
+      setCommunityThread((current) => current ? {
+        ...current,
+        replies: current.replies.filter((reply) => reply.id !== String(replyId)),
+      } : current);
+      if (parentDoubtId) {
+        updateCommunityItem(parentDoubtId, (item) => ({
+          ...item,
+          repliesCount: Math.max(0, Number(item.repliesCount || 0) - 1),
+        }));
+      }
+      if (communityEditingReplyId === String(replyId)) {
+        resetCommunityReplyDraft();
+      }
+      setMessage('Reply deleted.');
+    } catch (error) {
+      setMessage(error.message);
     }
   }
 
@@ -1875,6 +2961,8 @@ export default function App() {
     setBusy,
     message,
     setMessage,
+    loginAlert,
+    setLoginAlert,
     practiceSession,
     setPracticeSession,
     mockAttempt,
@@ -1900,12 +2988,18 @@ export default function App() {
     setForm,
     authMode,
     setAuthMode,
+    authLandingPage,
+    setAuthLandingPage,
     registerForm,
     setRegisterForm,
     verificationForm,
     setVerificationForm,
+    passwordResetForm,
+    setPasswordResetForm,
     registrationVerification,
     setRegistrationVerification,
+    passwordResetVerification,
+    setPasswordResetVerification,
     showLoginPassword,
     setShowLoginPassword,
     showRegisterPassword,
@@ -1917,7 +3011,15 @@ export default function App() {
     startRegistration,
     verifyRegistrationOtp,
     resendRegistrationOtp,
+    requestPasswordResetOtp,
+    resendPasswordResetOtp,
+    verifyPasswordResetOtp,
+    resetPasswordWithOtp,
     switchToRegisterMode,
+    openRegisterFromLanding,
+    openLoginFromLanding,
+    openForgotPassword,
+    returnToAuthEntry,
     communityItems,
     communityPagination,
     communityLoading,
@@ -1956,10 +3058,18 @@ export default function App() {
     loadMoreCommunity,
     openCommunityThread,
     pickCommunityImage,
+    closeCommunityComposer,
+    resetCommunityReplyDraft,
+    startCommunityDoubtEdit,
+    startCommunityReplyEdit,
+    confirmDeleteCommunityDoubt,
+    confirmDeleteCommunityReply,
     submitCommunityDoubt,
     toggleCommunityVote,
     toggleCommunitySolved,
     submitCommunityReply,
+    communityEditingDoubtId,
+    communityEditingReplyId,
   };
 
   return (
@@ -1979,6 +3089,8 @@ function AppBody({
   setBusy,
   message,
   setMessage,
+  loginAlert,
+  setLoginAlert,
   practiceSession,
   setPracticeSession,
   mockAttempt,
@@ -2004,12 +3116,18 @@ function AppBody({
   setForm,
   authMode,
   setAuthMode,
+  authLandingPage,
+  setAuthLandingPage,
   registerForm,
   setRegisterForm,
   verificationForm,
   setVerificationForm,
+  passwordResetForm,
+  setPasswordResetForm,
   registrationVerification,
   setRegistrationVerification,
+  passwordResetVerification,
+  setPasswordResetVerification,
   showLoginPassword,
   setShowLoginPassword,
   showRegisterPassword,
@@ -2021,7 +3139,15 @@ function AppBody({
   startRegistration,
   verifyRegistrationOtp,
   resendRegistrationOtp,
+  requestPasswordResetOtp,
+  resendPasswordResetOtp,
+  verifyPasswordResetOtp,
+  resetPasswordWithOtp,
   switchToRegisterMode,
+  openRegisterFromLanding,
+  openLoginFromLanding,
+  openForgotPassword,
+  returnToAuthEntry,
   screen,
   setScreen,
   communityItems,
@@ -2062,12 +3188,22 @@ function AppBody({
   loadMoreCommunity,
   openCommunityThread,
   pickCommunityImage,
+  closeCommunityComposer,
+  resetCommunityReplyDraft,
+  startCommunityDoubtEdit,
+  startCommunityReplyEdit,
+  confirmDeleteCommunityDoubt,
+  confirmDeleteCommunityReply,
   submitCommunityDoubt,
   toggleCommunityVote,
   toggleCommunitySolved,
   submitCommunityReply,
+  communityEditingDoubtId,
+  communityEditingReplyId,
 }) {
   const insets = useSafeAreaInsets();
+  const supportsAndroidAuthLanding = Platform.OS === 'android';
+  const [authFocusedField, setAuthFocusedField] = useState('');
   const { width: screenWidth } = useWindowDimensions();
   const isTinyPhone = screenWidth < 360;
   const isNormalPhone = screenWidth >= 360 && screenWidth < 430;
@@ -2100,7 +3236,8 @@ function AppBody({
   const homeBottomPadding = 92 + insets.bottom;
   const { palette, theme, themeStyles } = useThemeMode();
   const statusBarConfig = getScreenStatusBarConfig(screen);
-  const authStatusBarConfig = getScreenStatusBarConfig('auth');
+  const authStatusBarConfig = getAuthStatusBarConfig(authMode, authLandingPage);
+  const showAndroidAuthLanding = supportsAndroidAuthLanding && authMode === 'landing';
   const [mockView, setMockView] = useState('overview');
   const [mockSearchQuery, setMockSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('All');
@@ -2341,7 +3478,7 @@ function AppBody({
         <Ionicons name="notifications-outline" size={20} color="#FFFFFF" />
         {unreadNotificationCount > 0 ? <View style={styles.homeHeaderNotifyDot} /> : null}
       </Pressable>
-      <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12 }, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
+      <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12, overflow: 'hidden' }, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
         {appHeaderAvatarUrl ? (
           <Image source={{ uri: appHeaderAvatarUrl }} style={styles.appHeaderAvatarImage} />
         ) : (
@@ -2398,6 +3535,7 @@ function AppBody({
       <HeaderThemeToggleButton />
     </View>
   );
+  const homeFabBottomOffset = 76 + insets.bottom;
   const mentorPageBottomPadding = 110 + insets.bottom;
   const mentorFabBottomOffset = 81 + insets.bottom;
   const mockPageBottomPadding = 120 + insets.bottom;
@@ -2438,6 +3576,14 @@ function AppBody({
     } finally {
       setBusy(false);
     }
+  };
+  const communityWriteLocked = `${user?.plan_type || ''}`.trim().toLowerCase() !== 'premium';
+  const requestCommunityWriteAccess = () => {
+    const notice = 'Manage your Plan to use this feature.';
+    Alert.alert('Manage Plan', notice, [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Manage Plan', onPress: () => openUpgrade(notice) },
+    ]);
   };
   const handleNotificationPress = async (notification) => {
     const actionUrl = `${notification?.action_url || ''}`.trim();
@@ -2689,16 +3835,56 @@ function AppBody({
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!bootstrap) {
+        if (supportsAndroidAuthLanding && authMode === 'landing') {
+          return false;
+        }
+
         if (authMode === 'verify') {
           switchToRegisterMode();
           return true;
         }
 
-        if (authMode === 'register') {
-          setRegistrationVerification(null);
-          setVerificationForm({ otp: '' });
+        if (authMode === 'forgot-change') {
+          setLoginAlert(null);
+          setPasswordResetForm((current) => ({
+            ...current,
+            password: '',
+            password_confirmation: '',
+          }));
+          setAuthMode('forgot-verify');
+          setMessage('');
+          return true;
+        }
+
+        if (authMode === 'forgot-verify') {
+          setPasswordResetVerification(null);
+          setPasswordResetForm((current) => ({
+            ...current,
+            otp: '',
+            password: '',
+            password_confirmation: '',
+          }));
+          setLoginAlert(null);
+          setAuthMode('forgot-request');
+          setMessage('');
+          return true;
+        }
+
+        if (authMode === 'forgot-request') {
+          setPasswordResetVerification(null);
+          setLoginAlert(null);
           setAuthMode('login');
           setMessage('');
+          return true;
+        }
+
+        if (authMode === 'register') {
+          returnToAuthEntry();
+          return true;
+        }
+
+        if (authMode === 'login') {
+          returnToAuthEntry();
           return true;
         }
 
@@ -2844,67 +4030,140 @@ function AppBody({
         ) : null}
         <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safeArea, themeStyles.safeArea]}>
           {!token ? (
-            <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-              <View style={[styles.authShell, themeStyles.authShell]}>
+            showAndroidAuthLanding ? (
+              <AndroidAuthOnboarding
+                insets={insets}
+                onOpenLogin={openLoginFromLanding}
+                pageIndex={authLandingPage}
+                setPageIndex={setAuthLandingPage}
+                onStartFreeTrial={openRegisterFromLanding}
+                onContinueFreePlan={openRegisterFromLanding}
+              />
+            ) : (
+              <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+              <View style={[styles.authShell, themeStyles.authShell, authMode === 'login' ? styles.authShellLogin : null]}>
                 <View style={styles.authBrandLockup}>
-                  {currentBranding?.app_logo_url ? (
-                    <Image source={{ uri: currentBranding.app_logo_url }} style={styles.authBrandImage} />
-                  ) : (
-                    <View style={[styles.authBrandFallback, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-                      <Text style={[styles.authBrandFallbackText, { color: palette.textStrong }]}>{currentBranding?.brand_initial || 'V'}</Text>
-                    </View>
-                  )}
+                  <Image source={localAppLogo} style={[styles.authBrandImage, authMode === 'login' ? styles.authBrandImageLogin : null]} />
                   <View style={styles.authBrandCopy}>
-                    <Text style={[styles.kicker, themeStyles.kicker]}>{currentBranding?.app_name || defaultPlatformBranding.app_name}</Text>
-                    <Text style={[styles.title, themeStyles.title]}>{authMode === 'login' ? (currentBranding?.app_title || defaultPlatformBranding.app_title) : 'Create your account'}</Text>
+                    <Text style={[styles.kicker, themeStyles.kicker, authMode === 'login' ? styles.authKickerLogin : null]}>{authMode === 'login' ? 'VERTEX EXAM' : (currentBranding?.app_name || defaultPlatformBranding.app_name)}</Text>
+                    <Text style={[styles.title, themeStyles.title, authMode === 'login' ? styles.authTitleLogin : null]}>
+                      {authMode === 'login'
+                        ? (currentBranding?.app_title || defaultPlatformBranding.app_title)
+                        : authMode === 'register'
+                          ? 'Create your account'
+                        : authMode === 'verify'
+                          ? 'Verify your account'
+                          : authMode === 'forgot-request'
+                            ? 'Reset your password'
+                            : authMode === 'forgot-verify'
+                              ? 'Enter reset OTP'
+                              : 'Create new password'}
+                    </Text>
                   </View>
                 </View>
-                <Text style={[styles.copy, themeStyles.copy]}>
+                <Text style={[styles.copy, themeStyles.copy, authMode === 'login' ? styles.authCopyLogin : null]}>
                   {authMode === 'login'
                     ? (currentBranding?.app_tagline || defaultPlatformBranding.app_tagline)
                     : authMode === 'register'
                       ? 'Enter your details, accept the legal terms, and verify the OTP sent to WhatsApp or email fallback.'
-                      : `Enter the OTP sent to your ${registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${registrationVerification?.destination || ''}`}
+                      : authMode === 'verify'
+                        ? `Enter the OTP sent to your ${registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${registrationVerification?.destination || ''}`
+                        : authMode === 'forgot-request'
+                          ? 'Enter your registered email. We will send an OTP to your WhatsApp number and email address.'
+                          : authMode === 'forgot-verify'
+                            ? 'Enter the same OTP sent to your WhatsApp number and email address.'
+                            : 'Enter your new password twice to continue.'}
                 </Text>
 
                 {authMode === 'login' && (
                   <>
                     <TextInput
-                      style={[styles.input, themeStyles.input]}
+                      style={[
+                        styles.input,
+                        themeStyles.input,
+                        styles.authInputLogin,
+                        authFocusedField === 'email' ? styles.authInputLoginFocused : null,
+                      ]}
                       autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="email"
+                      textContentType="emailAddress"
+                      keyboardType="email-address"
+                      underlineColorAndroid="transparent"
+                      selectionColor="#6D28D9"
+                      cursorColor="#6D28D9"
                       placeholder="Email"
-                      placeholderTextColor={palette.muted}
+                      placeholderTextColor="#94A3B8"
                       value={form.email}
-                      onChangeText={(email) => setForm((current) => ({ ...current, email }))}
+                      onFocus={() => setAuthFocusedField('email')}
+                      onBlur={() => setAuthFocusedField((current) => (current === 'email' ? '' : current))}
+                      onChangeText={(email) => {
+                        if (loginAlert) {
+                          setLoginAlert(null);
+                        }
+                        setForm((current) => ({ ...current, email }));
+                      }}
                     />
                     <View style={styles.authPasswordWrap}>
                       <TextInput
-                        style={[styles.input, themeStyles.input, styles.authPasswordInput]}
+                        style={[
+                          styles.input,
+                          themeStyles.input,
+                          styles.authPasswordInput,
+                          styles.authInputLogin,
+                          authFocusedField === 'password' ? styles.authInputLoginFocused : null,
+                        ]}
                         secureTextEntry={!showLoginPassword}
+                        autoCorrect={false}
+                        autoComplete="password"
+                        textContentType="password"
+                        underlineColorAndroid="transparent"
+                        selectionColor="#6D28D9"
+                        cursorColor="#6D28D9"
                         placeholder="Password"
-                        placeholderTextColor={palette.muted}
+                        placeholderTextColor="#94A3B8"
                         value={form.password}
-                        onChangeText={(password) => setForm((current) => ({ ...current, password }))}
+                        onFocus={() => setAuthFocusedField('password')}
+                        onBlur={() => setAuthFocusedField((current) => (current === 'password' ? '' : current))}
+                        onChangeText={(password) => {
+                          if (loginAlert) {
+                            setLoginAlert(null);
+                          }
+                          setForm((current) => ({ ...current, password }));
+                        }}
                       />
                       <Pressable style={styles.authPasswordToggle} onPress={() => setShowLoginPassword((current) => !current)}>
-                        <Text style={{ color: palette.accent, fontSize: 12, fontWeight: '700' }}>{showLoginPassword ? 'Hide' : 'Show'}</Text>
+                        <Text style={styles.authPasswordToggleText}>{showLoginPassword ? 'Hide' : 'Show'}</Text>
                       </Pressable>
                     </View>
-                    <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={login}>
-                      {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Login</Text>}
+                    <Pressable onPress={openForgotPassword} style={styles.authForgotButton}>
+                      <Text style={styles.authForgotButtonText}>Forgot password?</Text>
                     </Pressable>
                     <Pressable
-                      style={[styles.secondaryButton, themeStyles.secondaryButton]}
+                      style={[styles.primaryButton, styles.authPrimaryButtonLogin, busy ? styles.authPrimaryButtonDisabled : null]}
+                      onPress={login}
+                      disabled={busy}
+                    >
+                      {busy ? <Text style={[styles.primaryButtonText, styles.authPrimaryButtonTextLogin]}>Logging in...</Text> : <Text style={[styles.primaryButtonText, styles.authPrimaryButtonTextLogin]}>Login</Text>}
+                    </Pressable>
+                    {loginAlert ? (
+                      <View style={styles.authErrorCard}>
+                        <Ionicons name="alert-circle" size={18} color="#DC2626" />
+                        <View style={styles.authErrorCopy}>
+                          <Text style={styles.authErrorTitle}>{loginAlert.title}</Text>
+                          {loginAlert.body ? <Text style={styles.authErrorBody}>{loginAlert.body}</Text> : null}
+                        </View>
+                      </View>
+                    ) : null}
+                    <Pressable
+                      style={[styles.secondaryButton, themeStyles.secondaryButton, styles.authSecondaryButtonLogin]}
                       onPress={() => {
-                        setRegistrationVerification(null);
-                        setVerificationForm({ otp: '' });
-                        setAuthMode('register');
-                        setMessage('');
+                        openRegisterFromLanding();
                       }}
                     >
-                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Create Account</Text>
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText, styles.authSecondaryButtonTextLogin]}>Create New Account</Text>
                     </Pressable>
-                    <Text style={[styles.infoText, themeStyles.infoText]}>Use your verified student credentials to continue.</Text>
+                    <Text style={[styles.infoText, themeStyles.infoText, styles.authHelperTextLogin]}>Use your registered email and password to continue.</Text>
                   </>
                 )}
 
@@ -3029,14 +4288,202 @@ function AppBody({
                     </Pressable>
                     <Pressable
                       style={[styles.secondaryButton, themeStyles.secondaryButton]}
+                      onPress={returnToAuthEntry}
+                    >
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Back</Text>
+                    </Pressable>
+                  </>
+                )}
+
+                {authMode === 'forgot-request' && (
+                  <>
+                    <TextInput
+                      style={[
+                        styles.input,
+                        themeStyles.input,
+                        styles.authInputLogin,
+                        authFocusedField === 'forgot-email' ? styles.authInputLoginFocused : null,
+                      ]}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      autoComplete="email"
+                      textContentType="emailAddress"
+                      keyboardType="email-address"
+                      underlineColorAndroid="transparent"
+                      selectionColor="#6D28D9"
+                      cursorColor="#6D28D9"
+                      placeholder="Registered Email"
+                      placeholderTextColor="#94A3B8"
+                      value={passwordResetForm.email}
+                      onFocus={() => setAuthFocusedField('forgot-email')}
+                      onBlur={() => setAuthFocusedField((current) => (current === 'forgot-email' ? '' : current))}
+                      onChangeText={(email) => {
+                        if (loginAlert) {
+                          setLoginAlert(null);
+                        }
+                        setPasswordResetForm((current) => ({ ...current, email }));
+                      }}
+                    />
+                    <Pressable
+                      style={[styles.primaryButton, styles.authPrimaryButtonLogin, busy ? styles.authPrimaryButtonDisabled : null]}
+                      onPress={requestPasswordResetOtp}
+                      disabled={busy}
+                    >
+                      <Text style={[styles.primaryButtonText, styles.authPrimaryButtonTextLogin]}>{busy ? 'Sending OTP...' : 'Send Reset OTP'}</Text>
+                    </Pressable>
+                    {loginAlert ? (
+                      <View style={styles.authErrorCard}>
+                        <Ionicons name="alert-circle" size={18} color="#DC2626" />
+                        <View style={styles.authErrorCopy}>
+                          <Text style={styles.authErrorTitle}>{loginAlert.title}</Text>
+                          {loginAlert.body ? <Text style={styles.authErrorBody}>{loginAlert.body}</Text> : null}
+                        </View>
+                      </View>
+                    ) : null}
+                    <Pressable style={[styles.secondaryButton, themeStyles.secondaryButton, styles.authSecondaryButtonLogin]} onPress={() => setAuthMode('login')}>
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText, styles.authSecondaryButtonTextLogin]}>Back to Login</Text>
+                    </Pressable>
+                  </>
+                )}
+
+                {authMode === 'forgot-verify' && (
+                  <>
+                    <View style={[styles.authDeliveryCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}>
+                      <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 6 }]}>
+                        OTP sent to your WhatsApp number and email address
+                      </Text>
+                      <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '800' }}>
+                        {passwordResetVerification?.destinations?.whatsapp || 'WhatsApp unavailable'}
+                      </Text>
+                      <Text style={{ color: palette.textSoft, fontSize: 13, marginTop: 4 }}>
+                        {passwordResetVerification?.destinations?.email || passwordResetForm.email}
+                      </Text>
+                    </View>
+                    <TextInput
+                      style={[styles.input, themeStyles.input, styles.authOtpInput]}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      placeholder="Enter 6-digit OTP"
+                      placeholderTextColor={palette.muted}
+                      value={passwordResetForm.otp}
+                      onChangeText={(otp) => {
+                        if (loginAlert) {
+                          setLoginAlert(null);
+                        }
+                        setPasswordResetForm((current) => ({ ...current, otp }));
+                      }}
+                    />
+                    <Pressable
+                      style={[styles.primaryButton, styles.authPrimaryButtonLogin, busy ? styles.authPrimaryButtonDisabled : null]}
+                      onPress={verifyPasswordResetOtp}
+                      disabled={busy}
+                    >
+                      <Text style={[styles.primaryButtonText, styles.authPrimaryButtonTextLogin]}>{busy ? 'Verifying...' : 'Verify OTP'}</Text>
+                    </Pressable>
+                    {loginAlert ? (
+                      <View style={styles.authErrorCard}>
+                        <Ionicons name="alert-circle" size={18} color="#DC2626" />
+                        <View style={styles.authErrorCopy}>
+                          <Text style={styles.authErrorTitle}>{loginAlert.title}</Text>
+                          {loginAlert.body ? <Text style={styles.authErrorBody}>{loginAlert.body}</Text> : null}
+                        </View>
+                      </View>
+                    ) : null}
+                    <Pressable
+                      style={[styles.secondaryButton, themeStyles.secondaryButton, passwordResetVerification?.resend_available_in_seconds > 0 ? { opacity: 0.5 } : null]}
+                      disabled={passwordResetVerification?.resend_available_in_seconds > 0 || busy}
+                      onPress={resendPasswordResetOtp}
+                    >
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
+                        {passwordResetVerification?.resend_available_in_seconds > 0
+                          ? `Resend in ${passwordResetVerification.resend_available_in_seconds}s`
+                          : 'Resend OTP'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={[styles.secondaryButton, themeStyles.secondaryButton]}
                       onPress={() => {
-                        setRegistrationVerification(null);
-                        setVerificationForm({ otp: '' });
-                        setAuthMode('login');
-                        setMessage('');
+                        setPasswordResetVerification(null);
+                        setPasswordResetForm((current) => ({
+                          ...current,
+                          otp: '',
+                          password: '',
+                          password_confirmation: '',
+                        }));
+                        setAuthMode('forgot-request');
                       }}
                     >
-                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Back to Login</Text>
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Change Email</Text>
+                    </Pressable>
+                  </>
+                )}
+
+                {authMode === 'forgot-change' && (
+                  <>
+                    <View style={styles.authPasswordWrap}>
+                      <TextInput
+                        style={[styles.input, themeStyles.input, styles.authPasswordInput, styles.authInputLogin]}
+                        secureTextEntry={!showRegisterPassword}
+                        placeholder="New Password"
+                        placeholderTextColor="#94A3B8"
+                        value={passwordResetForm.password}
+                        onChangeText={(password) => {
+                          if (loginAlert) {
+                            setLoginAlert(null);
+                          }
+                          setPasswordResetForm((current) => ({ ...current, password }));
+                        }}
+                      />
+                      <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPassword((current) => !current)}>
+                        <Text style={styles.authPasswordToggleText}>{showRegisterPassword ? 'Hide' : 'Show'}</Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.authPasswordWrap}>
+                      <TextInput
+                        style={[styles.input, themeStyles.input, styles.authPasswordInput, styles.authInputLogin]}
+                        secureTextEntry={!showRegisterPasswordConfirmation}
+                        placeholder="Confirm New Password"
+                        placeholderTextColor="#94A3B8"
+                        value={passwordResetForm.password_confirmation}
+                        onChangeText={(password_confirmation) => {
+                          if (loginAlert) {
+                            setLoginAlert(null);
+                          }
+                          setPasswordResetForm((current) => ({ ...current, password_confirmation }));
+                        }}
+                      />
+                      <Pressable style={styles.authPasswordToggle} onPress={() => setShowRegisterPasswordConfirmation((current) => !current)}>
+                        <Text style={styles.authPasswordToggleText}>{showRegisterPasswordConfirmation ? 'Hide' : 'Show'}</Text>
+                      </Pressable>
+                    </View>
+                    <Pressable
+                      style={[styles.primaryButton, styles.authPrimaryButtonLogin, busy ? styles.authPrimaryButtonDisabled : null]}
+                      onPress={resetPasswordWithOtp}
+                      disabled={busy}
+                    >
+                      <Text style={[styles.primaryButtonText, styles.authPrimaryButtonTextLogin]}>{busy ? 'Resetting...' : 'Reset Password'}</Text>
+                    </Pressable>
+                    {loginAlert ? (
+                      <View style={styles.authErrorCard}>
+                        <Ionicons name="alert-circle" size={18} color="#DC2626" />
+                        <View style={styles.authErrorCopy}>
+                          <Text style={styles.authErrorTitle}>{loginAlert.title}</Text>
+                          {loginAlert.body ? <Text style={styles.authErrorBody}>{loginAlert.body}</Text> : null}
+                        </View>
+                      </View>
+                    ) : null}
+                    <Pressable
+                      style={[styles.secondaryButton, themeStyles.secondaryButton]}
+                      onPress={() => {
+                        setPasswordResetForm((current) => ({
+                          ...current,
+                          password: '',
+                          password_confirmation: '',
+                        }));
+                        setAuthMode('forgot-verify');
+                      }}
+                    >
+                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Back to OTP</Text>
                     </Pressable>
                   </>
                 )}
@@ -3082,7 +4529,8 @@ function AppBody({
 
                 {!!message && <Text style={[styles.notice, themeStyles.notice]}>{message}</Text>}
               </View>
-            </ScrollView>
+              </ScrollView>
+            )
           ) : (
             <View style={styles.centered}>
               <ActivityIndicator color={palette.accent} />
@@ -3146,9 +4594,11 @@ function AppBody({
             setShowFilters={setCommunityShowFilters}
             composerVisible={communityComposerVisible}
             setComposerVisible={setCommunityComposerVisible}
+            onCloseComposer={closeCommunityComposer}
             composer={communityComposer}
             setComposer={setCommunityComposer}
             composerBusy={communityComposerBusy}
+            editingDoubtId={communityEditingDoubtId}
             thread={communityThread}
             setThread={setCommunityThread}
             threadLoading={communityThreadLoading}
@@ -3157,6 +4607,8 @@ function AppBody({
             replyDraft={communityReplyDraft}
             setReplyDraft={setCommunityReplyDraft}
             replyBusy={communityReplyBusy}
+            editingReplyId={communityEditingReplyId}
+            onCancelReplyEdit={resetCommunityReplyDraft}
             onRetry={() => fetchCommunityFeed({ page: 1, append: false })}
             onLoadMore={loadMoreCommunity}
             onOpenThread={openCommunityThread}
@@ -3164,9 +4616,15 @@ function AppBody({
             onPickReplyImage={() => pickCommunityImage('reply')}
             onSubmitDoubt={submitCommunityDoubt}
             onToggleUpvote={toggleCommunityVote}
+            onToggleDownvote={(payload) => toggleCommunityVote({ ...payload, voteType: 'downvote' })}
             onToggleSolved={toggleCommunitySolved}
+            onEditDoubt={startCommunityDoubtEdit}
+            onDeleteDoubt={confirmDeleteCommunityDoubt}
+            onEditReply={startCommunityReplyEdit}
+            onDeleteReply={confirmDeleteCommunityReply}
             onSubmitReply={submitCommunityReply}
-            onDownvoteComingSoon={() => setMessage('Downvote will be available soon.')}
+            writeLocked={communityWriteLocked}
+            onRequestWriteAccess={requestCommunityWriteAccess}
           />
         )}
 
@@ -3845,15 +5303,15 @@ function AppBody({
           styles.tabBar,
           themeStyles.tabBar,
           {
-            left: homeLikeTabBar ? 14 : (compactTabBar ? 8 : 12),
-            right: homeLikeTabBar ? 14 : (compactTabBar ? 8 : 12),
-            bottom: homeLikeTabBar ? (8 + insets.bottom) : Math.max(compactTabBar ? 8 : 12, insets.bottom ? insets.bottom + 4 : 12),
-            height: homeLikeTabBar || screen === 'profile' ? BOTTOM_NAV_H : undefined,
-            minHeight: homeLikeTabBar || screen === 'profile' ? BOTTOM_NAV_H : undefined,
-            borderRadius: homeLikeTabBar || screen === 'profile' ? 24 : undefined,
-            paddingVertical: compactTabBar ? 8 : 10,
-            paddingHorizontal: compactTabBar ? 4 : 6,
-            zIndex: homeLikeTabBar ? 40 : undefined,
+            left: 14,
+            right: 14,
+            bottom: 8 + insets.bottom,
+            height: BOTTOM_NAV_H,
+            minHeight: BOTTOM_NAV_H,
+            borderRadius: 24,
+            paddingVertical: 10,
+            paddingHorizontal: 6,
+            zIndex: 40,
           },
         ]}
       >
@@ -3865,8 +5323,7 @@ function AppBody({
               style={[
                 styles.tabButton,
                 active && styles.tabButtonActive,
-                compactTabBar && styles.tabButtonCompact,
-                homeLikeTabBar && { minHeight: 50, height: 50, paddingVertical: 4, borderRadius: 18, width: active ? 52 : undefined },
+                { minHeight: 50, height: 50, paddingVertical: 4, borderRadius: 18, width: active ? 52 : undefined },
               ]}
               onPress={() => {
                 setScreen(key);
@@ -3875,20 +5332,19 @@ function AppBody({
                 }
               }}
             >
-              <Ionicons name={icon} size={homeLikeTabBar ? 19 : 18} color={active ? '#311A8B' : palette.muted} />
+              <Ionicons name={icon} size={19} color={active ? '#311A8B' : palette.muted} />
               <Text
                 numberOfLines={1}
                 style={[
                   styles.tabLabel,
                   themeStyles.tabLabel,
                   active && styles.tabLabelActive,
-                  compactTabBar && styles.tabLabelCompact,
-                  homeLikeTabBar && { fontSize: 10.5, lineHeight: 12 },
+                  { fontSize: 10.5, lineHeight: 12 },
                 ]}
               >
                 {label}
               </Text>
-              {homeLikeTabBar && active ? (
+              {active ? (
                 <View style={{ marginTop: 2, width: 18, height: 2, borderRadius: 999, backgroundColor: '#311A8B' }} />
               ) : null}
             </Pressable>
@@ -3902,15 +5358,9 @@ function AppBody({
           style={[
             styles.viniFabPulseWrap,
             {
-              bottom: screen === 'home'
-                ? (80 + insets.bottom)
-                : (screen === 'practice'
-                  ? mentorFabBottomOffset
-                  : (screen === 'mock'
-                    ? mockFabBottomOffset
-                    : (screen === 'profile' ? (88 + insets.bottom) : viniBottomOffset))),
-              right: screen === 'home' || screen === 'practice' || screen === 'profile' ? 16 : 14,
-              zIndex: screen === 'home' || screen === 'practice' || screen === 'profile' ? 30 : undefined,
+              bottom: homeFabBottomOffset,
+              right: 16,
+              zIndex: 30,
               transform: [{
                 translateY: -2,
               }, {
@@ -3925,7 +5375,7 @@ function AppBody({
           <Pressable
             style={({ pressed }) => [
               styles.viniFab,
-              (screen === 'home' || screen === 'practice') && { minHeight: ASK_VINI_H, height: ASK_VINI_H, minWidth: 130, width: 130, paddingHorizontal: 14, paddingVertical: 0 },
+              { minHeight: 0, height: 'auto', minWidth: 0, width: 'auto', paddingHorizontal: 4, paddingVertical: 4 },
               getButtonPressState(pressed),
             ]}
             onPress={() => setViniVisible(true)}
@@ -3938,8 +5388,8 @@ function AppBody({
             />
             <View pointerEvents="none" style={styles.viniFabHighlight} />
             <View style={styles.viniFabContent}>
-              <Ionicons name="sparkles" size={screen === 'home' || screen === 'practice' ? 15 : 18} color="#ffffff" />
-              <Text style={[styles.viniFabText, (screen === 'home' || screen === 'practice') && { fontSize: 13 }]}>Ask Vini</Text>
+              <Ionicons name="sparkles" size={15} color="#ffffff" />
+              <Text style={[styles.viniFabText, { fontSize: 13 }]}>Ask Vini</Text>
             </View>
           </Pressable>
         </Animated.View>
@@ -3947,34 +5397,39 @@ function AppBody({
 
       <Modal visible={!!practiceSession} animationType="slide" onRequestClose={() => setPracticeSession(null)}>
         <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
-          <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 0, justifyContent: 'flex-start' }}>
-            <View style={[styles.questionCard, themeStyles.questionCard, { paddingTop: 14, paddingBottom: 12, paddingHorizontal: 16, borderRadius: 20 }]}>
-              <Text style={[styles.title, themeStyles.title, { marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
+          <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 0, paddingBottom: 0, justifyContent: 'flex-start' }}>
+            <View style={[styles.questionCard, themeStyles.questionCard, { paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16, borderRadius: 20 }]}>
               {currentQuestion ? (
                 <>
-                  <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 4, fontSize: 11.5 }]}>
-                    Question {(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) + 1} of {(practiceSession?.session_questions || []).length}
-                  </Text>
-                  <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 4, fontSize: 11.5 }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                    <Text style={[styles.title, themeStyles.title, { flex: 1, marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
+                    <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5, textAlign: 'right' }]}>
+                      Question {(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) + 1} of {(practiceSession?.session_questions || []).length}
+                    </Text>
+                  </View>
+                  <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5 }]}>
                     {currentQuestion.question.subject?.name} • {currentQuestion.question.topic?.name}
                   </Text>
                 </>
               ) : (
-                <Text style={[styles.copy, themeStyles.copy, { marginTop: 8 }]}>All questions in this session are already processed.</Text>
+                <>
+                  <Text style={[styles.title, themeStyles.title, { marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
+                  <Text style={[styles.copy, themeStyles.copy, { marginTop: 6 }]}>All questions in this session are already processed.</Text>
+                </>
               )}
             </View>
 
             {currentQuestion ? (
               <>
-                <View style={{ flex: 1, marginTop: 12, borderRadius: 24, padding: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
+                <View style={{ flex: 1, marginTop: 0, borderRadius: 24, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
                   <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
-                    <View style={{ gap: 4 }}>
+                    <View style={{ gap: 0 }}>
                       {getBilingualTextLines(
                         currentQuestion.question.question_text,
                         currentQuestion.question.question_text_en,
                         currentQuestion.question.question_text_hi,
                       ).map((line, lineIndex) => (
-                        <Text key={`practice-question-line-${lineIndex}`} style={[styles.questionText, themeStyles.questionText, lineIndex > 0 ? { fontSize: 16, lineHeight: 24, color: palette.textSoft } : null]}>{line}</Text>
+                        <Text key={`practice-question-line-${lineIndex}`} style={[styles.questionText, themeStyles.questionText, lineIndex > 0 ? { fontSize: 16, lineHeight: 24, color: palette.textSoft, marginTop: 0 } : { marginTop: 0 }]}>{line}</Text>
                       ))}
                     </View>
                     <View style={{ marginTop: 16, gap: 12 }}>
@@ -4072,7 +5527,7 @@ function AppBody({
                   </ScrollView>
                 </View>
 
-                <View style={{ marginTop: 12, paddingTop: 12, paddingBottom: 0, borderTopWidth: 1, borderTopColor: palette.borderStrong, backgroundColor: palette.overlay }}>
+                <View style={{ marginTop: 0, paddingTop: 12, paddingBottom: 0, borderTopWidth: 1, borderTopColor: palette.borderStrong, backgroundColor: palette.overlay }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pressable
                       style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: ((practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) <= 0) ? 0.45 : 1 }, getButtonPressState(pressed)]}
@@ -4085,14 +5540,45 @@ function AppBody({
                       <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '700' }}>Previous</Text>
                     </Pressable>
                     <Pressable
-                      style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent, opacity: ((practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) >= (practiceSession?.session_questions || []).length - 1) ? 0.45 : 1 }, getButtonPressState(pressed)]}
-                      disabled={(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) >= (practiceSession?.session_questions || []).length - 1}
+                      style={({ pressed }) => {
+                        const currentIndex = (practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id);
+                        const isLastQuestion = currentIndex >= (practiceSession?.session_questions || []).length - 1;
+                        const canFinishPractice = isLastQuestion && currentQuestion.selected_option_id !== null;
+                        return [{
+                          flex: 1,
+                          height: 46,
+                          borderRadius: 14,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: palette.accent,
+                          opacity: canFinishPractice
+                            ? (busy ? 0.55 : 1)
+                            : (isLastQuestion ? 0.45 : 1),
+                        }, getButtonPressState(pressed)];
+                      }}
+                      disabled={(() => {
+                        const currentIndex = (practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id);
+                        const isLastQuestion = currentIndex >= (practiceSession?.session_questions || []).length - 1;
+                        if (isLastQuestion) {
+                          return currentQuestion.selected_option_id === null || busy;
+                        }
+
+                        return false;
+                      })()}
                       onPress={() => {
                         const currentIndex = (practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id);
+                        const isLastQuestion = currentIndex >= (practiceSession?.session_questions || []).length - 1;
+                        if (isLastQuestion) {
+                          finishPractice();
+                          return;
+                        }
+
                         setPracticeQuestionId(practiceSession?.session_questions?.[Math.min((practiceSession?.session_questions || []).length - 1, currentIndex + 1)]?.id || currentQuestion.id);
                       }}
                     >
-                      <Text style={{ color: palette.inverse, fontSize: 14, fontWeight: '700' }}>Next Question</Text>
+                      <Text style={{ color: palette.inverse, fontSize: 14, fontWeight: '700' }}>
+                        {((practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) >= (practiceSession?.session_questions || []).length - 1) ? (busy ? 'Finishing...' : 'Finish Practice') : 'Next Question'}
+                      </Text>
                     </Pressable>
                   </View>
 
@@ -4134,15 +5620,6 @@ function AppBody({
                       );
                     })}
                   </ScrollView>
-
-                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
-                    <Pressable style={({ pressed }) => [styles.secondaryButton, themeStyles.secondaryButton, { flex: 1, marginTop: 0 }, getButtonPressState(pressed)]} onPress={() => setPracticeSession(null)}>
-                      <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Close</Text>
-                    </Pressable>
-                    <Pressable style={({ pressed }) => [styles.primaryButton, { flex: 1, marginTop: 0 }, getButtonPressState(pressed)]} onPress={finishPractice}>
-                      <Text style={styles.primaryButtonText}>Finish Practice</Text>
-                    </Pressable>
-                  </View>
                 </View>
               </>
             ) : null}
@@ -4226,9 +5703,9 @@ function AppBody({
 function NotificationsModalNative({ visible, palette, themeStyles, notifications, unreadCount, onClose, onOpenItem }) {
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.viniSheetWrap}>
-          <View style={[styles.viniSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)', justifyContent: 'flex-start' }]}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.viniSheetWrap, { width: '100%', maxHeight: '82%', paddingTop: 6 }]}>
+          <View style={[styles.viniSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 28, borderBottomRightRadius: 28 }]}>
             <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.viniEyebrow, { color: palette.accent }]}>Notification Center</Text>
@@ -4334,9 +5811,11 @@ function CommunityScreen({
   setShowFilters,
   composerVisible,
   setComposerVisible,
+  onCloseComposer,
   composer,
   setComposer,
   composerBusy,
+  editingDoubtId,
   thread,
   setThread,
   threadLoading,
@@ -4345,6 +5824,8 @@ function CommunityScreen({
   replyDraft,
   setReplyDraft,
   replyBusy,
+  editingReplyId,
+  onCancelReplyEdit,
   onRetry,
   onLoadMore,
   onOpenThread,
@@ -4352,9 +5833,15 @@ function CommunityScreen({
   onPickReplyImage,
   onSubmitDoubt,
   onToggleUpvote,
+  onToggleDownvote,
   onToggleSolved,
+  onEditDoubt,
+  onDeleteDoubt,
+  onEditReply,
+  onDeleteReply,
   onSubmitReply,
-  onDownvoteComingSoon,
+  writeLocked = false,
+  onRequestWriteAccess,
 }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -4374,14 +5861,20 @@ function CommunityScreen({
   const previousTopItemRef = useRef(null);
   const [isReplyKeyboardVisible, setIsReplyKeyboardVisible] = useState(false);
   const [replyInputHeight, setReplyInputHeight] = useState(replyInputMinHeight);
+  const [communityImageViewerUri, setCommunityImageViewerUri] = useState('');
   const communityReplyDockBottom = isReplyKeyboardVisible ? 8 : (88 + insets.bottom);
-  const communityReplyBarHeight = Math.max(56, replyInputHeight + 16);
+  const communityReplyBarHeight = writeLocked ? 58 : Math.max(56, replyInputHeight + 16);
   const communityReplyPreviewBottom = communityReplyDockBottom + communityReplyBarHeight + 8;
   const communityThreadBottomPadding = communityReplyDockBottom + communityReplyBarHeight + (replyDraft.imagePreview ? 168 : 20);
   const closeCommunityThread = () => {
     setThread(null);
-    setReplyDraft({ text: '', image: null, imagePreview: '' });
+    onCancelReplyEdit?.();
   };
+  const openCommunityImageViewer = (uri) => {
+    if (!uri) return;
+    setCommunityImageViewerUri(uri);
+  };
+  const closeCommunityImageViewer = () => setCommunityImageViewerUri('');
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -4436,7 +5929,11 @@ function CommunityScreen({
       palette={palette}
       onOpen={() => onOpenThread(item.id, threadSort)}
       onUpvote={() => onToggleUpvote({ doubtId: item.id })}
-      onDownvote={onDownvoteComingSoon}
+      onDownvote={() => onToggleDownvote({ doubtId: item.id })}
+      onEdit={item.canEdit ? () => onEditDoubt?.(item) : null}
+      onDelete={item.canDelete ? () => onDeleteDoubt?.(item.id) : null}
+      onToggleSolved={item.canMarkSolved ? () => onToggleSolved(item.id) : null}
+      onOpenImage={openCommunityImageViewer}
     />
   );
 
@@ -4445,7 +5942,10 @@ function CommunityScreen({
       reply={item}
       palette={palette}
       onUpvote={() => onToggleUpvote({ replyId: item.id })}
-      onDownvote={onDownvoteComingSoon}
+      onDownvote={() => onToggleDownvote({ replyId: item.id })}
+      onEdit={item.canEdit ? () => onEditReply?.(item) : null}
+      onDelete={item.canDelete ? () => onDeleteReply?.(item.id) : null}
+      onOpenImage={openCommunityImageViewer}
     />
   );
 
@@ -4469,15 +5969,6 @@ function CommunityScreen({
             marginBottomOverride={0}
           />
         </View>
-
-      {thread ? (
-        <View style={styles.communityBackRow}>
-          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={closeCommunityThread}>
-            <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
-            <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
-          </Pressable>
-        </View>
-      ) : null}
 
       {thread ? (
         <KeyboardAvoidingView
@@ -4506,7 +5997,11 @@ function CommunityScreen({
                       expanded
                       onOpen={null}
                       onUpvote={() => onToggleUpvote({ doubtId: thread.doubt.id })}
+                      onDownvote={() => onToggleDownvote({ doubtId: thread.doubt.id })}
+                      onEdit={thread.doubt.canEdit ? () => onEditDoubt?.(thread.doubt) : null}
+                      onDelete={thread.doubt.canDelete ? () => onDeleteDoubt?.(thread.doubt.id) : null}
                       onToggleSolved={thread.doubt.canMarkSolved ? () => onToggleSolved(thread.doubt.id) : null}
+                      onOpenImage={openCommunityImageViewer}
                     />
                     <View style={styles.communitySortRow}>
                       {['top', 'latest'].map((value) => (
@@ -4535,39 +6030,53 @@ function CommunityScreen({
                 ) : null}
               />
 
-              {replyDraft.imagePreview ? (
+              {!writeLocked && replyDraft.imagePreview ? (
                 <View style={[styles.communityReplyPreview, { bottom: communityReplyPreviewBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
                   <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
-                  <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '' }))}>
+                  <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '', existingImageUrl: '', removeImage: true }))}>
                     <Ionicons name="close" size={14} color={palette.textStrong} />
                   </Pressable>
                 </View>
               ) : null}
 
-              <View style={[styles.communityReplyBar, { bottom: communityReplyDockBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-                <TextInput
-                  style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
-                  placeholder="Write a reply"
-                  placeholderTextColor={palette.muted}
-                  multiline
-                  blurOnSubmit={false}
-                  textAlignVertical="top"
-                  scrollEnabled={replyInputHeight >= replyInputMaxHeight}
-                  value={replyDraft.text}
-                  onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
-                  onContentSizeChange={(event) => {
-                    const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
-                    const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
-                    setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
-                  }}
-                />
-                <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
-                  <Ionicons name="image-outline" size={20} color={palette.textStrong} />
-                </Pressable>
-                <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
-                  <Ionicons name="send" size={16} color={palette.inverse} />
-                </Pressable>
-              </View>
+              {writeLocked ? (
+                <View style={[styles.communityReplyBar, styles.communityReplyLockBar, { bottom: communityReplyDockBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                  <Pressable style={[styles.communityReplyLockButton, { backgroundColor: palette.accent }]} onPress={onRequestWriteAccess}>
+                    <Text style={[styles.communityReplyLockButtonText, { color: palette.inverse }]}>Answer</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={[styles.communityReplyBar, { bottom: communityReplyDockBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                  <TextInput
+                    style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                    placeholder={editingReplyId ? 'Edit your reply' : 'Write a reply'}
+                    placeholderTextColor={palette.muted}
+                    multiline
+                    blurOnSubmit={false}
+                    textAlignVertical="top"
+                    scrollEnabled={replyInputHeight >= replyInputMaxHeight}
+                    value={replyDraft.text}
+                    onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
+                    onContentSizeChange={(event) => {
+                      const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
+                      const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
+                      setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
+                    }}
+                  />
+                  <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
+                    <Ionicons name="image-outline" size={20} color={palette.textStrong} />
+                  </Pressable>
+                  <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
+                    <Ionicons name="send" size={16} color={palette.inverse} />
+                    <Text style={[styles.communityReplySendText, { color: palette.inverse }]}>{replyBusy ? (editingReplyId ? 'Saving...' : 'Sending...') : (editingReplyId ? 'Save' : 'Reply')}</Text>
+                  </Pressable>
+                  {editingReplyId ? (
+                    <Pressable style={[styles.communityReplyCancel, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCancelReplyEdit}>
+                      <Text style={[styles.communityReplyCancelText, { color: palette.textStrong }]}>Cancel</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              )}
             </>
           )}
         </KeyboardAvoidingView>
@@ -4622,7 +6131,7 @@ function CommunityScreen({
                 <Ionicons name="people-outline" size={48} color={palette.muted} />
                 <Text style={[styles.communityEmptyTitle, { color: palette.textStrong }]}>No doubts yet</Text>
                 <Text style={[styles.communityEmptyCopy, { color: palette.textSoft }]}>Ask the community and get help.</Text>
-                <Pressable style={[styles.communityRetryButton, { backgroundColor: palette.accent }]} onPress={() => setComposerVisible(true)}>
+                <Pressable style={[styles.communityRetryButton, { backgroundColor: palette.accent }]} onPress={writeLocked ? onRequestWriteAccess : () => setComposerVisible(true)}>
                   <Text style={styles.communityRetryButtonText}>Ask Doubt</Text>
                 </Pressable>
               </View>
@@ -4634,27 +6143,31 @@ function CommunityScreen({
                   palette={palette}
                   onOpen={() => onOpenThread(item.id, threadSort)}
                   onUpvote={() => onToggleUpvote({ doubtId: item.id })}
-                  onDownvote={onDownvoteComingSoon}
+                  onDownvote={() => onToggleDownvote({ doubtId: item.id })}
+                  onEdit={item.canEdit ? () => onEditDoubt?.(item) : null}
+                  onDelete={item.canDelete ? () => onDeleteDoubt?.(item.id) : null}
+                  onToggleSolved={item.canMarkSolved ? () => onToggleSolved(item.id) : null}
+                  onOpenImage={openCommunityImageViewer}
                 />
               ))
             )}
             {loadingMore ? <Text style={[styles.communityLoadingMoreText, { color: palette.muted }]}>Loading more...</Text> : <View style={styles.communityListSpacer} />}
           </ScrollView>
 
-          <Pressable style={[styles.communityFab, { backgroundColor: palette.accent, borderColor: palette.borderStrong }]} onPress={() => setComposerVisible(true)}>
+          <Pressable style={[styles.communityFab, { backgroundColor: palette.accent, borderColor: palette.borderStrong }]} onPress={writeLocked ? onRequestWriteAccess : () => setComposerVisible(true)}>
             <Ionicons name="add" size={24} color={palette.inverse} />
           </Pressable>
         </>
       )}
 
-      <Modal visible={composerVisible} transparent animationType="slide" onRequestClose={() => setComposerVisible(false)}>
+      <Modal visible={composerVisible && !writeLocked} transparent animationType="slide" onRequestClose={onCloseComposer}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.communityComposerOverlay}>
-          <Pressable style={styles.communityComposerBackdrop} onPress={() => setComposerVisible(false)} />
+          <Pressable style={styles.communityComposerBackdrop} onPress={onCloseComposer} />
           <View style={[styles.communityComposerSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
             <View style={[styles.communityComposerHeader, { borderBottomColor: palette.border }]}>
               <View style={styles.communityHeaderPlaceholder} />
-              <Text style={[styles.communityComposerTitle, { color: palette.textStrong }]}>Ask a Doubt</Text>
-              <Pressable style={[styles.communityIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={() => setComposerVisible(false)}>
+              <Text style={[styles.communityComposerTitle, { color: palette.textStrong }]}>{editingDoubtId ? 'Edit Post' : 'Ask a Doubt'}</Text>
+              <Pressable style={[styles.communityIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCloseComposer}>
                 <Ionicons name="close" size={20} color={palette.textStrong} />
               </Pressable>
             </View>
@@ -4669,7 +6182,7 @@ function CommunityScreen({
                 ) : (
                   <View style={styles.communityUploadPreview}>
                     <Image source={{ uri: composer.imagePreview }} style={styles.communityPreviewImage} />
-                    <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setComposer((current) => ({ ...current, image: null, imagePreview: '' }))}>
+                    <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setComposer((current) => ({ ...current, image: null, imagePreview: '', existingImageUrl: '', removeImage: true }))}>
                       <Ionicons name="close" size={14} color={palette.textStrong} />
                     </Pressable>
                   </View>
@@ -4738,11 +6251,27 @@ function CommunityScreen({
                 disabled={composerBusy || !composer.title.trim() || !composer.description.trim()}
                 onPress={onSubmitDoubt}
               >
-                <Text style={styles.communitySubmitButtonText}>{composerBusy ? 'Posting...' : 'Post Doubt'}</Text>
+                <Text style={styles.communitySubmitButtonText}>{composerBusy ? (editingDoubtId ? 'Saving...' : 'Posting...') : (editingDoubtId ? 'Save Changes' : 'Post Doubt')}</Text>
               </Pressable>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal visible={!!communityImageViewerUri} transparent animationType="fade" onRequestClose={closeCommunityImageViewer}>
+        <View style={styles.communityImageViewerOverlay}>
+          <Pressable style={styles.communityImageViewerBackdrop} onPress={closeCommunityImageViewer} />
+          <SafeAreaView style={styles.communityImageViewerSafe}>
+            <View style={styles.communityImageViewerHeader}>
+              <Pressable style={styles.communityImageViewerClose} onPress={closeCommunityImageViewer}>
+                <Ionicons name="close" size={20} color="#FFFFFF" />
+              </Pressable>
+            </View>
+            {communityImageViewerUri ? (
+              <Image source={{ uri: communityImageViewerUri }} style={styles.communityImageViewerImage} resizeMode="contain" />
+            ) : null}
+          </SafeAreaView>
+        </View>
       </Modal>
     </View>
   );
@@ -4894,6 +6423,65 @@ function resolveApiAssetUrl(path) {
   } catch {
     return value;
   }
+}
+
+function appendClientAssetVersion(url, version = Date.now()) {
+  if (!url) {
+    return '';
+  }
+
+  const separator = url.includes('?') ? '&' : '?';
+  return `${url}${separator}refresh=${version}`;
+}
+
+function normalizeImageExtension(extension) {
+  const normalized = String(extension || '').trim().toLowerCase().replace(/^\./, '');
+  if (normalized === 'jpg' || normalized === 'jpeg') return 'jpg';
+  if (normalized === 'png') return 'png';
+  if (normalized === 'gif') return 'gif';
+  if (normalized === 'webp') return 'webp';
+  return 'jpg';
+}
+
+function normalizeImageMimeType(mimeType, extension) {
+  const normalizedMimeType = String(mimeType || '').trim().toLowerCase();
+  if (normalizedMimeType === 'image/jpeg' || normalizedMimeType === 'image/jpg' || normalizedMimeType === 'image/pjpeg') {
+    return 'image/jpeg';
+  }
+  if (normalizedMimeType === 'image/png' || normalizedMimeType === 'image/x-png') {
+    return 'image/png';
+  }
+  if (normalizedMimeType === 'image/gif') {
+    return 'image/gif';
+  }
+  if (normalizedMimeType === 'image/webp') {
+    return 'image/webp';
+  }
+
+  return {
+    jpg: 'image/jpeg',
+    png: 'image/png',
+    gif: 'image/gif',
+    webp: 'image/webp',
+  }[normalizeImageExtension(extension)] || 'image/jpeg';
+}
+
+function buildNativeImageUploadPayload(asset, fallbackName) {
+  if (!asset?.uri) return null;
+
+  const uri = String(asset.uri);
+  const fileNameFromUri = uri.split('?')[0].split('/').pop();
+  const rawFileName = asset.fileName || fileNameFromUri || fallbackName;
+  const rawExtension = rawFileName.split('.').pop();
+  const normalizedExtension = normalizeImageExtension(rawExtension);
+  const hasSupportedExtension = /\.(jpe?g|png|gif|webp)$/i.test(rawFileName);
+  const fileName = hasSupportedExtension ? rawFileName : `${fallbackName.replace(/\.[^.]+$/, '')}.${normalizedExtension}`;
+
+  return {
+    uri,
+    name: fileName,
+    type: normalizeImageMimeType(asset.mimeType, normalizedExtension),
+  };
 }
 
 function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onOpenUpgrade, onToast, branding = null }) {
@@ -5077,6 +6665,38 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
     setOpenAccordion((current) => current === value ? null : value);
   };
 
+  const createAvatarUploadPayload = (asset, fallbackName) => {
+    if (!asset?.uri) {
+      return null;
+    }
+
+    const uri = String(asset.uri);
+    const fileNameFromUri = uri.split('?')[0].split('/').pop();
+    const rawFileName = asset.fileName || fileNameFromUri || fallbackName;
+    const rawExtension = String(rawFileName.split('.').pop() || '').trim().toLowerCase().replace(/^\./, '');
+    const normalizedExtension = rawExtension === 'jpeg' ? 'jpg' : (
+      rawExtension === 'png' || rawExtension === 'gif' || rawExtension === 'webp' || rawExtension === 'jpg'
+        ? rawExtension
+        : 'jpg'
+    );
+    const hasSupportedExtension = /\.(jpe?g|png|gif|webp)$/i.test(rawFileName);
+    const fileName = hasSupportedExtension ? rawFileName : `${fallbackName.replace(/\.[^.]+$/, '')}.${normalizedExtension}`;
+    const normalizedMimeType = String(asset.mimeType || '').trim().toLowerCase();
+    const type = normalizedMimeType === 'image/png' || normalizedMimeType === 'image/x-png'
+      ? 'image/png'
+      : normalizedMimeType === 'image/gif'
+        ? 'image/gif'
+        : normalizedMimeType === 'image/webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+
+    return {
+      uri,
+      name: fileName,
+      type,
+    };
+  };
+
   const pickProfileImage = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
@@ -5111,7 +6731,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
       body.append('target_exam_date', bootstrap.user.target_exam_date);
     }
     if (avatarAsset?.uri) {
-      const avatarPayload = buildNativeImageUploadPayload(avatarAsset, `profile-avatar-${Date.now()}.jpg`);
+      const avatarPayload = createAvatarUploadPayload(avatarAsset, `profile-avatar-${Date.now()}.jpg`);
       if (avatarPayload) {
         body.append('avatar', avatarPayload);
       }
@@ -5124,7 +6744,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
         setAvatarUploadProgress(null);
       }
 
-      await onSaveProfile(body, {
+      const refreshedBootstrap = await onSaveProfile(body, {
         onUploadProgress: (event) => {
           const total = Number(event?.total || 0);
           const loaded = Number(event?.loaded || 0);
@@ -5136,6 +6756,10 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
       if (avatarAsset?.uri) {
         setAvatarUploadProgress(100);
         await new Promise((resolve) => setTimeout(resolve, 320));
+      }
+      const latestAvatarUrl = resolveApiAssetUrl(refreshedBootstrap?.user?.avatar_url || '');
+      if (latestAvatarUrl) {
+        setAvatarPreview(latestAvatarUrl);
       }
       setAvatarUploadProgress(null);
       setAvatarAsset(null);
@@ -5391,7 +7015,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
               onPress={() => onOpenUpgrade?.()}
             >
               <Text style={[styles.profileUpgradeText, { color: heroActionTextColor, fontSize: 11.5, fontWeight: '800' }]}>
-                {bootstrap.upgrade?.cta_label || 'Manage Plan'}
+                Manage Plan
               </Text>
             </Pressable>
           </View>
@@ -5868,7 +7492,7 @@ function validateMobileProfilePassword(passwordForm) {
   return errors;
 }
 
-function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onToggleSolved, expanded = false }) {
+function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onToggleSolved, onOpenImage, onEdit, onDelete, expanded = false }) {
   const metaTags = Array.from(new Set([
     ...(doubt.isAdminPost ? ['Admin'] : []),
     ...(doubt.postType === 'announcement' ? ['Announcement'] : []),
@@ -5882,6 +7506,23 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
     ? { backgroundColor: '#DCFCE7', color: '#16A34A', label: 'Solved' }
     : { backgroundColor: palette.panelSoft, color: palette.textSoft, label: 'Unsolved' };
   const metaLabel = `${formatRelativeTime(doubt.createdAt)} • ${getCommunityPrimaryMetaTag(doubt)}`;
+  const hasMenuActions = Boolean(onEdit || onDelete || onToggleSolved);
+  const openActionMenu = () => {
+    if (!hasMenuActions) return;
+
+    const actions = [];
+    if (onEdit) {
+      actions.push({ text: 'Edit', onPress: onEdit });
+    }
+    if (onToggleSolved) {
+      actions.push({ text: doubt.isSolved ? 'Mark Unsolved' : 'Mark Solved', onPress: onToggleSolved });
+    }
+    if (onDelete) {
+      actions.push({ text: 'Delete', style: 'destructive', onPress: onDelete });
+    }
+    actions.push({ text: 'Cancel', style: 'cancel' });
+    Alert.alert('Post Actions', 'Choose what you want to do.', actions);
+  };
   const cardContent = (
     <>
       <View style={styles.communityCardHeader}>
@@ -5898,7 +7539,14 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
           <View style={[styles.communityStatusPill, { backgroundColor: statusTone.backgroundColor }]}>
             <Text style={[styles.communityStatusPillText, { color: statusTone.color }]}>{statusTone.label}</Text>
           </View>
-          <Ionicons name="ellipsis-horizontal" size={18} color={palette.muted} />
+          {hasMenuActions ? (
+            <Pressable onPress={(event) => {
+              event.stopPropagation?.();
+              openActionMenu();
+            }}>
+              <Ionicons name="ellipsis-horizontal" size={18} color={palette.muted} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -5907,10 +7555,10 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
           <Text style={[styles.communityCardTitle, { color: palette.textStrong }]} numberOfLines={expanded ? 0 : 2}>{doubt.title}</Text>
           <Text style={[styles.communityCardDescription, { color: palette.textSoft }]} numberOfLines={expanded ? 0 : (hasImage ? 1 : 2)}>{doubt.description}</Text>
         </View>
-        {!!doubt.imageUrl && !expanded ? <CommunityMedia uri={doubt.imageUrl} compact /> : null}
+        {!!doubt.imageUrl && !expanded ? <CommunityMedia uri={doubt.imageUrl} compact onOpenImage={onOpenImage} /> : null}
       </View>
 
-      {!!doubt.imageUrl && expanded ? <CommunityMedia uri={doubt.imageUrl} /> : null}
+      {!!doubt.imageUrl && expanded ? <CommunityMedia uri={doubt.imageUrl} expanded onOpenImage={onOpenImage} /> : null}
 
       {!!visibleTags.length && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.communityTagRow}>
@@ -5934,8 +7582,7 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
           event.stopPropagation?.();
           onDownvote?.();
         }}>
-          <Ionicons name="arrow-down-outline" size={17} color={palette.textSoft} />
-          <Text style={[styles.communityFooterText, { color: palette.textSoft }]}>Down</Text>
+          <Ionicons name="arrow-down-outline" size={17} color={doubt.hasDownvoted ? palette.accent : palette.textSoft} />
         </Pressable>
         <Pressable style={styles.communityFooterAction} onPress={onOpen} disabled={!onOpen}>
           <Ionicons name="chatbubble-outline" size={17} color={palette.textSoft} />
@@ -5951,7 +7598,7 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
             event.stopPropagation?.();
             onToggleSolved();
           }}>
-            <Text style={[styles.communitySolveButtonText, { color: palette.accent }]}>{'Mark solved'}</Text>
+            <Text style={[styles.communitySolveButtonText, { color: palette.accent }]}>{doubt.isSolved ? 'Mark unsolved' : 'Mark solved'}</Text>
           </Pressable>
         ) : (
           <View style={[styles.communitySolvedBadge, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
@@ -5978,45 +7625,79 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
   );
 }
 
-function CommunityReplyCard({ reply, palette, onUpvote, onDownvote }) {
+function CommunityReplyCard({ reply, palette, onUpvote, onDownvote, onOpenImage, onEdit, onDelete }) {
+  const hasMenuActions = Boolean(onEdit || onDelete);
+  const openActionMenu = () => {
+    if (!hasMenuActions) return;
+
+    const actions = [];
+    if (onEdit) {
+      actions.push({ text: 'Edit', onPress: onEdit });
+    }
+    if (onDelete) {
+      actions.push({ text: 'Delete', style: 'destructive', onPress: onDelete });
+    }
+    actions.push({ text: 'Cancel', style: 'cancel' });
+    Alert.alert('Reply Actions', 'Choose what you want to do.', actions);
+  };
+
   return (
     <View style={[styles.communityReplyCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
       <View style={styles.communityReplyHeader}>
-        <View style={[styles.communityReplyAvatar, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-          <Text style={[styles.communityReplyAvatarText, { color: palette.textStrong }]}>{getInitials(reply.user?.name)}</Text>
+        <View style={styles.communityReplyHeaderMain}>
+          <View style={[styles.communityReplyAvatar, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.communityReplyAvatarText, { color: palette.textStrong }]}>{getInitials(reply.user?.name)}</Text>
+          </View>
+          <View style={styles.communityReplyMeta}>
+            <Text style={[styles.communityUserName, { color: palette.textStrong }]}>{reply.user?.name}</Text>
+            <Text style={[styles.communityTimeText, { color: palette.muted }]}>{formatRelativeTime(reply.createdAt)}</Text>
+          </View>
         </View>
-        <View style={styles.communityReplyMeta}>
-          <Text style={[styles.communityUserName, { color: palette.textStrong }]}>{reply.user?.name}</Text>
-          <Text style={[styles.communityTimeText, { color: palette.muted }]}>{formatRelativeTime(reply.createdAt)}</Text>
-        </View>
+        {hasMenuActions ? (
+          <Pressable onPress={openActionMenu}>
+            <Ionicons name="ellipsis-horizontal" size={18} color={palette.muted} />
+          </Pressable>
+        ) : null}
       </View>
       <Text style={[styles.communityReplyText, { color: palette.textSoft }]}>{reply.text}</Text>
-      {!!reply.imageUrl && <CommunityMedia uri={reply.imageUrl} />}
+      {!!reply.imageUrl && <CommunityMedia uri={reply.imageUrl} expanded onOpenImage={onOpenImage} />}
       <View style={[styles.communityReplyVoteRow, styles.communityReplyVote]}>
         <Pressable style={styles.communityFooterAction} onPress={onUpvote}>
           <Ionicons name="arrow-up-outline" size={17} color={reply.hasUpvoted ? palette.accent : palette.textSoft} />
           <Text style={[styles.communityFooterText, { color: reply.hasUpvoted ? palette.accent : palette.textSoft }]}>{reply.upvotesCount}</Text>
         </Pressable>
         <Pressable style={styles.communityFooterAction} onPress={onDownvote}>
-          <Ionicons name="arrow-down-outline" size={17} color={palette.textSoft} />
-          <Text style={[styles.communityFooterText, { color: palette.textSoft }]}>Down</Text>
+          <Ionicons name="arrow-down-outline" size={17} color={reply.hasDownvoted ? palette.accent : palette.textSoft} />
         </Pressable>
       </View>
     </View>
   );
 }
 
-function CommunityMedia({ uri, compact = false }) {
-  if (/\.svg(\?|$)/i.test(uri)) {
-    return (
-      <View style={[styles.communityCardImage, compact ? styles.communityCardImageCompact : null, styles.communitySvgFallback]}>
-        <Ionicons name="image-outline" size={22} color="#94a3b8" />
-        <Text style={styles.communitySvgFallbackText}>Diagram preview available on web</Text>
-      </View>
-    );
+function CommunityMedia({ uri, compact = false, expanded = false, onOpenImage }) {
+  const isSvg = /\.svg(\?|$)/i.test(uri);
+  const mediaNode = isSvg ? (
+    <View style={[styles.communityCardImage, compact ? styles.communityCardImageCompact : null, expanded ? styles.communityCardImageExpanded : null, styles.communitySvgFallback]}>
+      <Ionicons name="image-outline" size={22} color="#94a3b8" />
+      <Text style={styles.communitySvgFallbackText}>Diagram preview available on web</Text>
+    </View>
+  ) : (
+    <Image
+      source={{ uri }}
+      style={[styles.communityCardImage, compact ? styles.communityCardImageCompact : null, expanded ? styles.communityCardImageExpanded : null]}
+      resizeMode="cover"
+    />
+  );
+
+  if (!onOpenImage || isSvg) {
+    return mediaNode;
   }
 
-  return <Image source={{ uri }} style={[styles.communityCardImage, compact ? styles.communityCardImageCompact : null]} />;
+  return (
+    <Pressable onPress={() => onOpenImage(uri)}>
+      {mediaNode}
+    </Pressable>
+  );
 }
 
 function formatRelativeTime(timestamp) {
@@ -8290,10 +9971,22 @@ function isSkipSelectionNative(answer, optionId) {
   return findMockAnswerOptionNative(answer, optionId)?.option_key === 'E';
 }
 
+function hasMockSelectionNative(optionId) {
+  return optionId !== null && typeof optionId !== 'undefined' && `${optionId}` !== '';
+}
+
+function isMockOptionSelectedNative(selectedOptionId, optionId) {
+  if (!hasMockSelectionNative(selectedOptionId) || !hasMockSelectionNative(optionId)) {
+    return false;
+  }
+
+  return String(selectedOptionId) === String(optionId);
+}
+
 function getMockAttemptStateNative(answer, draftSelections) {
   const selected = draftSelections[answer.id] ?? answer.selected_option_id ?? null;
   if (answer.is_marked_for_review) return 'review';
-  if (selected && !isSkipSelectionNative(answer, selected)) return 'attempted';
+  if (hasMockSelectionNative(selected) && !isSkipSelectionNative(answer, selected)) return 'attempted';
   return 'unattempted';
 }
 
@@ -8327,7 +10020,7 @@ function buildMockSummaryNative(attempt, draftSelections) {
   const answers = attempt?.answers || [];
   const attempted = answers.filter((answer) => {
     const selected = draftSelections[answer.id] ?? answer.selected_option_id ?? null;
-    return selected && !isSkipSelectionNative(answer, selected);
+    return hasMockSelectionNative(selected) && !isSkipSelectionNative(answer, selected);
   }).length;
   const marked = answers.filter((answer) => answer.is_marked_for_review).length;
   return {
@@ -9032,20 +10725,20 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.overlay }}>
         {attempt.status === 'submitted' ? (
           submittedTab === 'explanation' && reviewCurrent ? (
-            <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}>
-              <View style={{ borderRadius: 24, padding: 18, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+            <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 0, paddingBottom: 0 }}>
+              <View style={{ borderRadius: 24, paddingHorizontal: 18, paddingTop: 3, paddingBottom: 13, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: palette.textSoft, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.4 }}>Explanation Review</Text>
-                  <Text style={{ color: palette.textStrong, fontSize: 22, fontWeight: '800', marginTop: 8 }}>Question {reviewIndex + 1} of {attempt.answers.length}</Text>
+                  <Text style={{ color: palette.textStrong, fontSize: 22, fontWeight: '800', marginTop: 3 }}>Question {reviewIndex + 1} of {attempt.answers.length}</Text>
                 </View>
                 <Pressable style={({ pressed }) => [{ paddingHorizontal: 14, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('result')}>
                   <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
                 </Pressable>
               </View>
 
-              <View style={{ flex: 1, marginTop: 12, borderRadius: 24, padding: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
+              <View style={{ flex: 1, marginTop: 0, borderRadius: 24, padding: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
                 <ScrollView ref={reviewScrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
-                  <View style={{ gap: 4 }}>
+                  <View style={{ gap: 4, marginTop: -2 }}>
                     {getBilingualTextLines(
                       reviewCurrent.question.question_text,
                       reviewCurrent.question.question_text_en,
@@ -9444,7 +11137,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
           </View>
         ) : (
           <View style={{ flex: 1, paddingTop: 0, paddingHorizontal: 16, paddingBottom: 0 }}>
-            <View style={{ borderBottomLeftRadius: 24, borderBottomRightRadius: 24, borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, backgroundColor: palette.panel, borderWidth: 1, borderTopWidth: 0, borderColor: palette.borderStrong }}>
+            <View style={{ borderBottomLeftRadius: 24, borderBottomRightRadius: 24, borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, backgroundColor: palette.panel, borderWidth: 1, borderTopWidth: 0, borderColor: palette.borderStrong }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                   <Pressable style={({ pressed }) => [{ height: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 14, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={onPause}>
@@ -9468,7 +11161,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
               )}
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
-                  <View style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: draftSelections[current?.id] ? '#38bdf8' : palette.borderStrong, backgroundColor: draftSelections[current?.id] ? 'rgba(56,189,248,0.12)' : palette.panelSoft }}>
+                  <View style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: hasMockSelectionNative(draftSelections[current?.id] ?? current?.selected_option_id ?? null) ? '#38bdf8' : palette.borderStrong, backgroundColor: hasMockSelectionNative(draftSelections[current?.id] ?? current?.selected_option_id ?? null) ? 'rgba(56,189,248,0.12)' : palette.panelSoft }}>
                     <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '800' }}>{index + 1}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
@@ -9496,7 +11189,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                 </View>
                 <View style={{ marginTop: 16, gap: 12 }}>
                   {(current?.question?.options || []).map((option) => {
-                    const selected = (draftSelections[current?.id] ?? current?.selected_option_id ?? null) === option.id;
+                    const selected = isMockOptionSelectedNative(draftSelections[current?.id] ?? current?.selected_option_id ?? null, option.id);
                     return (
                       <Pressable key={option.id} style={({ pressed }) => [{
                         flexDirection: 'row',
@@ -9507,7 +11200,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                         borderRadius: 16,
                         borderWidth: 0,
                         backgroundColor: selected ? 'rgba(56,189,248,0.12)' : palette.panelSoft,
-                      }, getCardPressState(pressed)]} onPress={() => handleSelectOption(option.id)}>
+                      }, getCardPressState(pressed)]} delayPressIn={0} pressRetentionOffset={12} onPressIn={() => handleSelectOption(option.id)}>
                         <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 0, backgroundColor: selected ? 'rgba(56,189,248,0.16)' : palette.panelAlt }}>
                           <Text style={{ color: palette.textStrong, fontSize: 11, fontWeight: '800', includeFontPadding: false }}>{option.option_key}</Text>
                         </View>
@@ -12841,6 +14534,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 14,
   },
+  authShellLogin: {
+    justifyContent: 'flex-start',
+    marginTop: 12,
+    paddingHorizontal: 24,
+    paddingTop: 28,
+    paddingBottom: 24,
+    gap: 14,
+  },
   authBrandLockup: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -12854,6 +14555,25 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 22,
+  },
+  authBrandImageLogin: {
+    width: 72,
+    height: 72,
+    borderRadius: 20,
+  },
+  authKickerLogin: {
+    fontSize: 13,
+    letterSpacing: 4,
+    lineHeight: 18,
+    fontWeight: '900',
+  },
+  authTitleLogin: {
+    fontSize: 34,
+    lineHeight: 40,
+    fontWeight: '900',
+  },
+  authCopyLogin: {
+    marginTop: 2,
   },
   authBrandFallback: {
     width: 68,
@@ -12874,12 +14594,40 @@ const styles = StyleSheet.create({
   authPasswordInput: {
     paddingRight: 74,
   },
+  authInputLogin: {
+    minHeight: 54,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F8FAFC',
+    color: '#111827',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginTop: 0,
+  },
+  authInputLoginFocused: {
+    borderColor: '#6D28D9',
+  },
   authPasswordToggle: {
     position: 'absolute',
     right: 14,
     top: 0,
     bottom: 0,
     justifyContent: 'center',
+  },
+  authPasswordToggleText: {
+    color: '#3B0764',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  authForgotButton: {
+    alignSelf: 'flex-end',
+    marginTop: 8,
+  },
+  authForgotButtonText: {
+    color: '#3B0764',
+    fontSize: 13,
+    fontWeight: '900',
   },
   authExamWrap: {
     gap: 2,
@@ -12938,6 +14686,532 @@ const styles = StyleSheet.create({
     fontSize: 22,
     letterSpacing: 8,
     fontWeight: '700',
+  },
+  authPrimaryButtonLogin: {
+    marginTop: 4,
+    minHeight: 56,
+    borderRadius: 20,
+    backgroundColor: '#3B1B8F',
+    justifyContent: 'center',
+  },
+  authPrimaryButtonDisabled: {
+    opacity: 0.82,
+  },
+  authPrimaryButtonTextLogin: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  authSecondaryButtonLogin: {
+    marginTop: 18,
+    minHeight: 54,
+    borderRadius: 18,
+    backgroundColor: '#EEF2FF',
+    borderColor: '#E5E7EB',
+    justifyContent: 'center',
+  },
+  authSecondaryButtonTextLogin: {
+    color: '#111827',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  authHelperTextLogin: {
+    marginTop: 2,
+  },
+  authErrorCard: {
+    marginTop: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  authErrorCopy: {
+    flex: 1,
+  },
+  authErrorTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: '#991B1B',
+    lineHeight: 18,
+  },
+  authErrorBody: {
+    marginTop: 2,
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#7F1D1D',
+  },
+  onboardingRoot: {
+    flex: 1,
+  },
+  onboardingPage: {
+    flex: 1,
+  },
+  onboardingLightPage: {
+    backgroundColor: '#FFFFFF',
+  },
+  onboardingHeader: {
+    height: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  onboardingHeaderBrand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+  },
+  onboardingHeaderLogo: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+  },
+  onboardingHeaderCopy: {
+    marginLeft: 10,
+    flexShrink: 1,
+  },
+  onboardingHeaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    lineHeight: 21,
+    fontWeight: '900',
+  },
+  onboardingHeaderSubtitle: {
+    color: 'rgba(255,255,255,0.82)',
+    fontSize: 10.5,
+    lineHeight: 14,
+    fontWeight: '500',
+  },
+  onboardingLoginButton: {
+    height: 38,
+    minWidth: 84,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    borderColor: 'rgba(255,255,255,0.35)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingLoginButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  onboardingHero: {
+    position: 'relative',
+  },
+  onboardingBadge: {
+    alignSelf: 'flex-start',
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: 'rgba(124,58,237,0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  onboardingBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  onboardingHeroBody: {
+    marginTop: 20,
+    maxWidth: 220,
+  },
+  onboardingHeroTitle: {
+    color: '#FFFFFF',
+    fontWeight: '950',
+    letterSpacing: -1,
+  },
+  onboardingHeroTitleHighlight: {
+    color: '#FACC15',
+  },
+  onboardingHeroSubtitle: {
+    marginTop: 12,
+    color: 'rgba(255,255,255,0.92)',
+    fontSize: 14.5,
+    lineHeight: 21,
+    fontWeight: '500',
+    maxWidth: 210,
+  },
+  onboardingMascotGlow: {
+    position: 'absolute',
+    borderRadius: 999,
+    backgroundColor: 'rgba(124,58,237,0.20)',
+  },
+  onboardingMascotWrap: {
+    position: 'absolute',
+  },
+  onboardingStarDot: {
+    position: 'absolute',
+    width: 6,
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+  },
+  onboardingHeroFeatureRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  onboardingHeroFeatureCard: {
+    flex: 1,
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+  },
+  onboardingHeroFeatureIconCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingHeroFeatureTitle: {
+    marginTop: 8,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    textAlign: 'center',
+  },
+  onboardingHeroFeatureDesc: {
+    marginTop: 4,
+    fontSize: 9.8,
+    lineHeight: 13,
+    color: 'rgba(255,255,255,0.82)',
+    textAlign: 'center',
+    maxWidth: 98,
+  },
+  onboardingTrustStrip: {
+    marginTop: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.10)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: 8,
+  },
+  onboardingTrustItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  onboardingTrustDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+  },
+  onboardingTrustText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    lineHeight: 12.5,
+    fontWeight: '500',
+    maxWidth: 74,
+  },
+  onboardingTrustTextStrong: {
+    fontWeight: '700',
+  },
+  onboardingPrimaryLightCta: {
+    marginTop: 18,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  onboardingPrimaryLightCtaText: {
+    color: '#6D28D9',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  onboardingLoginHint: {
+    marginTop: 12,
+    textAlign: 'center',
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.88)',
+  },
+  onboardingLoginHintLink: {
+    color: '#FACC15',
+    textDecorationLine: 'underline',
+    fontWeight: '900',
+  },
+  onboardingDots: {
+    marginTop: 18,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  onboardingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+  },
+  onboardingDotActive: {
+    width: 24,
+    height: 7,
+  },
+  onboardingScreenTwoHeader: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  onboardingScreenTwoScroll: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  onboardingScreenTwoScrollContent: {
+    flexGrow: 1,
+  },
+  onboardingScreenTwoMain: {
+    flexGrow: 1,
+  },
+  onboardingBackButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    backgroundColor: '#F5F3FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingScreenTwoTitle: {
+    fontSize: 19,
+    fontWeight: '950',
+    color: '#111827',
+  },
+  onboardingScreenTwoSkip: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#4C1D95',
+  },
+  onboardingFeatureGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  onboardingFeatureGridCard: {
+    width: '48.5%',
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    padding: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    shadowColor: 'rgba(15,23,42,0.08)',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  onboardingFeatureGridIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 7,
+  },
+  onboardingFeatureGridCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  onboardingFeatureGridTitle: {
+    fontSize: 11.2,
+    lineHeight: 13.5,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  onboardingFeatureGridDesc: {
+    marginTop: 3,
+    fontSize: 9.8,
+    lineHeight: 12.6,
+    color: '#1E1B4B',
+  },
+  onboardingTrialCard: {
+    marginTop: 14,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#6D28D9',
+    minHeight: 204,
+    position: 'relative',
+  },
+  onboardingTrialBadge: {
+    position: 'absolute',
+    top: -14,
+    alignSelf: 'center',
+    height: 28,
+    paddingHorizontal: 22,
+    borderRadius: 999,
+    backgroundColor: '#6D28D9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingTrialBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  onboardingTrialTopRow: {
+    flexDirection: 'row',
+    marginTop: 8,
+  },
+  onboardingTrialLeft: {
+    flex: 0.45,
+    paddingRight: 14,
+  },
+  onboardingTrialDivider: {
+    width: 1,
+    backgroundColor: '#E5E7EB',
+    marginHorizontal: 10,
+  },
+  onboardingTrialBenefits: {
+    flex: 0.55,
+    gap: 8,
+  },
+  onboardingTrialTitle: {
+    fontSize: 20,
+    fontWeight: '950',
+    color: '#111827',
+  },
+  onboardingTrialPrice: {
+    marginTop: 6,
+    fontWeight: '950',
+    color: '#6D28D9',
+  },
+  onboardingTrialSubtitle: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: '#111827',
+  },
+  onboardingBenefitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  onboardingBenefitText: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    color: '#111827',
+    flex: 1,
+  },
+  onboardingTrialNote: {
+    marginTop: 14,
+    minHeight: 52,
+    borderRadius: 12,
+    backgroundColor: '#F3E8FF',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  onboardingTrialNoteCopy: {
+    flex: 1,
+  },
+  onboardingTrialNoteTitle: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  onboardingTrialNoteSubtitle: {
+    fontSize: 10.5,
+    lineHeight: 14,
+    color: '#4C1D95',
+  },
+  onboardingPrimaryGradientCta: {
+    marginTop: 14,
+    height: 54,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  onboardingPrimaryGradientCtaPressable: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  onboardingPrimaryGradientCtaText: {
+    fontSize: 17,
+    fontWeight: '950',
+    color: '#FFFFFF',
+  },
+  onboardingSecondaryCta: {
+    marginTop: 8,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.2,
+    borderColor: '#6D28D9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingSecondaryCtaText: {
+    fontSize: 14.5,
+    fontWeight: '900',
+    color: '#4C1D95',
+  },
+  onboardingFooterTrust: {
+    marginTop: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 54,
+  },
+  onboardingFooterTrustItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 4,
+  },
+  onboardingFooterTrustIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingFooterTrustCopy: {
+    flexShrink: 1,
+  },
+  onboardingFooterTrustTitle: {
+    fontSize: 10,
+    lineHeight: 13,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  onboardingFooterTrustSubtitle: {
+    lineHeight: 12,
+    color: '#1E1B4B',
   },
   centered: {
     flex: 1,
@@ -13121,21 +15395,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   appHeaderAvatarImage: {
-    width: 22,
-    height: 22,
-    borderRadius: 999,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
   },
   appHeaderAvatarFallback: {
-    width: 22,
-    height: 22,
-    borderRadius: 999,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.18)',
   },
   appHeaderAvatarFallbackText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: '800',
   },
   appPageBannerRankPillSoft: {
@@ -14410,9 +16684,6 @@ const styles = StyleSheet.create({
   communityHeading: {
     marginBottom: 0,
   },
-  communityBackRow: {
-    marginBottom: 12,
-  },
   communityHeaderPlaceholder: {
     width: 40,
     height: 40,
@@ -14601,6 +16872,11 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     overflow: 'hidden',
   },
+  communityCardImageExpanded: {
+    height: 220,
+    maxHeight: 220,
+    marginTop: 8,
+  },
   communityCardImageCompact: {
     width: 72,
     flexShrink: 0,
@@ -14669,7 +16945,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   communityThreadList: {
-    paddingTop: 12,
+    paddingTop: 0,
   },
   communitySortRow: {
     flexDirection: 'row',
@@ -14688,6 +16964,35 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
+  communityImageViewerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(2,6,23,0.92)',
+  },
+  communityImageViewerBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  communityImageViewerSafe: {
+    flex: 1,
+  },
+  communityImageViewerHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    alignItems: 'flex-end',
+  },
+  communityImageViewerClose: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15,23,42,0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  communityImageViewerImage: {
+    flex: 1,
+    width: '100%',
+  },
   communityReplyCard: {
     marginHorizontal: 16,
     marginBottom: 12,
@@ -14702,7 +17007,14 @@ const styles = StyleSheet.create({
   communityReplyHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
+  },
+  communityReplyHeaderMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
   },
   communityReplyAvatar: {
     width: 28,
@@ -14748,6 +17060,20 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 3,
   },
+  communityReplyLockBar: {
+    paddingVertical: 10,
+  },
+  communityReplyLockButton: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityReplyLockButtonText: {
+    fontSize: 14,
+    fontWeight: '900',
+  },
   communityReplyInput: {
     flex: 1,
     minHeight: 44,
@@ -14769,12 +17095,33 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
   },
   communityReplySend: {
-    width: 40,
+    minWidth: 40,
     height: 40,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 5,
+    paddingHorizontal: 12,
     alignSelf: 'flex-end',
+  },
+  communityReplySendText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  communityReplyCancel: {
+    minWidth: 62,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    alignSelf: 'flex-end',
+  },
+  communityReplyCancelText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   communityReplyPreview: {
     position: 'absolute',
@@ -15134,6 +17481,7 @@ const styles = StyleSheet.create({
     bottom: 12,
     borderRadius: 28,
     borderWidth: 1,
+    borderTopWidth: 0,
     paddingVertical: 10,
     paddingHorizontal: 6,
     flexDirection: 'row',

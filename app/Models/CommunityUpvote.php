@@ -12,6 +12,7 @@ class CommunityUpvote extends Model
         'user_id',
         'upvoteable_type',
         'upvoteable_id',
+        'vote_type',
     ];
 
     public function user(): BelongsTo

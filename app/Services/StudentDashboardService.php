@@ -136,7 +136,7 @@ class StudentDashboardService
                 'phone' => $user->phone,
                 'state' => $user->state,
                 'district' => $user->district,
-                'avatar_url' => $this->assetUrl($user->avatar_url),
+                'avatar_url' => $this->assetUrl($user->avatar_url, $user->updated_at?->timestamp),
                 'plan_type' => $plan,
                 'selected_exam' => $selectedExam?->name,
                 'referral_code' => $user->referral_code,
@@ -392,12 +392,15 @@ class StudentDashboardService
             $previousScore = (float) ($attempts->get($index + 1)?->score ?? $attempt->score);
             $currentScore = (float) $attempt->score;
             $trend = $currentScore > $previousScore ? 'Improving' : ($currentScore < $previousScore ? 'Needs Work' : 'Stable');
+            $scorePercent = $this->resolveMockAttemptScorePercent($attempt);
 
             return [
                 'id' => $attempt->id,
                 'title' => $attempt->mockTest?->name ?: 'Mock Attempt',
                 'date' => optional($attempt->submitted_at ?? $attempt->created_at)->format('d M Y'),
-                'score' => rtrim(rtrim(number_format($currentScore, 1), '0'), '.').'%',
+                'score' => $currentScore,
+                'score_percent' => $scorePercent,
+                'result_percentage' => $scorePercent,
                 'trend' => $trend,
                 'accuracy' => (float) $attempt->accuracy,
                 'action_type' => $attempt->mockTest ? 'submitted_mock' : 'none',
@@ -409,6 +412,24 @@ class StudentDashboardService
                 ] : null,
             ];
         })->values();
+    }
+
+    protected function resolveMockAttemptScorePercent(TaxonomyMockAttempt $attempt): ?float
+    {
+        if ($attempt->accuracy !== null) {
+            return round((float) $attempt->accuracy, 1);
+        }
+
+        $attempted = (int) (($attempt->correct_count ?? 0) + ($attempt->wrong_count ?? 0));
+        if ($attempted > 0) {
+            return round((((int) ($attempt->correct_count ?? 0)) / $attempted) * 100, 1);
+        }
+
+        if ($attempt->total_marks !== null && (float) $attempt->total_marks > 0) {
+            return round((((float) ($attempt->score ?? 0)) / (float) $attempt->total_marks) * 100, 1);
+        }
+
+        return null;
     }
 
     protected function buildCampaigns(): Collection
@@ -836,18 +857,29 @@ class StudentDashboardService
         return strtoupper(Str::substr(trim($name), 0, 1));
     }
 
-    protected function assetUrl(?string $path): ?string
+    protected function assetUrl(?string $path, int|string|null $version = null): ?string
     {
         if (! $path) {
             return null;
         }
 
         if (Str::startsWith($path, ['http://', 'https://'])) {
-            return $path;
+            return $this->appendAssetVersion($path, $version);
         }
 
         $baseUrl = request()?->getSchemeAndHttpHost() ?: rtrim((string) config('app.url'), '/');
 
-        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
+        return $this->appendAssetVersion(rtrim($baseUrl, '/').'/'.ltrim($path, '/'), $version);
+    }
+
+    protected function appendAssetVersion(string $url, int|string|null $version = null): string
+    {
+        if ($version === null || $version === '') {
+            return $url;
+        }
+
+        $separator = str_contains($url, '?') ? '&' : '?';
+
+        return $url.$separator.'v='.rawurlencode((string) $version);
     }
 }

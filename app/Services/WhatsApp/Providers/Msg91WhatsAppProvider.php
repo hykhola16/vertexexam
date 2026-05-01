@@ -181,7 +181,7 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
             && str_contains(strtolower($responseText), 'button at index 0 of type url requires a parameter')
         ) {
             return sprintf(
-                'MSG91 request failed with status %s. OTP template "%s" on MSG91 still appears to have a URL button. Use a button-free OTP template and map it under msg91_template_ids.vertex_otp_register. Response: %s',
+                'MSG91 request failed with status %s. OTP template "%s" on MSG91 still appears to have a URL button. Use a button-free OTP template and map it under the correct msg91_template_ids entry. Response: %s',
                 $status,
                 $mappedTemplateName,
                 $responseText

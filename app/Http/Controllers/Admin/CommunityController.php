@@ -18,9 +18,12 @@ class CommunityController extends Controller
         return view('admin.community.index', [
             'stats' => [
                 'total_posts' => Doubt::query()->count(),
+                'held_posts' => Doubt::query()->where('moderation_status', 'hold')->count(),
+                'blocked_posts' => Doubt::query()->where('moderation_status', 'blocked')->count(),
                 'announcements' => Doubt::query()->where('post_type', 'announcement')->count(),
                 'pinned_cards' => Doubt::query()->whereNotNull('pin_slot')->count(),
                 'replies' => DoubtReply::query()->count(),
+                'held_replies' => DoubtReply::query()->where('moderation_status', 'hold')->count(),
                 'solved_posts' => Doubt::query()->where('is_solved', true)->count(),
                 'blocked_users' => User::query()->where('status', 'blocked')->where('role', 'student')->count(),
             ],
@@ -31,10 +34,27 @@ class CommunityController extends Controller
                 ->latest()
                 ->take(16)
                 ->get(),
+            'reviewPosts' => Doubt::query()
+                ->with('user')
+                ->whereIn('moderation_status', ['hold', 'blocked', 'hidden'])
+                ->latest()
+                ->take(16)
+                ->get(),
             'replies' => DoubtReply::query()
                 ->with(['user', 'doubt'])
                 ->latest()
                 ->take(14)
+                ->get(),
+            'reviewReplies' => DoubtReply::query()
+                ->with(['user', 'doubt'])
+                ->whereIn('moderation_status', ['hold', 'blocked', 'hidden'])
+                ->latest()
+                ->take(14)
+                ->get(),
+            'reports' => \App\Models\ModerationReport::query()
+                ->with(['reporter', 'targetUser'])
+                ->latest()
+                ->take(18)
                 ->get(),
             'subjectTags' => CommunityService::SUBJECT_TAGS,
             'typeTags' => array_merge(CommunityService::TYPE_TAGS, ['Announcement']),
@@ -52,7 +72,7 @@ class CommunityController extends Controller
             'tags' => ['nullable', 'array'],
             'tags.*' => ['string', 'in:'.implode(',', $allowedTags)],
             'pin_slot' => ['nullable', 'in:none,admin'],
-            'image' => ['nullable', 'image', 'max:4096'],
+            'image' => ['nullable', 'image', 'max:12288'],
         ]);
 
         $post = $communityService->createAdminPost($request->user(), $data);
@@ -87,6 +107,30 @@ class CommunityController extends Controller
         $communityService->deleteReply($doubtReply);
 
         return back()->with('status', 'Comment removed.');
+    }
+
+    public function reviewPost(Request $request, Doubt $doubt, CommunityService $communityService): RedirectResponse
+    {
+        $data = $request->validate([
+            'decision' => ['required', 'in:approve,hold,block,hide'],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $communityService->reviewDoubt($request->user(), $doubt, $data['decision'], $data['reason'] ?? null);
+
+        return back()->with('status', 'Post moderation updated.');
+    }
+
+    public function reviewReply(Request $request, DoubtReply $doubtReply, CommunityService $communityService): RedirectResponse
+    {
+        $data = $request->validate([
+            'decision' => ['required', 'in:approve,hold,block,hide'],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $communityService->reviewReply($request->user(), $doubtReply, $data['decision'], $data['reason'] ?? null);
+
+        return back()->with('status', 'Reply moderation updated.');
     }
 
     public function toggleUser(User $user): RedirectResponse

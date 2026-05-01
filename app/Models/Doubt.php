@@ -20,8 +20,17 @@ class Doubt extends Model
         'image_url',
         'tags',
         'upvotes_count',
+        'downvotes_count',
         'replies_count',
         'is_solved',
+        'moderation_status',
+        'visibility_status',
+        'moderation_score',
+        'moderation_reason',
+        'moderation_meta',
+        'moderated_at',
+        'is_edited',
+        'content_fingerprint',
     ];
 
     protected function casts(): array
@@ -31,6 +40,9 @@ class Doubt extends Model
             'is_solved' => 'boolean',
             'is_admin_post' => 'boolean',
             'is_hidden' => 'boolean',
+            'moderation_meta' => 'array',
+            'moderated_at' => 'datetime',
+            'is_edited' => 'boolean',
         ];
     }
 
@@ -47,5 +59,15 @@ class Doubt extends Model
     public function upvotes(): MorphMany
     {
         return $this->morphMany(CommunityUpvote::class, 'upvoteable');
+    }
+
+    public function moderationReports(): MorphMany
+    {
+        return $this->morphMany(ModerationReport::class, 'reportable');
+    }
+
+    public function editHistories(): MorphMany
+    {
+        return $this->morphMany(PostEditHistory::class, 'editable');
     }
 }

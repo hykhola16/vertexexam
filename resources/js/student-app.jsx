@@ -76,6 +76,8 @@ import {
     clearBootstrapCache,
     completePractice,
     createDoubt,
+    deleteDoubt,
+    deleteReply,
     createReply,
     loadMockAttempt,
     loadBootstrap,
@@ -88,8 +90,11 @@ import {
     startPractice,
     submitMock,
     sendAiMessage,
+    toggleCommunityDownvote,
     toggleCommunityUpvote,
     toggleSolved,
+    updateDoubt,
+    updateReply,
     updateStudentPassword,
     updateProfile,
     logoutStudent,
@@ -307,6 +312,15 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
     };
 }
 
+function appendClientAssetVersion(url, version = Date.now()) {
+    if (!url) {
+        return '';
+    }
+
+    const separator = url.includes('?') ? '&' : '?';
+    return `${url}${separator}refresh=${version}`;
+}
+
 function StudentApp() {
     const [bootstrap, setBootstrap] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -341,6 +355,7 @@ function StudentApp() {
 
         const data = await loadBootstrap({ force });
         setBootstrap(data);
+        return data;
     };
 
     useEffect(() => {
@@ -457,6 +472,23 @@ function StudentApp() {
 }
 
 function useCommunityStore(setNotice) {
+    const emptyComposerState = {
+        title: '',
+        description: '',
+        tags: [],
+        image: null,
+        imagePreview: '',
+        existingImageUrl: '',
+        removeImage: false,
+        tagSearch: '',
+    };
+    const emptyReplyDraft = {
+        text: '',
+        image: null,
+        imagePreview: '',
+        existingImageUrl: '',
+        removeImage: false,
+    };
     const [items, setItems] = useState([]);
     const [pagination, setPagination] = useState({ currentPage: 1, nextPage: 1, hasMore: true, limit: 10 });
     const [loading, setLoading] = useState(true);
@@ -469,23 +501,14 @@ function useCommunityStore(setNotice) {
     const [showFilters, setShowFilters] = useState(false);
     const [composerOpen, setComposerOpen] = useState(false);
     const [composerBusy, setComposerBusy] = useState(false);
-    const [composer, setComposer] = useState({
-        title: '',
-        description: '',
-        tags: [],
-        image: null,
-        imagePreview: '',
-        tagSearch: '',
-    });
+    const [composer, setComposer] = useState(emptyComposerState);
     const [thread, setThread] = useState(null);
     const [threadLoading, setThreadLoading] = useState(false);
     const [threadSort, setThreadSort] = useState('top');
-    const [replyDraft, setReplyDraft] = useState({
-        text: '',
-        image: null,
-        imagePreview: '',
-    });
+    const [replyDraft, setReplyDraft] = useState(emptyReplyDraft);
     const [replyBusy, setReplyBusy] = useState(false);
+    const [editingDoubtId, setEditingDoubtId] = useState(null);
+    const [editingReplyId, setEditingReplyId] = useState(null);
 
     useEffect(() => {
         const timeout = setTimeout(() => setDebouncedQuery(query.trim()), 300);
@@ -552,22 +575,69 @@ function useCommunityStore(setNotice) {
 
     const closeThread = () => {
         setThread(null);
-        setReplyDraft({ text: '', image: null, imagePreview: '' });
+        setReplyDraft(emptyReplyDraft);
+        setEditingReplyId(null);
         setThreadSort('top');
     };
 
-    const toggleUpvote = async ({ doubtId = null, replyId = null }) => {
+    const resetComposer = () => {
+        setComposer(emptyComposerState);
+        setEditingDoubtId(null);
+    };
+
+    const closeComposer = () => {
+        setComposerOpen(false);
+        resetComposer();
+    };
+
+    const startEditDoubt = (doubt) => {
+        setEditingDoubtId(String(doubt.id));
+        setComposer({
+            title: doubt.title || '',
+            description: doubt.description || '',
+            tags: Array.isArray(doubt.tags) ? doubt.tags : [],
+            image: null,
+            imagePreview: doubt.imageUrl || '',
+            existingImageUrl: doubt.imageUrl || '',
+            removeImage: false,
+            tagSearch: '',
+        });
+        setComposerOpen(true);
+    };
+
+    const startEditReply = (reply) => {
+        setEditingReplyId(String(reply.id));
+        setReplyDraft({
+            text: reply.text || '',
+            image: null,
+            imagePreview: reply.imageUrl || '',
+            existingImageUrl: reply.imageUrl || '',
+            removeImage: false,
+        });
+    };
+
+    const cancelReplyEdit = () => {
+        setEditingReplyId(null);
+        setReplyDraft(emptyReplyDraft);
+    };
+
+    const toggleVote = async ({ doubtId = null, replyId = null, voteType = 'upvote' }) => {
         const feedTargetId = doubtId ? String(doubtId) : thread?.doubt?.id;
         let previousDoubt = null;
         let previousReply = null;
+        const isUpvote = voteType === 'upvote';
 
         if (doubtId) {
             updateFeedItem(doubtId, (item) => {
                 previousDoubt = item;
+                const nextHasUpvoted = isUpvote ? !item.hasUpvoted : false;
+                const nextHasDownvoted = isUpvote ? false : !item.hasDownvoted;
                 return {
                     ...item,
-                    hasUpvoted: !item.hasUpvoted,
-                    upvotesCount: item.upvotesCount + (item.hasUpvoted ? -1 : 1),
+                    hasUpvoted: nextHasUpvoted,
+                    hasDownvoted: nextHasDownvoted,
+                    upvotesCount: Math.max(0, item.upvotesCount + (item.hasUpvoted ? -1 : 0) + (nextHasUpvoted ? 1 : 0)),
+                    downvotesCount: Math.max(0, (item.downvotesCount || 0) + (item.hasDownvoted ? -1 : 0) + (nextHasDownvoted ? 1 : 0)),
                 };
             });
 
@@ -577,13 +647,17 @@ function useCommunityStore(setNotice) {
                 }
 
                 previousDoubt = previousDoubt || current.doubt;
+                const nextHasUpvoted = isUpvote ? !current.doubt.hasUpvoted : false;
+                const nextHasDownvoted = isUpvote ? false : !current.doubt.hasDownvoted;
 
                 return {
                     ...current,
                     doubt: {
                         ...current.doubt,
-                        hasUpvoted: !current.doubt.hasUpvoted,
-                        upvotesCount: current.doubt.upvotesCount + (current.doubt.hasUpvoted ? -1 : 1),
+                        hasUpvoted: nextHasUpvoted,
+                        hasDownvoted: nextHasDownvoted,
+                        upvotesCount: Math.max(0, current.doubt.upvotesCount + (current.doubt.hasUpvoted ? -1 : 0) + (nextHasUpvoted ? 1 : 0)),
+                        downvotesCount: Math.max(0, (current.doubt.downvotesCount || 0) + (current.doubt.hasDownvoted ? -1 : 0) + (nextHasDownvoted ? 1 : 0)),
                     },
                 };
             });
@@ -601,11 +675,15 @@ function useCommunityStore(setNotice) {
                         }
 
                         previousReply = reply;
+                        const nextHasUpvoted = isUpvote ? !reply.hasUpvoted : false;
+                        const nextHasDownvoted = isUpvote ? false : !reply.hasDownvoted;
 
                         return {
                             ...reply,
-                            hasUpvoted: !reply.hasUpvoted,
-                            upvotesCount: reply.upvotesCount + (reply.hasUpvoted ? -1 : 1),
+                            hasUpvoted: nextHasUpvoted,
+                            hasDownvoted: nextHasDownvoted,
+                            upvotesCount: Math.max(0, reply.upvotesCount + (reply.hasUpvoted ? -1 : 0) + (nextHasUpvoted ? 1 : 0)),
+                            downvotesCount: Math.max(0, (reply.downvotesCount || 0) + (reply.hasDownvoted ? -1 : 0) + (nextHasDownvoted ? 1 : 0)),
                         };
                     }),
                 };
@@ -613,7 +691,7 @@ function useCommunityStore(setNotice) {
         }
 
         try {
-            const data = await toggleCommunityUpvote({
+            const data = await (isUpvote ? toggleCommunityUpvote : toggleCommunityDownvote)({
                 doubt_id: doubtId || undefined,
                 reply_id: replyId || undefined,
             });
@@ -622,7 +700,9 @@ function useCommunityStore(setNotice) {
                 updateFeedItem(feedTargetId, (item) => ({
                     ...item,
                     hasUpvoted: data.hasUpvoted,
+                    hasDownvoted: data.hasDownvoted,
                     upvotesCount: data.upvotesCount,
+                    downvotesCount: data.downvotesCount,
                 }));
 
                 setThread((current) => current?.doubt?.id === feedTargetId ? {
@@ -630,7 +710,9 @@ function useCommunityStore(setNotice) {
                     doubt: {
                         ...current.doubt,
                         hasUpvoted: data.hasUpvoted,
+                        hasDownvoted: data.hasDownvoted,
                         upvotesCount: data.upvotesCount,
+                        downvotesCount: data.downvotesCount,
                     },
                 } : current);
             }
@@ -641,7 +723,9 @@ function useCommunityStore(setNotice) {
                     replies: current.replies.map((reply) => reply.id === data.targetId ? {
                         ...reply,
                         hasUpvoted: data.hasUpvoted,
+                        hasDownvoted: data.hasDownvoted,
                         upvotesCount: data.upvotesCount,
+                        downvotesCount: data.downvotesCount,
                     } : reply),
                 } : current);
             }
@@ -664,6 +748,9 @@ function useCommunityStore(setNotice) {
             setNotice(error?.response?.data?.message || error.message || 'Unable to update vote.');
         }
     };
+
+    const toggleUpvote = (payload) => toggleVote({ ...payload, voteType: 'upvote' });
+    const toggleDownvote = (payload) => toggleVote({ ...payload, voteType: 'downvote' });
 
     const toggleSolvedState = async (doubtId) => {
         let previous = null;
@@ -711,30 +798,89 @@ function useCommunityStore(setNotice) {
         }
     };
 
+    const removeDoubt = async (doubtId) => {
+        const confirmed = window.confirm('Delete this post? This action cannot be undone.');
+        if (!confirmed) {
+            return;
+        }
+
+        try {
+            await deleteDoubt(doubtId);
+            setItems((current) => current.filter((item) => item.id !== String(doubtId)));
+            setThread((current) => current?.doubt?.id === String(doubtId) ? null : current);
+            setReplyDraft(emptyReplyDraft);
+            setEditingReplyId(null);
+            setNotice('Post deleted.');
+        } catch (error) {
+            setNotice(error?.response?.data?.message || error.message || 'Unable to delete post.');
+        }
+    };
+
+    const removeReply = async (replyId) => {
+        const confirmed = window.confirm('Delete this reply? This action cannot be undone.');
+        if (!confirmed) {
+            return;
+        }
+
+        const currentDoubtId = thread?.doubt?.id || null;
+
+        try {
+            await deleteReply(replyId);
+            setThread((current) => current ? {
+                ...current,
+                replies: current.replies.filter((reply) => reply.id !== String(replyId)),
+            } : current);
+            if (currentDoubtId) {
+                updateFeedItem(currentDoubtId, (item) => ({
+                    ...item,
+                    repliesCount: Math.max(0, Number(item.repliesCount || 0) - 1),
+                }));
+            }
+            if (editingReplyId === String(replyId)) {
+                setReplyDraft(emptyReplyDraft);
+                setEditingReplyId(null);
+            }
+            setNotice('Reply deleted.');
+        } catch (error) {
+            setNotice(error?.response?.data?.message || error.message || 'Unable to delete reply.');
+        }
+    };
+
     const submitDoubt = async () => {
-        const tempId = `temp-doubt-${Date.now()}`;
-        const optimisticItem = {
-            id: tempId,
-            userId: 'self',
-            title: composer.title.trim(),
-            description: composer.description.trim(),
-            imageUrl: composer.imagePreview || '',
-            tags: composer.tags,
-            upvotesCount: 0,
-            repliesCount: 0,
-            isSolved: false,
-            createdAt: new Date().toISOString(),
-            hasUpvoted: false,
-            canMarkSolved: true,
-            user: {
-                id: 'self',
-                name: 'You',
-                avatar: null,
-            },
-        };
+        if (editingDoubtId) {
+            setComposerBusy(true);
+
+            try {
+                const payload = new FormData();
+                payload.append('title', composer.title.trim());
+                payload.append('description', composer.description.trim());
+                composer.tags.forEach((tag, index) => payload.append(`tags[${index}]`, tag));
+                if (composer.image) {
+                    payload.append('image', composer.image);
+                } else if (composer.removeImage) {
+                    payload.append('remove_image', '1');
+                }
+
+                const data = await updateDoubt(editingDoubtId, payload);
+                if (data.doubt) {
+                    updateFeedItem(editingDoubtId, () => data.doubt);
+                }
+                setThread((current) => current?.doubt?.id === String(editingDoubtId) ? {
+                    ...current,
+                    doubt: data.doubt,
+                } : current);
+                closeComposer();
+                setNotice(data.message || 'Post updated.');
+            } catch (error) {
+                setNotice(error?.response?.data?.message || error.message || 'Unable to update post.');
+            } finally {
+                setComposerBusy(false);
+            }
+
+            return;
+        }
 
         setComposerBusy(true);
-        setItems((current) => [optimisticItem, ...current]);
 
         try {
             const payload = new FormData();
@@ -746,19 +892,12 @@ function useCommunityStore(setNotice) {
             }
 
             const data = await createDoubt(payload);
-            replaceTempItem(tempId, data.doubt);
-            setComposerOpen(false);
-            setComposer({
-                title: '',
-                description: '',
-                tags: [],
-                image: null,
-                imagePreview: '',
-                tagSearch: '',
-            });
-            setNotice('Doubt posted to community.');
+            closeComposer();
+            if (data.published) {
+                await fetchFeed({ page: 1, append: false });
+            }
+            setNotice(data.message || 'Post published');
         } catch (error) {
-            setItems((current) => current.filter((item) => item.id !== tempId));
             setNotice(error?.response?.data?.message || error.message || 'Unable to post doubt.');
         } finally {
             setComposerBusy(false);
@@ -768,29 +907,36 @@ function useCommunityStore(setNotice) {
     const submitReply = async () => {
         if (!thread) return;
 
-        const tempId = `temp-reply-${Date.now()}`;
-        const optimisticReply = {
-            id: tempId,
-            doubtId: thread.doubt.id,
-            userId: 'self',
-            text: replyDraft.text.trim(),
-            imageUrl: replyDraft.imagePreview || '',
-            upvotesCount: 0,
-            createdAt: new Date().toISOString(),
-            hasUpvoted: false,
-            user: {
-                id: 'self',
-                name: 'You',
-                avatar: null,
-            },
-        };
+        if (editingReplyId) {
+            setReplyBusy(true);
+
+            try {
+                const payload = new FormData();
+                payload.append('text', replyDraft.text.trim());
+                if (replyDraft.image) {
+                    payload.append('image', replyDraft.image);
+                } else if (replyDraft.removeImage) {
+                    payload.append('remove_image', '1');
+                }
+
+                const data = await updateReply(editingReplyId, payload);
+                setThread((current) => current ? {
+                    ...current,
+                    replies: current.replies.map((reply) => reply.id === String(editingReplyId) ? data.reply : reply),
+                } : current);
+                setReplyDraft(emptyReplyDraft);
+                setEditingReplyId(null);
+                setNotice(data.message || 'Reply updated.');
+            } catch (error) {
+                setNotice(error?.response?.data?.message || error.message || 'Unable to update reply.');
+            } finally {
+                setReplyBusy(false);
+            }
+
+            return;
+        }
 
         setReplyBusy(true);
-        setThread((current) => current ? {
-            ...current,
-            replies: [optimisticReply, ...current.replies],
-        } : current);
-        updateFeedItem(thread.doubt.id, (item) => ({ ...item, repliesCount: item.repliesCount + 1 }));
 
         try {
             const payload = new FormData();
@@ -801,17 +947,16 @@ function useCommunityStore(setNotice) {
             }
 
             const data = await createReply(payload);
-            setThread((current) => current ? {
-                ...current,
-                replies: current.replies.map((reply) => reply.id === tempId ? data.reply : reply),
-            } : current);
-            setReplyDraft({ text: '', image: null, imagePreview: '' });
+            if (data.published && data.reply) {
+                setThread((current) => current ? {
+                    ...current,
+                    replies: [data.reply, ...current.replies],
+                } : current);
+                updateFeedItem(thread.doubt.id, (item) => ({ ...item, repliesCount: item.repliesCount + 1 }));
+            }
+            setReplyDraft(emptyReplyDraft);
+            setNotice(data.message || 'Reply published');
         } catch (error) {
-            setThread((current) => current ? {
-                ...current,
-                replies: current.replies.filter((reply) => reply.id !== tempId),
-            } : current);
-            updateFeedItem(thread.doubt.id, (item) => ({ ...item, repliesCount: Math.max(0, item.repliesCount - 1) }));
             setNotice(error?.response?.data?.message || error.message || 'Unable to send reply.');
         } finally {
             setReplyBusy(false);
@@ -834,9 +979,12 @@ function useCommunityStore(setNotice) {
         setShowFilters,
         composerOpen,
         setComposerOpen,
+        closeComposer,
         composer,
         setComposer,
         composerBusy,
+        editingDoubtId,
+        startEditDoubt,
         thread,
         threadLoading,
         openThread,
@@ -844,13 +992,19 @@ function useCommunityStore(setNotice) {
         loadMore,
         retry: () => fetchFeed({ page: 1, append: false }),
         toggleUpvote,
+        toggleDownvote,
         toggleSolvedState,
+        removeDoubt,
         submitDoubt,
         threadSort,
         setThreadSort,
         replyDraft,
         setReplyDraft,
         replyBusy,
+        editingReplyId,
+        startEditReply,
+        cancelReplyEdit,
+        removeReply,
         submitReply,
     };
 }
@@ -943,6 +1097,24 @@ function getAttemptStatusLabel(scorePercent, delta) {
     if (delta > 2) return { label: 'Improving', tone: 'success', icon: 'trending-up-outline' };
     if (delta < -2) return { label: 'Needs Work', tone: 'danger', icon: 'trending-down-outline' };
     return { label: 'Stable', tone: 'warning', icon: 'remove-outline' };
+}
+
+function getBackendAttemptStatusLabel(label) {
+    const normalized = String(label || '').trim().toLowerCase();
+
+    if (normalized === 'improving') {
+        return { label: 'Improving', tone: 'success', icon: 'trending-up-outline' };
+    }
+
+    if (normalized === 'needs work' || normalized === 'needs focus') {
+        return { label: 'Needs Work', tone: 'danger', icon: 'trending-down-outline' };
+    }
+
+    if (normalized === 'stable') {
+        return { label: 'Stable', tone: 'warning', icon: 'remove-outline' };
+    }
+
+    return null;
 }
 
 function getInitials(name = '') {
@@ -1239,8 +1411,8 @@ function AppScaffold(props) {
                             })))}
                         />
                     } />
-                    <Route path="/community" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} />} />
-                    <Route path="/progress" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} />} />
+                    <Route path="/community" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} />} />
+                    <Route path="/progress" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} />} />
                     <Route path="/profile" element={
                         <ProfilePage
                             bootstrap={bootstrap}
@@ -1252,7 +1424,7 @@ function AppScaffold(props) {
                                 await updateProfile(payload, {
                                     onUploadProgress: options.onProgress,
                                 });
-                                await refreshBootstrap(true);
+                                return refreshBootstrap(true);
                             }}
                             onChangePassword={async (payload) => {
                                 await updateStudentPassword(payload);
@@ -2275,6 +2447,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const mentorLock = trialExperience?.mentor_lock || {};
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
+    const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
     const unreadCount = bootstrap.notifications?.length ?? 0;
     const ThemeIcon = theme === 'light' ? Moon : Sun;
 
@@ -4532,7 +4705,7 @@ function buildResolvedMockAttempts(previousAttempts) {
         const scorePercent = getAttemptScorePercent(attempt);
         const nextScore = ordered.slice(index + 1).map(getAttemptScorePercent).find((value) => value !== null);
         const delta = scorePercent !== null && nextScore !== undefined ? scorePercent - nextScore : 0;
-        const status = getAttemptStatusLabel(scorePercent, delta);
+        const status = getBackendAttemptStatusLabel(attempt?.trend) || getAttemptStatusLabel(scorePercent, delta);
         const typeLabel = getMockAttemptTypeLabel(attempt);
         const dateLabel = attempt?.date || 'Recent attempt';
 
@@ -5339,17 +5512,20 @@ function RevisionPage({ bootstrap, busy, onStartRevision }) {
     );
 }
 
-function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme }) {
+function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, onOpenUpgrade }) {
     const loadMoreRef = useRef(null);
     const composerImageRef = useRef(null);
     const replyImageRef = useRef(null);
     const filterBarRef = useRef(null);
+    const [viewerImageUrl, setViewerImageUrl] = useState('');
+    const [writeLockOpen, setWriteLockOpen] = useState(false);
     const ThemeIcon = theme === 'light' ? Moon : Sun;
     const branding = bootstrap?.platform?.branding || null;
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap?.user?.name || 'Vertex Exam').slice(0, 1);
     const unreadCount = Number(bootstrap?.notifications?.length || 0);
     const firstName = bootstrap?.user?.name?.split(' ')?.[0] || 'Student';
+    const canWriteCommunity = `${bootstrap?.user?.plan_type || ''}`.trim().toLowerCase() === 'premium';
 
     const filteredTags = useMemo(() => communityTagOptions.filter((tag) => tag.toLowerCase().includes(community.composer.tagSearch.trim().toLowerCase())), [community.composer.tagSearch]);
     const visibleCommunityItems = useMemo(() => community.items.filter(isMeaningfulCommunityPost), [community.items]);
@@ -5390,6 +5566,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
             ...current,
             image: file,
             imagePreview: URL.createObjectURL(file),
+            removeImage: false,
         }));
     };
 
@@ -5401,6 +5578,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
             ...current,
             image: file,
             imagePreview: URL.createObjectURL(file),
+            removeImage: false,
         }));
     };
 
@@ -5411,6 +5589,11 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                 ? current.tags.filter((item) => item !== tag)
                 : [...current.tags, tag],
         }));
+    };
+    const requestCommunityWriteAccess = () => setWriteLockOpen(true);
+    const handleManageCommunityPlan = () => {
+        setWriteLockOpen(false);
+        onOpenUpgrade?.('Manage your Plan to use this feature.');
     };
 
     return (
@@ -5493,7 +5676,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                     <h2 className="ve-community-ask-banner__title">Have a doubt? Ask the community</h2>
                                     <p className="ve-community-ask-banner__subtitle">Get answers from students &amp; experts and clear your concepts.</p>
                                 </div>
-                                <button type="button" className="ve-community-ask-banner__button" onClick={() => community.setComposerOpen(true)}>
+                                <button type="button" className="ve-community-ask-banner__button" onClick={canWriteCommunity ? () => community.setComposerOpen(true) : requestCommunityWriteAccess}>
                                     <Pencil className="h-4 w-4" />
                                     <span>Ask Doubt</span>
                                 </button>
@@ -5521,7 +5704,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                         <UsersRound className="ve-community-state__illustration" />
                                         <p className="ve-community-state__title">No doubts yet</p>
                                         <p className="ve-community-state__copy">Ask the community and get help.</p>
-                                        <button type="button" className="ve-community-state__button" onClick={() => community.setComposerOpen(true)}>Ask Doubt</button>
+                                        <button type="button" className="ve-community-state__button" onClick={canWriteCommunity ? () => community.setComposerOpen(true) : requestCommunityWriteAccess}>Ask Doubt</button>
                                     </div>
                                 )}
 
@@ -5531,6 +5714,11 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                         doubt={doubt}
                                         onOpen={() => community.openThread(doubt.id, community.threadSort)}
                                         onUpvote={() => community.toggleUpvote({ doubtId: doubt.id })}
+                                        onDownvote={() => community.toggleDownvote({ doubtId: doubt.id })}
+                                        onEdit={doubt.canEdit ? () => community.startEditDoubt(doubt) : null}
+                                        onDelete={doubt.canDelete ? () => community.removeDoubt(doubt.id) : null}
+                                        onToggleSolved={doubt.canMarkSolved ? () => community.toggleSolvedState(doubt.id) : null}
+                                        onOpenImage={setViewerImageUrl}
                                     />
                                 ))}
 
@@ -5551,7 +5739,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                 </div>
                                 <h3 className="ve-community-side-card__title">Ask your doubt</h3>
                                 <p className="ve-community-side-card__copy">Post a clear question with tags and optional image to get faster answers.</p>
-                                <button type="button" className="ve-community-side-card__cta" onClick={() => community.setComposerOpen(true)}>Ask Doubt</button>
+                                <button type="button" className="ve-community-side-card__cta" onClick={canWriteCommunity ? () => community.setComposerOpen(true) : requestCommunityWriteAccess}>Ask Doubt</button>
                             </section>
 
                             {showDesktopInsights ? (
@@ -5640,8 +5828,12 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                         doubt={community.thread.doubt}
                                         expanded
                                         onUpvote={() => community.toggleUpvote({ doubtId: community.thread.doubt.id })}
+                                        onDownvote={() => community.toggleDownvote({ doubtId: community.thread.doubt.id })}
                                         onOpen={null}
+                                        onEdit={community.thread.doubt.canEdit ? () => community.startEditDoubt(community.thread.doubt) : null}
+                                        onDelete={community.thread.doubt.canDelete ? () => community.removeDoubt(community.thread.doubt.id) : null}
                                         onToggleSolved={community.thread.doubt.canMarkSolved ? () => community.toggleSolvedState(community.thread.doubt.id) : null}
+                                        onOpenImage={setViewerImageUrl}
                                     />
 
                                     <div className="ve-community-thread__toolbar">
@@ -5665,6 +5857,10 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                                 key={reply.id}
                                                 reply={reply}
                                                 onUpvote={() => community.toggleUpvote({ replyId: reply.id })}
+                                                onDownvote={() => community.toggleDownvote({ replyId: reply.id })}
+                                                onEdit={reply.canEdit ? () => community.startEditReply(reply) : null}
+                                                onDelete={reply.canDelete ? () => community.removeReply(reply.id) : null}
+                                                onOpenImage={setViewerImageUrl}
                                             />
                                         )) : (
                                             <div className="ve-community-thread__empty">No replies yet. Be the first one to help.</div>
@@ -5674,30 +5870,52 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                             )}
                         </div>
 
-                        <div className="community-replybar">
-                            <input
-                                value={community.replyDraft.text}
-                                onChange={(event) => community.setReplyDraft((current) => ({ ...current, text: event.target.value }))}
-                                className="community-replybar__input"
-                                placeholder="Write a reply"
-                            />
-                            <button type="button" className="community-replybar__icon" onClick={() => replyImageRef.current?.click()} aria-label="Attach image">
-                                <ImagePlus className="h-5 w-5" />
-                            </button>
-                            <button
-                                type="button"
-                                className="community-replybar__send"
-                                onClick={community.submitReply}
-                                disabled={community.replyBusy || !community.replyDraft.text.trim()}
-                            >
-                                <Send className="h-4 w-4" />
-                            </button>
-                            <input ref={replyImageRef} type="file" accept="image/*" className="hidden" onChange={onReplyImageChange} />
-                        </div>
-                        {community.replyDraft.imagePreview && (
+                        {canWriteCommunity ? (
+                            <div className="community-replybar">
+                                <input
+                                    value={community.replyDraft.text}
+                                    onChange={(event) => community.setReplyDraft((current) => ({ ...current, text: event.target.value }))}
+                                    className="community-replybar__input"
+                                    placeholder={community.editingReplyId ? 'Edit your reply' : 'Write a reply'}
+                                />
+                                <button type="button" className="community-replybar__icon" onClick={() => replyImageRef.current?.click()} aria-label="Attach image">
+                                    <ImagePlus className="h-5 w-5" />
+                                </button>
+                                <button
+                                    type="button"
+                                    className="community-replybar__send"
+                                    onClick={community.submitReply}
+                                    disabled={community.replyBusy || !community.replyDraft.text.trim()}
+                                >
+                                    <Send className="h-4 w-4" />
+                                    <span>{community.replyBusy ? (community.editingReplyId ? 'Saving...' : 'Sending...') : (community.editingReplyId ? 'Save' : 'Reply')}</span>
+                                </button>
+                                {community.editingReplyId ? (
+                                    <button type="button" className="community-replybar__cancel" onClick={community.cancelReplyEdit}>
+                                        <span>Cancel</span>
+                                    </button>
+                                ) : null}
+                                <input ref={replyImageRef} type="file" accept="image/*" className="hidden" onChange={onReplyImageChange} />
+                            </div>
+                        ) : (
+                            <div className="community-replybar community-replybar--locked">
+                                <button type="button" className="community-replybar__gate" onClick={requestCommunityWriteAccess}>Answer</button>
+                            </div>
+                        )}
+                        {canWriteCommunity && community.replyDraft.imagePreview && (
                             <div className="community-replybar__preview">
                                 <img src={community.replyDraft.imagePreview} alt="Reply attachment preview" className="community-sheet__preview-image" />
-                                <button type="button" className="community-sheet__remove" onClick={() => community.setReplyDraft({ text: community.replyDraft.text, image: null, imagePreview: '' })}>
+                                <button
+                                    type="button"
+                                    className="community-sheet__remove"
+                                    onClick={() => community.setReplyDraft((current) => ({
+                                        ...current,
+                                        image: null,
+                                        imagePreview: '',
+                                        existingImageUrl: '',
+                                        removeImage: true,
+                                    }))}
+                                >
                                     <X className="h-4 w-4" />
                                 </button>
                             </div>
@@ -5706,14 +5924,14 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                 </div>
             )}
 
-            {community.composerOpen && (
+            {community.composerOpen && canWriteCommunity && (
                 <div className="community-sheet">
-                    <div className="community-sheet__backdrop" onClick={() => community.setComposerOpen(false)} />
+                    <div className="community-sheet__backdrop" onClick={community.closeComposer} />
                     <div className="community-sheet__panel">
                         <div className="community-sheet__topbar">
                             <span className="community-sheet__topbar-side" aria-hidden="true" />
-                            <h2 className="community-sheet__title">Ask a Doubt</h2>
-                            <button type="button" className="community-sheet__close" onClick={() => community.setComposerOpen(false)} aria-label="Close ask a doubt">
+                            <h2 className="community-sheet__title">{community.editingDoubtId ? 'Edit Post' : 'Ask a Doubt'}</h2>
+                            <button type="button" className="community-sheet__close" onClick={community.closeComposer} aria-label="Close ask a doubt">
                                 <X className="h-5 w-5" />
                             </button>
                         </div>
@@ -5733,7 +5951,13 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                             className="community-sheet__remove"
                                             onClick={(event) => {
                                                 event.stopPropagation();
-                                                community.setComposer((current) => ({ ...current, image: null, imagePreview: '' }));
+                                                community.setComposer((current) => ({
+                                                    ...current,
+                                                    image: null,
+                                                    imagePreview: '',
+                                                    existingImageUrl: '',
+                                                    removeImage: true,
+                                                }));
                                             }}
                                         >
                                             <X className="h-4 w-4" />
@@ -5791,7 +6015,37 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                                 disabled={community.composerBusy || !community.composer.title.trim() || !community.composer.description.trim()}
                                 onClick={community.submitDoubt}
                             >
-                                {community.composerBusy ? 'Posting...' : 'Post Doubt'}
+                                {community.composerBusy ? (community.editingDoubtId ? 'Saving...' : 'Posting...') : (community.editingDoubtId ? 'Save Changes' : 'Post Doubt')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {viewerImageUrl && (
+                <div className="ve-community-image-viewer">
+                    <button type="button" className="ve-community-image-viewer__backdrop" onClick={() => setViewerImageUrl('')} aria-label="Close image preview" />
+                    <div className="ve-community-image-viewer__panel">
+                        <button type="button" className="ve-community-image-viewer__close" onClick={() => setViewerImageUrl('')} aria-label="Close image preview">
+                            <X className="h-5 w-5" />
+                        </button>
+                        <img src={viewerImageUrl} alt="Community attachment" className="ve-community-image-viewer__image" />
+                    </div>
+                </div>
+            )}
+
+            {writeLockOpen && (
+                <div className="ve-profile-modal">
+                    <div className="ve-profile-modal__backdrop" onClick={() => setWriteLockOpen(false)} />
+                    <div className="ve-profile-modal__panel">
+                        <h3 className="ve-profile-modal__title">Manage Plan</h3>
+                        <p className="ve-profile-modal__copy">Manage your Plan to use this feature.</p>
+                        <div className="ve-profile-modal__actions">
+                            <button type="button" className="ve-profile-modal__button is-cancel" onClick={() => setWriteLockOpen(false)}>
+                                Not now
+                            </button>
+                            <button type="button" className="ve-profile-modal__button is-primary" onClick={handleManageCommunityPlan}>
+                                Manage Plan
                             </button>
                         </div>
                     </div>
@@ -5801,7 +6055,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
     );
 }
 
-function CommunityDoubtCard({ doubt, onOpen, onUpvote, onToggleSolved, expanded = false }) {
+function CommunityDoubtCard({ doubt, onOpen, onUpvote, onDownvote, onToggleSolved, onOpenImage, onEdit, onDelete, expanded = false }) {
     const metaTags = getCommunityVisibleTags(doubt, expanded ? 6 : 3);
     const status = getCommunityStatus(doubt);
     const title = getCommunityTitle(doubt);
@@ -5810,6 +6064,8 @@ function CommunityDoubtCard({ doubt, onOpen, onUpvote, onToggleSolved, expanded 
     const voteCount = Number(doubt?.upvotesCount || 0);
     const replyCount = Number(doubt?.repliesCount || 0);
     const userName = doubt?.user?.name || 'Community Member';
+    const [menuOpen, setMenuOpen] = useState(false);
+    const hasMenu = Boolean(onEdit || onDelete || onToggleSolved);
 
     return (
         <article className={clsx('ve-community-card', doubt.imageUrl && !expanded && 'has-thumb', expanded && 'is-expanded')}>
@@ -5823,9 +6079,28 @@ function CommunityDoubtCard({ doubt, onOpen, onUpvote, onToggleSolved, expanded 
                 </div>
                 <div className="ve-community-card__header-actions">
                     <span className={clsx('ve-community-card__status', `is-${status.tone}`)}>{status.label}</span>
-                    <button type="button" className="ve-community-card__menu" aria-label="More">
-                        <MoreHorizontal className="h-5 w-5" />
-                    </button>
+                    {hasMenu ? (
+                        <div className="ve-community-card__menu-wrap">
+                            <button
+                                type="button"
+                                className="ve-community-card__menu"
+                                aria-label="More"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    setMenuOpen((current) => !current);
+                                }}
+                            >
+                                <MoreHorizontal className="h-5 w-5" />
+                            </button>
+                            {menuOpen ? (
+                                <div className="ve-community-card__menu-popover" onClick={(event) => event.stopPropagation()}>
+                                    {onEdit ? <button type="button" className="ve-community-card__menu-item" onClick={() => { setMenuOpen(false); onEdit(); }}>Edit</button> : null}
+                                    {onToggleSolved ? <button type="button" className="ve-community-card__menu-item" onClick={() => { setMenuOpen(false); onToggleSolved(); }}>{doubt.isSolved ? 'Mark Unsolved' : 'Mark Solved'}</button> : null}
+                                    {onDelete ? <button type="button" className="ve-community-card__menu-item is-danger" onClick={() => { setMenuOpen(false); onDelete(); }}>Delete</button> : null}
+                                </div>
+                            ) : null}
+                        </div>
+                    ) : null}
                 </div>
             </div>
 
@@ -5846,12 +6121,32 @@ function CommunityDoubtCard({ doubt, onOpen, onUpvote, onToggleSolved, expanded 
 
                 {!expanded && doubt.imageUrl ? (
                     <div className="ve-community-card__thumb-wrap">
-                        <img src={doubt.imageUrl} alt={title} className="ve-community-card__thumb" />
+                        <button
+                            type="button"
+                            className="ve-community-card__image-button ve-community-card__image-button--thumb"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onOpenImage?.(doubt.imageUrl);
+                            }}
+                            aria-label="Open image preview"
+                        >
+                            <img src={doubt.imageUrl} alt={title} className="ve-community-card__thumb" />
+                        </button>
                     </div>
                 ) : null}
 
                 {expanded && doubt.imageUrl ? (
-                    <img src={doubt.imageUrl} alt={title} className="ve-community-card__image" />
+                    <button
+                        type="button"
+                        className="ve-community-card__image-button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onOpenImage?.(doubt.imageUrl);
+                        }}
+                        aria-label="Open image preview"
+                    >
+                        <img src={doubt.imageUrl} alt={title} className="ve-community-card__image" />
+                    </button>
                 ) : null}
             </div>
 
@@ -5860,10 +6155,9 @@ function CommunityDoubtCard({ doubt, onOpen, onUpvote, onToggleSolved, expanded 
                     <TrendingUp className="ve-community-card__metric-icon" />
                     <span>{voteCount}</span>
                 </button>
-                <span className="ve-community-card__metric ve-community-card__metric--passive">
+                <button type="button" className={clsx('ve-community-card__metric', doubt.hasDownvoted && 'is-active')} onClick={onDownvote}>
                     <TrendingDown className="ve-community-card__metric-icon" />
-                    <span>Down</span>
-                </span>
+                </button>
                 <span className="ve-community-card__metric ve-community-card__metric--passive">
                     <MessageSquare className="ve-community-card__metric-icon" />
                     <span>{replyCount} Answers</span>
@@ -5873,7 +6167,7 @@ function CommunityDoubtCard({ doubt, onOpen, onUpvote, onToggleSolved, expanded 
 
                 {onToggleSolved ? (
                     <button type="button" className="ve-community-card__open-button ve-community-card__open-button--ghost" onClick={onToggleSolved}>
-                        Mark Solved
+                        {doubt.isSolved ? 'Mark Unsolved' : 'Mark Solved'}
                     </button>
                 ) : null}
 
@@ -5887,25 +6181,59 @@ function CommunityDoubtCard({ doubt, onOpen, onUpvote, onToggleSolved, expanded 
     );
 }
 
-function CommunityReplyCard({ reply, onUpvote }) {
+function CommunityReplyCard({ reply, onUpvote, onDownvote, onOpenImage, onEdit, onDelete }) {
     const userName = reply?.user?.name || 'Community Member';
+    const [menuOpen, setMenuOpen] = useState(false);
+    const hasMenu = Boolean(onEdit || onDelete);
 
     return (
         <article className="ve-community-reply">
             <div className="ve-community-reply__header">
-                <div className="ve-community-reply__avatar">{getInitials(userName)}</div>
-                <div className="ve-community-reply__meta">
-                    <p className="ve-community-reply__name">{userName}</p>
-                    <p className="ve-community-reply__time">{formatRelativeTime(reply.createdAt)}</p>
+                <div className="ve-community-reply__header-main">
+                    <div className="ve-community-reply__avatar">{getInitials(userName)}</div>
+                    <div className="ve-community-reply__meta">
+                        <p className="ve-community-reply__name">{userName}</p>
+                        <p className="ve-community-reply__time">{formatRelativeTime(reply.createdAt)}</p>
+                    </div>
                 </div>
+                {hasMenu ? (
+                    <div className="ve-community-card__menu-wrap">
+                        <button
+                            type="button"
+                            className="ve-community-card__menu"
+                            aria-label="Reply actions"
+                            onClick={() => setMenuOpen((current) => !current)}
+                        >
+                            <MoreHorizontal className="h-5 w-5" />
+                        </button>
+                        {menuOpen ? (
+                            <div className="ve-community-card__menu-popover ve-community-card__menu-popover--reply">
+                                {onEdit ? <button type="button" className="ve-community-card__menu-item" onClick={() => { setMenuOpen(false); onEdit(); }}>Edit</button> : null}
+                                {onDelete ? <button type="button" className="ve-community-card__menu-item is-danger" onClick={() => { setMenuOpen(false); onDelete(); }}>Delete</button> : null}
+                            </div>
+                        ) : null}
+                    </div>
+                ) : null}
             </div>
 
             <p className="ve-community-reply__text">{reply.text}</p>
-            {reply.imageUrl ? <img src={reply.imageUrl} alt="Reply attachment" className="ve-community-card__image" /> : null}
+            {reply.imageUrl ? (
+                <button
+                    type="button"
+                    className="ve-community-card__image-button"
+                    onClick={() => onOpenImage?.(reply.imageUrl)}
+                    aria-label="Open image preview"
+                >
+                    <img src={reply.imageUrl} alt="Reply attachment" className="ve-community-card__image" />
+                </button>
+            ) : null}
 
             <button type="button" className={clsx('ve-community-card__metric mt-3', reply.hasUpvoted && 'is-active')} onClick={onUpvote}>
                 <TrendingUp className="ve-community-card__metric-icon" />
                 <span>{Number(reply?.upvotesCount || 0)}</span>
+            </button>
+            <button type="button" className={clsx('ve-community-card__metric mt-3', reply.hasDownvoted && 'is-active')} onClick={onDownvote}>
+                <TrendingDown className="ve-community-card__metric-icon" />
             </button>
         </article>
     );
@@ -6084,7 +6412,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 setAvatarUploadProgress(null);
             }
 
-            await onSave(payload, {
+            const refreshedBootstrap = await onSave(payload, {
                 onProgress: (event) => {
                     const total = Number(event?.total || 0);
                     const loaded = Number(event?.loaded || 0);
@@ -6096,6 +6424,10 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
             if (avatarFile) {
                 setAvatarUploadProgress(100);
                 await new Promise((resolve) => window.setTimeout(resolve, 320));
+            }
+            const latestAvatarUrl = appendClientAssetVersion(refreshedBootstrap?.user?.avatar_url || '', Date.now());
+            if (latestAvatarUrl) {
+                setAvatarPreview(latestAvatarUrl);
             }
             setAvatarUploadProgress(null);
             setAvatarFile(null);

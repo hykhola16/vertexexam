@@ -34,14 +34,14 @@
             :root {
                 color-scheme: light;
                 --landing-bg: #f8fafc;
-                --landing-surface: rgba(255, 255, 255, 0.94);
+                --landing-surface: rgba(255, 255, 255, 0.96);
                 --landing-surface-strong: #ffffff;
                 --landing-soft: #f5f3ff;
-                --landing-border: #e5e7eb;
+                --landing-border: #dde5f1;
                 --landing-text: #111827;
                 --landing-muted: #64748b;
                 --landing-header-text: #ffffff;
-                --landing-shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
+                --landing-shadow: 0 18px 40px rgba(15, 23, 42, 0.07);
                 --landing-shadow-strong: 0 24px 70px rgba(15, 23, 42, 0.18);
                 --landing-hero: linear-gradient(135deg, #4c1d95 0%, #7c3aed 48%, #2563eb 100%);
                 --landing-hero-card: rgba(255, 255, 255, 0.12);
@@ -76,14 +76,14 @@
 
             html[data-theme='dark'] .landing-shell {
                 --landing-bg: #0f172a;
-                --landing-surface: rgba(15, 23, 42, 0.92);
-                --landing-surface-strong: #111827;
+                --landing-surface: rgba(17, 24, 39, 0.94);
+                --landing-surface-strong: #141c2f;
                 --landing-soft: #1e1b4b;
-                --landing-border: rgba(148, 163, 184, 0.2);
+                --landing-border: rgba(148, 163, 184, 0.26);
                 --landing-text: #f8fafc;
-                --landing-muted: #cbd5e1;
-                --landing-shadow: 0 18px 40px rgba(2, 6, 23, 0.45);
-                --landing-shadow-strong: 0 28px 80px rgba(2, 6, 23, 0.6);
+                --landing-muted: #d5dfec;
+                --landing-shadow: 0 18px 40px rgba(2, 6, 23, 0.5);
+                --landing-shadow-strong: 0 28px 80px rgba(2, 6, 23, 0.68);
                 --landing-hero-card: rgba(15, 23, 42, 0.48);
                 --landing-hero-border: rgba(255, 255, 255, 0.14);
                 --landing-footer: #020617;
@@ -248,6 +248,21 @@
                 color: var(--landing-text);
             }
 
+            html[data-theme='dark'] .landing-outline-cta-dark {
+                background: rgba(15, 23, 42, 0.9);
+                box-shadow: 0 12px 26px rgba(2, 6, 23, 0.22);
+            }
+
+            html[data-theme='dark'] .landing-card,
+            html[data-theme='dark'] .landing-card-strong,
+            html[data-theme='dark'] .landing-mock-preview {
+                background: linear-gradient(180deg, rgba(19, 28, 47, 0.96), rgba(13, 20, 36, 0.98));
+            }
+
+            html[data-theme='dark'] .landing-mobile-menu {
+                background: linear-gradient(180deg, rgba(19, 28, 47, 0.98), rgba(13, 20, 36, 0.98));
+            }
+
             .landing-chip-track {
                 scrollbar-width: none;
             }
@@ -258,13 +273,15 @@
 
             .landing-visual-stack {
                 position: relative;
-                min-height: 280px;
+                display: grid;
+                gap: 12px;
+                min-height: auto;
             }
 
             .landing-visual-main,
             .landing-visual-float,
             .landing-visual-mini {
-                position: absolute;
+                position: relative;
                 border-radius: 24px;
                 background: rgba(255, 255, 255, 0.96);
                 color: #111827;
@@ -274,21 +291,17 @@
             }
 
             .landing-visual-main {
-                inset: 0;
+                inset: auto;
                 padding: 18px;
             }
 
-            .landing-visual-float {
-                width: 54%;
-                right: -4px;
-                top: 22px;
-                padding: 14px;
+            .landing-visual-secondary-grid {
+                display: grid;
+                gap: 12px;
             }
 
+            .landing-visual-float,
             .landing-visual-mini {
-                width: 44%;
-                left: -2px;
-                bottom: 18px;
                 padding: 14px;
             }
 
@@ -374,6 +387,11 @@
                     padding-right: 24px;
                 }
 
+                .landing-visual-secondary-grid {
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    align-items: start;
+                }
+
                 .landing-feature-grid {
                     grid-template-columns: repeat(3, minmax(0, 1fr));
                     gap: 14px;
@@ -418,14 +436,22 @@
                 }
 
                 .landing-visual-stack {
+                    display: block;
                     min-height: 460px;
                 }
 
+                .landing-visual-secondary-grid {
+                    display: contents;
+                }
+
                 .landing-visual-main {
+                    position: absolute;
+                    inset: 0;
                     padding: 24px;
                 }
 
                 .landing-visual-float {
+                    position: absolute;
                     width: 47%;
                     top: 30px;
                     right: -10px;
@@ -433,6 +459,7 @@
                 }
 
                 .landing-visual-mini {
+                    position: absolute;
                     width: 38%;
                     left: -10px;
                     bottom: 24px;
@@ -585,19 +612,21 @@
                                     </div>
                                 </div>
 
-                                <div class="landing-visual-float">
-                                    <p class="text-[11px] font-black uppercase tracking-[0.18em] text-cyan-700">Ask Vini AI Mentor</p>
-                                    <h3 class="mt-2 text-lg font-black text-slate-900">What should I practice next?</h3>
-                                    <div class="mt-4 space-y-2">
-                                        <div class="rounded-xl bg-cyan-50 px-3 py-2 text-xs font-semibold text-slate-700">Focus on analogies and Haryana GK.</div>
-                                        <div class="rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-slate-700">Take one topic test before your next full mock.</div>
+                                <div class="landing-visual-secondary-grid">
+                                    <div class="landing-visual-float">
+                                        <p class="text-[11px] font-black uppercase tracking-[0.18em] text-cyan-700">Ask Vini AI Mentor</p>
+                                        <h3 class="mt-2 text-lg font-black text-slate-900">What should I practice next?</h3>
+                                        <div class="mt-4 space-y-2">
+                                            <div class="rounded-xl bg-cyan-50 px-3 py-2 text-xs font-semibold text-slate-700">Focus on analogies and Haryana GK.</div>
+                                            <div class="rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-slate-700">Take one topic test before your next full mock.</div>
+                                        </div>
                                     </div>
-                                </div>
 
-                                <div class="landing-visual-mini">
-                                    <p class="text-[11px] font-black uppercase tracking-[0.18em] text-orange-700">Community Doubts</p>
-                                    <h3 class="mt-2 text-lg font-black text-slate-900">Get answers fast</h3>
-                                    <div class="mt-3 rounded-2xl bg-orange-50 px-3 py-3 text-xs font-semibold text-slate-700">Organic Chemistry doubt solved by peers + mentor guidance.</div>
+                                    <div class="landing-visual-mini">
+                                        <p class="text-[11px] font-black uppercase tracking-[0.18em] text-orange-700">Community Doubts</p>
+                                        <h3 class="mt-2 text-lg font-black text-slate-900">Get answers fast</h3>
+                                        <div class="mt-3 rounded-2xl bg-orange-50 px-3 py-3 text-xs font-semibold text-slate-700">Organic Chemistry doubt solved by peers + mentor guidance.</div>
+                                    </div>
                                 </div>
                             </div>
                         </div>

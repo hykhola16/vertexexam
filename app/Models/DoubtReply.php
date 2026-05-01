@@ -14,7 +14,25 @@ class DoubtReply extends Model
         'text',
         'image_url',
         'upvotes_count',
+        'downvotes_count',
+        'moderation_status',
+        'visibility_status',
+        'moderation_score',
+        'moderation_reason',
+        'moderation_meta',
+        'moderated_at',
+        'is_edited',
+        'content_fingerprint',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'moderation_meta' => 'array',
+            'moderated_at' => 'datetime',
+            'is_edited' => 'boolean',
+        ];
+    }
 
     public function doubt(): BelongsTo
     {
@@ -29,5 +47,15 @@ class DoubtReply extends Model
     public function upvotes(): MorphMany
     {
         return $this->morphMany(CommunityUpvote::class, 'upvoteable');
+    }
+
+    public function moderationReports(): MorphMany
+    {
+        return $this->morphMany(ModerationReport::class, 'reportable');
+    }
+
+    public function editHistories(): MorphMany
+    {
+        return $this->morphMany(PostEditHistory::class, 'editable');
     }
 }

@@ -137,6 +137,11 @@ class User extends Authenticatable
         return $this->hasOne(AiCoinBalance::class);
     }
 
+    public function moderationProfile(): HasOne
+    {
+        return $this->hasOne(UserModerationProfile::class);
+    }
+
     public function paymentTransactions(): HasMany
     {
         return $this->hasMany(PaymentTransaction::class);
