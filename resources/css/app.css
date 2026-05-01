@@ -254,6 +254,18 @@
         flex-shrink: 0;
     }
 
+    .app-page-banner__avatar {
+        height: 48px;
+        width: 48px;
+        flex-shrink: 0;
+        border-radius: 18px;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        object-fit: cover;
+        background: rgba(255, 255, 255, 0.1);
+        box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12);
+        backdrop-filter: blur(8px);
+    }
+
     .app-page-banner__action-row {
         display: flex;
         align-items: center;
@@ -5307,6 +5319,8 @@
         flex-direction: column;
         gap: 10px;
         width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
         padding: 10px 16px 0;
     }
 
@@ -5479,6 +5493,7 @@
     .ve-mentor-layout {
         display: grid;
         gap: 10px;
+        min-width: 0;
     }
 
     .ve-mentor-main,
@@ -5486,6 +5501,7 @@
         display: flex;
         flex-direction: column;
         gap: 10px;
+        min-width: 0;
     }
 
     .ve-mentor-mobile-tablet-only {
@@ -5494,6 +5510,28 @@
 
     .ve-mentor-desktop-only {
         display: none !important;
+    }
+
+    .ve-mentor-hero-shell {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .ve-mentor-hero-viewport {
+        overflow: hidden;
+        border-radius: 22px;
+        width: 100%;
+    }
+
+    .ve-mentor-hero-track {
+        display: flex;
+        width: 100%;
+    }
+
+    .ve-mentor-hero-slide {
+        min-width: 0;
+        flex: 0 0 auto;
     }
 
     .ve-mentor-hero,
@@ -5514,6 +5552,7 @@
         min-height: 198px;
         flex-direction: column;
         gap: 12px;
+        min-width: 0;
         padding: 14px;
         border-radius: 22px;
         background:
@@ -5524,8 +5563,8 @@
 
     .ve-mentor-hero__top {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) 84px;
-        gap: 12px;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
     }
 
     .ve-mentor-hero__content,
@@ -5619,10 +5658,9 @@
 
     .ve-mentor-hero__side {
         display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        justify-content: space-between;
-        gap: 10px;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 8px;
     }
 
     .ve-mentor-hero__ai-badge {
@@ -5637,13 +5675,11 @@
         font-size: 10px;
         font-weight: 800;
         box-shadow: 0 10px 20px rgba(5, 150, 105, 0.2);
+        align-self: flex-start;
     }
 
     .ve-mentor-hero__art {
-        width: 82px;
-        height: 82px;
-        justify-self: end;
-        overflow: hidden;
+        display: none;
     }
 
     .ve-mentor-hero__art > * {
@@ -5721,6 +5757,26 @@
         box-shadow: none;
     }
 
+    .ve-mentor-hero-dots {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+    }
+
+    .ve-mentor-hero-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #d1d5db;
+        transition: all 150ms ease;
+    }
+
+    .ve-mentor-hero-dot.is-active {
+        width: 18px;
+        background: #059669;
+    }
+
     .ve-mentor-smart-card {
         display: flex;
         min-height: 118px;
@@ -5755,7 +5811,7 @@
 
     .ve-mentor-smart-card__metrics {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
     }
 
@@ -5819,7 +5875,7 @@
 
     .ve-mentor-coverage-row {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: minmax(0, 1fr);
         gap: 10px;
     }
 
@@ -6311,12 +6367,6 @@
         }
     }
 
-    @media (min-width: 390px) {
-        .ve-mentor-subjects__grid {
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-    }
-
     @media (min-width: 481px) and (max-width: 900px) {
         .student-app-content--practice {
             padding-bottom: calc(140px + env(safe-area-inset-bottom));
@@ -6410,6 +6460,13 @@
             grid-template-columns: minmax(0, 1fr) 120px;
         }
 
+        .ve-mentor-hero__side {
+            flex-direction: column;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
         .ve-mentor-hero__title {
             font-size: 24px;
         }
@@ -6424,6 +6481,7 @@
         }
 
         .ve-mentor-hero__art {
+            display: block;
             width: 120px;
             height: 120px;
         }
@@ -6444,6 +6502,10 @@
 
         .ve-mentor-smart-card__title {
             font-size: 20px;
+        }
+
+        .ve-mentor-smart-card__metrics {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
         }
 
         .ve-mentor-metric-card,
@@ -6478,6 +6540,10 @@
         .ve-mentor-recommend-card__button {
             min-height: 36px;
             font-size: 12px;
+        }
+
+        .ve-mentor-coverage-row {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 
         .ve-mentor-subjects {
@@ -6609,6 +6675,13 @@
             grid-template-columns: minmax(0, 1fr) 150px;
         }
 
+        .ve-mentor-hero__side {
+            flex-direction: column;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
         .ve-mentor-hero__icon-box {
             width: 48px;
             height: 48px;
@@ -6635,6 +6708,7 @@
         }
 
         .ve-mentor-hero__art {
+            display: block;
             width: 150px;
             height: 150px;
         }
@@ -6675,6 +6749,7 @@
         }
 
         .ve-mentor-smart-card__metrics {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
             gap: 14px;
         }
 
@@ -10335,6 +10410,24 @@
     font-weight: 700;
 }
 
+.ve-header-avatar-badge {
+    display: inline-flex;
+    width: 28px;
+    height: 28px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 900;
+    flex-shrink: 0;
+}
+
+.ve-header-avatar-image {
+    object-fit: cover;
+}
+
 .ve-community-shell {
     max-width: 1180px;
     margin: 0 auto;
@@ -11468,6 +11561,37 @@
     max-width: 1180px;
     margin: 0 auto;
     padding: 10px 16px 24px;
+}
+
+.ve-profile-avatar-progress {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.ve-profile-avatar-progress__ring {
+    position: absolute;
+    inset: -2px;
+    border-radius: 999px;
+    opacity: 0.95;
+}
+
+.ve-profile-avatar-progress__core {
+    position: relative;
+    display: inline-flex;
+    min-width: 38px;
+    min-height: 38px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.74);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    backdrop-filter: blur(6px);
 }
 
 .ve-profile-layout {

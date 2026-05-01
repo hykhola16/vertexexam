@@ -32,7 +32,7 @@ import * as ImagePicker from 'expo-image-picker';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.9:8000';
+const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.232.21.186:8000';
 const DEFAULT_UPGRADE_RETURN_URL = 'vertexexam://upgrade/complete';
 const normalizedMentorTargetSvg = mentorTargetSvg
   .replace('<?xml version="1.0" encoding="UTF-8"?>\n', '')
@@ -176,9 +176,9 @@ const defaultPlatformBranding = {
   website_tagline: 'AI Guided Prep',
   website_meta_description: 'Vertex Exam helps aspirants move from diagnostic to guided practice, mocks, revision, and progress tracking across web and Android.',
   website_logo_url: null,
-  app_name: 'Vertex Exam Mobile',
-  app_title: 'Login and test the student experience in Expo Go.',
-  app_tagline: 'Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with your real student account.',
+  app_name: 'Vertex Exam',
+  app_title: 'Login or Create Account',
+  app_tagline: 'Please enter correct details',
   app_logo_url: null,
   favicon_url: null,
   brand_initial: 'V',
@@ -313,12 +313,17 @@ function getHomeMetricState(type, value) {
     return { tone: 'warning', label: 'Keep it going', footer: 'Daily consistency wins' };
   }
 
-  return { tone: 'warning', label: 'Start the streak', footer: 'Show up again tomorrow' };
+  return { tone: 'warning', label: 'Start the streak', footer: 'Daily Practice & Improve' };
 }
 
 function formatStreakValue(value) {
   const days = Math.max(0, Number(value || 0));
   return `${days} Day${days === 1 ? '' : 's'}`;
+}
+
+function formatStreakLabel(value) {
+  const days = Math.max(0, Number(value || 0));
+  return `Day${days === 1 ? '' : 's'}`;
 }
 
 function getHomeBadgeValue(primary, fallback) {
@@ -327,20 +332,47 @@ function getHomeBadgeValue(primary, fallback) {
 }
 
 function clampPercent(value) {
-  const numeric = Number(value || 0);
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return 0;
+  }
   return Math.max(0, Math.min(100, Math.round(numeric)));
 }
 
 function getAttemptScore(attempt) {
-  const directScore = attempt?.percentage
-    ?? attempt?.score_percent
-    ?? attempt?.result_percentage
-    ?? attempt?.score
-    ?? attempt?.accuracy
-    ?? 0;
+  const directScoreCandidates = [
+    attempt?.percentage,
+    attempt?.score_percent,
+    attempt?.result_percentage,
+    attempt?.accuracy,
+  ];
 
-  if (Number(directScore) <= 100) {
-    return clampPercent(directScore);
+  for (const candidate of directScoreCandidates) {
+    const parsed = parseFloat(`${candidate ?? ''}`.replace('%', '').trim());
+    if (Number.isFinite(parsed)) {
+      return clampPercent(parsed);
+    }
+  }
+
+  const rawScore = Number(
+    attempt?.score
+    ?? attempt?.marks_obtained
+    ?? 0
+  );
+  const totalMarks = Number(
+    attempt?.total_marks
+    ?? (Number(attempt?.instruction_snapshot?.mark_per_question || 0) * Number(
+      attempt?.question_count
+      ?? attempt?.total_questions
+      ?? attempt?.mock_test?.question_count
+      ?? attempt?.instruction_snapshot?.question_count
+      ?? 0
+    ))
+    ?? 0
+  );
+
+  if (Number.isFinite(rawScore) && Number.isFinite(totalMarks) && totalMarks > 0) {
+    return clampPercent((rawScore / totalMarks) * 100);
   }
 
   const totalQuestions = Number(
@@ -356,7 +388,7 @@ function getAttemptScore(attempt) {
     return clampPercent((correctAnswers / totalQuestions) * 100);
   }
 
-  return clampPercent(directScore);
+  return clampPercent(rawScore);
 }
 
 function getAttemptKey(attempt) {
@@ -734,6 +766,7 @@ function getCommunityFeedFilterOptions(items = []) {
 export default function App() {
   const [token, setToken] = useState('');
   const tokenRef = useRef('');
+  const bootstrapRequestRef = useRef(null);
   const upgradeReturnUrlRef = useRef(DEFAULT_UPGRADE_RETURN_URL);
   const [bootstrap, setBootstrap] = useState(null);
   const [publicBranding, setPublicBranding] = useState(defaultPlatformBranding);
@@ -914,22 +947,84 @@ export default function App() {
     };
   }, []);
 
-  async function refreshBootstrap(authToken = token) {
-    setBusy(true);
-    try {
-      const data = await fetchJson('/api/student/bootstrap', {}, authToken);
-      setBootstrap(data);
-      if (data?.platform?.branding) {
-        setPublicBranding((current) => ({
-          ...current,
-          ...data.platform.branding,
-        }));
-      }
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setBusy(false);
+  async function refreshBootstrap(authToken = token, options = {}) {
+    const { force = false } = options;
+
+    if (!force && bootstrapRequestRef.current) {
+      return bootstrapRequestRef.current;
     }
+
+    setBusy(true);
+    const request = (async () => {
+      try {
+        const data = await fetchJson('/api/student/bootstrap', {}, authToken);
+        setBootstrap(data);
+        if (data?.platform?.branding) {
+          setPublicBranding((current) => ({
+            ...current,
+            ...data.platform.branding,
+          }));
+        }
+        return data;
+      } catch (error) {
+        setMessage(error.message);
+        throw error;
+      } finally {
+        bootstrapRequestRef.current = null;
+        setBusy(false);
+      }
+    })();
+
+    bootstrapRequestRef.current = request;
+
+    return request;
+  }
+
+  async function uploadFormDataJson(path, formData, authToken = token, options = {}) {
+    const { onUploadProgress } = options;
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE_URL}${path}`);
+      xhr.setRequestHeader('Accept', 'application/json');
+      if (authToken) {
+        xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
+      }
+
+      if (xhr.upload && typeof onUploadProgress === 'function') {
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable) {
+            onUploadProgress({
+              loaded: event.loaded,
+              total: event.total,
+            });
+          }
+        };
+      }
+
+      xhr.onerror = () => {
+        reject(new Error('Network request failed'));
+      };
+
+      xhr.onload = () => {
+        let data = {};
+
+        try {
+          data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        } catch {
+          data = {};
+        }
+
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+          return;
+        }
+
+        reject(new Error(data?.message || Object.values(data?.errors || {})?.flat?.()[0] || 'Request failed'));
+      };
+
+      xhr.send(formData);
+    });
   }
 
   async function handleUpgradeReturn(incomingUrl) {
@@ -1285,7 +1380,7 @@ export default function App() {
     }
   }
 
-  async function saveStudentProfile(payload) {
+  async function saveStudentProfile(payload, options = {}) {
     if (!bootstrap) return;
     setBusy(true);
     try {
@@ -1293,11 +1388,25 @@ export default function App() {
         payload.append('_method', 'PUT');
       }
 
-      await fetchJson('/api/student/profile', {
-        method: 'POST',
-        body: payload,
-      });
-      await refreshBootstrap();
+      const data = payload instanceof FormData
+        ? await uploadFormDataJson('/api/student/profile', payload, tokenRef.current || token, {
+            onUploadProgress: options.onUploadProgress,
+          })
+        : await fetchJson('/api/student/profile', {
+            method: 'POST',
+            body: payload,
+          });
+      if (data?.user) {
+        setBootstrap((current) => current ? {
+          ...current,
+          user: {
+            ...current.user,
+            ...data.user,
+            avatar_url: resolveApiAssetUrl(data.user.avatar_url || current.user?.avatar_url || '') || current.user?.avatar_url || '',
+          },
+        } : current);
+      }
+      await refreshBootstrap(tokenRef.current || token, { force: true });
     } catch (error) {
       throw error;
     } finally {
@@ -1384,17 +1493,58 @@ export default function App() {
     setCommunityItems((current) => current.map((item) => item.id === String(doubtId) ? mutator(item) : item));
   }
 
-  function buildCommunityImagePayload(asset, fallbackName) {
-    if (!asset?.uri) return null;
+  function normalizeImageExtension(extension) {
+    const normalized = String(extension || '').trim().toLowerCase().replace(/^\./, '');
+    if (normalized === 'jpg' || normalized === 'jpeg') return 'jpg';
+    if (normalized === 'png') return 'png';
+    if (normalized === 'gif') return 'gif';
+    if (normalized === 'webp') return 'webp';
+    return 'jpg';
+  }
 
-    const fileName = asset.fileName || fallbackName;
-    const extension = fileName.split('.').pop() || 'jpg';
+  function normalizeImageMimeType(mimeType, extension) {
+    const normalizedMimeType = String(mimeType || '').trim().toLowerCase();
+    if (normalizedMimeType === 'image/jpeg' || normalizedMimeType === 'image/jpg' || normalizedMimeType === 'image/pjpeg') {
+      return 'image/jpeg';
+    }
+    if (normalizedMimeType === 'image/png' || normalizedMimeType === 'image/x-png') {
+      return 'image/png';
+    }
+    if (normalizedMimeType === 'image/gif') {
+      return 'image/gif';
+    }
+    if (normalizedMimeType === 'image/webp') {
+      return 'image/webp';
+    }
 
     return {
-      uri: asset.uri,
+      jpg: 'image/jpeg',
+      png: 'image/png',
+      gif: 'image/gif',
+      webp: 'image/webp',
+    }[normalizeImageExtension(extension)] || 'image/jpeg';
+  }
+
+  function buildNativeImageUploadPayload(asset, fallbackName) {
+    if (!asset?.uri) return null;
+
+    const uri = String(asset.uri);
+    const fileNameFromUri = uri.split('?')[0].split('/').pop();
+    const rawFileName = asset.fileName || fileNameFromUri || fallbackName;
+    const rawExtension = rawFileName.split('.').pop();
+    const normalizedExtension = normalizeImageExtension(rawExtension);
+    const hasSupportedExtension = /\.(jpe?g|png|gif|webp)$/i.test(rawFileName);
+    const fileName = hasSupportedExtension ? rawFileName : `${fallbackName.replace(/\.[^.]+$/, '')}.${normalizedExtension}`;
+
+    return {
+      uri,
       name: fileName,
-      type: asset.mimeType || `image/${extension}`,
+      type: normalizeImageMimeType(asset.mimeType, normalizedExtension),
     };
+  }
+
+  function buildCommunityImagePayload(asset, fallbackName) {
+    return buildNativeImageUploadPayload(asset, fallbackName);
   }
 
   async function fetchCommunityFeed({ page = 1, append = false } = {}) {
@@ -1457,7 +1607,7 @@ export default function App() {
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       quality: 0.8,
       allowsEditing: true,
       aspect: [16, 9],
@@ -2028,13 +2178,35 @@ function AppBody({
   const orderedMentorSubjectCards = buildMentorDisplaySubjectCards(mentorSubjectSource);
   const mentorHeroDisplayTitle = resolvedMentorHero.subject || resolvedMentorHero.title || recommendation.subject || recommendation.title || 'Recommended Practice';
   const mentorHeroDisplayTopic = resolvedMentorHero.topic || resolvedMentorHero.subtopic || resolvedMentorHero.name || recommendation.topic || recommendation.action_label || 'Focus Area';
-  const mentorHeroDisplayTag = resolvedMentorHero.tag || 'Weakest Topic';
+  const mentorHeroDisplayTag = resolvedMentorHero?.payload?.mentor?.master_topic_name
+    || resolvedMentorHero.topic
+    || resolvedMentorHero.subtopic
+    || resolvedMentorHero.name
+    || resolvedMentorHero.tag
+    || recommendation.topic
+    || recommendation.action_label
+    || 'Next Weak Area';
   const mentorHeroFocusText = resolvedMentorHero.focus_text || resolvedMentorHero.reason || coachWhySummary || coachSummary || 'Target your weak area with guided practice.';
   const mentorHeroProgress = resolvedMentorHero.progress === null || resolvedMentorHero.progress === undefined || resolvedMentorHero.progress === ''
     ? null
     : Math.max(0, Math.min(100, Number(resolvedMentorHero.progress)));
   const mentorHeroProgressDisplay = resolvedMentorHero.progress_display || (mentorHeroProgress === null ? '--' : `${Math.round(mentorHeroProgress)}%`);
   const mentorHeroProgressCaption = resolvedMentorHero.progress_caption || 'Start your recovery';
+  const resolvedMentorHeroCards = Array.isArray(mentorUi.hero_cards) && mentorUi.hero_cards.length
+    ? mentorUi.hero_cards
+    : [{
+        id: 'mentor-hero-primary',
+        eyebrow: 'AI Recommended',
+        subject: mentorHeroDisplayTitle,
+        topic: mentorHeroDisplayTopic,
+        tag: mentorHeroDisplayTag,
+        meta: resolvedMentorHero.meta || '',
+        progress: mentorHeroProgress,
+        progress_display: mentorHeroProgressDisplay,
+        progress_caption: mentorHeroProgressCaption,
+        reason: mentorHeroFocusText,
+        payload: resolvedMentorHero.payload || mentorSmartCard.payload || mentorDiscoveryCard.payload || null,
+      }];
   const mentorDiscoveryQuestionCount = getMentorQuestionCount(mentorDiscoveryCard.payload, mentorDiscoveryCard.meta, 0);
   const mentorDiscoveryUnlockedCount = Number(
     mentorDiscoveryCard?.payload?.discovery?.topics?.length
@@ -2071,6 +2243,8 @@ function AppBody({
   const recentAccuracy = Math.round(Number(overview.recent_accuracy || 0));
   const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
   const performanceTrend = overview.performance_trend || {};
+  const trendLabel = performanceTrend?.label || performanceTrend?.status || performanceTrend?.direction || readiness.band || 'Building';
+  const focusLabel = recommendation.topic || recommendation.action_label || coachHeadline || 'Next Weak Area';
   const readinessScore = Number(readiness.score || 0);
   const streakDays = Math.max(0, Number(overview.streak || 0));
   const mockHeroItem = resolvedFullMocks.find((item) => item?.action_type === 'resume_mock')
@@ -2156,6 +2330,7 @@ function AppBody({
   };
   const homeMutedTextColor = { color: palette.textSoft };
   const homeStrongTextColor = { color: palette.textStrong };
+  const appHeaderAvatarUrl = resolveApiAssetUrl(bootstrap?.user?.avatar_url || '');
   const appHeaderRightContent = (
     <View style={styles.appPageBannerActionRow}>
       <HeaderThemeToggleButton />
@@ -2167,7 +2342,13 @@ function AppBody({
         {unreadNotificationCount > 0 ? <View style={styles.homeHeaderNotifyDot} /> : null}
       </Pressable>
       <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12 }, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
-        <Ionicons name="person-outline" size={20} color="#FFFFFF" />
+        {appHeaderAvatarUrl ? (
+          <Image source={{ uri: appHeaderAvatarUrl }} style={styles.appHeaderAvatarImage} />
+        ) : (
+          <View style={styles.appHeaderAvatarFallback}>
+            <Text style={styles.appHeaderAvatarFallbackText}>{getInitials(bootstrap?.user?.name || 'Student').slice(0, 1)}</Text>
+          </View>
+        )}
       </Pressable>
     </View>
   );
@@ -3054,7 +3235,18 @@ function AppBody({
                     ]}
                     onPress={() => handleBannerPress(banner)}
                   >
-                    <Text style={[styles.homePremiumAiEyebrow, { color: palette.accent, fontSize: 12, fontWeight: '800', marginBottom: 2 }]}>{banner.eyebrow || freeHome.eyebrow || 'AI Target'}</Text>
+                    {(() => {
+                      const heroFocusValue = banner.focus_value || banner.focus || focusLabel;
+                      const heroTrendValue = banner.trend_value || banner.trend || trendLabel;
+
+                      return (
+                        <>
+                    <View style={{ alignSelf: 'flex-start', marginBottom: 6 }}>
+                      <View style={styles.mentorCompactHeroBadge}>
+                        <Ionicons name="sparkles" size={11} color="#FFFFFF" />
+                        <Text style={styles.mentorCompactHeroBadgeText}>{banner.eyebrow || freeHome.eyebrow || 'AI Recommended'}</Text>
+                      </View>
+                    </View>
                     <View style={[styles.homePremiumAiTop, { alignItems: 'flex-start', gap: 6 }]}>
                       <View style={styles.homePremiumAiCopy}>
                         <Text numberOfLines={2} style={[styles.homePremiumAiTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 23 }]}>{banner.title || coachHeadline}</Text>
@@ -3069,13 +3261,13 @@ function AppBody({
                       <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6 }]}>
                         <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize }]}>
                           Focus:{' '}
-                          <Text style={[styles.homePremiumDanger, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(mentorHeroDisplayTag, 'Priority')}</Text>
+                          <Text style={[styles.homePremiumDanger, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(heroFocusValue, 'Priority')}</Text>
                         </Text>
                       </View>
-                      <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6 }]}>
-                        <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize }]}>
+                      <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6, marginLeft: 'auto' }]}>
+                        <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize, textAlign: 'right' }]}>
                           Trend:{' '}
-                          <Text style={[styles.homePremiumSuccess, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(performanceTrend.label, 'Building')}</Text>
+                          <Text style={[styles.homePremiumSuccess, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(heroTrendValue, 'Building')}</Text>
                         </Text>
                       </View>
                     </View>
@@ -3094,6 +3286,9 @@ function AppBody({
                         <Ionicons name="arrow-forward-outline" size={16} color="#FFFFFF" />
                       </LinearGradient>
                     </Pressable>
+                        </>
+                      );
+                    })()}
                   </Pressable>
                 ))}
               </ScrollView>
@@ -3141,7 +3336,16 @@ function AppBody({
                           <Ionicons name={card.icon} size={14} color={palette.accent} />
                         </View>
                         <View style={[styles.homePremiumRingWrap, { width: homeRingSize, height: homeRingSize }]}>
-                          <HomePremiumProgressRing progress={card.progress} tone={card.tone} valueText={card.value} size={homeRingSize} valueFontSize={homeRingFontSize} strokeWidth={4} />
+                          <HomePremiumProgressRing
+                            progress={card.progress}
+                            tone={card.tone}
+                            valueText={card.key === 'streak' ? `${streakDays}` : card.value}
+                            valueSubtext={card.key === 'streak' ? formatStreakLabel(streakDays) : ''}
+                            size={homeRingSize}
+                            valueFontSize={card.key === 'streak' ? Math.max(homeRingFontSize - 1, 10) : homeRingFontSize}
+                            valueSecondaryFontSize={card.key === 'streak' ? Math.max(homeRingFontSize - 2, 9) : null}
+                            strokeWidth={4}
+                          />
                         </View>
                       </View>
                       <View style={styles.homePremiumStatLabelWrap}>
@@ -3388,6 +3592,7 @@ function AppBody({
                     headerLeftContent={mentorHeaderLeftContent}
                     headerCenterContent={mentorHeaderCenterContent}
                     headerRightContent={mentorHeaderRightContent}
+                    heroCards={resolvedMentorHeroCards}
                     heroTitle={mentorHeroDisplayTitle}
                     heroTopic={mentorHeroDisplayTopic}
                     heroTag={mentorHeroDisplayTag}
@@ -4669,6 +4874,28 @@ function buildProfileWebUrl(path) {
   }
 }
 
+function resolveApiAssetUrl(path) {
+  const value = `${path || ''}`.trim();
+  if (!value) {
+    return '';
+  }
+
+  if (/^(https?:|file:|content:|data:)/i.test(value)) {
+    return value;
+  }
+
+  const trimmed = String(API_BASE_URL || '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+    return value;
+  }
+
+  try {
+    return new URL(value, trimmed).toString();
+  } catch {
+    return value;
+  }
+}
+
 function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onOpenUpgrade, onToast, branding = null }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -4686,7 +4913,8 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
   const [muteVoiceAssistant, setMuteVoiceAssistant] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState('1x');
   const [avatarAsset, setAvatarAsset] = useState(null);
-  const [avatarPreview, setAvatarPreview] = useState(bootstrap.user.avatar_url || '');
+  const [avatarPreview, setAvatarPreview] = useState(resolveApiAssetUrl(bootstrap.user.avatar_url || ''));
+  const [avatarUploadProgress, setAvatarUploadProgress] = useState(null);
   const [profileForm, setProfileForm] = useState({
     name: bootstrap.user.name || '',
     phone: bootstrap.user.phone || '',
@@ -4825,6 +5053,14 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
   }, [districtOptions, profileForm.district]);
 
   useEffect(() => {
+    if (avatarAsset?.uri) {
+      return;
+    }
+
+    setAvatarPreview(resolveApiAssetUrl(bootstrap.user.avatar_url || ''));
+  }, [avatarAsset, bootstrap.user.avatar_url]);
+
+  useEffect(() => {
     if (Platform.OS !== 'android' || subScreen === 'main') {
       return undefined;
     }
@@ -4849,7 +5085,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       quality: 0.8,
       allowsEditing: true,
       aspect: [1, 1],
@@ -4860,6 +5096,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
     const asset = result.assets[0];
     setAvatarAsset(asset);
     setAvatarPreview(asset.uri);
+    setAvatarUploadProgress(null);
   };
 
   const submitProfile = async () => {
@@ -4874,19 +5111,37 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
       body.append('target_exam_date', bootstrap.user.target_exam_date);
     }
     if (avatarAsset?.uri) {
-      const extension = (avatarAsset.fileName || 'avatar.jpg').split('.').pop() || 'jpg';
-      body.append('avatar', {
-        uri: avatarAsset.uri,
-        name: avatarAsset.fileName || `profile-avatar.${extension}`,
-        type: avatarAsset.mimeType || `image/${extension}`,
-      });
+      const avatarPayload = buildNativeImageUploadPayload(avatarAsset, `profile-avatar-${Date.now()}.jpg`);
+      if (avatarPayload) {
+        body.append('avatar', avatarPayload);
+      }
     }
 
     try {
-      await onSaveProfile(body);
-      setSubScreen('main');
+      if (avatarAsset?.uri) {
+        setAvatarUploadProgress(0);
+      } else {
+        setAvatarUploadProgress(null);
+      }
+
+      await onSaveProfile(body, {
+        onUploadProgress: (event) => {
+          const total = Number(event?.total || 0);
+          const loaded = Number(event?.loaded || 0);
+          if (total > 0) {
+            setAvatarUploadProgress(Math.max(0, Math.min(100, Math.round((loaded / total) * 100))));
+          }
+        },
+      });
+      if (avatarAsset?.uri) {
+        setAvatarUploadProgress(100);
+        await new Promise((resolve) => setTimeout(resolve, 320));
+      }
+      setAvatarUploadProgress(null);
+      setAvatarAsset(null);
       onToast('Profile updated successfully.');
     } catch (error) {
+      setAvatarUploadProgress(null);
       onToast(error.message || 'Unable to update profile.');
     }
   };
@@ -4944,7 +5199,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
 
         <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
           <View style={styles.profileEditHero}>
-            <ProfileAvatarNative avatarUrl={avatarPreview} name={profileForm.name} onPress={pickProfileImage} palette={palette} />
+            <ProfileAvatarNative avatarUrl={avatarPreview} name={profileForm.name} onPress={pickProfileImage} palette={palette} uploadProgress={avatarUploadProgress} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.profileHeaderName, { color: palette.textStrong }]}>{profileForm.name}</Text>
               <Text style={[styles.profileSecondaryText, { color: palette.textSoft }]}>Upload or change your profile image</Text>
@@ -5074,7 +5329,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
         ]}
       >
         <View style={[styles.profileHeaderRow, { alignItems: 'center', gap: 12 }]}>
-          <ProfileAvatarNative avatarUrl={avatarPreview} name={bootstrap.user.name} onPress={pickProfileImage} palette={palette} />
+          <ProfileAvatarNative avatarUrl={avatarPreview} name={bootstrap.user.name} onPress={() => setSubScreen('edit')} palette={palette} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={[styles.profileHeaderName, { color: palette.textStrong, fontSize: 20, fontWeight: '900', lineHeight: 24 }]}>
               {bootstrap.user.name}
@@ -5370,18 +5625,55 @@ function ProfileListRowNative({
   );
 }
 
-function ProfileAvatarNative({ avatarUrl, name, onPress, palette }) {
-  const hasAvatar = Boolean(avatarUrl);
+function ProfileAvatarNative({ avatarUrl, name, onPress, palette, uploadProgress = null }) {
+  const resolvedAvatarUrl = resolveApiAssetUrl(avatarUrl);
+  const hasAvatar = Boolean(resolvedAvatarUrl);
+  const showUploadProgress = uploadProgress !== null;
+  const ringProgress = Math.max(0, Math.min(100, Number(uploadProgress || 0)));
+  const size = 64;
+  const strokeWidth = 4;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - ((ringProgress / 100) * circumference);
 
   return (
     <Pressable style={({ pressed }) => [styles.profileAvatarWrap, getButtonPressState(pressed)]} onPress={onPress}>
       {hasAvatar ? (
-        <Image source={{ uri: avatarUrl }} style={styles.profileAvatarImage} />
+        <Image source={{ uri: resolvedAvatarUrl }} style={styles.profileAvatarImage} />
       ) : (
         <View style={[styles.profileAvatarImage, { backgroundColor: palette.accentSoft }]}>
           <Text style={[styles.profileAvatarText, { color: palette.accent, fontSize: 22, fontWeight: '800' }]}>{getInitials(name)}</Text>
         </View>
       )}
+      {showUploadProgress ? (
+        <View style={styles.profileAvatarProgressOverlay}>
+          <Svg width={size} height={size} style={styles.profileAvatarProgressSvg}>
+            <Circle
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              stroke="rgba(15, 23, 42, 0.18)"
+              strokeWidth={strokeWidth}
+              fill="none"
+            />
+            <Circle
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              stroke={palette.accent}
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              fill="none"
+              strokeDasharray={circumference}
+              strokeDashoffset={dashOffset}
+              transform={`rotate(-90 ${size / 2} ${size / 2})`}
+            />
+          </Svg>
+          <View style={styles.profileAvatarProgressCore}>
+            <Text style={styles.profileAvatarProgressText}>{ringProgress}%</Text>
+          </View>
+        </View>
+      ) : null}
       <View style={[styles.profileAvatarOverlay, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
         <Ionicons name={hasAvatar ? 'create-outline' : 'add'} size={12} color={palette.accent} />
       </View>
@@ -5465,7 +5757,16 @@ function HeaderThemeToggleButton() {
   );
 }
 
-function HomePremiumProgressRing({ progress, tone = 'warning', valueText, size = 74, valueFontSize = 18, strokeWidth = 7 }) {
+function HomePremiumProgressRing({
+  progress,
+  tone = 'warning',
+  valueText,
+  valueSubtext = '',
+  size = 74,
+  valueFontSize = 18,
+  valueSecondaryFontSize = null,
+  strokeWidth = 7,
+}) {
   const { palette } = useThemeMode();
   const normalized = clampPercentage(progress);
   const radius = (size - (strokeWidth * 2) - 6) / 2;
@@ -5473,6 +5774,8 @@ function HomePremiumProgressRing({ progress, tone = 'warning', valueText, size =
   const dashOffset = circumference - ((normalized / 100) * circumference);
   const accent = tone === 'danger' ? '#EF4444' : tone === 'success' ? '#16A34A' : '#F59E0B';
   const center = size / 2;
+  const hasSecondaryValue = `${valueSubtext || ''}`.trim().length > 0;
+  const resolvedSecondaryFontSize = valueSecondaryFontSize ?? Math.max(valueFontSize - 1, 9);
 
   return (
     <View style={[styles.homePremiumRingInner, { width: size, height: size }]}>
@@ -5498,14 +5801,35 @@ function HomePremiumProgressRing({ progress, tone = 'warning', valueText, size =
           transform={`rotate(-90 ${center} ${center})`}
         />
       </Svg>
-      <Text
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.72}
-        style={[styles.homePremiumRingValue, { color: palette.textStrong, fontSize: valueFontSize }]}
-      >
-        {valueText}
-      </Text>
+      {hasSecondaryValue ? (
+        <View style={styles.homePremiumRingValueStack}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.72}
+            style={[styles.homePremiumRingValue, styles.homePremiumRingValuePrimary, { color: palette.textStrong, fontSize: valueFontSize, lineHeight: valueFontSize + 1 }]}
+          >
+            {valueText}
+          </Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.72}
+            style={[styles.homePremiumRingValue, styles.homePremiumRingValueSecondary, { color: palette.textSoft, fontSize: resolvedSecondaryFontSize, lineHeight: resolvedSecondaryFontSize + 1 }]}
+          >
+            {valueSubtext}
+          </Text>
+        </View>
+      ) : (
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.72}
+          style={[styles.homePremiumRingValue, { color: palette.textStrong, fontSize: valueFontSize }]}
+        >
+          {valueText}
+        </Text>
+      )}
     </View>
   );
 }
@@ -6908,6 +7232,7 @@ function MentorScreenNative({
   headerLeftContent = null,
   headerCenterContent = null,
   headerRightContent = null,
+  heroCards = null,
   heroTitle,
   heroTopic,
   heroTag,
@@ -6935,11 +7260,14 @@ function MentorScreenNative({
 }) {
   const { width: screenWidth } = useWindowDimensions();
   const { theme, palette } = useThemeMode();
+  const [mentorHeroIndex, setMentorHeroIndex] = useState(0);
+  const [mentorHeroPaused, setMentorHeroPaused] = useState(false);
+  const mentorHeroRef = useRef(null);
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
   const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
   const MENTOR_HERO_H = 210;
-  const SMART_CARD_H = 116;
+  const SMART_CARD_H = 120;
   const COVERAGE_ROW_H = 122;
   const SUBJECT_HEADER_H = 24;
   const SUBJECT_CARD_H = 89.5;
@@ -6966,16 +7294,44 @@ function MentorScreenNative({
     textMuted: mentorMutedText,
   };
   const allSubjectCards = subjectCards || [];
-  const safePrimaryTitle = heroTitle || 'Recommended Practice';
-  const safeSecondaryTitle = heroTopic && heroTopic !== heroTitle ? heroTopic : '';
-  const safeWeakLabel = heroTag || 'Weakest Topic';
-  const safeQuestionLabel = heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : '-- Questions';
-  const safeFocusText = heroFocusText || 'Weakest topic focus';
-  const safeProgressValue = heroProgress === null || heroProgress === undefined || heroProgress === ''
-    ? 0
-    : Math.max(0, Math.min(100, Number(heroProgress)));
-  const safeProgressDisplay = heroProgressDisplay || (heroProgress === null || heroProgress === undefined || heroProgress === '' ? '--' : `${Math.round(safeProgressValue)}%`);
-  const safeProgressCaption = heroProgressCaption || 'Start your recovery';
+  const mentorHeroCards = Array.isArray(heroCards) && heroCards.length
+    ? heroCards
+    : [{
+        id: 'mentor-hero-primary',
+        eyebrow: 'AI Recommended',
+        subject: heroTitle || 'Recommended Practice',
+        topic: heroTopic || 'Focus Area',
+        tag: heroTag || 'Next Weak Area',
+        meta: heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : '',
+        progress: heroProgress,
+        progress_display: heroProgressDisplay,
+        progress_caption: heroProgressCaption,
+        reason: heroFocusText || 'Weakest topic focus',
+        payload: heroPayload,
+      }];
+  const mentorHeroWidth = screenWidth - (contentPadding * 2);
+  const mentorHeroSnapInterval = mentorHeroWidth + 8;
+
+  useEffect(() => {
+    setMentorHeroIndex(0);
+    setMentorHeroPaused(false);
+  }, [mentorHeroCards.length]);
+
+  useEffect(() => {
+    if (mentorHeroCards.length <= 1 || mentorHeroPaused) {
+      return undefined;
+    }
+
+    const timer = setInterval(() => {
+      setMentorHeroIndex((current) => ((current + 1) % mentorHeroCards.length));
+    }, 3400);
+
+    return () => clearInterval(timer);
+  }, [mentorHeroCards.length, mentorHeroPaused]);
+
+  useEffect(() => {
+    mentorHeroRef.current?.scrollTo({ x: mentorHeroIndex * mentorHeroSnapInterval, animated: true });
+  }, [mentorHeroIndex, mentorHeroSnapInterval]);
 
   return (
     <View style={styles.mentorCompactScreen}>
@@ -7001,57 +7357,109 @@ function MentorScreenNative({
       />
 
       <View style={styles.mentorCompactContent}>
-        <View style={[styles.mentorCompactHeroCard, { height: MENTOR_HERO_H, backgroundColor: mentorCardSurface, borderColor: '#BBF7D0', shadowColor: palette.textStrong }]}>
-          <View style={styles.mentorCompactHeroBody}>
-            <View style={styles.mentorCompactHeroBadgeRow}>
-              <View style={styles.mentorCompactHeroBadge}>
-                <Ionicons name="sparkles" size={11} color="#FFFFFF" />
-                <Text numberOfLines={1} style={styles.mentorCompactHeroBadgeText}>AI Recommended</Text>
-              </View>
-            </View>
+        <View style={styles.mentorCompactHeroShell}>
+          <ScrollView
+            ref={mentorHeroRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            snapToInterval={mentorHeroSnapInterval}
+            decelerationRate="fast"
+            onTouchStart={() => setMentorHeroPaused(true)}
+            onTouchEnd={() => setMentorHeroPaused(false)}
+            onMomentumScrollEnd={(event) => {
+              const nextIndex = Math.round(event.nativeEvent.contentOffset.x / mentorHeroSnapInterval);
+              setMentorHeroIndex(nextIndex);
+              setMentorHeroPaused(false);
+            }}
+            contentContainerStyle={styles.mentorCompactHeroTrack}
+          >
+            {mentorHeroCards.map((card) => {
+              const cardTopic = card?.payload?.mentor?.master_topic_name || card?.topic || card?.subtopic || card?.name || '';
+              const cardSubject = card?.subject || card?.title || heroTitle || 'Recommended Practice';
+              const cardTag = card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area';
+              const cardQuestionCount = getMentorQuestionCount(card?.payload, card?.meta, heroQuestionCount || 0);
+              const cardQuestionLabel = cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : '-- Questions';
+              const cardFocusText = card?.reason || heroFocusText || 'Target your weak area with guided practice.';
+              const cardProgressValue = card?.progress === null || card?.progress === undefined || card?.progress === ''
+                ? 0
+                : Math.max(0, Math.min(100, Number(card.progress)));
+              const cardProgressDisplay = card?.progress_display || `${Math.round(cardProgressValue)}%`;
+              const cardPayload = card?.payload || null;
 
-            <View style={styles.mentorCompactHeroTopRow}>
-              <View style={styles.mentorCompactHeroLeft}>
-                <View style={[styles.mentorCompactHeroIconBox, { backgroundColor: mentorBookBg }]}>
-                  <Ionicons name="book-outline" size={18} color="#7C3AED" />
-                </View>
-                <View style={styles.mentorCompactHeroCopy}>
-                  <Text numberOfLines={1} style={[styles.mentorCompactHeroTitle, { color: palette.textStrong }]}>{safePrimaryTitle}</Text>
-                  {safeSecondaryTitle ? (
-                    <Text numberOfLines={1} style={[styles.mentorCompactHeroSubtitle, { color: mentorMutedText }]}>{safeSecondaryTitle}</Text>
-                  ) : null}
-                  <View style={styles.mentorCompactHeroChipRow}>
-                    <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroWeakChip, { backgroundColor: mentorWeakBg }]}>
-                      <Text numberOfLines={1} style={styles.mentorCompactHeroWeakChipText}>{safeWeakLabel}</Text>
+              return (
+                <View key={card?.id || `${cardSubject}-${cardTopic}`} style={{ width: mentorHeroWidth }}>
+                  <View style={[styles.mentorCompactHeroCard, { height: MENTOR_HERO_H, backgroundColor: mentorCardSurface, borderColor: '#BBF7D0', shadowColor: palette.textStrong }]}>
+                    <View style={styles.mentorCompactHeroBody}>
+                      <View style={styles.mentorCompactHeroBadgeRow}>
+                        <View style={styles.mentorCompactHeroBadge}>
+                          <Ionicons name="sparkles" size={11} color="#FFFFFF" />
+                          <Text numberOfLines={1} style={styles.mentorCompactHeroBadgeText}>{card?.eyebrow || 'AI Recommended'}</Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.mentorCompactHeroTopRow}>
+                        <View style={styles.mentorCompactHeroLeft}>
+                          <View style={[styles.mentorCompactHeroIconBox, { backgroundColor: mentorBookBg }]}>
+                            <Ionicons name="book-outline" size={18} color="#7C3AED" />
+                          </View>
+                          <View style={styles.mentorCompactHeroCopy}>
+                            <Text numberOfLines={1} style={[styles.mentorCompactHeroTitle, { color: palette.textStrong }]}>{cardSubject}</Text>
+                            {cardTopic && cardTopic !== cardSubject ? (
+                              <Text numberOfLines={1} style={[styles.mentorCompactHeroSubtitle, { color: mentorMutedText }]}>{cardTopic}</Text>
+                            ) : null}
+                            <View style={styles.mentorCompactHeroChipRow}>
+                              <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroWeakChip, { backgroundColor: mentorWeakBg }]}>
+                                <Text numberOfLines={1} style={styles.mentorCompactHeroWeakChipText}>{cardTag}</Text>
+                              </View>
+                              <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroCountChip, { backgroundColor: palette.panelSoft, borderColor: mentorCardBorder }]}>
+                                <Text numberOfLines={1} style={[styles.mentorCompactHeroChipText, { color: mentorMutedText }]}>{cardQuestionLabel}</Text>
+                              </View>
+                            </View>
+                          </View>
+                        </View>
+                      </View>
+
+                      <Text numberOfLines={2} style={[styles.mentorCompactHeroDescription, { color: mentorMutedText }]}>{cardFocusText}</Text>
                     </View>
-                    <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroCountChip, { backgroundColor: palette.panelSoft, borderColor: mentorCardBorder }]}>
-                      <Text numberOfLines={1} style={[styles.mentorCompactHeroChipText, { color: mentorMutedText }]}>{safeQuestionLabel}</Text>
+
+                    <View style={styles.mentorCompactHeroFooter}>
+                      <View style={styles.mentorCompactHeroProgressRow}>
+                        <Text numberOfLines={1} style={[styles.mentorCompactHeroProgressLabel, { color: mentorMutedText }]}>Current Progress</Text>
+                        <View style={[styles.mentorCompactHeroProgressTrack, { backgroundColor: mentorProgressTrack }]}>
+                          <View style={[styles.mentorCompactHeroProgressFill, { width: `${cardProgressValue}%` }]} />
+                        </View>
+                        <Text numberOfLines={1} style={styles.mentorCompactHeroProgressValue}>{cardProgressDisplay}</Text>
+                      </View>
+                      <Pressable
+                        disabled={busy || !cardPayload}
+                        style={({ pressed }) => [styles.mentorCompactHeroButton, (busy || !cardPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
+                        onPress={() => onStart(cardPayload)}
+                      >
+                        <Text numberOfLines={1} style={styles.mentorCompactHeroButtonText}>Start Practice</Text>
+                      </Pressable>
                     </View>
                   </View>
                 </View>
-              </View>
-            </View>
+              );
+            })}
+          </ScrollView>
 
-            <Text numberOfLines={2} style={[styles.mentorCompactHeroDescription, { color: mentorMutedText }]}>{safeFocusText}</Text>
-          </View>
-
-          <View style={styles.mentorCompactHeroFooter}>
-            <View style={styles.mentorCompactHeroProgressHead}>
-              <Text numberOfLines={1} style={[styles.mentorCompactHeroProgressLabel, { color: mentorMutedText }]}>Current Progress</Text>
-              <Text numberOfLines={1} style={styles.mentorCompactHeroProgressValue}>{safeProgressDisplay}</Text>
+          {mentorHeroCards.length > 1 ? (
+            <View style={styles.mentorCompactHeroDots}>
+              {mentorHeroCards.map((card, index) => (
+                <Pressable
+                  key={card?.id || `mentor-hero-dot-${index}`}
+                  style={[
+                    styles.mentorCompactHeroDot,
+                    { backgroundColor: palette.borderStrong },
+                    index === mentorHeroIndex && styles.mentorCompactHeroDotActive,
+                  ]}
+                  onPress={() => setMentorHeroIndex(index)}
+                />
+              ))}
             </View>
-            <View style={[styles.mentorCompactHeroProgressTrack, { backgroundColor: mentorProgressTrack }]}>
-              <View style={[styles.mentorCompactHeroProgressFill, { width: `${safeProgressValue}%` }]} />
-            </View>
-            <Text numberOfLines={1} style={[styles.mentorCompactHeroProgressCaption, { color: mentorMutedText }]}>{safeProgressCaption}</Text>
-            <Pressable
-              disabled={busy || !heroPayload}
-              style={({ pressed }) => [styles.mentorCompactHeroButton, (busy || !heroPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
-              onPress={() => onStart(heroPayload)}
-            >
-              <Text numberOfLines={1} style={styles.mentorCompactHeroButtonText}>Start Practice</Text>
-            </Pressable>
-          </View>
+          ) : null}
         </View>
 
         <View style={[styles.mentorCompactSmartCard, { height: SMART_CARD_H, backgroundColor: mentorSmartSurface, borderColor: mentorCardBorder, shadowColor: palette.textStrong }]}>
@@ -10792,6 +11200,12 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     gap: 8,
   },
+  mentorCompactHeroShell: {
+    gap: 4,
+  },
+  mentorCompactHeroTrack: {
+    gap: 8,
+  },
   mentorCompactHeroCard: {
     borderRadius: 20,
     borderWidth: 1,
@@ -10914,6 +11328,11 @@ const styles = StyleSheet.create({
     marginTop: 6,
     gap: 6,
   },
+  mentorCompactHeroProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   mentorCompactHeroProgressHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -10921,17 +11340,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   mentorCompactHeroProgressLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '600',
+    flexShrink: 0,
   },
   mentorCompactHeroProgressValue: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
     color: '#047857',
+    flexShrink: 0,
   },
   mentorCompactHeroProgressTrack: {
-    width: '100%',
-    height: 6,
+    flex: 1,
+    height: 5,
     borderRadius: 999,
     overflow: 'hidden',
   },
@@ -10956,6 +11377,21 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  mentorCompactHeroDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  mentorCompactHeroDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 999,
+  },
+  mentorCompactHeroDotActive: {
+    width: 8,
+    backgroundColor: '#10B981',
   },
   mentorCompactSmartCard: {
     borderRadius: 18,
@@ -11001,7 +11437,7 @@ const styles = StyleSheet.create({
   mentorCompactMetricCard: {
     flex: 1,
     minWidth: 0,
-    height: 66,
+    height: 70,
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 4,
@@ -11016,30 +11452,30 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 3,
+    marginBottom: 0.3,
   },
   mentorCompactMetricLabel: {
-    minHeight: 18,
+    minHeight: 0,
+    marginBottom: 0.3,
     fontSize: 8.5,
-    lineHeight: 10,
+    lineHeight: 9,
     fontWeight: '700',
     textAlign: 'center',
   },
   mentorCompactMetricValue: {
-    marginTop: 0.8,
+    marginBottom: 0.3,
     fontSize: 17,
     lineHeight: 19,
     fontWeight: '800',
   },
   mentorCompactMetricSubtext: {
-    marginTop: 0.8,
     fontSize: 8,
     lineHeight: 10,
     fontWeight: '600',
   },
   mentorCompactBoostCard: {
     width: 70,
-    height: 66,
+    height: 70,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
@@ -12684,6 +13120,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  appHeaderAvatarImage: {
+    width: 22,
+    height: 22,
+    borderRadius: 999,
+  },
+  appHeaderAvatarFallback: {
+    width: 22,
+    height: 22,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  appHeaderAvatarFallbackText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   appPageBannerRankPillSoft: {
     minWidth: 74,
     height: 34,
@@ -12780,7 +13234,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EF4444',
   },
   homeScreen: {
-    paddingTop: 0,
+    paddingTop: Platform.OS === 'android' ? 4 : 0,
   },
   homeBannerTrack: {
     gap: 12,
@@ -12847,15 +13301,17 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 16,
     alignItems: 'stretch',
+    width: '100%',
+    justifyContent: 'space-between',
   },
   homePremiumBadge: {
-    flex: 1,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     paddingVertical: 11,
     paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    alignSelf: 'flex-start',
   },
   homePremiumBadgeText: {
     color: '#111827',
@@ -12975,6 +13431,19 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     textAlign: 'center',
     paddingHorizontal: 2,
+  },
+  homePremiumRingValueStack: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 0,
+  },
+  homePremiumRingValuePrimary: {
+    paddingHorizontal: 0,
+  },
+  homePremiumRingValueSecondary: {
+    paddingHorizontal: 0,
+    fontWeight: '800',
+    textTransform: 'uppercase',
   },
   homePremiumStatusPill: {
     alignSelf: 'flex-start',
@@ -13846,6 +14315,31 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     color: '#f43f5e',
+  },
+  profileAvatarProgressOverlay: {
+    position: 'absolute',
+    inset: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileAvatarProgressSvg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+  },
+  profileAvatarProgressCore: {
+    minWidth: 38,
+    minHeight: 38,
+    paddingHorizontal: 8,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15,23,42,0.72)',
+  },
+  profileAvatarProgressText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
   profileRulesCard: {
     borderWidth: 1,
@@ -15492,7 +15986,7 @@ const styles = StyleSheet.create({
     paddingRight: 4,
   },
   mockCompactTypeCard: {
-    width: 93,
+    width: 88,
     height: 90,
     borderRadius: 18,
     borderWidth: 1,
@@ -15505,10 +15999,10 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   mockCompactTypeCardTightSides: {
-    paddingHorizontal: 5,
+    paddingHorizontal: 4,
   },
   mockCompactTypeCardNarrow: {
-    width: 89,
+    width: 84,
   },
   mockCompactTypeIconBox: {
     width: 28,

@@ -6,18 +6,31 @@ use App\Http\Controllers\Controller;
 use App\Models\Exam;
 use App\Models\Subscription;
 use App\Models\TaxonomyExam;
+use App\Services\AvatarImageService;
 use App\Services\Payments\CoinWalletService;
 use App\Services\StudentDashboardService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rules\Password;
 
 class StudentApiController extends Controller
 {
     public function bootstrap(Request $request, StudentDashboardService $dashboardService): JsonResponse
     {
-        return response()->json($dashboardService->bootstrap($request->user()));
+        $startedAt = microtime(true);
+        $payload = $dashboardService->bootstrap($request->user());
+
+        if (app()->isLocal()) {
+            Log::info('perf.student.bootstrap', [
+                'user_id' => $request->user()?->id,
+                'ms' => round((microtime(true) - $startedAt) * 1000, 2),
+                'payload_bytes' => strlen((string) json_encode($payload)),
+            ]);
+        }
+
+        return response()->json($payload);
     }
 
     public function profile(Request $request, CoinWalletService $coinWalletService): JsonResponse
@@ -53,7 +66,7 @@ class StudentApiController extends Controller
         ]);
     }
 
-    public function updateProfile(Request $request): JsonResponse
+    public function updateProfile(Request $request, AvatarImageService $avatarImageService): JsonResponse
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -63,7 +76,8 @@ class StudentApiController extends Controller
             'preferred_language' => ['required', 'string', 'max:30'],
             'selected_exam_id' => ['nullable', 'exists:taxonomy_exams,id'],
             'target_exam_date' => ['nullable', 'date'],
-            'avatar' => ['nullable', 'image', 'max:4096'],
+            // Mobile gallery images can be large originals even when we later optimize them to <= 50 KB.
+            'avatar' => ['nullable', 'file', 'max:12288'],
         ]);
 
         if (array_key_exists('selected_exam_id', $data) && $data['selected_exam_id']) {
@@ -83,8 +97,10 @@ class StudentApiController extends Controller
         }
 
         if ($request->hasFile('avatar')) {
-            $data['avatar_url'] = $request->file('avatar')->store('avatars', 'public');
-            $data['avatar_url'] = '/storage/'.$data['avatar_url'];
+            $data['avatar_url'] = $avatarImageService->storeUploadedAvatar(
+                $request->file('avatar'),
+                $request->user()->avatar_url
+            );
         }
 
         $request->user()->update($data);

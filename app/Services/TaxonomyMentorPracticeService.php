@@ -36,6 +36,18 @@ class TaxonomyMentorPracticeService
 
     protected const MAX_ALTERNATE_ROTATIONS = 2;
 
+    protected array $weakMasterRowsCache = [];
+
+    protected array $questionPoolCache = [];
+
+    protected array $latestTrustedValidationAtCache = [];
+
+    protected array $currentInProgressSessionCache = [];
+
+    protected array $qualifiedSessionsCache = [];
+
+    protected array $latestQualifiedBeforeValidationCache = [];
+
     public function weakestMasterRecommendation(User $user, ?int $subjectId = null): array
     {
         $row = $this->weakMasterRows($user, $subjectId)->first();
@@ -117,6 +129,51 @@ class TaxonomyMentorPracticeService
         );
     }
 
+    public function heroRecommendations(User $user, int $limit = 4, ?int $subjectId = null): array
+    {
+        $weakMasters = $this->weakMasterRows($user, $subjectId)
+            ->take(max(1, $limit))
+            ->values();
+
+        if ($weakMasters->isEmpty()) {
+            return [];
+        }
+
+        $validationAt = $this->latestTrustedValidationAt($user);
+        $topMasterName = $weakMasters->first()?->masterTopic?->name ?: 'your top weak area';
+
+        return $weakMasters
+            ->values()
+            ->map(function (TaxonomyUserMasterTopicWeakness $row, int $index) use ($user, $subjectId, $validationAt, $topMasterName) {
+                $recommendation = $this->buildMasterRecommendation(
+                    $user,
+                    $row,
+                    $subjectId,
+                    self::HERO_QUESTION_TARGET,
+                    'identified',
+                    $row,
+                    [],
+                    $this->progressContextForMaster($user, $row, $validationAt)
+                );
+
+                $topicName = $row->masterTopic?->name ?: 'Focused master topic';
+
+                return array_merge($recommendation, [
+                    'id' => 'mentor-hero-'.$row->taxonomy_master_topic_id,
+                    'sequence' => $index + 1,
+                    'eyebrow' => $index === 0 ? 'AI Recommended' : 'Next Weak Area',
+                    'reason' => $index === 0
+                        ? ($recommendation['reason'] ?? 'This master topic is your highest-priority weak area right now.')
+                        : sprintf(
+                            '%s is another high-priority weak area. You can choose it now if you want to work ahead after %s.',
+                            $topicName,
+                            $topMasterName
+                        ),
+                ]);
+            })
+            ->all();
+    }
+
     public function fullImprovementSet(User $user, ?int $subjectId = null): array
     {
         $coverage = collect(app(TaxonomyCoverageGapService::class)->getCoverageGap($user, $subjectId)['top_categories'] ?? []);
@@ -128,15 +185,17 @@ class TaxonomyMentorPracticeService
             ->unique()
             ->values();
 
-        foreach ($weakMasters as $master) {
-            $topCategoryIds = TaxonomyUserCategoryGlobalWeakness::query()
-                ->where('user_id', $user->id)
-                ->whereHas('categoryTopic', fn ($query) => $query->where('taxonomy_master_topic_id', $master->taxonomy_master_topic_id))
-                ->orderByDesc('final_rank')
-                ->limit(2)
-                ->pluck('taxonomy_category_topic_id');
+        $topCategoriesByMaster = $this->topWeakCategoryIdsByMaster(
+            $user,
+            $weakMasters->pluck('taxonomy_master_topic_id')->map(fn ($id) => (int) $id)->filter()->values(),
+            2
+        );
 
-            $categoryIds = $categoryIds->merge($topCategoryIds)->unique()->values();
+        foreach ($weakMasters as $master) {
+            $categoryIds = $categoryIds
+                ->merge($topCategoriesByMaster[(int) $master->taxonomy_master_topic_id] ?? [])
+                ->unique()
+                ->values();
         }
 
         $questionIds = app(TaxonomyCoverageGapService::class)->buildPracticePayload($user, [
@@ -187,14 +246,17 @@ class TaxonomyMentorPracticeService
         $weakMasters = $this->weakMasterRows($user, $subjectId)->take(3)->values();
         $categoryIds = collect();
 
+        $topCategoriesByMaster = $this->topWeakCategoryIdsByMaster(
+            $user,
+            $weakMasters->pluck('taxonomy_master_topic_id')->map(fn ($id) => (int) $id)->filter()->values(),
+            2
+        );
+
         foreach ($weakMasters as $master) {
-            $topCategoryIds = TaxonomyUserCategoryGlobalWeakness::query()
-                ->where('user_id', $user->id)
-                ->whereHas('categoryTopic', fn ($query) => $query->where('taxonomy_master_topic_id', $master->taxonomy_master_topic_id))
-                ->orderByDesc('final_rank')
-                ->limit(2)
-                ->pluck('taxonomy_category_topic_id');
-            $categoryIds = $categoryIds->merge($topCategoryIds)->unique()->values();
+            $categoryIds = $categoryIds
+                ->merge($topCategoriesByMaster[(int) $master->taxonomy_master_topic_id] ?? [])
+                ->unique()
+                ->values();
         }
 
         $questionIds = app(TaxonomyCoverageGapService::class)->buildPracticePayload($user, [
@@ -237,13 +299,42 @@ class TaxonomyMentorPracticeService
 
     protected function weakMasterRows(User $user, ?int $subjectId = null): Collection
     {
-        return TaxonomyUserMasterTopicWeakness::query()
+        $cacheKey = $user->id.'|'.($subjectId ?: 'all');
+
+        if (array_key_exists($cacheKey, $this->weakMasterRowsCache)) {
+            return $this->weakMasterRowsCache[$cacheKey];
+        }
+
+        return $this->weakMasterRowsCache[$cacheKey] = TaxonomyUserMasterTopicWeakness::query()
             ->with(['masterTopic.subject', 'subject'])
             ->where('user_id', $user->id)
             ->when($subjectId, fn ($query) => $query->where('taxonomy_subject_id', $subjectId))
             ->where('weakness_index', '>', 0)
             ->orderByDesc('weakness_index')
             ->get();
+    }
+
+    protected function topWeakCategoryIdsByMaster(User $user, Collection $masterTopicIds, int $limitPerMaster): array
+    {
+        if ($masterTopicIds->isEmpty()) {
+            return [];
+        }
+
+        return TaxonomyUserCategoryGlobalWeakness::query()
+            ->with('categoryTopic')
+            ->where('user_id', $user->id)
+            ->whereHas('categoryTopic', fn ($query) => $query->whereIn('taxonomy_master_topic_id', $masterTopicIds->all()))
+            ->orderByDesc('final_rank')
+            ->get()
+            ->filter(fn (TaxonomyUserCategoryGlobalWeakness $row) => $row->categoryTopic)
+            ->groupBy(fn (TaxonomyUserCategoryGlobalWeakness $row) => (int) $row->categoryTopic->taxonomy_master_topic_id)
+            ->map(fn (Collection $rows) => $rows
+                ->take($limitPerMaster)
+                ->pluck('taxonomy_category_topic_id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all())
+            ->all();
     }
 
     protected function buildMasterRecommendation(
@@ -302,6 +393,10 @@ class TaxonomyMentorPracticeService
                     ],
                 ],
             ],
+            'subject' => $row->subject?->name,
+            'subject_name' => $row->subject?->name,
+            'topic' => $row->masterTopic?->name,
+            'topic_name' => $row->masterTopic?->name,
             'label' => $row->masterTopic?->name,
             'meta' => $this->mentorMetaText($state, $questionCount, $anchorName),
             'tag' => $this->mentorTag($state),
@@ -430,7 +525,13 @@ class TaxonomyMentorPracticeService
 
     protected function questionPoolForMaster(User $user, int $masterTopicId): Collection
     {
-        return DB::table('taxonomy_questions as tq')
+        $cacheKey = $user->id.'|'.$masterTopicId;
+
+        if (array_key_exists($cacheKey, $this->questionPoolCache)) {
+            return $this->questionPoolCache[$cacheKey];
+        }
+
+        return $this->questionPoolCache[$cacheKey] = DB::table('taxonomy_questions as tq')
             ->join('taxonomy_category_topics as tct', 'tct.id', '=', 'tq.taxonomy_category_topic_id')
             ->leftJoinSub(
                 DB::table('taxonomy_mock_attempt_answers as tmaa')
@@ -655,7 +756,11 @@ class TaxonomyMentorPracticeService
 
     protected function latestTrustedValidationAt(User $user): ?CarbonInterface
     {
-        return TaxonomyMockAttempt::query()
+        if (array_key_exists($user->id, $this->latestTrustedValidationAtCache)) {
+            return $this->latestTrustedValidationAtCache[$user->id];
+        }
+
+        return $this->latestTrustedValidationAtCache[$user->id] = TaxonomyMockAttempt::query()
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->latest('submitted_at')
@@ -728,7 +833,13 @@ class TaxonomyMentorPracticeService
 
     protected function currentInProgressSessionForMaster(User $user, int $masterTopicId): ?TaxonomyPracticeSession
     {
-        return TaxonomyPracticeSession::query()
+        $cacheKey = $user->id.'|'.$masterTopicId;
+
+        if (array_key_exists($cacheKey, $this->currentInProgressSessionCache)) {
+            return $this->currentInProgressSessionCache[$cacheKey];
+        }
+
+        return $this->currentInProgressSessionCache[$cacheKey] = TaxonomyPracticeSession::query()
             ->where('user_id', $user->id)
             ->where('mode', 'mentor_weak_topic')
             ->where('status', 'in_progress')
@@ -739,7 +850,17 @@ class TaxonomyMentorPracticeService
 
     protected function qualifiedSessionsForMasterSinceValidation(User $user, int $masterTopicId, ?CarbonInterface $validationAt = null): Collection
     {
-        return TaxonomyPracticeSession::query()
+        $cacheKey = implode('|', [
+            $user->id,
+            $masterTopicId,
+            $validationAt?->toIso8601String() ?: 'none',
+        ]);
+
+        if (array_key_exists($cacheKey, $this->qualifiedSessionsCache)) {
+            return $this->qualifiedSessionsCache[$cacheKey];
+        }
+
+        return $this->qualifiedSessionsCache[$cacheKey] = TaxonomyPracticeSession::query()
             ->with('sessionQuestions')
             ->where('user_id', $user->id)
             ->where('mode', 'mentor_weak_topic')
@@ -762,7 +883,17 @@ class TaxonomyMentorPracticeService
 
     protected function latestQualifiedSessionBeforeValidation(User $user, int $masterTopicId, CarbonInterface $validationAt): ?TaxonomyPracticeSession
     {
-        return TaxonomyPracticeSession::query()
+        $cacheKey = implode('|', [
+            $user->id,
+            $masterTopicId,
+            $validationAt->toIso8601String(),
+        ]);
+
+        if (array_key_exists($cacheKey, $this->latestQualifiedBeforeValidationCache)) {
+            return $this->latestQualifiedBeforeValidationCache[$cacheKey];
+        }
+
+        return $this->latestQualifiedBeforeValidationCache[$cacheKey] = TaxonomyPracticeSession::query()
             ->with('sessionQuestions')
             ->where('user_id', $user->id)
             ->where('mode', 'mentor_weak_topic')

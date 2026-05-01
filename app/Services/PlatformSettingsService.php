@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\SystemSetting;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -20,9 +21,9 @@ class PlatformSettingsService
             'website_tagline' => 'AI Guided Prep',
             'website_meta_description' => 'Vertex Exam helps aspirants move from diagnostic to guided practice, mocks, revision, and progress tracking across web and Android.',
             'website_logo_path' => null,
-            'app_name' => 'Vertex Exam Mobile',
-            'app_title' => 'Login and test the student experience in Expo Go.',
-            'app_tagline' => 'Point EXPO_PUBLIC_API_URL to your Laravel server IP, then sign in with your real student account.',
+            'app_name' => 'Vertex Exam',
+            'app_title' => 'Login or Create Account',
+            'app_tagline' => 'Please enter correct details',
             'app_logo_path' => null,
             'favicon_path' => null,
         ],
@@ -131,9 +132,16 @@ class PlatformSettingsService
             return $this->sectionCache[$section];
         }
 
-        $value = $this->readValue($section);
-        $resolved = array_merge(self::DEFAULTS[$section], Arr::only($value, array_keys(self::DEFAULTS[$section])));
-        $resolved = $this->normalizeSection($section, $resolved);
+        $resolver = function () use ($section) {
+            $value = $this->readValue($section);
+            $resolved = array_merge(self::DEFAULTS[$section], Arr::only($value, array_keys(self::DEFAULTS[$section])));
+
+            return $this->normalizeSection($section, $resolved);
+        };
+
+        $resolved = app()->runningUnitTests()
+            ? $resolver()
+            : Cache::rememberForever($this->cacheKey($section), $resolver);
 
         $this->sectionCache ??= [];
         $this->sectionCache[$section] = $resolved;
@@ -159,6 +167,9 @@ class PlatformSettingsService
         $record->save();
 
         $this->sectionCache = null;
+        if (! app()->runningUnitTests()) {
+            Cache::forget($this->cacheKey($section));
+        }
 
         return $this->section($section);
     }
@@ -338,6 +349,11 @@ class PlatformSettingsService
     protected function recordKey(string $section): string
     {
         return 'platform_settings.'.$section;
+    }
+
+    protected function cacheKey(string $section): string
+    {
+        return 'platform_settings.section.'.$section;
     }
 
     protected function encryptSecrets(string $section, array $payload): array

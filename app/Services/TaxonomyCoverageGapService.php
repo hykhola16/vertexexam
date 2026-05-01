@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 
 class TaxonomyCoverageGapService
 {
+    protected array $categoryScopeCache = [];
+
     public function getCoverageGap(User $user, ?int $subjectId = null): array
     {
         $config = config('coverage_gap');
@@ -87,7 +89,7 @@ class TaxonomyCoverageGapService
                 return null;
             }
 
-            $questionBankFactor = min(1.0, max(0.2, $category->questions()->count() / 10));
+            $questionBankFactor = min(1.0, max(0.2, ((int) ($category->active_questions_count ?? 0)) / 10));
 
             return [
                 'category_id' => $category->id,
@@ -228,12 +230,21 @@ class TaxonomyCoverageGapService
 
     protected function categoryScope(?int $subjectId = null): Collection
     {
-        return TaxonomyCategoryTopic::query()
+        $cacheKey = $subjectId ?: 'all';
+
+        if (array_key_exists($cacheKey, $this->categoryScopeCache)) {
+            return $this->categoryScopeCache[$cacheKey];
+        }
+
+        return $this->categoryScopeCache[$cacheKey] = TaxonomyCategoryTopic::query()
             ->with(['masterTopic.subject'])
+            ->withCount(['questions as active_questions_count' => fn ($query) => $query->where('is_active', true)])
             ->where('is_active', true)
+            ->whereHas('questions', fn ($query) => $query->where('is_active', true))
             ->when($subjectId, fn ($query) => $query->whereHas('masterTopic', fn ($masterQuery) => $masterQuery->where('taxonomy_subject_id', $subjectId)))
+            ->orderBy('sort_order')
+            ->orderBy('name')
             ->get()
-            ->filter(fn (TaxonomyCategoryTopic $category) => $category->questions()->where('is_active', true)->exists())
             ->values();
     }
 }

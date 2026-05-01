@@ -6,6 +6,8 @@ use App\Models\Referral;
 use App\Models\ReferralReward;
 use App\Models\User;
 use App\Services\PlatformSettingsService;
+use App\Services\TaxonomyCoverageGapService;
+use App\Services\TaxonomyMentorPracticeService;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
@@ -17,7 +19,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(PlatformSettingsService::class);
+        $this->app->scoped(TaxonomyCoverageGapService::class);
+        $this->app->scoped(TaxonomyMentorPracticeService::class);
     }
 
     /**

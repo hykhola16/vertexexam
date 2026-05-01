@@ -9,6 +9,7 @@ use App\Services\RegistrationVerificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
@@ -16,6 +17,7 @@ class AuthController extends Controller
 {
     public function login(Request $request): JsonResponse
     {
+        $startedAt = microtime(true);
         $credentials = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
@@ -30,6 +32,13 @@ class AuthController extends Controller
         }
 
         $token = $user->createToken('mobile-app')->plainTextToken;
+
+        if (app()->isLocal()) {
+            Log::info('perf.mobile.login', [
+                'user_id' => $user->id,
+                'ms' => round((microtime(true) - $startedAt) * 1000, 2),
+            ]);
+        }
 
         return response()->json([
             'token' => $token,

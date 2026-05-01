@@ -5,18 +5,47 @@ const apiBase = document
     ?.getAttribute('content')
     ?.replace(/\/$/, '') || '/student-api';
 
-export async function loadBootstrap() {
-    const { data } = await axios.get(`${apiBase}/bootstrap`);
-    return data;
+let bootstrapRequest = null;
+let bootstrapCache = null;
+
+export async function loadBootstrap(options = {}) {
+    const { force = false } = options;
+
+    if (!force && bootstrapCache) {
+        return bootstrapCache;
+    }
+
+    if (!force && bootstrapRequest) {
+        return bootstrapRequest;
+    }
+
+    bootstrapRequest = axios.get(`${apiBase}/bootstrap`)
+        .then(({ data }) => {
+            bootstrapCache = data;
+            return data;
+        })
+        .finally(() => {
+            bootstrapRequest = null;
+        });
+
+    return bootstrapRequest;
 }
 
-export async function updateProfile(payload) {
+export function clearBootstrapCache() {
+    bootstrapCache = null;
+}
+
+export async function updateProfile(payload, options = {}) {
+    const { onUploadProgress } = options;
+
     if (payload instanceof FormData) {
         if (! payload.has('_method')) {
             payload.append('_method', 'PUT');
         }
 
-        const { data } = await axios.post(`${apiBase}/profile`, payload);
+        const { data } = await axios.post(`${apiBase}/profile`, payload, {
+            onUploadProgress,
+        });
         return data;
     }
 

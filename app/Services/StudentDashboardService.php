@@ -11,6 +11,7 @@ use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class StudentDashboardService
@@ -56,6 +57,7 @@ class StudentDashboardService
             ->withCount('subjects')
             ->orderBy('name')
             ->get();
+        $examQuestionCounts = $this->questionCountMapForExams($taxonomyExams);
 
         $selectedExam = $this->resolveSelectedExam($user, $taxonomyExams);
         $selectedExam?->load([
@@ -150,17 +152,10 @@ class StudentDashboardService
                     'id' => $exam->id,
                     'name' => $exam->name,
                     'subjects_count' => (int) ($exam->subjects_count ?? 0),
-                    'questions_count' => (int) $exam->subjects()->withCount(['masterTopics as questions_count' => fn ($masterQuery) => $masterQuery
-                        ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
-                        ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
-                        ->where('taxonomy_master_topics.is_active', true)
-                        ->where('taxonomy_category_topics.is_active', true)
-                        ->where('taxonomy_questions.is_active', true)])->get()->sum('questions_count'),
+                    'questions_count' => (int) ($examQuestionCounts[$exam->id] ?? 0),
                 ])->values(),
                 'subjects' => $catalogSubjects,
-                'question_bank_count' => $selectedExam
-                    ? $selectedExam->subjects()->with(['masterTopics.categoryTopics.questions'])->get()->sum(fn ($subject) => $subject->masterTopics->sum(fn ($master) => $master->categoryTopics->sum(fn ($category) => $category->questions->where('is_active', true)->count())))
-                    : 0,
+                'question_bank_count' => $selectedExam ? (int) ($examQuestionCounts[$selectedExam->id] ?? 0) : 0,
             ],
             'today_target' => $target,
             'overview' => $overview,
@@ -202,6 +197,34 @@ class StudentDashboardService
                 'free_mode_experience' => $freeModeExperience,
             ],
         ];
+    }
+
+    protected function questionCountMapForExams(Collection $taxonomyExams): array
+    {
+        $examIds = $taxonomyExams
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->values();
+
+        if ($examIds->isEmpty()) {
+            return [];
+        }
+
+        return DB::table('taxonomy_subjects')
+            ->join('taxonomy_master_topics', 'taxonomy_master_topics.taxonomy_subject_id', '=', 'taxonomy_subjects.id')
+            ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
+            ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
+            ->whereIn('taxonomy_subjects.taxonomy_exam_id', $examIds->all())
+            ->where('taxonomy_subjects.is_active', true)
+            ->where('taxonomy_master_topics.is_active', true)
+            ->where('taxonomy_category_topics.is_active', true)
+            ->where('taxonomy_questions.is_active', true)
+            ->groupBy('taxonomy_subjects.taxonomy_exam_id')
+            ->selectRaw('taxonomy_subjects.taxonomy_exam_id, COUNT(taxonomy_questions.id) as questions_count')
+            ->pluck('questions_count', 'taxonomy_subjects.taxonomy_exam_id')
+            ->map(fn ($count) => (int) $count)
+            ->all();
     }
 
     protected function resolveSelectedExam(User $user, Collection $taxonomyExams): ?TaxonomyExam
@@ -496,7 +519,8 @@ class StudentDashboardService
     {
         $coverageGapService = app(TaxonomyCoverageGapService::class);
         $mentorPracticeService = app(TaxonomyMentorPracticeService::class);
-        $heroRecommendation = $mentorPracticeService->heroRecommendation($user);
+        $heroCards = $mentorPracticeService->heroRecommendations($user, 4);
+        $heroRecommendation = $heroCards[0] ?? $mentorPracticeService->heroRecommendation($user);
         $heroMaster = $heroRecommendation['master'];
         $heroPayload = $heroRecommendation['payload'];
         $heroQuestionCount = (int) ($heroPayload['question_count'] ?? 10);
@@ -576,6 +600,7 @@ class StudentDashboardService
                 ),
                 'payload' => $heroPayload,
             ],
+            'hero_cards' => $heroCards,
             'mini_cards' => [
                 [
                     'eyebrow' => 'Suggested by AI',

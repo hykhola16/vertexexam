@@ -73,6 +73,7 @@ import clsx from 'clsx';
 import {
     answerMock,
     answerPractice,
+    clearBootstrapCache,
     completePractice,
     createDoubt,
     createReply,
@@ -333,8 +334,12 @@ function StudentApp() {
         mockAttemptRef.current = mockAttempt;
     }, [mockAttempt]);
 
-    const refreshBootstrap = async () => {
-        const data = await loadBootstrap();
+    const refreshBootstrap = async (force = false) => {
+        if (force) {
+            clearBootstrapCache();
+        }
+
+        const data = await loadBootstrap({ force });
         setBootstrap(data);
     };
 
@@ -346,7 +351,7 @@ function StudentApp() {
         setBusy(true);
         try {
             await runner();
-            await refreshBootstrap();
+            await refreshBootstrap(true);
         } catch (error) {
             setNotice(error?.response?.data?.message || error?.response?.data?.errors?.plan?.[0] || 'Something went wrong.');
         } finally {
@@ -377,7 +382,7 @@ function StudentApp() {
                 setMockAttempt((current) => current?.id === attemptId ? mergeMockAttemptSnapshot(syncedAttempt, current) : current);
 
                 if (syncedAttempt?.status === 'submitted') {
-                    refreshBootstrap().catch(() => null);
+                    refreshBootstrap(true).catch(() => null);
                 }
 
                 return syncedAttempt;
@@ -1243,9 +1248,11 @@ function AppScaffold(props) {
                             theme={theme}
                             onToggleTheme={onToggleTheme}
                             onOpenUpgrade={(notice) => openUpgradePortal(notice)}
-                            onSave={async (payload) => {
-                                await updateProfile(payload);
-                                await onRefresh();
+                            onSave={async (payload, options = {}) => {
+                                await updateProfile(payload, {
+                                    onUploadProgress: options.onProgress,
+                                });
+                                await refreshBootstrap(true);
                             }}
                             onChangePassword={async (payload) => {
                                 await updateStudentPassword(payload);
@@ -1799,7 +1806,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
             ringColor: '#f59e0b',
             status: streakDays > 0 ? 'Streak active' : 'Start the streak',
             statusTone: streakDays >= 7 ? 'success' : 'warning',
-            footer: streakDays > 0 ? 'Show up again tomorrow' : 'Build momentum with one session',
+            footer: streakDays > 0 ? 'Daily Practice & Improve' : 'Build momentum with one session',
         },
     ];
     const renderRingStyle = (progress, ringColor) => ({
@@ -2004,7 +2011,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                             ) : null}
                         </button>
                         <button type="button" onClick={() => navigate('/profile')} className="ve-home-header__action" aria-label="Profile">
-                            <UserRound className="h-5 w-5" />
+                            <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
                         </button>
                     </div>
                 </div>
@@ -2256,10 +2263,13 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const freeModeEnabled = Boolean(freeModeExperience?.enabled);
     const freeMentor = freeModeExperience?.mentor || {};
     const resolvedMentorHero = mentorUi.hero || {};
+    const resolvedMentorHeroCards = Array.isArray(mentorUi.hero_cards) && mentorUi.hero_cards.length ? mentorUi.hero_cards : [];
     const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
     const resolvedMentorSubjectCards = Array.isArray(mentorUi.subject_cards) && mentorUi.subject_cards.length ? mentorUi.subject_cards : mentorSubjectCards;
     const [selectedSubjectDetail, setSelectedSubjectDetail] = useState(null);
     const [mentorScrollY, setMentorScrollY] = useState(0);
+    const [mentorHeroIndex, setMentorHeroIndex] = useState(0);
+    const [mentorHeroPaused, setMentorHeroPaused] = useState(false);
     const mentorLocked = Boolean(trialExperience?.mentor_locked);
     const diagnosticCard = trialExperience?.diagnostic_card || null;
     const mentorLock = trialExperience?.mentor_lock || {};
@@ -2298,13 +2308,34 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const orderedSubjectCards = buildMentorDisplaySubjectCards(subjectSource);
     const heroTitle = resolvedMentorHero.subject || resolvedMentorHero.title || recommendation.subject || recommendation.title || 'Recommended Practice';
     const heroTopic = resolvedMentorHero.topic || resolvedMentorHero.subtopic || resolvedMentorHero.name || recommendation.topic || recommendation.action_label || 'Focus Area';
-    const heroTag = resolvedMentorHero.tag || 'Weakest Topic';
+    const heroTag = resolvedMentorHero?.payload?.mentor?.master_topic_name
+        || resolvedMentorHero.topic
+        || resolvedMentorHero.subtopic
+        || resolvedMentorHero.name
+        || resolvedMentorHero.tag
+        || recommendation.topic
+        || recommendation.action_label
+        || 'Next Weak Area';
     const heroFocusText = resolvedMentorHero.focus_text || resolvedMentorHero.reason || resolveCoachWhySummary(bootstrap) || resolveCoachSummary(bootstrap) || 'Target your weak area with guided practice.';
     const heroProgress = Math.max(0, Math.min(100, Number(resolvedMentorHero.progress || overview.accuracy || 0)));
     const heroPayload = resolvedMentorHero.payload || smartCard.payload || discoveryCard.payload || null;
     const heroSubtitle = resolvedMentorHero.series || resolvedMentorHero.subtitle || resolvedMentorHero.meta_label || heroTopic || 'Series';
     const focusPill = heroTag || 'Next Weak Area';
     const questionPill = heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : null;
+    const mentorHeroCards = resolvedMentorHeroCards.length
+        ? resolvedMentorHeroCards
+        : [{
+            id: 'mentor-hero-primary',
+            eyebrow: 'AI Recommended',
+            subject: heroTitle,
+            topic: heroTopic,
+            tag: heroTag,
+            meta: resolvedMentorHero.meta || '',
+            progress: heroProgress,
+            progress_display: `${heroProgress}%`,
+            reason: heroFocusText,
+            payload: heroPayload,
+        }];
     const mentorQuickStats = [
         { id: 'progress', icon: Target, value: `${heroProgress}%`, label: 'Overall Progress', tone: 'green' },
         { id: 'readiness', icon: TrendingUp, value: `${Math.round(Number(bootstrap.readiness?.score || 0))}%`, label: 'Readiness Score', tone: 'blue' },
@@ -2356,6 +2387,23 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
 
         onOpenUpgrade?.(fallbackNotice);
     };
+
+    useEffect(() => {
+        setMentorHeroIndex(0);
+        setMentorHeroPaused(false);
+    }, [mentorHeroCards.length]);
+
+    useEffect(() => {
+        if (mentorHeroCards.length <= 1 || mentorHeroPaused) {
+            return undefined;
+        }
+
+        const timer = window.setInterval(() => {
+            setMentorHeroIndex((current) => (current + 1) % mentorHeroCards.length);
+        }, 3400);
+
+        return () => window.clearInterval(timer);
+    }, [mentorHeroCards.length, mentorHeroPaused]);
 
     if (selectedSubjectDetail) {
         return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} branding={branding} />;
@@ -2486,7 +2534,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                 {unreadCount > 0 ? <span className="ve-mentor-header__dot">{Math.min(99, unreadCount)}</span> : null}
                             </button>
                             <button type="button" onClick={onOpenUpgrade ? () => onOpenUpgrade('Use your profile section for account details.') : undefined} className="ve-mentor-header__action ve-mentor-header__action--desktop" aria-label="Profile">
-                                <UserRound className="h-5 w-5" />
+                                <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
                             </button>
                         </div>
                     </div>
@@ -2495,57 +2543,109 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                 <div className="ve-mentor-shell__content">
                     <div className={clsx('ve-mentor-layout', mentorLocked && 've-mentor-shell__content--locked')}>
                         <div className="ve-mentor-main">
-                            <section className="ve-mentor-hero">
-                                <div className="ve-mentor-hero__top">
-                                    <div className="ve-mentor-hero__content">
-                                        <div className="ve-mentor-hero__title-row">
-                                            <span className="ve-mentor-hero__icon-box">
-                                                <BookOpen className="h-5 w-5" />
-                                            </span>
-                                            <div className="ve-mentor-hero__titles">
-                                                <h2 className="ve-mentor-hero__title">{mentorData.aiRecommended.subject}</h2>
-                                                <p className="ve-mentor-hero__subtitle">{mentorData.aiRecommended.subtitle}</p>
-                                            </div>
-                                        </div>
-
-                                        <div className="ve-mentor-hero__meta-row">
-                                            <span className="ve-mentor-hero__pill ve-mentor-hero__pill--weak">{mentorData.aiRecommended.tag}</span>
-                                            {questionPill ? (
-                                                <span className="ve-mentor-hero__pill ve-mentor-hero__pill--count">{questionPill}</span>
-                                            ) : null}
-                                        </div>
-
-                                        <p className="ve-mentor-hero__description">{mentorData.aiRecommended.focusText}</p>
-                                    </div>
-
-                                    <div className="ve-mentor-hero__side">
-                                        <span className="ve-mentor-hero__ai-badge">
-                                            <Sparkles className="h-3.5 w-3.5" />
-                                            AI Recommended
-                                        </span>
-                                        <div className="ve-mentor-hero__art">
-                                            <MentorTargetArtWeb tone="green" />
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="ve-mentor-hero__progress-head">
-                                    <span className="ve-mentor-hero__progress-label">Current Progress</span>
-                                    <span className="ve-mentor-hero__progress-value">{mentorData.aiRecommended.progress}%</span>
-                                </div>
-                                <div className="ve-mentor-hero__progress-track">
-                                    <div className="ve-mentor-hero__progress-fill" style={{ width: `${mentorData.aiRecommended.progress}%` }} />
-                                </div>
-
-                                <button
-                                    type="button"
-                                    className="ve-mentor-hero__cta"
-                                    disabled={busy || !heroPayload}
-                                    onClick={() => openMentorAction(heroPayload, 'No guided practice is available right now.')}
+                            <section className="ve-mentor-hero-shell">
+                                <div
+                                    className="ve-mentor-hero-viewport"
+                                    onMouseEnter={() => setMentorHeroPaused(true)}
+                                    onMouseLeave={() => setMentorHeroPaused(false)}
+                                    onTouchStart={() => setMentorHeroPaused(true)}
+                                    onTouchEnd={() => setMentorHeroPaused(false)}
                                 >
-                                    Start Practice
-                                    <ArrowRight className="h-4 w-4" />
-                                </button>
+                                    <div
+                                        className="ve-mentor-hero-track"
+                                        style={{
+                                            width: `${mentorHeroCards.length * 100}%`,
+                                            transform: `translateX(-${mentorHeroIndex * (100 / mentorHeroCards.length)}%)`,
+                                            transition: 'transform 420ms ease',
+                                        }}
+                                    >
+                                        {mentorHeroCards.map((card, index) => {
+                                            const cardTopic = card?.payload?.mentor?.master_topic_name || card?.topic || card?.subtopic || card?.name || '';
+                                            const cardSubject = card?.subject || card?.title || heroTitle;
+                                            const cardTag = card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area';
+                                            const cardQuestionCount = mentorQuestionCount(card?.payload, card?.meta, heroQuestionCount);
+                                            const cardQuestionPill = cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : null;
+                                            const cardProgress = Math.max(0, Math.min(100, Number(card?.progress ?? heroProgress ?? 0)));
+                                            const cardPayload = card?.payload || null;
+                                            const cardReason = card?.reason || heroFocusText;
+
+                                            return (
+                                                <div
+                                                    key={card?.id || `${cardSubject}-${index}`}
+                                                    className="ve-mentor-hero-slide"
+                                                    style={{ width: `${100 / mentorHeroCards.length}%` }}
+                                                >
+                                                    <section className="ve-mentor-hero">
+                                                        <div className="ve-mentor-hero__top">
+                                                            <div className="ve-mentor-hero__content">
+                                                                <div className="ve-mentor-hero__title-row">
+                                                                    <span className="ve-mentor-hero__icon-box">
+                                                                        <BookOpen className="h-5 w-5" />
+                                                                    </span>
+                                                                    <div className="ve-mentor-hero__titles">
+                                                                        <h2 className="ve-mentor-hero__title">{cardSubject}</h2>
+                                                                        <p className="ve-mentor-hero__subtitle">{cardTopic || cardSubject}</p>
+                                                                    </div>
+                                                                </div>
+
+                                                                <div className="ve-mentor-hero__meta-row">
+                                                                    <span className="ve-mentor-hero__pill ve-mentor-hero__pill--weak">{cardTag}</span>
+                                                                    {cardQuestionPill ? (
+                                                                        <span className="ve-mentor-hero__pill ve-mentor-hero__pill--count">{cardQuestionPill}</span>
+                                                                    ) : null}
+                                                                </div>
+
+                                                                <p className="ve-mentor-hero__description">{cardReason}</p>
+                                                            </div>
+
+                                                            <div className="ve-mentor-hero__side">
+                                                                <span className="ve-mentor-hero__ai-badge">
+                                                                    <Sparkles className="h-3.5 w-3.5" />
+                                                                    {card?.eyebrow || 'AI Recommended'}
+                                                                </span>
+                                                                <div className="ve-mentor-hero__art">
+                                                                    <MentorTargetArtWeb tone="green" />
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="ve-mentor-hero__progress-head">
+                                                            <span className="ve-mentor-hero__progress-label">Current Progress</span>
+                                                            <span className="ve-mentor-hero__progress-value">{card?.progress_display || `${cardProgress}%`}</span>
+                                                        </div>
+                                                        <div className="ve-mentor-hero__progress-track">
+                                                            <div className="ve-mentor-hero__progress-fill" style={{ width: `${cardProgress}%` }} />
+                                                        </div>
+
+                                                        <button
+                                                            type="button"
+                                                            className="ve-mentor-hero__cta"
+                                                            disabled={busy || !cardPayload}
+                                                            onClick={() => openMentorAction(cardPayload, 'No guided practice is available right now.')}
+                                                        >
+                                                            Start Practice
+                                                            <ArrowRight className="h-4 w-4" />
+                                                        </button>
+                                                    </section>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {mentorHeroCards.length > 1 ? (
+                                    <div className="ve-mentor-hero-dots">
+                                        {mentorHeroCards.map((card, index) => (
+                                            <button
+                                                key={card?.id || `mentor-hero-dot-${index}`}
+                                                type="button"
+                                                className={clsx('ve-mentor-hero-dot', index === mentorHeroIndex && 'is-active')}
+                                                onClick={() => setMentorHeroIndex(index)}
+                                                aria-label={`Go to mentor recommendation ${index + 1}`}
+                                            />
+                                        ))}
+                                    </div>
+                                ) : null}
                             </section>
 
                             <section className="ve-mentor-smart-card">
@@ -3699,7 +3799,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                             {unreadCount > 0 ? <span className="ve-mock-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
                         </button>
                         <button type="button" className="ve-mock-header__profile ve-mock-header__action--desktop" aria-label={`Profile for ${firstName}`}>
-                            <UserRound className="h-5 w-5" />
+                            <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
                             <span>{firstName}</span>
                         </button>
                     </div>
@@ -4946,7 +5046,7 @@ function renderMentorSubjectIcon(title) {
     return <BookOpen className="h-3.5 w-3.5" />;
 }
 
-function AppPageBannerWeb({ title, subtitle, icon: Icon = Sparkles, rightContent = null, className = '', subtitleLines = 2, branding = null }) {
+function AppPageBannerWeb({ title, subtitle, icon: Icon = Sparkles, rightContent = null, className = '', subtitleLines = 2, branding = null, avatarUrl = '', avatarName = '' }) {
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || 'V';
 
@@ -4970,9 +5070,13 @@ function AppPageBannerWeb({ title, subtitle, icon: Icon = Sparkles, rightContent
                     </div>
                 </div>
                 {rightContent || (
-                    <div className="app-page-banner__icon-wrap">
-                        <Icon className="h-6 w-6" />
-                    </div>
+                    avatarUrl ? (
+                        <img src={avatarUrl} alt={avatarName || title} className="app-page-banner__avatar" />
+                    ) : (
+                        <div className="app-page-banner__icon-wrap">
+                            <Icon className="h-6 w-6" />
+                        </div>
+                    )
                 )}
             </div>
         </section>
@@ -5356,7 +5460,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme })
                             {unreadCount > 0 ? <span className="ve-community-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
                         </button>
                         <button type="button" className="ve-community-header__profile ve-community-header__action--desktop" aria-label={`Profile for ${firstName}`}>
-                            <UserRound className="h-5 w-5" />
+                            <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
                             <span>{firstName}</span>
                         </button>
                     </div>
@@ -5816,6 +5920,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
     const [notice, setNotice] = useState('');
     const [avatarFile, setAvatarFile] = useState(null);
     const [avatarPreview, setAvatarPreview] = useState(bootstrap.user.avatar_url || '');
+    const [avatarUploadProgress, setAvatarUploadProgress] = useState(null);
     const [profileForm, setProfileForm] = useState({
         name: bootstrap.user.name || '',
         phone: bootstrap.user.phone || '',
@@ -5830,7 +5935,6 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
     });
     const [passwordErrors, setPasswordErrors] = useState({});
     const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
-    const avatarInputRef = useRef(null);
     const editAvatarInputRef = useRef(null);
     const isPremium = bootstrap.user.plan_type === 'premium';
     const examOptions = getProfileExamOptions(bootstrap);
@@ -5935,6 +6039,15 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
     }, [districtOptions, profileForm.district]);
 
     useEffect(() => {
+        if (avatarFile) {
+            return undefined;
+        }
+
+        setAvatarPreview(bootstrap.user.avatar_url || '');
+        return undefined;
+    }, [avatarFile, bootstrap.user.avatar_url]);
+
+    useEffect(() => {
         if (!notice) return undefined;
         const timeout = window.setTimeout(() => setNotice(''), 2200);
         return () => window.clearTimeout(timeout);
@@ -5946,6 +6059,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
 
         setAvatarFile(file);
         setAvatarPreview(URL.createObjectURL(file));
+        setAvatarUploadProgress(null);
     };
 
     const submitProfile = async () => {
@@ -5964,10 +6078,30 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
         }
 
         try {
-            await onSave(payload);
+            if (avatarFile) {
+                setAvatarUploadProgress(0);
+            } else {
+                setAvatarUploadProgress(null);
+            }
+
+            await onSave(payload, {
+                onProgress: (event) => {
+                    const total = Number(event?.total || 0);
+                    const loaded = Number(event?.loaded || 0);
+                    if (total > 0) {
+                        setAvatarUploadProgress(Math.max(0, Math.min(100, Math.round((loaded / total) * 100))));
+                    }
+                },
+            });
+            if (avatarFile) {
+                setAvatarUploadProgress(100);
+                await new Promise((resolve) => window.setTimeout(resolve, 320));
+            }
+            setAvatarUploadProgress(null);
+            setAvatarFile(null);
             setNotice('Profile updated successfully.');
-            setScreen('main');
         } catch (error) {
+            setAvatarUploadProgress(null);
             setNotice(error?.response?.data?.message || error?.response?.data?.errors?.name?.[0] || error?.response?.data?.errors?.preferred_language?.[0] || 'Unable to update profile.');
         }
     };
@@ -6009,6 +6143,8 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 onBack={() => setScreen('main')}
                 branding={bootstrap.platform?.branding || null}
                 className="app-page-banner--profile"
+                avatarUrl={avatarPreview}
+                avatarName={profileForm.name}
                 footer={(
                     <button
                         type="button"
@@ -6022,8 +6158,8 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 )}
             >
                 <div className="flex items-center gap-4 rounded-[18px] border p-4" style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)' }}>
-                    <ProfileAvatar avatarUrl={avatarPreview} name={profileForm.name} editable onTrigger={() => editAvatarInputRef.current?.click()} />
-                    <div className="min-w-0">
+                    <ProfileAvatar avatarUrl={avatarPreview} name={profileForm.name} editable onTrigger={() => editAvatarInputRef.current?.click()} uploadProgress={avatarUploadProgress} />
+                    <div className="min-w-0 flex-1">
                         <p className="text-base font-semibold" style={{ color: 'var(--text-strong)' }}>{profileForm.name}</p>
                         <p className="mt-1 text-xs" style={{ color: 'var(--text-soft)' }}>Upload or change your profile image</p>
                     </div>
@@ -6061,6 +6197,8 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 onBack={() => setScreen('main')}
                 branding={bootstrap.platform?.branding || null}
                 className="app-page-banner--profile"
+                avatarUrl={avatarPreview}
+                avatarName={profileForm.name}
                 footer={(
                     <button
                         type="button"
@@ -6122,7 +6260,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                             {unreadCount > 0 ? <span className="ve-profile-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
                         </button>
                         <button type="button" className="ve-profile-header__profile ve-profile-header__action--desktop" aria-label={`Profile for ${profileName}`}>
-                            <span className="ve-profile-header__profile-badge">{getInitials(profileName)}</span>
+                            <HeaderAvatarBadge avatarUrl={avatarPreview} name={profileName} className="ve-profile-header__profile-badge" />
                             <span>{profileName}</span>
                         </button>
                     </div>
@@ -6139,10 +6277,9 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                                 ) : (
                                     <div className="ve-profile-hero__avatar-fallback">{getInitials(profileForm.name)}</div>
                                 )}
-                                <button type="button" className="ve-profile-hero__avatar-edit" onClick={() => avatarInputRef.current?.click()} aria-label="Edit avatar">
+                                <button type="button" className="ve-profile-hero__avatar-edit" onClick={() => setScreen('edit')} aria-label="Edit avatar">
                                     {avatarPreview ? <Pencil className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
                                 </button>
-                                <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" onChange={onAvatarSelected} />
                             </div>
 
                             <div className="ve-profile-hero__copy">
@@ -6427,8 +6564,9 @@ function ProfileRowButton({ icon: Icon, label, onClick, border = false }) {
     );
 }
 
-function ProfileAvatar({ avatarUrl, name, editable = false, onTrigger }) {
+function ProfileAvatar({ avatarUrl, name, editable = false, onTrigger, uploadProgress = null }) {
     const hasAvatar = Boolean(avatarUrl);
+    const showUploadProgress = uploadProgress !== null;
 
     return (
         <button type="button" onClick={onTrigger} className="relative shrink-0 transition duration-150 active:scale-[0.98]">
@@ -6439,6 +6577,12 @@ function ProfileAvatar({ avatarUrl, name, editable = false, onTrigger }) {
                     {getInitials(name)}
                 </div>
             )}
+            {showUploadProgress ? (
+                <span className="ve-profile-avatar-progress">
+                    <span className="ve-profile-avatar-progress__ring" style={{ background: `conic-gradient(#f97316 0deg ${(uploadProgress / 100) * 360}deg, rgba(15, 23, 42, 0.16) ${(uploadProgress / 100) * 360}deg 360deg)` }} />
+                    <span className="ve-profile-avatar-progress__core">{uploadProgress}%</span>
+                </span>
+            ) : null}
             {editable && (
                 <span className="absolute bottom-0 right-0 flex h-6 w-6 items-center justify-center rounded-full border" style={{ background: 'var(--panel)', borderColor: 'var(--border-strong)', color: 'var(--text-strong)' }}>
                     {hasAvatar ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
@@ -6448,7 +6592,15 @@ function ProfileAvatar({ avatarUrl, name, editable = false, onTrigger }) {
     );
 }
 
-function ProfileSubScreen({ title, onBack, children, footer, branding = null, className = '' }) {
+function HeaderAvatarBadge({ avatarUrl, name, className = 've-header-avatar-badge' }) {
+    if (avatarUrl) {
+        return <img src={avatarUrl} alt={name} className={`ve-header-avatar-image ${className}`.trim()} />;
+    }
+
+    return <span className={className}>{getInitials(name)}</span>;
+}
+
+function ProfileSubScreen({ title, onBack, children, footer, branding = null, className = '', avatarUrl = '', avatarName = '' }) {
     return (
         <div className="space-y-4 pb-24">
             <AppPageBannerWeb
@@ -6458,6 +6610,8 @@ function ProfileSubScreen({ title, onBack, children, footer, branding = null, cl
                 icon={title === 'Change Password' ? Lock : UserRound}
                 branding={branding}
                 className={className}
+                avatarUrl={title === 'Change Password' ? '' : avatarUrl}
+                avatarName={avatarName}
             />
 
             <div className="flex items-center gap-3">
