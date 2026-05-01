@@ -30,11 +30,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo/node_modules/expo-keep-awake';
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.232.21.186:8000';
 const DEFAULT_UPGRADE_RETURN_URL = 'vertexexam://upgrade/complete';
+const APP_KEEP_AWAKE_TAG = 'VertexExamAppActive';
 const normalizedMentorTargetSvg = mentorTargetSvg
   .replace('<?xml version="1.0" encoding="UTF-8"?>\n', '')
   .replace(
@@ -1507,6 +1509,34 @@ export default function App() {
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+
+    const syncKeepAwake = async (nextState) => {
+      try {
+        if (nextState === 'active') {
+          await activateKeepAwakeAsync(APP_KEEP_AWAKE_TAG);
+        } else {
+          await deactivateKeepAwake(APP_KEEP_AWAKE_TAG);
+        }
+      } catch (error) {
+        if (__DEV__) {
+          console.log('Keep awake error:', error);
+        }
+      }
+    };
+
+    syncKeepAwake(AppState.currentState);
+
+    const subscription = AppState.addEventListener('change', syncKeepAwake);
+    return () => {
+      subscription.remove?.();
+      deactivateKeepAwake(APP_KEEP_AWAKE_TAG).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     const animation = Animated.sequence([
@@ -3052,6 +3082,8 @@ export default function App() {
     setShowRegisterPassword,
     showRegisterPasswordConfirmation,
     setShowRegisterPasswordConfirmation,
+    registerExamPickerVisible,
+    setRegisterExamPickerVisible,
     publicRegisterConfig,
     currentBranding,
     startRegistration,
@@ -3182,6 +3214,8 @@ function AppBody({
   setShowRegisterPassword,
   showRegisterPasswordConfirmation,
   setShowRegisterPasswordConfirmation,
+  registerExamPickerVisible,
+  setRegisterExamPickerVisible,
   publicRegisterConfig,
   currentBranding,
   startRegistration,
@@ -4220,32 +4254,21 @@ function AppBody({
                     />
                     <View style={styles.authExamWrap}>
                       <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 8 }]}>Choose Exam</Text>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator
-                        persistentScrollbar
-                        contentContainerStyle={styles.authExamRow}
-                        style={styles.authExamScroller}
+                      <Pressable
+                        onPress={() => setRegisterExamPickerVisible(true)}
+                        style={[styles.authExamSelector, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}
                       >
-                        {publicRegisterConfig.exams.map((exam) => {
-                          const active = String(registerForm.selected_exam_id) === String(exam.id);
-                          return (
-                            <Pressable
-                              key={exam.id}
-                              onPress={() => setRegisterForm((current) => ({ ...current, selected_exam_id: String(exam.id) }))}
-                              style={[
-                                styles.authExamChip,
-                                {
-                                  backgroundColor: active ? palette.accentSoft : palette.panelSoft,
-                                  borderColor: active ? palette.accent : palette.borderStrong,
-                                },
-                              ]}
-                            >
-                              <Text style={{ color: active ? palette.textStrong : palette.textSoft, fontSize: 12, fontWeight: '700' }}>{exam.name}</Text>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.authExamSelectorText, { color: palette.textStrong }]}
+                        >
+                          {publicRegisterConfig.exams.find((exam) => String(exam.id) === String(registerForm.selected_exam_id))?.name || 'Select Exam'}
+                        </Text>
+                        <Ionicons name="chevron-down" size={18} color={palette.textSoft} />
+                      </Pressable>
+                      <Text style={[styles.authExamHint, { color: palette.textSoft }]}>
+                        {publicRegisterConfig.exams.length > 1 ? 'Tap to view and scroll all available exams.' : 'Tap to view the selected exam. More exams will appear here in future.'}
+                      </Text>
                     </View>
                     <View style={styles.authPhoneRow}>
                       <View style={[styles.authCountryCodeChip, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
@@ -4340,6 +4363,56 @@ function AppBody({
                     >
                       <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Back</Text>
                     </Pressable>
+                    <Modal
+                      visible={registerExamPickerVisible}
+                      transparent
+                      animationType="fade"
+                      onRequestClose={() => setRegisterExamPickerVisible(false)}
+                    >
+                      <View style={styles.authExamModalOverlay}>
+                        <Pressable style={styles.authExamModalBackdrop} onPress={() => setRegisterExamPickerVisible(false)} />
+                        <View style={[styles.authExamModalCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                          <View style={styles.authExamModalHeader}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={[styles.authExamModalTitle, { color: palette.textStrong }]}>Choose Exam</Text>
+                              <Text style={[styles.authExamModalSubtitle, { color: palette.textSoft }]}>All available exams are listed here. Scroll if more are added.</Text>
+                            </View>
+                            <Pressable style={[styles.authExamModalClose, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={() => setRegisterExamPickerVisible(false)}>
+                              <Ionicons name="close" size={18} color={palette.textStrong} />
+                            </Pressable>
+                          </View>
+                          <ScrollView
+                            style={styles.authExamModalScroll}
+                            contentContainerStyle={styles.authExamModalList}
+                            showsVerticalScrollIndicator
+                            persistentScrollbar
+                          >
+                            {publicRegisterConfig.exams.map((exam) => {
+                              const active = String(registerForm.selected_exam_id) === String(exam.id);
+                              return (
+                                <Pressable
+                                  key={exam.id}
+                                  onPress={() => {
+                                    setRegisterForm((current) => ({ ...current, selected_exam_id: String(exam.id) }));
+                                    setRegisterExamPickerVisible(false);
+                                  }}
+                                  style={[
+                                    styles.authExamModalItem,
+                                    {
+                                      backgroundColor: active ? palette.accentSoft : palette.panelSoft,
+                                      borderColor: active ? palette.accent : palette.borderStrong,
+                                    },
+                                  ]}
+                                >
+                                  <Text style={[styles.authExamModalItemText, { color: active ? palette.textStrong : palette.textSoft }]}>{exam.name}</Text>
+                                  {active ? <Ionicons name="checkmark-circle" size={18} color={palette.accent} /> : null}
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
+                      </View>
+                    </Modal>
                   </>
                 )}
 
@@ -14705,22 +14778,94 @@ const styles = StyleSheet.create({
   authExamWrap: {
     gap: 2,
   },
-  authExamScroller: {
+  authExamSelector: {
     minHeight: 48,
-  },
-  authExamRow: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingBottom: 4,
-  },
-  authExamChip: {
-    minHeight: 38,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  authExamSelectorText: {
+    flex: 1,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '800',
+    paddingRight: 12,
+  },
+  authExamHint: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    marginTop: 6,
+  },
+  authExamModalOverlay: {
+    flex: 1,
     justifyContent: 'center',
-    flexShrink: 0,
+    paddingHorizontal: 20,
+    backgroundColor: 'rgba(15,23,42,0.36)',
+  },
+  authExamModalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  authExamModalCard: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+    shadowOpacity: 0.14,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 6,
+    maxHeight: '70%',
+  },
+  authExamModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginBottom: 12,
+  },
+  authExamModalTitle: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '900',
+  },
+  authExamModalSubtitle: {
+    marginTop: 4,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  authExamModalClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authExamModalScroll: {
+    minHeight: 60,
+  },
+  authExamModalList: {
+    gap: 10,
+    paddingBottom: 2,
+  },
+  authExamModalItem: {
+    minHeight: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  authExamModalItemText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '800',
   },
   authPhoneRow: {
     flexDirection: 'row',
