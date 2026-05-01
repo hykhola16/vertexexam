@@ -1438,6 +1438,7 @@ export default function App() {
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
   const [showRegisterPasswordConfirmation, setShowRegisterPasswordConfirmation] = useState(false);
+  const [registerExamPickerVisible, setRegisterExamPickerVisible] = useState(false);
   const [publicRegisterConfig, setPublicRegisterConfig] = useState({
     exams: [],
     default_country_code: '+91',
@@ -1942,6 +1943,7 @@ export default function App() {
     }
 
     setAuthMode('register');
+    setRegisterExamPickerVisible(false);
     setVerificationForm({ otp: '' });
     setMessage('');
   }
@@ -1952,6 +1954,7 @@ export default function App() {
     setVerificationForm({ otp: '' });
     setLoginAlert(null);
     setAuthMode('register');
+    setRegisterExamPickerVisible(false);
     setMessage('');
   }
 
@@ -1961,6 +1964,7 @@ export default function App() {
     setVerificationForm({ otp: '' });
     setLoginAlert(null);
     setAuthMode('login');
+    setRegisterExamPickerVisible(false);
     setMessage('');
   }
 
@@ -1975,6 +1979,7 @@ export default function App() {
       password: '',
       password_confirmation: '',
     });
+    setRegisterExamPickerVisible(false);
     setLoginAlert(null);
     setAuthMode(supportsAndroidAuthLanding ? 'landing' : 'login');
     setMessage('');
@@ -4215,7 +4220,13 @@ function AppBody({
                     />
                     <View style={styles.authExamWrap}>
                       <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 8 }]}>Choose Exam</Text>
-                      <View style={styles.authExamGrid}>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator
+                        persistentScrollbar
+                        contentContainerStyle={styles.authExamRow}
+                        style={styles.authExamScroller}
+                      >
                         {publicRegisterConfig.exams.map((exam) => {
                           const active = String(registerForm.selected_exam_id) === String(exam.id);
                           return (
@@ -4234,7 +4245,7 @@ function AppBody({
                             </Pressable>
                           );
                         })}
-                      </View>
+                      </ScrollView>
                     </View>
                     <View style={styles.authPhoneRow}>
                       <View style={[styles.authCountryCodeChip, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
@@ -14694,10 +14705,13 @@ const styles = StyleSheet.create({
   authExamWrap: {
     gap: 2,
   },
-  authExamGrid: {
+  authExamScroller: {
+    minHeight: 48,
+  },
+  authExamRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
+    paddingBottom: 4,
   },
   authExamChip: {
     minHeight: 38,
@@ -14706,6 +14720,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     justifyContent: 'center',
+    flexShrink: 0,
   },
   authPhoneRow: {
     flexDirection: 'row',
