@@ -1624,6 +1624,47 @@ export default function App() {
     return request;
   }
 
+  const communityWriteLocked = `${bootstrap?.user?.plan_type || ''}`.trim().toLowerCase() !== 'premium';
+
+  async function openCommunityPlanManager(notice = 'Manage your Plan to use this feature.') {
+    if (!token) {
+      setMessage('Please sign in again to manage your plan.');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const data = await fetchJson('/api/generate-login-token', {
+        method: 'POST',
+        body: JSON.stringify({
+          source: 'android',
+          return_url: upgradeReturnUrlRef.current,
+        }),
+      });
+
+      await Linking.openURL(data.upgrade_url);
+      setMessage(notice);
+    } catch (error) {
+      setMessage(error.message || 'Unable to open secure account management.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function requestCommunityWriteAccess() {
+    const notice = 'Manage your Plan to use this feature.';
+    Alert.alert('Manage Plan', notice, [
+      { text: 'Not now', style: 'cancel' },
+      {
+        text: 'Manage Plan',
+        onPress: () => {
+          openCommunityPlanManager(notice).catch(() => {});
+        },
+      },
+    ]);
+  }
+
   async function uploadFormDataJson(path, formData, authToken = token, options = {}) {
     const { onUploadProgress } = options;
 
@@ -3070,6 +3111,8 @@ export default function App() {
     submitCommunityReply,
     communityEditingDoubtId,
     communityEditingReplyId,
+    communityWriteLocked,
+    requestCommunityWriteAccess,
   };
 
   return (
@@ -3200,6 +3243,8 @@ function AppBody({
   submitCommunityReply,
   communityEditingDoubtId,
   communityEditingReplyId,
+  communityWriteLocked,
+  requestCommunityWriteAccess,
 }) {
   const insets = useSafeAreaInsets();
   const supportsAndroidAuthLanding = Platform.OS === 'android';
@@ -3576,14 +3621,6 @@ function AppBody({
     } finally {
       setBusy(false);
     }
-  };
-  const communityWriteLocked = `${user?.plan_type || ''}`.trim().toLowerCase() !== 'premium';
-  const requestCommunityWriteAccess = () => {
-    const notice = 'Manage your Plan to use this feature.';
-    Alert.alert('Manage Plan', notice, [
-      { text: 'Not now', style: 'cancel' },
-      { text: 'Manage Plan', onPress: () => openUpgrade(notice) },
-    ]);
   };
   const handleNotificationPress = async (notification) => {
     const actionUrl = `${notification?.action_url || ''}`.trim();
@@ -4625,6 +4662,7 @@ function AppBody({
             onSubmitReply={submitCommunityReply}
             writeLocked={communityWriteLocked}
             onRequestWriteAccess={requestCommunityWriteAccess}
+            bottomDockOffset={BOTTOM_NAV_H + 4 + insets.bottom}
           />
         )}
 
@@ -5352,7 +5390,7 @@ function AppBody({
         })}
       </View>
 
-      {!practiceSession && (
+      {!practiceSession && screen !== 'community' && (
         <Animated.View
           pointerEvents="box-none"
           style={[
@@ -5842,8 +5880,9 @@ function CommunityScreen({
   onSubmitReply,
   writeLocked = false,
   onRequestWriteAccess,
+  bottomDockOffset = 76,
 }) {
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
@@ -5859,13 +5898,22 @@ function CommunityScreen({
   const replyInputMaxHeight = 136;
   const feedListRef = useRef(null);
   const previousTopItemRef = useRef(null);
+  const baselineWindowHeightRef = useRef(windowHeight);
   const [isReplyKeyboardVisible, setIsReplyKeyboardVisible] = useState(false);
+  const [replyKeyboardHeight, setReplyKeyboardHeight] = useState(0);
   const [replyInputHeight, setReplyInputHeight] = useState(replyInputMinHeight);
   const [communityImageViewerUri, setCommunityImageViewerUri] = useState('');
-  const communityReplyDockBottom = isReplyKeyboardVisible ? 8 : (88 + insets.bottom);
+  const resizedWindowKeyboardHeight = Math.max(0, baselineWindowHeightRef.current - windowHeight);
+  const effectiveKeyboardHeight = Math.max(replyKeyboardHeight, resizedWindowKeyboardHeight);
+  const keyboardVisible = isReplyKeyboardVisible || effectiveKeyboardHeight > 40;
+  const keyboardDockOffset = resizedWindowKeyboardHeight > 40
+    ? 8
+    : Math.max(8, effectiveKeyboardHeight + 8);
+  const communityReplyDockBottom = keyboardVisible ? keyboardDockOffset : bottomDockOffset;
   const communityReplyBarHeight = writeLocked ? 58 : Math.max(56, replyInputHeight + 16);
   const communityReplyPreviewBottom = communityReplyDockBottom + communityReplyBarHeight + 8;
   const communityThreadBottomPadding = communityReplyDockBottom + communityReplyBarHeight + (replyDraft.imagePreview ? 168 : 20);
+  const communityReplySideBleed = Math.max(0, contentPadding - 6);
   const closeCommunityThread = () => {
     setThread(null);
     onCancelReplyEdit?.();
@@ -5880,11 +5928,13 @@ function CommunityScreen({
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
 
-    const showSubscription = Keyboard.addListener(showEvent, () => {
+    const showSubscription = Keyboard.addListener(showEvent, (event) => {
       setIsReplyKeyboardVisible(true);
+      setReplyKeyboardHeight(Math.max(0, Number(event?.endCoordinates?.height || 0)));
     });
     const hideSubscription = Keyboard.addListener(hideEvent, () => {
       setIsReplyKeyboardVisible(false);
+      setReplyKeyboardHeight(0);
     });
 
     return () => {
@@ -5892,6 +5942,12 @@ function CommunityScreen({
       hideSubscription.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (!keyboardVisible) {
+      baselineWindowHeightRef.current = windowHeight;
+    }
+  }, [keyboardVisible, windowHeight]);
 
   useEffect(() => {
     if (thread || !visibleCommunityItems.length) return;
@@ -5972,7 +6028,7 @@ function CommunityScreen({
 
       {thread ? (
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 8) : 0}
           style={styles.communityThreadContainer}
         >
@@ -5981,7 +6037,7 @@ function CommunityScreen({
               <ActivityIndicator color={palette.accent} />
             </View>
           ) : (
-            <>
+            <View style={styles.communityThreadShell}>
               <FlatList
                 style={styles.communityThreadListView}
                 data={thread.replies}
@@ -6031,7 +6087,7 @@ function CommunityScreen({
               />
 
               {!writeLocked && replyDraft.imagePreview ? (
-                <View style={[styles.communityReplyPreview, { bottom: communityReplyPreviewBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+                <View style={[styles.communityReplyPreview, { left: -communityReplySideBleed, right: -communityReplySideBleed, bottom: communityReplyPreviewBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
                   <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
                   <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '', existingImageUrl: '', removeImage: true }))}>
                     <Ionicons name="close" size={14} color={palette.textStrong} />
@@ -6039,45 +6095,51 @@ function CommunityScreen({
                 </View>
               ) : null}
 
-              {writeLocked ? (
-                <View style={[styles.communityReplyBar, styles.communityReplyLockBar, { bottom: communityReplyDockBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-                  <Pressable style={[styles.communityReplyLockButton, { backgroundColor: palette.accent }]} onPress={onRequestWriteAccess}>
-                    <Text style={[styles.communityReplyLockButtonText, { color: palette.inverse }]}>Answer</Text>
-                  </Pressable>
-                </View>
-              ) : (
-                <View style={[styles.communityReplyBar, { bottom: communityReplyDockBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-                  <TextInput
-                    style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
-                    placeholder={editingReplyId ? 'Edit your reply' : 'Write a reply'}
-                    placeholderTextColor={palette.muted}
-                    multiline
-                    blurOnSubmit={false}
-                    textAlignVertical="top"
-                    scrollEnabled={replyInputHeight >= replyInputMaxHeight}
-                    value={replyDraft.text}
-                    onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
-                    onContentSizeChange={(event) => {
-                      const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
-                      const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
-                      setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
-                    }}
-                  />
-                  <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
-                    <Ionicons name="image-outline" size={20} color={palette.textStrong} />
-                  </Pressable>
-                  <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
-                    <Ionicons name="send" size={16} color={palette.inverse} />
-                    <Text style={[styles.communityReplySendText, { color: palette.inverse }]}>{replyBusy ? (editingReplyId ? 'Saving...' : 'Sending...') : (editingReplyId ? 'Save' : 'Reply')}</Text>
-                  </Pressable>
-                  {editingReplyId ? (
-                    <Pressable style={[styles.communityReplyCancel, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCancelReplyEdit}>
-                      <Text style={[styles.communityReplyCancelText, { color: palette.textStrong }]}>Cancel</Text>
+              <View style={[styles.communityReplyDock, { left: -communityReplySideBleed, right: -communityReplySideBleed, bottom: communityReplyDockBottom }]}>
+                {writeLocked ? (
+                  <View style={[styles.communityReplyBar, styles.communityReplyLockBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                    <Pressable style={[styles.communityReplyLockButton, { backgroundColor: palette.accent }]} onPress={onRequestWriteAccess}>
+                      <Text style={[styles.communityReplyLockButtonText, { color: palette.inverse }]}>Answer</Text>
                     </Pressable>
-                  ) : null}
-                </View>
-              )}
-            </>
+                  </View>
+                ) : (
+                  <View style={[styles.communityReplyBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                    <TextInput
+                      style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                      placeholder={editingReplyId ? 'Edit your reply' : 'Write a reply'}
+                      placeholderTextColor={palette.muted}
+                      multiline
+                      blurOnSubmit={false}
+                      textAlignVertical="top"
+                      scrollEnabled={replyInputHeight >= replyInputMaxHeight}
+                      value={replyDraft.text}
+                      onFocus={() => setIsReplyKeyboardVisible(true)}
+                      onBlur={() => {
+                        setIsReplyKeyboardVisible(false);
+                        setReplyKeyboardHeight(0);
+                      }}
+                      onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
+                      onContentSizeChange={(event) => {
+                        const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
+                        const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
+                        setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
+                      }}
+                    />
+                    <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
+                      <Ionicons name="image-outline" size={20} color={palette.textStrong} />
+                    </Pressable>
+                    <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
+                      <Ionicons name="send" size={16} color={palette.inverse} />
+                    </Pressable>
+                    {editingReplyId ? (
+                      <Pressable style={[styles.communityReplyCancel, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCancelReplyEdit}>
+                        <Text style={[styles.communityReplyCancelText, { color: palette.textStrong }]}>Cancel</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                )}
+              </View>
+            </View>
           )}
         </KeyboardAvoidingView>
       ) : (
@@ -16941,6 +17003,9 @@ const styles = StyleSheet.create({
   communityThreadContainer: {
     flex: 1,
   },
+  communityThreadShell: {
+    flex: 1,
+  },
   communityThreadListView: {
     flex: 1,
   },
@@ -17044,11 +17109,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
   },
-  communityReplyBar: {
+  communityReplyDock: {
     position: 'absolute',
-    left: 16,
+    left: 0,
+    right: 0,
+  },
+  communityDebugOverlay: {
+    position: 'absolute',
     right: 16,
-    bottom: 92,
+    top: 16,
+    borderRadius: 10,
+    backgroundColor: 'rgba(15,23,42,0.82)',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+    zIndex: 20,
+  },
+  communityDebugOverlayText: {
+    color: '#ffffff',
+    fontSize: 10,
+    lineHeight: 12,
+    fontWeight: '700',
+  },
+  communityReplyBar: {
     borderRadius: 12,
     borderWidth: 1,
     padding: 8,
@@ -17064,11 +17147,12 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   communityReplyLockButton: {
-    flex: 1,
+    minWidth: 92,
     minHeight: 42,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 16,
   },
   communityReplyLockButtonText: {
     fontSize: 14,
@@ -17095,14 +17179,11 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
   },
   communityReplySend: {
-    minWidth: 40,
+    width: 40,
     height: 40,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 5,
-    paddingHorizontal: 12,
     alignSelf: 'flex-end',
   },
   communityReplySendText: {
@@ -17125,9 +17206,8 @@ const styles = StyleSheet.create({
   },
   communityReplyPreview: {
     position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 154,
+    left: 0,
+    right: 0,
     borderRadius: 12,
     borderWidth: 1,
     padding: 8,
