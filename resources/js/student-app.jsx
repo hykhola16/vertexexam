@@ -83,12 +83,15 @@ import {
     loadBootstrap,
     loadDoubtThread,
     loadDoubts,
+    loadViniSync,
     pauseMock,
     registerMockViolation,
     resumeMock,
+    subscribeToViniResponses,
     startMock,
     startPractice,
     submitMock,
+    generateViniSessionId,
     sendAiMessage,
     toggleCommunityDownvote,
     toggleCommunityUpvote,
@@ -138,6 +141,7 @@ const subjectMockGroups = {};
 const topicMockGroups = {};
 
 const pyqMockCards = [];
+const viniSessionStorageKey = 'vertexexam.vini.session_id';
 
 const mentorMiniCards = [];
 
@@ -1144,6 +1148,32 @@ function getSafeViniErrorMessage(error) {
     return text;
 }
 
+function toViniAssistantMessage(response) {
+    const requestId = response?.request_id || `assistant-${Date.now()}`;
+
+    return {
+        id: `assistant-${requestId}`,
+        role: 'assistant',
+        text: response?.message || 'Vini could not answer right now.',
+        source: response?.meta?.answer_basis || response?.type || 'unknown',
+        requestId,
+    };
+}
+
+function mergeViniMessages(current, incoming) {
+    const existing = new Map(current.map((message) => [message.id, message]));
+
+    for (const message of incoming) {
+        if (!message?.id) {
+            continue;
+        }
+
+        existing.set(message.id, message);
+    }
+
+    return Array.from(existing.values());
+}
+
 function getActionErrorMessage(error, fallback = 'Something went wrong.') {
     const directMessage = error?.response?.data?.message;
     if (directMessage) {
@@ -1178,6 +1208,114 @@ function AppScaffold(props) {
     const [viniDraft, setViniDraft] = useState('');
     const [viniSending, setViniSending] = useState(false);
     const [viniMessages, setViniMessages] = useState([]);
+    const [viniSessionId, setViniSessionId] = useState(() => localStorage.getItem(viniSessionStorageKey) || generateViniSessionId());
+    const viniRealtimeBufferRef = useRef(new Map());
+    const viniRealtimeWaitersRef = useRef(new Map());
+
+    useEffect(() => {
+        localStorage.setItem(viniSessionStorageKey, viniSessionId);
+    }, [viniSessionId]);
+
+    useEffect(() => () => {
+        viniRealtimeWaitersRef.current.forEach((waiter) => {
+            window.clearTimeout(waiter.timeoutId);
+            waiter.reject(new Error('Vini realtime listener closed.'));
+        });
+        viniRealtimeWaitersRef.current.clear();
+        viniRealtimeBufferRef.current.clear();
+    }, []);
+
+    const waitForViniRealtimeResponse = ({ requestId, timeoutMs = 12000 }) => {
+        if (!requestId) {
+            return Promise.reject(new Error('Missing Vini realtime request id.'));
+        }
+
+        const buffered = viniRealtimeBufferRef.current.get(requestId);
+        if (buffered) {
+            viniRealtimeBufferRef.current.delete(requestId);
+            return Promise.resolve(buffered);
+        }
+
+        return new Promise((resolve, reject) => {
+            const timeoutId = window.setTimeout(() => {
+                viniRealtimeWaitersRef.current.delete(requestId);
+                reject(new Error('Vini realtime response timed out.'));
+            }, timeoutMs);
+
+            viniRealtimeWaitersRef.current.set(requestId, {
+                timeoutId,
+                reject,
+                resolve: (response) => {
+                    window.clearTimeout(timeoutId);
+                    viniRealtimeWaitersRef.current.delete(requestId);
+                    resolve(response);
+                },
+            });
+        });
+    };
+
+    const handleViniRealtimeResponse = (response) => {
+        if (!response?.request_id) {
+            return;
+        }
+
+        setViniMessages((current) => mergeViniMessages(current, [toViniAssistantMessage(response)]));
+
+        const waiter = viniRealtimeWaitersRef.current.get(response.request_id);
+        if (waiter) {
+            waiter.resolve(response);
+            return;
+        }
+
+        viniRealtimeBufferRef.current.set(response.request_id, response);
+        if (viniRealtimeBufferRef.current.size > 20) {
+            const oldestKey = viniRealtimeBufferRef.current.keys().next().value;
+            if (oldestKey) {
+                viniRealtimeBufferRef.current.delete(oldestKey);
+            }
+        }
+    };
+
+    useEffect(() => {
+        let active = true;
+
+        async function syncViniHistory() {
+            if (!viniOpen || !viniSessionId) {
+                return;
+            }
+
+            try {
+                const responses = await loadViniSync(viniSessionId);
+                if (!active || !Array.isArray(responses) || responses.length === 0) {
+                    return;
+                }
+
+                const syncedMessages = responses.map(toViniAssistantMessage);
+                setViniMessages((current) => mergeViniMessages(current, syncedMessages));
+            } catch {
+                // Silent sync fallback for reconnect recovery.
+            }
+        }
+
+        syncViniHistory();
+
+        return () => {
+            active = false;
+        };
+    }, [viniOpen, viniSessionId]);
+
+    useEffect(() => {
+        if (!viniOpen || !bootstrap?.user?.id || !viniSessionId) {
+            return undefined;
+        }
+
+        return subscribeToViniResponses({
+            realtimeConfig: bootstrap?.platform?.realtime?.vini,
+            userId: bootstrap.user.id,
+            sessionId: viniSessionId,
+            onResponse: handleViniRealtimeResponse,
+        });
+    }, [bootstrap, viniOpen, viniSessionId]);
 
     useEffect(() => {
         const themeColorTag = document.querySelector('meta[name="theme-color"]');
@@ -1304,16 +1442,19 @@ function AppScaffold(props) {
         setViniSending(true);
 
         try {
-            const response = await sendAiMessage({ message });
-            setViniMessages((current) => [
-                ...current,
-                {
-                    id: `assistant-${Date.now()}`,
-                    role: 'assistant',
-                    text: response?.answer || 'Vini could not answer right now.',
-                    source: response?.source || 'unknown',
-                },
-            ]);
+            const response = await sendAiMessage({
+                message,
+                session_id: viniSessionId,
+                delivery: 'auto',
+            }, {
+                waitForRealtimeResponse: waitForViniRealtimeResponse,
+            });
+
+            if (response?.session_id) {
+                setViniSessionId(response.session_id);
+            }
+
+            setViniMessages((current) => mergeViniMessages(current, [toViniAssistantMessage(response)]));
         } catch (error) {
             setViniMessages((current) => [
                 ...current,

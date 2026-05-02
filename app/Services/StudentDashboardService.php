@@ -7,8 +7,10 @@ use App\Models\MarketingAsset;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
 use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
+use App\Models\TaxonomySubject;
 use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -540,10 +542,10 @@ class StudentDashboardService
     {
         $coverageGapService = app(TaxonomyCoverageGapService::class);
         $mentorPracticeService = app(TaxonomyMentorPracticeService::class);
+        $heroRecommendation = $mentorPracticeService->heroRecommendation($user);
         $heroCards = $mentorPracticeService->heroRecommendations($user, 4);
-        $heroRecommendation = $heroCards[0] ?? $mentorPracticeService->heroRecommendation($user);
-        $heroMaster = $heroRecommendation['master'];
-        $heroPayload = $heroRecommendation['payload'];
+        $heroMaster = $heroRecommendation['master'] ?? null;
+        $heroPayload = is_array($heroRecommendation['payload'] ?? null) ? $heroRecommendation['payload'] : [];
         $heroQuestionCount = (int) ($heroPayload['question_count'] ?? 10);
         $coverageGap = $coverageGapService->getCoverageGap($user);
         $coveragePayload = $coverageGapService->buildPracticePayload($user, $coverageGap);
@@ -553,6 +555,44 @@ class StudentDashboardService
         $improvementSet = $trialUnlocked
             ? $mentorPracticeService->fullImprovementSet($user)
             : $mentorPracticeService->trialWeakTopicSet($user);
+        $subjectNameMap = $catalogSubjects->pluck('name', 'id');
+        $topicNameMap = $catalogSubjects
+            ->flatMap(fn (array $subject) => collect($subject['topics'] ?? [])
+                ->mapWithKeys(fn (array $topic) => [(int) ($topic['id'] ?? 0) => $topic['name'] ?? null]))
+            ->filter()
+            ->all();
+        $latestSubmittedAttempt = (! ($heroRecommendation['topic'] ?? null) || ! ($heroRecommendation['subject_name'] ?? null))
+            ? TaxonomyMockAttempt::query()
+                ->with('mockTest')
+                ->where('user_id', $user->id)
+                ->where('status', 'submitted')
+                ->latest('submitted_at')
+                ->latest('id')
+                ->first()
+            : null;
+        $latestSubmittedBuilder = (array) ($latestSubmittedAttempt?->mockTest?->builder_payload ?? []);
+        $latestSubmittedSubject = collect($latestSubmittedBuilder['subjects'] ?? [])->first();
+        $latestSubmittedMaster = collect($latestSubmittedSubject['masters'] ?? [])->first();
+        $fallbackHeroSubjectId = (int) ($latestSubmittedSubject['subject_id'] ?? 0);
+        $fallbackHeroTopicId = (int) ($latestSubmittedMaster['master_topic_id'] ?? 0);
+        $fallbackHeroSubjectName = $fallbackHeroSubjectId > 0
+            ? ($subjectNameMap->get($fallbackHeroSubjectId) ?: TaxonomySubject::query()->whereKey($fallbackHeroSubjectId)->value('name'))
+            : null;
+        $fallbackHeroTopicName = $fallbackHeroTopicId > 0
+            ? (($topicNameMap[$fallbackHeroTopicId] ?? null) ?: TaxonomyMasterTopic::query()->whereKey($fallbackHeroTopicId)->value('name'))
+            : null;
+        $resolvedHeroSubject = $heroRecommendation['subject_name']
+            ?? $heroRecommendation['subject']
+            ?? $fallbackHeroSubjectName
+            ?? $heroMaster?->subject?->name
+            ?? 'General Practice';
+        $resolvedHeroTopic = $heroRecommendation['topic']
+            ?? $heroRecommendation['topic_name']
+            ?? $fallbackHeroTopicName
+            ?? $heroMaster?->masterTopic?->name
+            ?? 'Weakest Master Topic';
+        $resolvedHeroTag = $heroRecommendation['tag']
+            ?? (($fallbackHeroTopicId > 0 && ! $heroMaster) ? 'Latest Mock Focus' : ($heroMaster ? 'Weakest Master Topic' : 'Next Best Step'));
 
         $subjectCards = $catalogSubjects
             ->take(10)
@@ -606,9 +646,9 @@ class StudentDashboardService
                 'eyebrow' => 'Recommended for you',
                 'title' => 'AI Recommended',
                 'copy' => 'Based on your recent performance',
-                'subject' => $heroMaster?->subject?->name ?? 'General Practice',
-                'topic' => $heroMaster?->masterTopic?->name ?? 'Weakest Master Topic',
-                'tag' => $heroRecommendation['tag'] ?? ($heroMaster ? 'Weakest Master Topic' : 'Next Best Step'),
+                'subject' => $resolvedHeroSubject,
+                'topic' => $resolvedHeroTopic,
+                'tag' => $resolvedHeroTag,
                 'meta' => $heroRecommendation['meta'] ?? ($heroQuestionCount.' Questions | Weakest master topic focus'),
                 'progress' => $heroRecommendation['progress'] ?? null,
                 'progress_display' => $heroRecommendation['progress_display'] ?? '--',

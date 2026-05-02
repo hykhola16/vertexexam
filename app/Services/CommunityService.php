@@ -6,6 +6,7 @@ use App\Jobs\ModerateCommentJob;
 use App\Jobs\ModerateImageJob;
 use App\Jobs\ModeratePostJob;
 use App\Models\CommunityUpvote;
+use App\Models\CommunityUserBlock;
 use App\Models\Doubt;
 use App\Models\DoubtReply;
 use App\Models\ModerationReport;
@@ -16,11 +17,14 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class CommunityService
 {
     protected const COMMUNITY_WRITE_LOCK_MESSAGE = 'Manage your Plan to use this feature.';
+
+    protected array $blockedUserIdsCache = [];
 
     public function __construct(
         protected CommunityImageService $communityImageService,
@@ -67,10 +71,12 @@ class CommunityService
 
     public function feed(User $user, int $page = 1, int $limit = 10, ?string $search = null, string $filter = 'all'): array
     {
+        $blockedUserIds = $this->blockedUserIds($user);
         $paginator = Doubt::query()
             ->with(['user'])
             ->withCount('replies')
             ->whereHas('user', fn (Builder $query) => $query->where('status', '!=', 'blocked'))
+            ->when(! empty($blockedUserIds), fn (Builder $query) => $query->whereNotIn('user_id', $blockedUserIds))
             ->when($search, function (Builder $query, string $term) {
                 $query->where(function (Builder $nested) use ($term) {
                     $nested
@@ -182,13 +188,16 @@ class CommunityService
 
     public function showDoubt(User $user, Doubt $doubt, string $sort = 'top'): array
     {
+        abort_if($this->isBlockedByViewer($user, (int) $doubt->user_id), 404);
         abort_unless($this->canViewDoubt($user, $doubt), 404);
 
         $doubt->load('user');
+        $blockedUserIds = $this->blockedUserIds($user);
 
         $replies = $doubt->replies()
             ->with('user')
             ->whereHas('user', fn (Builder $query) => $query->where('status', '!=', 'blocked'))
+            ->when(! empty($blockedUserIds), fn (Builder $query) => $query->whereNotIn('user_id', $blockedUserIds))
             ->where(function (Builder $query) use ($user) {
                 $query
                     ->where(function (Builder $visible) {
@@ -522,6 +531,74 @@ class CommunityService
         return $this->moderationDecisionService->reportContent($reporter, $reply, $data);
     }
 
+    public function blockedUsers(User $user): array
+    {
+        if (! $this->communityBlocksAvailable()) {
+            return [];
+        }
+
+        return CommunityUserBlock::query()
+            ->with('blockedUser')
+            ->where('blocker_user_id', $user->id)
+            ->latest('id')
+            ->get()
+            ->map(fn (CommunityUserBlock $block) => [
+                'id' => (string) $block->blocked_user_id,
+                'name' => $block->blockedUser?->name ?: 'Blocked user',
+            ])
+            ->values()
+            ->all();
+    }
+
+    public function blockUser(User $user, User $target): array
+    {
+        $this->ensureCommunityAccess($user);
+        abort_if((int) $user->id === (int) $target->id, 422, 'You cannot block yourself.');
+
+        if (! $this->communityBlocksAvailable()) {
+            return [
+                'user_id' => (string) $target->id,
+                'name' => $target->name,
+                'message' => 'Block list will be available after the latest app update migration is applied.',
+            ];
+        }
+
+        CommunityUserBlock::query()->firstOrCreate([
+            'blocker_user_id' => $user->id,
+            'blocked_user_id' => $target->id,
+        ]);
+
+        return [
+            'user_id' => (string) $target->id,
+            'name' => $target->name,
+            'message' => 'User blocked. Their community posts and replies will stay hidden.',
+        ];
+    }
+
+    public function unblockUser(User $user, User $target): array
+    {
+        $this->ensureCommunityAccess($user);
+
+        if (! $this->communityBlocksAvailable()) {
+            return [
+                'user_id' => (string) $target->id,
+                'name' => $target->name,
+                'message' => 'Block list is not available yet.',
+            ];
+        }
+
+        CommunityUserBlock::query()
+            ->where('blocker_user_id', $user->id)
+            ->where('blocked_user_id', $target->id)
+            ->delete();
+
+        return [
+            'user_id' => (string) $target->id,
+            'name' => $target->name,
+            'message' => 'User unblocked.',
+        ];
+    }
+
     public function toggleUpvote(User $user, array $data): array
     {
         return $this->toggleVote($user, $data, 'upvote');
@@ -691,6 +768,7 @@ class CommunityService
             'canManage' => $canWrite && $this->canManageDoubt($viewer, $doubt),
             'canMarkSolved' => $canWrite && $this->canToggleSolved($viewer, $doubt),
             'canReport' => (int) $doubt->user_id !== (int) $viewer->id,
+            'isBlockedByViewer' => $this->isBlockedByViewer($viewer, (int) $doubt->user_id),
             'moderationStatus' => $doubt->moderation_status,
             'visibilityStatus' => $doubt->visibility_status,
             'user' => $this->formatUser($doubt->user),
@@ -718,6 +796,7 @@ class CommunityService
             'canDelete' => $viewer ? ($canWrite && $this->canManageReply($viewer, $reply)) : false,
             'canManage' => $viewer ? ($canWrite && $this->canManageReply($viewer, $reply)) : false,
             'canReport' => $viewer ? (int) $reply->user_id !== (int) $viewer->id : false,
+            'isBlockedByViewer' => $viewer ? $this->isBlockedByViewer($viewer, (int) $reply->user_id) : false,
             'moderationStatus' => $reply->moderation_status,
             'visibilityStatus' => $reply->visibility_status,
         ];
@@ -792,6 +871,49 @@ class CommunityService
             'name' => $user?->name,
             'avatar' => $this->resolveUrl($user?->avatar_url),
         ];
+    }
+
+    protected function blockedUserIds(User $user): array
+    {
+        if (! $this->communityBlocksAvailable()) {
+            return [];
+        }
+
+        if (array_key_exists($user->id, $this->blockedUserIdsCache)) {
+            return $this->blockedUserIdsCache[$user->id];
+        }
+
+        return $this->blockedUserIdsCache[$user->id] = CommunityUserBlock::query()
+            ->where('blocker_user_id', $user->id)
+            ->pluck('blocked_user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    protected function isBlockedByViewer(User $viewer, int $targetUserId): bool
+    {
+        if ((int) $viewer->id === $targetUserId) {
+            return false;
+        }
+
+        return in_array($targetUserId, $this->blockedUserIds($viewer), true);
+    }
+
+    protected function communityBlocksAvailable(): bool
+    {
+        static $available;
+
+        if ($available !== null) {
+            return $available;
+        }
+
+        try {
+            $available = Schema::hasTable('community_user_blocks');
+        } catch (\Throwable) {
+            $available = false;
+        }
+
+        return $available;
     }
 
     protected function paginationPayload(Paginator $paginator): array

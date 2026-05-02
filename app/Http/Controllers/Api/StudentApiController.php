@@ -13,14 +13,54 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 
 class StudentApiController extends Controller
 {
     public function bootstrap(Request $request, StudentDashboardService $dashboardService): JsonResponse
     {
         $payload = $dashboardService->bootstrap($request->user());
+        $payload['platform'] = is_array($payload['platform'] ?? null) ? $payload['platform'] : [];
+        $payload['platform']['realtime'] = array_merge(
+            is_array($payload['platform']['realtime'] ?? null) ? $payload['platform']['realtime'] : [],
+            ['vini' => $this->resolveViniRealtimeConfig($request)]
+        );
 
         return response()->json($payload);
+    }
+
+    private function resolveViniRealtimeConfig(Request $request): array
+    {
+        $defaultConnection = (string) config('broadcasting.default', 'null');
+        $supportedConnection = in_array($defaultConnection, ['reverb', 'pusher'], true);
+        $connection = (array) config("broadcasting.connections.{$defaultConnection}", []);
+        $options = (array) ($connection['options'] ?? []);
+
+        $configuredKey = (string) ($connection['key'] ?? '');
+        $cluster = (string) (config('vini.realtime.public_cluster') ?: ($options['cluster'] ?? ''));
+        $host = (string) (config('vini.realtime.public_host') ?: ($options['host'] ?? ''));
+        $scheme = (string) (config('vini.realtime.public_scheme') ?: ($options['scheme'] ?? 'https'));
+        $port = (int) (config('vini.realtime.public_port') ?: ($options['port'] ?? ($scheme === 'https' ? 443 : 80)));
+        $forceTls = $scheme === 'https';
+        $enabled = (bool) config('vini.realtime.enabled', true)
+            && $supportedConnection
+            && filled($configuredKey)
+            && filled($host);
+
+        return [
+            'enabled' => $enabled,
+            'driver' => $defaultConnection,
+            'broadcaster' => 'pusher',
+            'key' => $enabled ? $configuredKey : null,
+            'host' => $enabled ? $host : null,
+            'ws_port' => $enabled ? $port : null,
+            'wss_port' => $enabled ? $port : null,
+            'scheme' => $enabled ? $scheme : null,
+            'force_tls' => $enabled ? $forceTls : false,
+            'cluster' => $enabled && filled($cluster) ? $cluster : null,
+            'auth_endpoint' => $enabled ? url('/broadcasting/auth') : null,
+            'with_credentials' => $enabled && ! $request->expectsJson(),
+        ];
     }
 
     public function profile(Request $request, CoinWalletService $coinWalletService): JsonResponse
@@ -121,6 +161,33 @@ class StudentApiController extends Controller
         return response()->json([
             'status' => 'saved',
             'message' => 'Password updated successfully.',
+        ]);
+    }
+
+    public function destroyProfile(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'current_password' => ['required', 'current_password'],
+            'confirmation' => ['required', 'in:DELETE'],
+        ], [
+            'current_password.current_password' => 'Your current password is incorrect.',
+            'confirmation.in' => 'Type DELETE to confirm account deletion.',
+        ]);
+
+        $user = $request->user();
+
+        if (! $user) {
+            throw ValidationException::withMessages([
+                'current_password' => ['User session is no longer active.'],
+            ]);
+        }
+
+        $user->currentAccessToken()?->delete();
+        $user->delete();
+
+        return response()->json([
+            'status' => 'deleted',
+            'message' => 'Your account has been deleted successfully.',
         ]);
     }
 }

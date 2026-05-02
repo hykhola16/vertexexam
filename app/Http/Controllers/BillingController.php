@@ -22,6 +22,7 @@ class BillingController extends Controller
     public function index(Request $request, UpgradeCatalogService $catalogService, CoinWalletService $coinWalletService): View
     {
         $plans = $catalogService->subscriptionPlans();
+        $androidSafeMode = $this->isAndroidSafeMode($request);
 
         return view('payments.plans', [
             'monthlyPlan' => $plans->get('monthly'),
@@ -32,6 +33,7 @@ class BillingController extends Controller
             'cashfreeEnabled' => app(CashfreeService::class)->configured(),
             'currentUser' => $request->user()->loadMissing('aiCoinBalance'),
             'coinBalance' => $coinWalletService->balanceFor($request->user()),
+            'androidSafeMode' => $androidSafeMode,
             'history' => PaymentTransaction::query()
                 ->with(['pricingPlan', 'aiCoinPack', 'paymentOrder'])
                 ->where('user_id', $request->user()->id)
@@ -55,6 +57,12 @@ class BillingController extends Controller
 
     public function createCashfreeOrder(Request $request, CashfreeService $cashfreeService, UpgradePurchaseService $purchaseService): RedirectResponse
     {
+        if ($this->isAndroidSafeMode($request)) {
+            return back()->withErrors([
+                'pricing_plan_id' => 'Android app se digital purchases disabled hain. Plan status, refund, aur support details yahan available rahengi.',
+            ]);
+        }
+
         $data = $request->validate([
             'pricing_plan_id' => ['nullable', 'required_without:ai_coin_pack_id', 'exists:pricing_plans,id'],
             'ai_coin_pack_id' => ['nullable', 'required_without:pricing_plan_id', 'exists:ai_coin_packs,id'],
@@ -271,5 +279,11 @@ class BillingController extends Controller
         $normalized = strtolower(trim($host));
 
         return in_array($normalized, ['127.0.0.1', 'localhost', '::1'], true);
+    }
+
+    protected function isAndroidSafeMode(Request $request): bool
+    {
+        return (string) $request->session()->get('upgrade.source') === 'android'
+            || (string) $request->query('source') === 'android';
     }
 }

@@ -86,6 +86,10 @@ class SettingsController extends Controller
             'gemini_temperature' => ['required', 'numeric', 'between:0,2'],
             'gemini_max_output_tokens' => ['required', 'integer', 'min:64', 'max:4096'],
             'gemini_search_enabled' => ['nullable', 'boolean'],
+            'community_gemini_api_key' => ['nullable', 'string', 'max:400'],
+            'community_gemini_model' => ['required', 'string', 'max:120'],
+            'community_gemini_endpoint' => ['required', 'url', 'max:255'],
+            'community_gemini_timeout' => ['required', 'integer', 'min:3', 'max:120'],
         ]);
 
         $data['gemini_search_enabled'] = $request->boolean('gemini_search_enabled');

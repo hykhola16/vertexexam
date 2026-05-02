@@ -30,7 +30,9 @@
                     <div class="flex flex-wrap gap-3">
                         @auth
                             <a href="{{ route('student.app') }}" class="secondary-cta">Open Student App</a>
-                            <a href="{{ route('billing.plans') }}" class="secondary-cta">Upgrade Plans</a>
+                            @unless(!empty($androidSafeMode))
+                                <a href="{{ route('billing.plans') }}" class="secondary-cta">Upgrade Plans</a>
+                            @endunless
                         @else
                             <a href="{{ url('/') }}" class="secondary-cta">Back Home</a>
                         @endauth

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Doubt;
 use App\Models\DoubtReply;
+use App\Models\User;
 use App\Services\CommunityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -168,6 +169,29 @@ class CommunityController extends Controller
         return response()->json([
             'reported' => true,
             'result' => $communityService->reportDoubt($request->user(), $doubt, $data),
+        ]);
+    }
+
+    public function blockedUsers(Request $request, CommunityService $communityService): JsonResponse
+    {
+        return response()->json([
+            'data' => $communityService->blockedUsers($request->user()),
+        ]);
+    }
+
+    public function blockUser(Request $request, User $user, CommunityService $communityService): JsonResponse
+    {
+        return response()->json([
+            'blocked' => true,
+            'result' => $communityService->blockUser($request->user(), $user),
+        ]);
+    }
+
+    public function unblockUser(Request $request, User $user, CommunityService $communityService): JsonResponse
+    {
+        return response()->json([
+            'blocked' => false,
+            'result' => $communityService->unblockUser($request->user(), $user),
         ]);
     }
 }

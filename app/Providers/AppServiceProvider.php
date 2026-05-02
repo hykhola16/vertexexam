@@ -9,6 +9,10 @@ use App\Services\PlatformSettingsService;
 use App\Services\TaxonomyCoverageGapService;
 use App\Services\TaxonomyMentorPracticeService;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 
@@ -33,6 +37,20 @@ class AppServiceProvider extends ServiceProvider
         $platformSettings->applyRuntimeConfig();
         View::share('platformBranding', $platformSettings->publicBranding());
 
+        RateLimiter::for('vini-chat', function (Request $request) {
+            return Limit::perMinute((int) config('vini.limits.requests_per_minute', 5))
+                ->by(optional($request->user())->id ?: $request->ip())
+                ->response(function () {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Thoda ruk jaiye 😊 Aap bahut fast questions poochh rahe hain. 1 minute baad dobara try karein.',
+                        'type' => 'error',
+                    ], 429);
+                });
+        });
+
+        Broadcast::routes(['middleware' => ['auth:sanctum']]);
+
         User::creating(function (User $user): void {
             if (! $user->referral_code) {
                 $user->referral_code = strtoupper(Str::random(8));
@@ -42,6 +60,10 @@ class AppServiceProvider extends ServiceProvider
                 $user->trial_started_at = now();
                 $user->trial_ends_at = now()->addDays(2);
                 $user->plan_type = $user->plan_type ?: 'trial';
+            }
+
+            if ($user->vini_credits === null) {
+                $user->vini_credits = (int) config('vini.credits.default_free', 0);
             }
         });
 

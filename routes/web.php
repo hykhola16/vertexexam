@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\SystemHealthController;
 use App\Http\Controllers\Admin\StudentController;
 use App\Http\Controllers\Admin\TaxonomyWorkspaceController;
 use App\Http\Controllers\Admin\TopicController;
+use App\Http\Controllers\Admin\ViniReviewQueueController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\ProfileController;
@@ -205,6 +206,11 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::put('/settings/onesignal', [SettingsController::class, 'updateOneSignal'])->name('settings.onesignal.update');
     Route::put('/settings/rules/{planAccessRule}', [SettingsController::class, 'updateRule'])->name('settings.rules.update');
     Route::post('/students/{user}/whatsapp-notice', [StudentController::class, 'sendWhatsAppNotice'])->name('students.whatsapp-notice');
+    Route::get('/vini/review-queue', [ViniReviewQueueController::class, 'index'])->name('vini.review.index');
+    Route::get('/vini/review-queue/{viniReviewQueue}', [ViniReviewQueueController::class, 'show'])->name('vini.review.show');
+    Route::post('/vini/review-queue/{viniReviewQueue}/approve', [ViniReviewQueueController::class, 'approve'])->name('vini.review.approve');
+    Route::post('/vini/review-queue/{viniReviewQueue}/reject', [ViniReviewQueueController::class, 'reject'])->name('vini.review.reject');
+    Route::post('/vini/review-queue/{viniReviewQueue}/fix', [ViniReviewQueueController::class, 'fix'])->name('vini.review.fix');
 });
 
 Route::middleware(['auth', 'admin', 'super_admin'])->prefix('admin/system-health')->name('admin.system-health.')->group(function () {

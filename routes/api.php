@@ -7,18 +7,21 @@ use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
 use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\UpgradeAccessController;
-use App\Http\Controllers\Api\ViniChatController;
+use App\Http\Controllers\Api\ViniChatController as LegacyViniChatController;
+use App\Http\Controllers\ViniChatController;
+use App\Http\Controllers\ViniChatStatusController;
+use App\Http\Controllers\ViniChatSyncController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/public/platform-config', PublicConfigController::class);
-Route::post('/mobile/login', [AuthController::class, 'login']);
-Route::post('/mobile/register', [AuthController::class, 'register']);
-Route::post('/mobile/register/verify', [AuthController::class, 'verifyRegistration']);
-Route::post('/mobile/register/resend', [AuthController::class, 'resendRegistrationOtp']);
-Route::post('/mobile/password/forgot', [AuthController::class, 'requestPasswordReset']);
-Route::post('/mobile/password/resend', [AuthController::class, 'resendPasswordResetOtp']);
-Route::post('/mobile/password/verify', [AuthController::class, 'verifyPasswordResetOtp']);
-Route::post('/mobile/password/reset', [AuthController::class, 'resetPasswordWithOtp']);
+Route::post('/mobile/login', [AuthController::class, 'login'])->middleware('throttle:6,1');
+Route::post('/mobile/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
+Route::post('/mobile/register/verify', [AuthController::class, 'verifyRegistration'])->middleware('throttle:10,1');
+Route::post('/mobile/register/resend', [AuthController::class, 'resendRegistrationOtp'])->middleware('throttle:6,1');
+Route::post('/mobile/password/forgot', [AuthController::class, 'requestPasswordReset'])->middleware('throttle:5,1');
+Route::post('/mobile/password/resend', [AuthController::class, 'resendPasswordResetOtp'])->middleware('throttle:6,1');
+Route::post('/mobile/password/verify', [AuthController::class, 'verifyPasswordResetOtp'])->middleware('throttle:10,1');
+Route::post('/mobile/password/reset', [AuthController::class, 'resetPasswordWithOtp'])->middleware('throttle:6,1');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);
@@ -26,6 +29,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
     Route::get('/user/profile', [StudentApiController::class, 'profile']);
     Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
+    Route::delete('/student/profile', [StudentApiController::class, 'destroyProfile'])->middleware('throttle:2,1');
     Route::put('/student/password', [StudentApiController::class, 'updatePassword']);
     Route::get('/doubts', [CommunityController::class, 'index']);
     Route::post('/doubt', [CommunityController::class, 'store'])->middleware('throttle:12,1');
@@ -39,6 +43,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/downvote', [CommunityController::class, 'downvote']);
     Route::post('/mark-solved', [CommunityController::class, 'markSolved']);
     Route::post('/report', [CommunityController::class, 'report'])->middleware('throttle:20,1');
+    Route::get('/community/blocks', [CommunityController::class, 'blockedUsers']);
+    Route::post('/community/users/{user}/block', [CommunityController::class, 'blockUser'])->middleware('throttle:10,1');
+    Route::delete('/community/users/{user}/block', [CommunityController::class, 'unblockUser'])->middleware('throttle:10,1');
 
     Route::post('/practice-sessions', [PracticeSessionController::class, 'store']);
     Route::get('/practice-sessions/{practiceSession}', [PracticeSessionController::class, 'show']);
@@ -53,5 +60,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mock-attempts/{mockAttempt}/violation', [MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
 
-    Route::post('/v1/ai/chat', [ViniChatController::class, 'chat']);
+    Route::post('/v1/ai/chat', [LegacyViniChatController::class, 'chat']);
+    Route::middleware('throttle:vini-chat')->group(function () {
+        Route::post('/vini/chat', [ViniChatController::class, 'store'])->name('api.vini.chat.store');
+        Route::get('/vini/chat/status/{id}', [ViniChatStatusController::class, 'show'])->name('api.vini.chat.status');
+        Route::get('/vini/chat/sync', [ViniChatSyncController::class, 'show'])->name('api.vini.chat.sync');
+    });
 });

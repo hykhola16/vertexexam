@@ -44,6 +44,7 @@ class User extends Authenticatable
         'referred_by_code',
         'last_seen_at',
         'onboarding_completed_at',
+        'vini_credits',
         'password',
     ];
 
@@ -73,6 +74,7 @@ class User extends Authenticatable
             'premium_ends_at' => 'datetime',
             'last_seen_at' => 'datetime',
             'onboarding_completed_at' => 'datetime',
+            'vini_credits' => 'integer',
             'password' => 'hashed',
         ];
     }

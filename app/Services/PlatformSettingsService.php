@@ -43,6 +43,10 @@ class PlatformSettingsService
             'gemini_temperature' => 0.2,
             'gemini_max_output_tokens' => 320,
             'gemini_search_enabled' => true,
+            'community_gemini_api_key' => '',
+            'community_gemini_model' => 'gemini-1.5-flash-8b',
+            'community_gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta',
+            'community_gemini_timeout' => 8,
         ],
         'smtp' => [
             'enabled' => false,
@@ -103,10 +107,19 @@ class PlatformSettingsService
             'user_auth_key' => '',
             'android_channel_id' => '',
         ],
+        'vini' => [
+            'enabled' => true,
+            'gemini_model' => 'gemini-2.5-flash',
+            'daily_api_limit' => 5,
+            'daily_free_clarifications' => 1,
+            'search_threshold' => 0.6,
+            'premium_monthly_credits' => 50,
+            'review_enabled' => true,
+        ],
     ];
 
     protected const SECRET_FIELDS = [
-        'ai' => ['openai_api_key', 'gemini_api_key'],
+        'ai' => ['openai_api_key', 'gemini_api_key', 'community_gemini_api_key'],
         'smtp' => ['username', 'password', 'imap_username', 'imap_password'],
         'whatsapp' => ['meta_access_token', 'meta_verify_token', 'msg91_auth_key'],
         'payments' => ['cashfree_app_id', 'cashfree_secret_key', 'cashfree_webhook_secret'],
@@ -128,7 +141,9 @@ class PlatformSettingsService
             return [];
         }
 
-        if ($this->sectionCache !== null && array_key_exists($section, $this->sectionCache)) {
+        $runningUnitTests = app()->runningUnitTests();
+
+        if (! $runningUnitTests && $this->sectionCache !== null && array_key_exists($section, $this->sectionCache)) {
             return $this->sectionCache[$section];
         }
 
@@ -139,12 +154,14 @@ class PlatformSettingsService
             return $this->normalizeSection($section, $resolved);
         };
 
-        $resolved = app()->runningUnitTests()
+        $resolved = $runningUnitTests
             ? $resolver()
             : Cache::rememberForever($this->cacheKey($section), $resolver);
 
-        $this->sectionCache ??= [];
-        $this->sectionCache[$section] = $resolved;
+        if (! $runningUnitTests) {
+            $this->sectionCache ??= [];
+            $this->sectionCache[$section] = $resolved;
+        }
 
         return $resolved;
     }
@@ -200,6 +217,23 @@ class PlatformSettingsService
         ];
     }
 
+    public function get(string $key, mixed $default = null): mixed
+    {
+        $segments = explode('.', $key);
+        $section = array_shift($segments);
+
+        if (! $section || ! array_key_exists($section, self::DEFAULTS)) {
+            return $default;
+        }
+
+        $value = $this->section($section);
+        if (empty($segments)) {
+            return $value ?: $default;
+        }
+
+        return data_get($value, implode('.', $segments), $default);
+    }
+
     public function applyRuntimeConfig(): void
     {
         $branding = $this->publicBranding();
@@ -208,7 +242,12 @@ class PlatformSettingsService
         $whatsapp = $this->section('whatsapp');
         $payments = $this->section('payments');
         $onesignal = $this->section('onesignal');
+        $vini = $this->section('vini');
         $whatsappCatalog = app(WhatsAppTemplateCatalog::class)->definitions($whatsapp['template_language'] ?: 'en_US');
+        $communityGeminiApiKey = (string) data_get($ai, 'community_gemini_api_key', '');
+        $communityGeminiModel = (string) data_get($ai, 'community_gemini_model', 'gemini-1.5-flash-8b');
+        $communityGeminiEndpoint = $this->normalizeGeminiBaseUrl((string) data_get($ai, 'community_gemini_endpoint', data_get($ai, 'gemini_endpoint', 'https://generativelanguage.googleapis.com/v1beta')));
+        $communityGeminiTimeout = (int) data_get($ai, 'community_gemini_timeout', 8);
 
         config([
             'app.name' => $branding['website_name'],
@@ -232,6 +271,17 @@ class PlatformSettingsService
             'vini.gemini.max_output_tokens' => (int) $ai['gemini_max_output_tokens'],
             'vini.gemini.current_affairs_search_enabled' => (bool) $ai['gemini_search_enabled'],
             'vini.credits.gemini_cost' => (int) $ai['live_ai_cost'],
+            'moderation.gemini.api_key' => $communityGeminiApiKey !== '' ? $communityGeminiApiKey : $ai['gemini_api_key'],
+            'moderation.gemini.model' => $communityGeminiModel,
+            'moderation.gemini.base_url' => $communityGeminiEndpoint,
+            'moderation.gemini.timeout_seconds' => max(3, $communityGeminiTimeout),
+            'vini.enabled' => (bool) $vini['enabled'],
+            'vini.gemini.model' => $vini['gemini_model'] ?: $ai['gemini_model'],
+            'vini.limits.daily_api_limit' => (int) $vini['daily_api_limit'],
+            'vini.limits.daily_free_clarifications' => (int) $vini['daily_free_clarifications'],
+            'vini.search.threshold' => (float) $vini['search_threshold'],
+            'vini.credits.premium_monthly' => (int) $vini['premium_monthly_credits'],
+            'vini.review.enabled' => (bool) $vini['review_enabled'],
             'services.whatsapp' => [
                 'active_provider' => $whatsapp['active_provider'],
                 'template_language' => $whatsapp['template_language'],
@@ -321,6 +371,17 @@ class PlatformSettingsService
         ]);
     }
 
+    protected function normalizeGeminiBaseUrl(string $url): string
+    {
+        $normalized = rtrim(trim($url), '/');
+
+        if (str_ends_with($normalized, '/models')) {
+            return substr($normalized, 0, -7);
+        }
+
+        return $normalized;
+    }
+
     protected function readValue(string $section): array
     {
         try {
@@ -397,6 +458,15 @@ class PlatformSettingsService
 
     protected function normalizeSection(string $section, array $resolved): array
     {
+        if ($section === 'vini') {
+            $resolved['daily_api_limit'] = max(1, (int) ($resolved['daily_api_limit'] ?? 5));
+            $resolved['daily_free_clarifications'] = max(0, (int) ($resolved['daily_free_clarifications'] ?? 1));
+            $resolved['search_threshold'] = max(0.1, min(1.0, (float) ($resolved['search_threshold'] ?? 0.6)));
+            $resolved['premium_monthly_credits'] = max(0, (int) ($resolved['premium_monthly_credits'] ?? 50));
+
+            return $resolved;
+        }
+
         if ($section !== 'whatsapp') {
             return $resolved;
         }

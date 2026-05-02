@@ -19,6 +19,12 @@
 /storage/*.key
 /storage/pail
 /vendor
-Homestead.json
-Homestead.yaml
-Thumbs.db
+/homestead.json
+/Homestead.yaml
+/Thumbs.db
+/audit-reports
+/cleanup-report.md
+/tools/meilisearch.exe
+/tools/*.exe
+/tools/data.ms/
+/data.ms/

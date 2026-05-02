@@ -257,6 +257,33 @@
                 </div>
             </div>
 
+            <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">
+                <p class="text-base font-semibold text-white">Community Gemini Moderation</p>
+                <p class="mt-1 text-sm text-slate-300">Community doubts and replies ke liye separate Gemini API key aur model set kar sakte ho. Agar blank chhoda, to main Gemini AI settings fallback hongi.</p>
+                <div class="mt-4 space-y-4">
+                    <label class="admin-filter-field">
+                        <span>Community Gemini API Key</span>
+                        <input class="admin-input" type="password" name="community_gemini_api_key" value="{{ old('community_gemini_api_key', $ai['community_gemini_api_key'] ?? '') }}">
+                    </label>
+                    <div class="grid gap-4 md:grid-cols-2">
+                        <label class="admin-filter-field">
+                            <span>Community Gemini Model</span>
+                            <input class="admin-input" type="text" name="community_gemini_model" value="{{ old('community_gemini_model', $ai['community_gemini_model'] ?? 'gemini-1.5-flash-8b') }}">
+                        </label>
+                        <label class="admin-filter-field">
+                            <span>Community Gemini Endpoint</span>
+                            <input class="admin-input" type="url" name="community_gemini_endpoint" value="{{ old('community_gemini_endpoint', $ai['community_gemini_endpoint'] ?? 'https://generativelanguage.googleapis.com/v1beta') }}">
+                        </label>
+                    </div>
+                    <div class="grid gap-4 md:grid-cols-3">
+                        <label class="admin-filter-field">
+                            <span>Community Gemini Timeout</span>
+                            <input class="admin-input" type="number" name="community_gemini_timeout" value="{{ old('community_gemini_timeout', $ai['community_gemini_timeout'] ?? 8) }}">
+                        </label>
+                    </div>
+                </div>
+            </div>
+
             <button class="primary-cta">Save AI Settings</button>
         </form>
     </section>

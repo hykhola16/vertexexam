@@ -1,12 +1,89 @@
 import axios from 'axios';
+import Echo from 'laravel-echo';
+import Pusher from 'pusher-js';
 
 const apiBase = document
     .querySelector('meta[name="student-api-base"]')
     ?.getAttribute('content')
     ?.replace(/\/$/, '') || '/student-api';
+const viniApiBase = '/api/vini';
 
 let bootstrapRequest = null;
 let bootstrapCache = null;
+let viniEcho = null;
+let viniEchoSignature = null;
+
+function normalizeViniRealtimeConfig(config = {}) {
+    if (!config?.enabled || !config?.key || !config?.host) {
+        return null;
+    }
+
+    return {
+        key: String(config.key),
+        host: String(config.host),
+        wsPort: Number(config.ws_port || config.wss_port || 6001),
+        wssPort: Number(config.wss_port || config.ws_port || 6001),
+        cluster: config.cluster ? String(config.cluster) : undefined,
+        forceTLS: Boolean(config.force_tls),
+        authEndpoint: String(config.auth_endpoint || '/broadcasting/auth'),
+        broadcaster: String(config.broadcaster || 'pusher'),
+    };
+}
+
+function ensureViniEcho(config) {
+    const normalized = normalizeViniRealtimeConfig(config);
+    if (!normalized) {
+        return null;
+    }
+
+    const signature = JSON.stringify(normalized);
+
+    if (viniEcho && viniEchoSignature === signature) {
+        return viniEcho;
+    }
+
+    if (viniEcho) {
+        viniEcho.disconnect();
+    }
+
+    window.Pusher = Pusher;
+
+    viniEcho = new Echo({
+        broadcaster: normalized.broadcaster,
+        key: normalized.key,
+        cluster: normalized.cluster,
+        wsHost: normalized.host,
+        wsPort: normalized.wsPort,
+        wssPort: normalized.wssPort,
+        forceTLS: normalized.forceTLS,
+        enabledTransports: ['ws', 'wss'],
+        authEndpoint: normalized.authEndpoint,
+        auth: {
+            headers: {
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': document
+                    .querySelector('meta[name="csrf-token"]')
+                    ?.getAttribute('content') || '',
+            },
+        },
+    });
+
+    viniEchoSignature = signature;
+
+    return viniEcho;
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export function generateViniSessionId() {
+    if (window.crypto?.randomUUID) {
+        return window.crypto.randomUUID();
+    }
+
+    return `vini-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
 
 export async function loadBootstrap(options = {}) {
     const { force = false } = options;
@@ -199,7 +276,91 @@ export async function reportCommunityContent(payload) {
     return data;
 }
 
-export async function sendAiMessage(payload) {
-    const { data } = await axios.post(`${apiBase}/v1/ai/chat`, payload);
+export async function loadViniSync(sessionId) {
+    const { data } = await axios.get(`${viniApiBase}/chat/sync`, {
+        params: { session_id: sessionId },
+    });
+
+    return Array.isArray(data?.responses) ? data.responses : [];
+}
+
+export async function loadViniChatStatus(jobId) {
+    const { data } = await axios.get(`${viniApiBase}/chat/status/${jobId}`);
     return data;
+}
+
+export function subscribeToViniResponses({ realtimeConfig, userId, sessionId, onResponse }) {
+    const echo = ensureViniEcho(realtimeConfig);
+    const normalizedUserId = String(userId || '').trim();
+    const normalizedSessionId = String(sessionId || '').trim();
+
+    if (!echo || !normalizedUserId || !normalizedSessionId || typeof onResponse !== 'function') {
+        return () => {};
+    }
+
+    const channelName = `vini.chat.${normalizedUserId}.${normalizedSessionId}`;
+    const handler = (payload = {}) => {
+        const data = payload?.data || {};
+
+        onResponse({
+            ...data,
+            request_id: payload?.request_id || data?.request_id || null,
+            session_id: payload?.session_id || data?.session_id || normalizedSessionId,
+        });
+    };
+
+    echo.private(channelName).listen('.vini_response', handler);
+
+    return () => {
+        echo.leaveChannel(`private-${channelName}`);
+    };
+}
+
+export async function sendAiMessage(payload, options = {}) {
+    const {
+        pollIntervalMs = 1000,
+        timeoutMs = 30000,
+        waitForRealtimeResponse = null,
+    } = options;
+
+    const requestPayload = {
+        message: payload?.message || '',
+        session_id: payload?.session_id,
+        delivery: payload?.delivery || 'auto',
+    };
+
+    const { data, status } = await axios.post(`${viniApiBase}/chat`, requestPayload);
+
+    if (status !== 202 && !data?.job_id) {
+        return data;
+    }
+
+    if (typeof waitForRealtimeResponse === 'function') {
+        try {
+            return await waitForRealtimeResponse({
+                requestId: data.request_id,
+                sessionId: data.session_id,
+                timeoutMs,
+            });
+        } catch {
+            // Fall back to polling if the realtime channel is unavailable or slow.
+        }
+    }
+
+    const startedAt = Date.now();
+
+    while ((Date.now() - startedAt) < timeoutMs) {
+        await sleep(pollIntervalMs);
+        const job = await loadViniChatStatus(data.job_id);
+
+        if (job?.status === 'completed') {
+            return job.data || {};
+        }
+
+        if (job?.status === 'failed') {
+            throw new Error(job?.error || 'Vini is unavailable right now. Please try again.');
+        }
+    }
+
+    throw new Error('Vini response is taking longer than expected. Please try again.');
 }

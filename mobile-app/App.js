@@ -27,16 +27,24 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
+import * as SecureStore from 'expo-secure-store';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo/node_modules/expo-keep-awake';
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
+import { disconnectViniRealtime, subscribeToViniRealtime } from './viniRealtime';
 
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.232.21.186:8000';
+const DEV_LOCAL_API_FALLBACK = 'http://10.232.21.186:8000';
+const SUPPORT_EMAIL = 'support@vertexexam.in';
+const API_BASE_URL = resolveApiBaseUrl();
 const DEFAULT_UPGRADE_RETURN_URL = 'vertexexam://upgrade/complete';
 const APP_KEEP_AWAKE_TAG = 'VertexExamAppActive';
+const resolvedAsyncStorage = AsyncStorage?.default || AsyncStorage;
+const resolvedSecureStore = SecureStore?.default || SecureStore;
+const AUTH_TOKEN_STORAGE_KEY = 'vertexexam.auth.token';
 const normalizedMentorTargetSvg = mentorTargetSvg
   .replace('<?xml version="1.0" encoding="UTF-8"?>\n', '')
   .replace(
@@ -188,6 +196,48 @@ const defaultPlatformBranding = {
   favicon_url: null,
   brand_initial: 'V',
 };
+
+function isPrivateOrLocalHost(hostname = '') {
+  const normalized = `${hostname || ''}`.trim().toLowerCase();
+
+  if (!normalized) return true;
+  if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(normalized)) return true;
+  if (/^10\./.test(normalized)) return true;
+  if (/^192\.168\./.test(normalized)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(normalized)) return true;
+
+  return false;
+}
+
+function resolveApiBaseUrl() {
+  const configured = `${process.env.EXPO_PUBLIC_API_URL || ''}`.trim();
+
+  if (__DEV__) {
+    return configured || DEV_LOCAL_API_FALLBACK;
+  }
+
+  if (!configured) {
+    throw new Error('Production API URL missing. Set EXPO_PUBLIC_API_URL to an HTTPS domain.');
+  }
+
+  let parsed;
+
+  try {
+    parsed = new URL(configured);
+  } catch {
+    throw new Error('Production API URL is invalid. Use a full HTTPS URL like https://vertexexam.in.');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Production API URL must use HTTPS.');
+  }
+
+  if (isPrivateOrLocalHost(parsed.hostname)) {
+    throw new Error('Production API URL cannot use localhost or a private IP address.');
+  }
+
+  return configured;
+}
 
 function applyOptimisticMockAnswer(attempt, answerId, payload) {
   if (!attempt?.answers?.length) {
@@ -661,12 +711,173 @@ function buildLoginAlert(title, body = '') {
   return { title, body };
 }
 
+function createViniSessionId() {
+  return `vini-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function debugLog(...args) {
+  if (__DEV__) {
+    console.log(...args);
+  }
+}
+
+async function getStoredAuthToken() {
+  if (!resolvedSecureStore || typeof resolvedSecureStore.getItemAsync !== 'function') {
+    return '';
+  }
+
+  try {
+    return `${await resolvedSecureStore.getItemAsync(AUTH_TOKEN_STORAGE_KEY) || ''}`.trim();
+  } catch {
+    return '';
+  }
+}
+
+async function setStoredAuthToken(token) {
+  if (!resolvedSecureStore || typeof resolvedSecureStore.setItemAsync !== 'function') {
+    return;
+  }
+
+  const normalizedToken = `${token || ''}`.trim();
+  if (!normalizedToken) {
+    await clearStoredAuthToken();
+    return;
+  }
+
+  try {
+    await resolvedSecureStore.setItemAsync(AUTH_TOKEN_STORAGE_KEY, normalizedToken);
+  } catch {
+    // Ignore storage write failures and keep runtime session alive.
+  }
+}
+
+async function clearStoredAuthToken() {
+  if (!resolvedSecureStore || typeof resolvedSecureStore.deleteItemAsync !== 'function') {
+    return;
+  }
+
+  try {
+    await resolvedSecureStore.deleteItemAsync(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage cleanup failures during logout/account deletion.
+  }
+}
+
+async function viniStorageGetMany(keys) {
+  if (!resolvedAsyncStorage || !Array.isArray(keys) || !keys.length) {
+    return [];
+  }
+
+  if (typeof resolvedAsyncStorage.multiGet === 'function') {
+    return resolvedAsyncStorage.multiGet(keys);
+  }
+
+  if (typeof resolvedAsyncStorage.getMany === 'function') {
+    const values = await resolvedAsyncStorage.getMany(keys);
+    return keys.map((key) => [key, values?.[key] ?? null]);
+  }
+
+  if (typeof resolvedAsyncStorage.getItem === 'function') {
+    const values = await Promise.all(keys.map(async (key) => [key, await resolvedAsyncStorage.getItem(key)]));
+    return values;
+  }
+
+  return [];
+}
+
+async function viniStorageSetMany(entries) {
+  if (!resolvedAsyncStorage || !Array.isArray(entries) || !entries.length) {
+    return;
+  }
+
+  if (typeof resolvedAsyncStorage.multiSet === 'function') {
+    await resolvedAsyncStorage.multiSet(entries);
+    return;
+  }
+
+  if (typeof resolvedAsyncStorage.setMany === 'function') {
+    await resolvedAsyncStorage.setMany(Object.fromEntries(entries));
+    return;
+  }
+
+  if (typeof resolvedAsyncStorage.setItem === 'function') {
+    await Promise.all(entries.map(([key, value]) => resolvedAsyncStorage.setItem(key, value)));
+  }
+}
+
+async function viniStorageRemoveMany(keys) {
+  if (!resolvedAsyncStorage || !Array.isArray(keys) || !keys.length) {
+    return;
+  }
+
+  if (typeof resolvedAsyncStorage.multiRemove === 'function') {
+    await resolvedAsyncStorage.multiRemove(keys);
+    return;
+  }
+
+  if (typeof resolvedAsyncStorage.removeMany === 'function') {
+    await resolvedAsyncStorage.removeMany(keys);
+    return;
+  }
+
+  if (typeof resolvedAsyncStorage.removeItem === 'function') {
+    await Promise.all(keys.map((key) => resolvedAsyncStorage.removeItem(key)));
+  }
+}
+
+function getMobileViniStorageKeys(userId) {
+  const normalizedUserId = String(userId || '').trim();
+
+  return {
+    sessionKey: `vertexexam.vini.session_id.${normalizedUserId}`,
+    messagesKey: `vertexexam.vini.messages.${normalizedUserId}`,
+  };
+}
+
+function toViniAssistantMessage(response) {
+  const requestId = response?.request_id || `assistant-${Date.now()}`;
+
+  return {
+    id: `assistant-${requestId}`,
+    role: 'assistant',
+    text: response?.message || 'Vini could not answer right now.',
+    source: response?.meta?.answer_basis || response?.type || 'unknown',
+    requestId,
+  };
+}
+
+function splitViniTypingChunks(text) {
+  const message = `${text || ''}`;
+  const wordChunks = message.match(/\S+\s*/g);
+
+  if (Array.isArray(wordChunks) && wordChunks.length) {
+    return wordChunks;
+  }
+
+  return message ? message.split('') : [];
+}
+
+function mergeViniMessages(current, incoming) {
+  const existing = new Map((current || []).map((message) => [message.id, message]));
+
+  for (const message of incoming || []) {
+    if (!message?.id) continue;
+    existing.set(message.id, message);
+  }
+
+  return Array.from(existing.values());
+}
+
 function getFriendlyLoginError(error) {
   const rawMessage = `${error?.message || ''}`.trim();
   const normalized = rawMessage.toLowerCase();
 
   if (__DEV__) {
-    console.log('Login error:', error);
+      debugLog('Login error:', error);
   }
 
   if (
@@ -1395,6 +1606,7 @@ export default function App() {
   const supportsAndroidAuthLanding = Platform.OS === 'android';
   const [token, setToken] = useState('');
   const tokenRef = useRef('');
+  const authStorageHydratedRef = useRef(false);
   const bootstrapRequestRef = useRef(null);
   const upgradeReturnUrlRef = useRef(DEFAULT_UPGRADE_RETURN_URL);
   const [bootstrap, setBootstrap] = useState(null);
@@ -1461,6 +1673,8 @@ export default function App() {
   const [communityShowFilters, setCommunityShowFilters] = useState(false);
   const [communityComposerVisible, setCommunityComposerVisible] = useState(false);
   const [communityComposerBusy, setCommunityComposerBusy] = useState(false);
+  const [communityGuidelinesVisible, setCommunityGuidelinesVisible] = useState(false);
+  const [communityBlockedUsers, setCommunityBlockedUsers] = useState([]);
   const emptyCommunityComposer = {
     title: '',
     description: '',
@@ -1490,11 +1704,18 @@ export default function App() {
   const [viniDraft, setViniDraft] = useState('');
   const [viniSending, setViniSending] = useState(false);
   const [viniMessages, setViniMessages] = useState([]);
+  const [viniSessionId, setViniSessionId] = useState(() => createViniSessionId());
+  const viniRealtimeBufferRef = useRef(new Map());
+  const viniRealtimeWaitersRef = useRef(new Map());
+  const viniTypingRunRef = useRef(0);
+  const viniPersistenceReadyRef = useRef(false);
+  const viniStorageKeysRef = useRef(null);
   const viniPulse = useRef(new Animated.Value(0)).current;
 
   const palette = palettes[theme];
   const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
   const currentBranding = bootstrap?.platform?.branding || publicBranding;
+  const viniUserId = bootstrap?.user?.id ? String(bootstrap.user.id) : '';
   const themeValue = useMemo(() => ({
     theme,
     palette,
@@ -1511,6 +1732,134 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    let active = true;
+
+    async function hydrateStoredAuthToken() {
+      const storedToken = await getStoredAuthToken();
+      if (!active) {
+        return;
+      }
+
+      authStorageHydratedRef.current = true;
+
+      if (!storedToken) {
+        return;
+      }
+
+      setToken(storedToken);
+
+      try {
+        await refreshBootstrap(storedToken, { force: true });
+      } catch {
+        if (!active) {
+          return;
+        }
+
+        await clearStoredAuthToken();
+        setToken('');
+      }
+    }
+
+    hydrateStoredAuthToken();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authStorageHydratedRef.current) {
+      return;
+    }
+
+    if (token) {
+      setStoredAuthToken(token);
+      return;
+    }
+
+    clearStoredAuthToken();
+  }, [token]);
+
+  useEffect(() => () => {
+    viniRealtimeWaitersRef.current.forEach((waiter) => {
+      clearTimeout(waiter.timeoutId);
+      waiter.reject(new Error('Vini realtime listener closed.'));
+    });
+    viniRealtimeWaitersRef.current.clear();
+    viniRealtimeBufferRef.current.clear();
+    viniTypingRunRef.current += 1;
+    disconnectViniRealtime();
+  }, []);
+
+  useEffect(() => {
+    viniStorageKeysRef.current = viniUserId ? getMobileViniStorageKeys(viniUserId) : null;
+  }, [viniUserId]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function hydrateViniState() {
+      if (!viniUserId) {
+        viniPersistenceReadyRef.current = false;
+        setViniMessages([]);
+        setViniSessionId(createViniSessionId());
+        return;
+      }
+
+      viniPersistenceReadyRef.current = false;
+
+      try {
+        const keys = getMobileViniStorageKeys(viniUserId);
+        const entries = await viniStorageGetMany([keys.sessionKey, keys.messagesKey]);
+        if (!active) {
+          return;
+        }
+
+        const stored = Object.fromEntries(entries);
+        const nextSessionId = `${stored[keys.sessionKey] || ''}`.trim() || createViniSessionId();
+        const nextMessages = (() => {
+          try {
+            const parsed = JSON.parse(stored[keys.messagesKey] || '[]');
+            return Array.isArray(parsed) ? parsed.filter((item) => item?.id && item?.role && item?.text).slice(-20) : [];
+          } catch {
+            return [];
+          }
+        })();
+
+        setViniSessionId(nextSessionId);
+        setViniMessages(nextMessages);
+      } catch {
+        if (active) {
+          setViniSessionId(createViniSessionId());
+          setViniMessages([]);
+        }
+      } finally {
+        if (active) {
+          viniPersistenceReadyRef.current = true;
+        }
+      }
+    }
+
+    hydrateViniState();
+
+    return () => {
+      active = false;
+    };
+  }, [viniUserId]);
+
+  useEffect(() => {
+    if (!viniUserId || !viniPersistenceReadyRef.current) {
+      return;
+    }
+
+    const keys = getMobileViniStorageKeys(viniUserId);
+    viniStorageSetMany([
+      [keys.sessionKey, viniSessionId || createViniSessionId()],
+      [keys.messagesKey, JSON.stringify((viniMessages || []).slice(-20))],
+    ]).catch(() => {});
+  }, [viniMessages, viniSessionId, viniUserId]);
+
+  useEffect(() => {
     if (Platform.OS !== 'android') {
       return undefined;
     }
@@ -1524,7 +1873,7 @@ export default function App() {
         }
       } catch (error) {
         if (__DEV__) {
-          console.log('Keep awake error:', error);
+        debugLog('Keep awake error:', error);
         }
       }
     };
@@ -1559,6 +1908,57 @@ export default function App() {
     return () => animation.stop();
   }, [viniPulse]);
 
+  function waitForViniRealtimeResponse({ requestId, timeoutMs = 12000 }) {
+    if (!requestId) {
+      return Promise.reject(new Error('Missing Vini realtime request id.'));
+    }
+
+    const buffered = viniRealtimeBufferRef.current.get(requestId);
+    if (buffered) {
+      viniRealtimeBufferRef.current.delete(requestId);
+      return Promise.resolve(buffered);
+    }
+
+    return new Promise((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        viniRealtimeWaitersRef.current.delete(requestId);
+        reject(new Error('Vini realtime response timed out.'));
+      }, timeoutMs);
+
+      viniRealtimeWaitersRef.current.set(requestId, {
+        timeoutId,
+        reject,
+        resolve: (response) => {
+          clearTimeout(timeoutId);
+          viniRealtimeWaitersRef.current.delete(requestId);
+          resolve(response);
+        },
+      });
+    });
+  }
+
+  function handleViniRealtimeResponse(response) {
+    if (!response?.request_id) {
+      return;
+    }
+
+    setViniMessages((current) => mergeViniMessages(current, [toViniAssistantMessage(response)]));
+
+    const waiter = viniRealtimeWaitersRef.current.get(response.request_id);
+    if (waiter) {
+      waiter.resolve(response);
+      return;
+    }
+
+    viniRealtimeBufferRef.current.set(response.request_id, response);
+    if (viniRealtimeBufferRef.current.size > 20) {
+      const oldestKey = viniRealtimeBufferRef.current.keys().next().value;
+      if (oldestKey) {
+        viniRealtimeBufferRef.current.delete(oldestKey);
+      }
+    }
+  }
+
   async function fetchJson(path, options = {}, authToken = token) {
     const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
     const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1578,10 +1978,113 @@ export default function App() {
     return data;
   }
 
+  async function pollViniJob(jobId, authToken = token, options = {}) {
+    const {
+      pollIntervalMs = 1000,
+      timeoutMs = 30000,
+    } = options;
+
+    const startedAt = Date.now();
+
+    while ((Date.now() - startedAt) < timeoutMs) {
+      await delay(pollIntervalMs);
+      const job = await fetchJson(`/api/vini/chat/status/${jobId}`, {}, authToken);
+
+      if (job?.status === 'completed') {
+        return job.data || {};
+      }
+
+      if (job?.status === 'failed') {
+        throw new Error(job?.error || 'Vini is unavailable right now. Please try again.');
+      }
+    }
+
+    throw new Error('Vini response is taking longer than expected. Please try again.');
+  }
+
+  async function sendUnifiedViniMessage(text, authToken = token) {
+    const data = await fetchJson('/api/vini/chat', {
+      method: 'POST',
+      body: JSON.stringify({
+        message: text,
+        session_id: viniSessionId,
+        delivery: 'auto',
+      }),
+    }, authToken);
+
+    if (data?.session_id) {
+      setViniSessionId(data.session_id);
+    }
+
+    if (data?.job_id) {
+      try {
+        return await waitForViniRealtimeResponse({
+          requestId: data.request_id,
+        });
+      } catch {
+        // Fall back to polling when websocket delivery is unavailable.
+      }
+
+      return pollViniJob(data.job_id, authToken);
+    }
+
+    return data;
+  }
+
+  async function loadViniSync(authToken = token) {
+    if (!viniSessionId) {
+      return [];
+    }
+
+    const data = await fetchJson(`/api/vini/chat/sync?session_id=${encodeURIComponent(viniSessionId)}`, {}, authToken);
+    return Array.isArray(data?.responses) ? data.responses : [];
+  }
+
   useEffect(() => {
     const timeout = setTimeout(() => setCommunityDebouncedQuery(communityQuery.trim()), 300);
     return () => clearTimeout(timeout);
   }, [communityQuery]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function syncViniHistory() {
+      if (!viniVisible || !tokenRef.current) {
+        return;
+      }
+
+      try {
+        const responses = await loadViniSync(tokenRef.current);
+        if (!active || !responses.length) {
+          return;
+        }
+
+        setViniMessages((current) => mergeViniMessages(current, responses.map(toViniAssistantMessage)));
+      } catch {
+        // Silent reconnect recovery.
+      }
+    }
+
+    syncViniHistory();
+
+    return () => {
+      active = false;
+    };
+  }, [viniVisible, viniSessionId]);
+
+  useEffect(() => {
+    if (!viniVisible || !viniUserId || !viniSessionId || !tokenRef.current) {
+      return undefined;
+    }
+
+    return subscribeToViniRealtime({
+      realtimeConfig: bootstrap?.platform?.realtime?.vini,
+      userId: viniUserId,
+      sessionId: viniSessionId,
+      authToken: tokenRef.current,
+      onResponse: handleViniRealtimeResponse,
+    });
+  }, [bootstrap, viniSessionId, viniUserId, viniVisible, token]);
 
   useEffect(() => {
     let active = true;
@@ -1657,30 +2160,8 @@ export default function App() {
 
   const communityWriteLocked = `${bootstrap?.user?.plan_type || ''}`.trim().toLowerCase() !== 'premium';
 
-  async function openCommunityPlanManager(notice = 'Manage your Plan to use this feature.') {
-    if (!token) {
-      setMessage('Please sign in again to manage your plan.');
-      return;
-    }
-
-    setBusy(true);
-
-    try {
-      const data = await fetchJson('/api/generate-login-token', {
-        method: 'POST',
-        body: JSON.stringify({
-          source: 'android',
-          return_url: upgradeReturnUrlRef.current,
-        }),
-      });
-
-      await Linking.openURL(data.upgrade_url);
-      setMessage(notice);
-    } catch (error) {
-      setMessage(error.message || 'Unable to open secure account management.');
-    } finally {
-      setBusy(false);
-    }
+  async function openCommunityPlanManager(notice = 'Manage your plan status and support details from the app.') {
+    openUpgrade(notice);
   }
 
   function requestCommunityWriteAccess() {
@@ -2062,7 +2543,7 @@ export default function App() {
       setMessage('OTP sent to your WhatsApp number and email address.');
     } catch (error) {
       if (__DEV__) {
-        console.log('Password reset request error:', error);
+        debugLog('Password reset request error:', error);
       }
       setLoginAlert(buildLoginAlert(error?.message || 'Unable to start password reset right now.'));
     } finally {
@@ -2089,7 +2570,7 @@ export default function App() {
       setMessage('OTP sent again to your WhatsApp number and email address.');
     } catch (error) {
       if (__DEV__) {
-        console.log('Password reset resend error:', error);
+        debugLog('Password reset resend error:', error);
       }
       setLoginAlert(buildLoginAlert(error?.message || 'Unable to resend reset OTP right now.'));
     } finally {
@@ -2123,7 +2604,7 @@ export default function App() {
       setMessage('OTP verified. Please choose your new password.');
     } catch (error) {
       if (__DEV__) {
-        console.log('Password reset OTP verify error:', error);
+        debugLog('Password reset OTP verify error:', error);
       }
       setLoginAlert(buildLoginAlert(error?.message || 'Unable to verify OTP right now.'));
     } finally {
@@ -2174,7 +2655,7 @@ export default function App() {
       setMessage('Password updated successfully. You can log in now.');
     } catch (error) {
       if (__DEV__) {
-        console.log('Password reset confirm error:', error);
+        debugLog('Password reset confirm error:', error);
       }
       setLoginAlert(buildLoginAlert(error?.message || 'Unable to reset password right now.'));
     } finally {
@@ -2414,14 +2895,47 @@ export default function App() {
     }
   }
 
+  async function clearAuthenticatedLocalState({ nextMessage = '' } = {}) {
+    const storageKeys = viniStorageKeysRef.current;
+    if (storageKeys) {
+      await viniStorageRemoveMany([storageKeys.sessionKey, storageKeys.messagesKey]).catch(() => {});
+    }
+
+    await clearStoredAuthToken();
+    disconnectViniRealtime();
+    viniPersistenceReadyRef.current = false;
+    setViniMessages([]);
+    setViniSessionId(createViniSessionId());
+    setToken('');
+    setBootstrap(null);
+    setScreen('home');
+    setMessage(nextMessage);
+  }
+
   async function logoutStudent() {
     setBusy(true);
     try {
       await fetchJson('/api/mobile/logout', { method: 'POST' });
-      setToken('');
-      setBootstrap(null);
-      setScreen('home');
-      setMessage('Logged out successfully.');
+      await clearAuthenticatedLocalState({ nextMessage: 'Logged out successfully.' });
+    } catch (error) {
+      setMessage(error.message);
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteStudentAccount(payload) {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/student/profile', {
+        method: 'DELETE',
+        body: JSON.stringify(payload),
+      }, tokenRef.current || token);
+
+      await clearAuthenticatedLocalState({
+        nextMessage: data?.message || 'Your account has been deleted successfully.',
+      });
     } catch (error) {
       setMessage(error.message);
       throw error;
@@ -2445,20 +2959,40 @@ export default function App() {
     setViniSending(true);
 
     try {
-      const data = await fetchJson('/api/v1/ai/chat', {
-        method: 'POST',
-        body: JSON.stringify({ message: text }),
-      });
+      const data = await sendUnifiedViniMessage(text, tokenRef.current || token);
+      if (data?.session_id) {
+        setViniSessionId(data.session_id);
+      }
 
-      setViniMessages((current) => [
-        ...current,
-        {
-          id: `assistant-${Date.now()}`,
-          role: 'assistant',
-          text: data?.answer || 'Vini could not answer right now.',
-          source: data?.source || 'unknown',
-        },
-      ]);
+      const assistantMessage = toViniAssistantMessage(data);
+      const typingRunId = Date.now();
+      viniTypingRunRef.current = typingRunId;
+
+      setViniMessages((current) => mergeViniMessages(current, [{
+        ...assistantMessage,
+        text: '',
+      }]));
+      setViniSending(false);
+
+      let typedText = '';
+      const chunks = splitViniTypingChunks(assistantMessage.text);
+
+      for (const chunk of chunks) {
+        if (viniTypingRunRef.current !== typingRunId) {
+          return;
+        }
+
+        typedText += chunk;
+
+        setViniMessages((current) => current.map((message) => (
+          message.id === assistantMessage.id
+            ? { ...message, text: typedText }
+            : message
+        )));
+
+        const nextDelay = chunk.trim().length <= 2 ? 26 : chunk.trim().length <= 6 ? 34 : 42;
+        await delay(nextDelay);
+      }
     } catch (error) {
       setViniMessages((current) => [
         ...current,
@@ -2563,6 +3097,11 @@ export default function App() {
     fetchCommunityFeed({ page: 1, append: false });
   }, [token, screen, communityDebouncedQuery, communityFilter]);
 
+  useEffect(() => {
+    if (!token || screen !== 'community') return;
+    fetchCommunityBlockedUsers().catch(() => {});
+  }, [token, screen]);
+
   async function loadMoreCommunity() {
     if (communityLoading || communityLoadingMore || !communityPagination.hasMore || !communityPagination.nextPage) {
       return;
@@ -2581,6 +3120,15 @@ export default function App() {
       setMessage(error.message);
     } finally {
       setCommunityThreadLoading(false);
+    }
+  }
+
+  async function fetchCommunityBlockedUsers() {
+    try {
+      const data = await fetchJson('/api/community/blocks');
+      setCommunityBlockedUsers(Array.isArray(data?.data) ? data.data : []);
+    } catch {
+      // Keep the screen usable even if muted users list fails to load.
     }
   }
 
@@ -2661,6 +3209,99 @@ export default function App() {
         onPress: () => deleteCommunityReply(replyId),
       },
     ]);
+  }
+
+  function confirmReportCommunityTarget({ doubtId = null, replyId = null, label = 'content' } = {}) {
+    const targetLabel = label === 'reply' ? 'reply' : 'post';
+
+    Alert.alert('Report Content', `Why are you reporting this ${targetLabel}?`, [
+      { text: 'Abuse', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'abuse' }) },
+      { text: 'Spam', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'spam' }) },
+      { text: 'Hate', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'hate' }) },
+      { text: 'Other', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'other' }) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  async function submitCommunityReport({ doubtId = null, replyId = null, reason = 'other' } = {}) {
+    try {
+      const data = await fetchJson('/api/report', {
+        method: 'POST',
+        body: JSON.stringify({
+          doubt_id: doubtId || null,
+          reply_id: replyId || null,
+          reason,
+          details: '',
+        }),
+      });
+
+      setMessage(data?.reported ? 'Thanks. Your report has been submitted for review.' : 'Report submitted.');
+    } catch (error) {
+      setMessage(error.message || 'Unable to submit the report right now.');
+    }
+  }
+
+  function confirmBlockCommunityUser(userId, userName = 'this learner') {
+    if (!userId) {
+      return;
+    }
+
+    Alert.alert(
+      'Block User',
+      `Block ${userName}? Their community posts and replies will stay hidden for you.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: () => blockCommunityUser(userId, userName),
+        },
+      ],
+    );
+  }
+
+  async function blockCommunityUser(userId, userName = 'this learner') {
+    try {
+      const data = await fetchJson(`/api/community/users/${userId}/block`, {
+        method: 'POST',
+      });
+
+      const blockedEntry = {
+        id: String(data?.result?.user_id || userId),
+        name: data?.result?.name || userName,
+      };
+
+      setCommunityBlockedUsers((current) => {
+        if (current.some((item) => item.id === blockedEntry.id)) {
+          return current;
+        }
+
+        return [blockedEntry, ...current];
+      });
+      setCommunityThread(null);
+      resetCommunityReplyDraft();
+      await fetchCommunityFeed({ page: 1, append: false });
+      setMessage(data?.result?.message || 'User blocked.');
+    } catch (error) {
+      setMessage(error.message || 'Unable to block this user right now.');
+    }
+  }
+
+  async function unblockCommunityUser(userId, userName = 'this learner') {
+    try {
+      const data = await fetchJson(`/api/community/users/${userId}/block`, {
+        method: 'DELETE',
+      });
+
+      setCommunityBlockedUsers((current) => current.filter((item) => item.id !== String(userId)));
+      await fetchCommunityFeed({ page: 1, append: false });
+      if (communityThread?.doubt?.id) {
+        await openCommunityThread(communityThread.doubt.id, communityThreadSort);
+      }
+      setMessage(data?.result?.message || `${userName} unblocked.`);
+    } catch (error) {
+      setMessage(error.message || 'Unable to unblock this user right now.');
+    }
   }
 
   async function pickCommunityImage(target) {
@@ -3059,6 +3700,7 @@ export default function App() {
     submitCurrentMock,
     saveStudentProfile,
     updateStudentPassword,
+    deleteStudentAccount,
     logoutStudent,
     form,
     setForm,
@@ -3116,6 +3758,9 @@ export default function App() {
     communityComposer,
     setCommunityComposer,
     communityComposerBusy,
+    communityGuidelinesVisible,
+    setCommunityGuidelinesVisible,
+    communityBlockedUsers,
     communityThread,
     setCommunityThread,
     communityThreadLoading,
@@ -3140,6 +3785,8 @@ export default function App() {
     resetCommunityReplyDraft,
     startCommunityDoubtEdit,
     startCommunityReplyEdit,
+    confirmBlockCommunityUser,
+    unblockCommunityUser,
     confirmDeleteCommunityDoubt,
     confirmDeleteCommunityReply,
     submitCommunityDoubt,
@@ -3191,6 +3838,7 @@ function AppBody({
   submitCurrentMock,
   saveStudentProfile,
   updateStudentPassword,
+  deleteStudentAccount,
   logoutStudent,
   form,
   setForm,
@@ -3250,6 +3898,9 @@ function AppBody({
   communityComposer,
   setCommunityComposer,
   communityComposerBusy,
+  communityGuidelinesVisible,
+  setCommunityGuidelinesVisible,
+  communityBlockedUsers,
   communityThread,
   setCommunityThread,
   communityThreadLoading,
@@ -3274,6 +3925,8 @@ function AppBody({
   resetCommunityReplyDraft,
   startCommunityDoubtEdit,
   startCommunityReplyEdit,
+  confirmBlockCommunityUser,
+  unblockCommunityUser,
   confirmDeleteCommunityDoubt,
   confirmDeleteCommunityReply,
   submitCommunityDoubt,
@@ -3636,30 +4289,36 @@ function AppBody({
   const getMentorSubjectToneStyle = (tone) => (!isDarkTheme ? styles[`mentorSubjectCard${capitalize(tone)}`] : null);
   const getMentorSubjectButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
   const getMentorSubjectDotToneStyle = (tone) => styles[`mentorSubjectDot${capitalize(tone)}`];
-  const openUpgrade = async (notice = freeModeExperience?.upgrade_notice || 'Account management opens securely on the website.') => {
-    if (!token) {
-      setMessage('Please sign in again to manage your plan.');
-      return;
-    }
+  const openUpgrade = async () => {
+    // TODO: Android digital purchases must use Google Play Billing or an approved alternative billing flow
+    // before any in-app purchase or checkout CTA is enabled again.
+    const safeNotice = 'Plan purchases are not available inside the Android app. You can review plan status, refund help, and support options here.';
+    setScreen('profile');
+    Alert.alert('Manage Plan', safeNotice, [
+      {
+        text: 'Email Support',
+        onPress: () => {
+          Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Vertex Exam Plan Help')}`).catch(() => {
+            setMessage('Support email could not be opened right now.');
+          });
+        },
+      },
+      {
+        text: 'Terms',
+        onPress: () => {
+          const termsUrl = buildProfileWebUrl('/terms-and-conditions');
+          if (!termsUrl) {
+            setMessage('Terms page is not configured yet.');
+            return;
+          }
 
-    setBusy(true);
-
-    try {
-      const data = await fetchJson('/api/generate-login-token', {
-        method: 'POST',
-        body: JSON.stringify({
-          source: 'android',
-          return_url: upgradeReturnUrlRef.current,
-        }),
-      });
-
-      await Linking.openURL(data.upgrade_url);
-      setMessage(notice);
-    } catch (error) {
-      setMessage(error.message || 'Unable to open secure account management.');
-    } finally {
-      setBusy(false);
-    }
+          Linking.openURL(termsUrl).catch(() => {
+            setMessage('Unable to open terms right now.');
+          });
+        },
+      },
+      { text: 'OK', style: 'cancel' },
+    ]);
   };
   const handleNotificationPress = async (notification) => {
     const actionUrl = `${notification?.action_url || ''}`.trim();
@@ -4741,8 +5400,16 @@ function AppBody({
             onToggleSolved={toggleCommunitySolved}
             onEditDoubt={startCommunityDoubtEdit}
             onDeleteDoubt={confirmDeleteCommunityDoubt}
+            onReportDoubt={(doubtId) => confirmReportCommunityTarget({ doubtId, label: 'post' })}
             onEditReply={startCommunityReplyEdit}
             onDeleteReply={confirmDeleteCommunityReply}
+            onReportReply={(replyId) => confirmReportCommunityTarget({ replyId, label: 'reply' })}
+            viewerUserId={String(bootstrap?.user?.id || '')}
+            blockedUsers={communityBlockedUsers}
+            guidelinesVisible={communityGuidelinesVisible}
+            setGuidelinesVisible={setCommunityGuidelinesVisible}
+            onBlockUser={confirmBlockCommunityUser}
+            onUnblockUser={unblockCommunityUser}
             onSubmitReply={submitCommunityReply}
             writeLocked={communityWriteLocked}
             onRequestWriteAccess={requestCommunityWriteAccess}
@@ -5125,7 +5792,7 @@ function AppBody({
                       {freeMentor.title || 'AI Mentor is available in Premium'}
                     </Text>
                     <Text style={{ marginTop: 10, fontSize: 14, lineHeight: 22, textAlign: 'center', color: palette.textSoft }}>
-                      {freeMentor.subtitle || 'Upgrade to unlock weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.'}
+                      {freeMentor.subtitle || 'Manage your plan to access weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.'}
                     </Text>
                   </View>
                   <View style={{ marginTop: 18, gap: 10 }}>
@@ -5307,7 +5974,7 @@ function AppBody({
                   This test lane is locked in Free Mode
                 </Text>
                 <Text style={{ marginTop: 8, color: palette.textSoft, fontSize: 14, lineHeight: 22, textAlign: 'center' }}>
-                  {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Upgrade to unlock them.'}
+                  {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Manage your plan to access them.'}
                 </Text>
                 <View style={{ width: '100%', marginTop: 18, gap: 10 }}>
                   <Pressable style={({ pressed }) => [styles.primaryButton, getButtonPressState(pressed)]} onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}>
@@ -5411,6 +6078,7 @@ function AppBody({
             busy={busy}
             onSaveProfile={saveStudentProfile}
             onChangePassword={updateStudentPassword}
+            onDeleteAccount={deleteStudentAccount}
             onLogout={logoutStudent}
             onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
@@ -5959,8 +6627,16 @@ function CommunityScreen({
   onToggleSolved,
   onEditDoubt,
   onDeleteDoubt,
+  onReportDoubt,
   onEditReply,
   onDeleteReply,
+  onReportReply,
+  viewerUserId = '',
+  blockedUsers = [],
+  guidelinesVisible = false,
+  setGuidelinesVisible,
+  onBlockUser,
+  onUnblockUser,
   onSubmitReply,
   writeLocked = false,
   onRequestWriteAccess,
@@ -6007,6 +6683,9 @@ function CommunityScreen({
     setCommunityImageViewerUri(uri);
   };
   const closeCommunityImageViewer = () => setCommunityImageViewerUri('');
+  const blockedCount = blockedUsers.length;
+  const openCommunityGuidelines = () => setGuidelinesVisible?.(true);
+  const closeCommunityGuidelines = () => setGuidelinesVisible?.(false);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -6072,6 +6751,8 @@ function CommunityScreen({
       onDownvote={() => onToggleDownvote({ doubtId: item.id })}
       onEdit={item.canEdit ? () => onEditDoubt?.(item) : null}
       onDelete={item.canDelete ? () => onDeleteDoubt?.(item.id) : null}
+      onReport={() => onReportDoubt?.(item.id)}
+      onBlock={item.user?.id && String(item.user.id) !== viewerUserId && !item.isBlockedByViewer ? () => onBlockUser?.(item.user.id, item.user?.name || 'this learner') : null}
       onToggleSolved={item.canMarkSolved ? () => onToggleSolved(item.id) : null}
       onOpenImage={openCommunityImageViewer}
     />
@@ -6085,6 +6766,8 @@ function CommunityScreen({
       onDownvote={() => onToggleDownvote({ replyId: item.id })}
       onEdit={item.canEdit ? () => onEditReply?.(item) : null}
       onDelete={item.canDelete ? () => onDeleteReply?.(item.id) : null}
+      onReport={() => onReportReply?.(item.id)}
+      onBlock={item.user?.id && String(item.user.id) !== viewerUserId && !item.isBlockedByViewer ? () => onBlockUser?.(item.user.id, item.user?.name || 'this learner') : null}
       onOpenImage={openCommunityImageViewer}
     />
   );
@@ -6140,6 +6823,8 @@ function CommunityScreen({
                       onDownvote={() => onToggleDownvote({ doubtId: thread.doubt.id })}
                       onEdit={thread.doubt.canEdit ? () => onEditDoubt?.(thread.doubt) : null}
                       onDelete={thread.doubt.canDelete ? () => onDeleteDoubt?.(thread.doubt.id) : null}
+                      onReport={() => onReportDoubt?.(thread.doubt.id)}
+                      onBlock={thread.doubt.user?.id && String(thread.doubt.user.id) !== viewerUserId && !thread.doubt.isBlockedByViewer ? () => onBlockUser?.(thread.doubt.user.id, thread.doubt.user?.name || 'this learner') : null}
                       onToggleSolved={thread.doubt.canMarkSolved ? () => onToggleSolved(thread.doubt.id) : null}
                       onOpenImage={openCommunityImageViewer}
                     />
@@ -6242,6 +6927,23 @@ function CommunityScreen({
               }
             }}
           >
+            <View style={styles.communityTopRow}>
+              <Pressable
+                style={[styles.communityGuidelinesButton, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}
+                onPress={openCommunityGuidelines}
+              >
+                <Ionicons name="shield-checkmark-outline" size={16} color={palette.accent} />
+                <Text style={[styles.communityGuidelinesButtonText, { color: palette.textStrong }]}>Community Guidelines</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.communityMutedButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}
+                onPress={openCommunityGuidelines}
+              >
+                <Text style={[styles.communityMutedButtonText, { color: palette.textSoft }]}>
+                  {blockedCount > 0 ? `${blockedCount} muted` : 'No muted users'}
+                </Text>
+              </Pressable>
+            </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.communityFilterScroller} contentContainerStyle={styles.communityFilterRow}>
               {communityFeedFilterOptions.map(([value, label]) => (
                 <Pressable
@@ -6292,6 +6994,8 @@ function CommunityScreen({
                   onDownvote={() => onToggleDownvote({ doubtId: item.id })}
                   onEdit={item.canEdit ? () => onEditDoubt?.(item) : null}
                   onDelete={item.canDelete ? () => onDeleteDoubt?.(item.id) : null}
+                  onReport={() => onReportDoubt?.(item.id)}
+                  onBlock={item.user?.id && String(item.user.id) !== viewerUserId && !item.isBlockedByViewer ? () => onBlockUser?.(item.user.id, item.user?.name || 'this learner') : null}
                   onToggleSolved={item.canMarkSolved ? () => onToggleSolved(item.id) : null}
                   onOpenImage={openCommunityImageViewer}
                 />
@@ -6404,6 +7108,67 @@ function CommunityScreen({
         </KeyboardAvoidingView>
       </Modal>
 
+      <Modal visible={guidelinesVisible} transparent animationType="fade" onRequestClose={closeCommunityGuidelines}>
+        <View style={styles.communityGuidelinesOverlay}>
+          <Pressable style={styles.communityGuidelinesBackdrop} onPress={closeCommunityGuidelines} />
+          <SafeAreaView style={styles.communityGuidelinesSafe}>
+            <View style={[styles.communityGuidelinesSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+              <View style={[styles.communityGuidelinesHeader, { borderBottomColor: palette.border }]}>
+                <View style={styles.communityGuidelinesHeaderCopy}>
+                  <Text style={[styles.communityGuidelinesTitle, { color: palette.textStrong }]}>Community Guidelines</Text>
+                  <Text style={[styles.communityGuidelinesSubtitle, { color: palette.textSoft }]}>Helpful, respectful, and exam-focused discussion only.</Text>
+                </View>
+                <Pressable style={[styles.communityIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={closeCommunityGuidelines}>
+                  <Ionicons name="close" size={20} color={palette.textStrong} />
+                </Pressable>
+              </View>
+
+              <ScrollView contentContainerStyle={styles.communityGuidelinesContent}>
+                {[
+                  'Ask and answer only exam-related doubts, mock mistakes, or concept questions.',
+                  'Do not post abuse, hate, spam, harassment, or unsafe content.',
+                  'Do not share phone numbers, payment details, or other private personal information.',
+                  'Use Report if a post or reply looks unsafe, misleading, or unrelated.',
+                  'Use Block/Mute if you do not want to see a learner in your community feed.',
+                ].map((rule, index) => (
+                  <View key={`community-guideline-${index}`} style={styles.communityGuidelinesRuleRow}>
+                    <View style={[styles.communityGuidelinesBullet, { backgroundColor: palette.accentSoft }]}>
+                      <Text style={[styles.communityGuidelinesBulletText, { color: palette.accent }]}>{index + 1}</Text>
+                    </View>
+                    <Text style={[styles.communityGuidelinesRuleText, { color: palette.textSoft }]}>{rule}</Text>
+                  </View>
+                ))}
+
+                <View style={[styles.communityMutedSection, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                  <Text style={[styles.communityMutedSectionTitle, { color: palette.textStrong }]}>Muted users</Text>
+                  <Text style={[styles.communityMutedSectionCopy, { color: palette.textSoft }]}>Blocked users' posts and replies stay hidden until you unblock them.</Text>
+
+                  {blockedUsers.length ? blockedUsers.map((blockedUser, index) => (
+                    <View
+                      key={`blocked-user-${blockedUser.id}`}
+                      style={[
+                        styles.communityMutedUserRow,
+                        index > 0 ? { borderTopWidth: 1, borderTopColor: palette.border } : null,
+                      ]}
+                    >
+                      <Text style={[styles.communityMutedUserName, { color: palette.textStrong }]}>{blockedUser.name}</Text>
+                      <Pressable
+                        style={[styles.communityMutedActionButton, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}
+                        onPress={() => onUnblockUser?.(blockedUser.id, blockedUser.name)}
+                      >
+                        <Text style={[styles.communityMutedActionButtonText, { color: palette.accent }]}>Unblock</Text>
+                      </Pressable>
+                    </View>
+                  )) : (
+                    <Text style={[styles.communityMutedEmpty, { color: palette.textSoft }]}>No muted users yet.</Text>
+                  )}
+                </View>
+              </ScrollView>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>
+
       <Modal visible={!!communityImageViewerUri} transparent animationType="fade" onRequestClose={closeCommunityImageViewer}>
         <View style={styles.communityImageViewerOverlay}>
           <Pressable style={styles.communityImageViewerBackdrop} onPress={closeCommunityImageViewer} />
@@ -6424,24 +7189,90 @@ function CommunityScreen({
 }
 
 function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messages, draft, onDraftChange, onClose, onSend, sending }) {
+  const insets = useSafeAreaInsets();
+  const [inputHeight, setInputHeight] = useState(48);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSubscription = Keyboard.addListener(showEvent, () => {
+      setIsKeyboardVisible(true);
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      });
+    });
+    const hideSubscription = Keyboard.addListener(hideEvent, () => {
+      setIsKeyboardVisible(false);
+    });
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }, 30);
+
+    return () => clearTimeout(timeout);
+  }, [messages]);
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.viniSheetWrap}>
-          <View style={[styles.viniSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+      <SafeAreaView edges={['top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={Platform.OS === 'android' ? 0 : insets.top}
+          style={styles.viniSheetWrap}
+        >
+          <View
+            style={[
+              styles.viniSheet,
+              Platform.OS === 'android' ? styles.viniSheetAndroid : null,
+              {
+                backgroundColor: palette.panel,
+                borderColor: palette.borderStrong,
+                paddingTop: 0,
+              },
+            ]}
+          >
             <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.viniEyebrow, { color: palette.accent }]}>Vini AI</Text>
                 <Text style={[styles.viniTitle, { color: palette.textStrong }]}>Exam Mentor</Text>
               </View>
-              <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={onClose}>
+              <Pressable style={[styles.iconButton, themeStyles.iconButton, styles.viniHeaderClose]} onPress={onClose}>
                 <Ionicons name="close-outline" size={20} color={palette.textStrong} />
               </Pressable>
             </View>
 
-            <ScrollView style={styles.viniMessages} contentContainerStyle={styles.viniMessagesContent} showsVerticalScrollIndicator={false}>
+            <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 2 }}>
+              <Text style={{ color: palette.textSoft, fontSize: 11.5, lineHeight: 16 }}>
+                AI-generated guidance. Verify important facts. Exam results are not guaranteed.
+              </Text>
+            </View>
+
+            <ScrollView
+              ref={scrollRef}
+              style={styles.viniMessages}
+              contentContainerStyle={[
+                styles.viniMessagesContent,
+                {
+                  paddingBottom: 8,
+                },
+              ]}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={() => {
+                scrollRef.current?.scrollToEnd({ animated: true });
+              }}
+            >
               {!messages.length ? (
-                <View style={[styles.viniIntroCard, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                <View style={[styles.viniIntroCard, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
                   <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>Poocho jo bhi exam, topic, mock mistake, formula, ya current affairs se related ho.</Text>
                   {!!coachPrompt && <Text style={[styles.viniIntroSubtext, { color: palette.textSoft }]}>{coachPrompt}</Text>}
                 </View>
@@ -6452,8 +7283,8 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
                   <View style={[
                     styles.viniBubble,
                     item.role === 'user'
-                      ? styles.viniBubbleUser
-                      : [styles.viniBubbleAssistant, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }],
+                      ? [styles.viniBubbleUser, { backgroundColor: palette.accent }]
+                      : [styles.viniBubbleAssistant, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }],
                   ]}>
                     <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
                     {item.role === 'assistant' && item.source ? (
@@ -6464,27 +7295,43 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
                   </View>
                 </View>
               ))}
-
-              {sending ? (
-                <View style={styles.viniBubbleRow}>
-                  <View style={[styles.viniBubble, styles.viniBubbleAssistant, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
-                    <Text style={[styles.viniBubbleText, { color: palette.textStrong }]}>Vini is thinking...</Text>
-                  </View>
-                </View>
-              ) : null}
             </ScrollView>
 
-            <View style={[styles.viniComposer, { borderTopColor: palette.borderStrong }]}>
+            <View
+              style={[
+                styles.viniComposer,
+                {
+                  borderTopColor: palette.borderStrong,
+                  paddingBottom: isKeyboardVisible ? 6 : Math.max(insets.bottom, 8),
+                },
+              ]}
+            >
               <TextInput
-                style={[styles.viniInput, { color: palette.textStrong, backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}
+                style={[
+                  styles.viniInput,
+                  {
+                    height: inputHeight,
+                    color: palette.textStrong,
+                    backgroundColor: palette.accentSoft,
+                    borderColor: palette.borderStrong,
+                  },
+                ]}
                 placeholder="Ask Vini about a topic, current affairs, ya mock mistake..."
                 placeholderTextColor={palette.muted}
                 multiline
+                blurOnSubmit={false}
+                scrollEnabled={inputHeight >= 120}
+                textAlignVertical="top"
                 value={draft}
                 onChangeText={onDraftChange}
+                onContentSizeChange={(event) => {
+                  const measured = Number(event?.nativeEvent?.contentSize?.height || 48);
+                  const nextHeight = Math.max(48, Math.min(120, Math.ceil(measured) + 12));
+                  setInputHeight((current) => current === nextHeight ? current : nextHeight);
+                }}
               />
               <Pressable
-                style={({ pressed }) => [styles.viniSendButton, { opacity: sending || !draft.trim() ? 0.55 : 1 }, getButtonPressState(pressed)]}
+                style={({ pressed }) => [styles.viniSendButton, { backgroundColor: palette.accent, opacity: sending || !draft.trim() ? 0.55 : 1 }, getButtonPressState(pressed)]}
                 disabled={sending || !draft.trim()}
                 onPress={onSend}
               >
@@ -6630,7 +7477,7 @@ function buildNativeImageUploadPayload(asset, fallbackName) {
   };
 }
 
-function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLogout, onOpenUpgrade, onToast, branding = null }) {
+function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDeleteAccount, onLogout, onOpenUpgrade, onToast, branding = null }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { palette, themeStyles, theme } = useThemeMode();
@@ -6663,6 +7510,11 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
   });
   const [passwordErrors, setPasswordErrors] = useState({});
   const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
+  const [deleteAccountVisible, setDeleteAccountVisible] = useState(false);
+  const [deleteAccountForm, setDeleteAccountForm] = useState({
+    current_password: '',
+    confirmation: '',
+  });
 
   const isPremium = bootstrap.user.plan_type === 'premium';
   const examOptions = getMobileProfileExamOptions(bootstrap);
@@ -6676,7 +7528,7 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
   const dailyLimitLabel = getProfileDailyLimitLabel(bootstrap.plan_rule);
   const termsUrl = buildProfileWebUrl('/terms-and-conditions');
   const privacyUrl = buildProfileWebUrl('/privacy-policy');
-  const supportEmail = `${branding?.support_email || bootstrap?.platform?.branding?.support_email || ''}`.trim();
+  const supportEmail = `${branding?.support_email || bootstrap?.platform?.branding?.support_email || 'support@vertexexam.in'}`.trim();
   const supportWhatsapp = `${branding?.support_whatsapp || bootstrap?.platform?.branding?.support_whatsapp || ''}`.trim();
   const faqUrl = `${branding?.faq_url || bootstrap?.platform?.branding?.faq_url || ''}`.trim();
   const supportWhatsappUrl = supportWhatsapp
@@ -6764,12 +7616,43 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
     onToast('Issue reporting is not configured yet.');
   };
 
+  const handleBillingHelp = () => {
+    openExternalUrl(
+      `mailto:${supportEmail}?subject=${encodeURIComponent('Refund / Cancellation / Billing Help')}`,
+      'Billing help contact is not configured yet.',
+    );
+  };
+
   const handleLogoutConfirm = async () => {
     try {
       await onLogout();
       setLogoutConfirmVisible(false);
     } catch {
       setLogoutConfirmVisible(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    const confirmation = `${deleteAccountForm.confirmation || ''}`.trim().toUpperCase();
+    if (confirmation !== 'DELETE') {
+      onToast('Type DELETE to confirm account deletion.');
+      return;
+    }
+
+    if (!deleteAccountForm.current_password.trim()) {
+      onToast('Enter your current password to delete the account.');
+      return;
+    }
+
+    try {
+      await onDeleteAccount?.({
+        current_password: deleteAccountForm.current_password,
+        confirmation: 'DELETE',
+      });
+      setDeleteAccountVisible(false);
+      setDeleteAccountForm({ current_password: '', confirmation: '' });
+    } catch (error) {
+      onToast(error.message || 'Unable to delete account right now.');
     }
   };
 
@@ -7227,8 +8110,10 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
         palette={palette}
         style={{ minHeight: 122, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
       >
+        <ProfileListRowNative icon="mail-outline" label={supportEmail} palette={palette} onPress={() => openExternalUrl(`mailto:${supportEmail}`, 'Support contact is not configured yet.')} iconColor="#0F766E" textColor={palette.textStrong} minHeight={34} fontSize={12.5} />
         <ProfileListRowNative icon="chatbubble-ellipses-outline" label="Contact Support" palette={palette} onPress={handleContactSupport} iconColor="#2563EB" textColor={palette.textStrong} minHeight={34} fontSize={13} />
         <ProfileListRowNative icon="alert-circle-outline" label="Report an Issue" palette={palette} onPress={handleReportIssue} border iconColor="#EA580C" textColor={palette.textStrong} minHeight={34} fontSize={13} />
+        <ProfileListRowNative icon="receipt-outline" label="Refund / Cancellation Help" palette={palette} onPress={handleBillingHelp} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={34} fontSize={13} />
         <ProfileListRowNative icon="help-circle-outline" label="FAQ" palette={palette} onPress={() => openExternalUrl(faqUrl, 'FAQ is not configured yet.')} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={34} fontSize={13} />
       </ProfileSectionNative>
 
@@ -7242,6 +8127,14 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
         {privacyUrl ? (
           <ProfileListRowNative icon="shield-checkmark-outline" label="Privacy Policy" palette={palette} onPress={() => openExternalUrl(privacyUrl, 'Privacy policy is not available.')} border iconColor={palette.textSoft} textColor={palette.text} minHeight={30} fontSize={12.5} chevronSize={17} />
         ) : null}
+      </ProfileSectionNative>
+
+      <ProfileSectionNative
+        title="Danger Zone"
+        palette={palette}
+        style={{ minHeight: 86, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <ProfileListRowNative icon="trash-outline" label="Delete Account" palette={palette} onPress={() => setDeleteAccountVisible(true)} iconColor="#DC2626" textColor="#DC2626" minHeight={34} fontSize={13} />
       </ProfileSectionNative>
 
       <Pressable
@@ -7310,6 +8203,73 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onLog
                 <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' }}>
                   {busy ? 'Logging out...' : 'Logout'}
                 </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={deleteAccountVisible} transparent animationType="fade" onRequestClose={() => setDeleteAccountVisible(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.44)', justifyContent: 'center', paddingHorizontal: 24 }}>
+          <View style={{ borderRadius: 22, padding: 18, borderWidth: 1, ...modalSurfaceStyle }}>
+            <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '800' }}>Delete Account?</Text>
+            <Text style={{ color: palette.textSoft, fontSize: 13.5, lineHeight: 20, marginTop: 8 }}>
+              This permanently removes your account data. Enter your current password and type DELETE to confirm.
+            </Text>
+            <TextInput
+              style={[styles.profileFieldInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft, marginTop: 14 }]}
+              placeholder="Current password"
+              placeholderTextColor={palette.muted}
+              secureTextEntry
+              value={deleteAccountForm.current_password}
+              onChangeText={(current_password) => setDeleteAccountForm((current) => ({ ...current, current_password }))}
+            />
+            <TextInput
+              style={[styles.profileFieldInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft, marginTop: 10 }]}
+              placeholder="Type DELETE"
+              placeholderTextColor={palette.muted}
+              autoCapitalize="characters"
+              value={deleteAccountForm.confirmation}
+              onChangeText={(confirmation) => setDeleteAccountForm((current) => ({ ...current, confirmation }))}
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+              <Pressable
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    height: 42,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    ...modalCancelButtonStyle,
+                  },
+                  getButtonPressState(pressed),
+                ]}
+                onPress={() => {
+                  setDeleteAccountVisible(false);
+                  setDeleteAccountForm({ current_password: '', confirmation: '' });
+                }}
+              >
+                <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: '700' }}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    height: 42,
+                    borderRadius: 14,
+                    backgroundColor: '#DC2626',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: busy ? 0.6 : 1,
+                  },
+                  getButtonPressState(pressed),
+                ]}
+                disabled={busy}
+                onPress={handleDeleteAccount}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' }}>{busy ? 'Deleting...' : 'Delete'}</Text>
               </Pressable>
             </View>
           </View>
@@ -7638,7 +8598,7 @@ function validateMobileProfilePassword(passwordForm) {
   return errors;
 }
 
-function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onToggleSolved, onOpenImage, onEdit, onDelete, expanded = false }) {
+function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onToggleSolved, onOpenImage, onEdit, onDelete, onReport, onBlock, expanded = false }) {
   const metaTags = Array.from(new Set([
     ...(doubt.isAdminPost ? ['Admin'] : []),
     ...(doubt.postType === 'announcement' ? ['Announcement'] : []),
@@ -7652,7 +8612,7 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
     ? { backgroundColor: '#DCFCE7', color: '#16A34A', label: 'Solved' }
     : { backgroundColor: palette.panelSoft, color: palette.textSoft, label: 'Unsolved' };
   const metaLabel = `${formatRelativeTime(doubt.createdAt)} • ${getCommunityPrimaryMetaTag(doubt)}`;
-  const hasMenuActions = Boolean(onEdit || onDelete || onToggleSolved);
+  const hasMenuActions = Boolean(onEdit || onDelete || onReport || onBlock || onToggleSolved);
   const openActionMenu = () => {
     if (!hasMenuActions) return;
 
@@ -7665,6 +8625,12 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
     }
     if (onDelete) {
       actions.push({ text: 'Delete', style: 'destructive', onPress: onDelete });
+    }
+    if (onReport) {
+      actions.push({ text: 'Report', onPress: onReport });
+    }
+    if (onBlock) {
+      actions.push({ text: 'Block User', style: 'destructive', onPress: onBlock });
     }
     actions.push({ text: 'Cancel', style: 'cancel' });
     Alert.alert('Post Actions', 'Choose what you want to do.', actions);
@@ -7771,8 +8737,8 @@ function CommunityDoubtCard({ doubt, palette, onOpen, onUpvote, onDownvote, onTo
   );
 }
 
-function CommunityReplyCard({ reply, palette, onUpvote, onDownvote, onOpenImage, onEdit, onDelete }) {
-  const hasMenuActions = Boolean(onEdit || onDelete);
+function CommunityReplyCard({ reply, palette, onUpvote, onDownvote, onOpenImage, onEdit, onDelete, onReport, onBlock }) {
+  const hasMenuActions = Boolean(onEdit || onDelete || onReport || onBlock);
   const openActionMenu = () => {
     if (!hasMenuActions) return;
 
@@ -7782,6 +8748,12 @@ function CommunityReplyCard({ reply, palette, onUpvote, onDownvote, onOpenImage,
     }
     if (onDelete) {
       actions.push({ text: 'Delete', style: 'destructive', onPress: onDelete });
+    }
+    if (onReport) {
+      actions.push({ text: 'Report', onPress: onReport });
+    }
+    if (onBlock) {
+      actions.push({ text: 'Block User', style: 'destructive', onPress: onBlock });
     }
     actions.push({ text: 'Cancel', style: 'cancel' });
     Alert.alert('Reply Actions', 'Choose what you want to do.', actions);
@@ -16941,6 +17913,40 @@ const styles = StyleSheet.create({
     marginTop: 0,
     marginBottom: 8,
   },
+  communityTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+  },
+  communityGuidelinesButton: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  communityGuidelinesButtonText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  communityMutedButton: {
+    minHeight: 42,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityMutedButtonText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    lineHeight: 15,
+  },
   communityFilterRow: {
     minHeight: 48,
     gap: 8,
@@ -17458,6 +18464,119 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'flex-end',
   },
+  communityGuidelinesOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+  },
+  communityGuidelinesBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(2,6,23,0.54)',
+  },
+  communityGuidelinesSafe: {
+    width: '100%',
+  },
+  communityGuidelinesSheet: {
+    maxHeight: '82%',
+    borderRadius: 24,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  communityGuidelinesHeader: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  communityGuidelinesHeaderCopy: {
+    flex: 1,
+  },
+  communityGuidelinesTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    lineHeight: 22,
+  },
+  communityGuidelinesSubtitle: {
+    marginTop: 4,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  communityGuidelinesContent: {
+    padding: 16,
+    gap: 14,
+  },
+  communityGuidelinesRuleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  communityGuidelinesBullet: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  communityGuidelinesBulletText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  communityGuidelinesRuleText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 19,
+  },
+  communityMutedSection: {
+    marginTop: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+  },
+  communityMutedSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  communityMutedSectionCopy: {
+    marginTop: 4,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  communityMutedUserRow: {
+    marginTop: 12,
+    paddingTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  communityMutedUserName: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  communityMutedActionButton: {
+    minHeight: 34,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  communityMutedActionButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  communityMutedEmpty: {
+    marginTop: 12,
+    fontSize: 12,
+    lineHeight: 17,
+  },
   communityComposerBackdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(2,6,23,0.54)',
@@ -17807,44 +18926,56 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   viniSheetWrap: {
-    maxHeight: '86%',
+    flex: 1,
+    width: '100%',
   },
   viniSheet: {
+    flex: 1,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderWidth: 1,
     overflow: 'hidden',
   },
+  viniSheetAndroid: {
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+  },
   viniHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 4,
     borderBottomWidth: 1,
   },
+  viniHeaderClose: {
+    width: 36,
+    height: 36,
+    borderRadius: 14,
+  },
   viniEyebrow: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 1.2,
   },
   viniTitle: {
-    marginTop: 4,
-    fontSize: 18,
+    marginTop: 0,
+    fontSize: 15,
     fontWeight: '800',
   },
   viniMessages: {
-    maxHeight: 460,
+    flex: 1,
   },
   viniMessagesContent: {
     paddingHorizontal: 14,
-    paddingVertical: 14,
-    gap: 12,
+    paddingVertical: 8,
+    flexGrow: 1,
+    gap: 10,
   },
   viniIntroCard: {
     borderRadius: 22,
     borderWidth: 1,
-    padding: 14,
+    padding: 12,
   },
   viniIntroText: {
     fontSize: 14,
@@ -17899,27 +19030,28 @@ const styles = StyleSheet.create({
   viniComposer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 10,
+    gap: 8,
     borderTopWidth: 1,
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 16,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 10,
+    backgroundColor: 'transparent',
   },
   viniInput: {
     flex: 1,
-    minHeight: 52,
-    maxHeight: 112,
+    minHeight: 48,
+    maxHeight: 120,
     borderRadius: 18,
     borderWidth: 1,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 10,
     fontSize: 14,
     textAlignVertical: 'top',
   },
   viniSendButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#f97316',
