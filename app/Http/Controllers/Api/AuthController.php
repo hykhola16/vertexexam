@@ -10,6 +10,7 @@ use App\Services\RegistrationVerificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
@@ -18,11 +19,12 @@ class AuthController extends Controller
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
+            'email' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
         ]);
 
-        $user = User::query()->where('email', $credentials['email'])->first();
+        $identifier = trim((string) $credentials['email']);
+        $user = $this->findLoginUser($identifier);
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
             throw ValidationException::withMessages([
@@ -110,6 +112,45 @@ class AuthController extends Controller
         $request->user()?->currentAccessToken()?->delete();
 
         return response()->json(['status' => 'ok']);
+    }
+
+    private function findLoginUser(string $identifier): ?User
+    {
+        if ($this->looksLikePhoneLogin($identifier)) {
+            return User::query()
+                ->where('phone', $this->normalizePhoneLogin($identifier))
+                ->first();
+        }
+
+        return User::query()
+            ->where('email', Str::lower($identifier))
+            ->first();
+    }
+
+    private function looksLikePhoneLogin(string $identifier): bool
+    {
+        if (str_contains($identifier, '@')) {
+            return false;
+        }
+
+        $digits = preg_replace('/\D+/', '', $identifier);
+
+        return in_array(strlen($digits), [10, 11, 12], true);
+    }
+
+    private function normalizePhoneLogin(string $identifier): string
+    {
+        $digits = preg_replace('/\D+/', '', $identifier);
+
+        if (strlen($digits) === 12 && str_starts_with($digits, '91')) {
+            return substr($digits, 2);
+        }
+
+        if (strlen($digits) === 11 && str_starts_with($digits, '0')) {
+            return substr($digits, 1);
+        }
+
+        return $digits;
     }
 
     public function requestPasswordReset(Request $request, PasswordResetVerificationService $passwordResetVerificationService): JsonResponse

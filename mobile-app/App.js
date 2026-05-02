@@ -239,6 +239,29 @@ function resolveApiBaseUrl() {
   return configured;
 }
 
+function looksLikePhoneLogin(identifier = '') {
+  if (`${identifier || ''}`.includes('@')) {
+    return false;
+  }
+
+  const digits = `${identifier || ''}`.replace(/\D+/g, '');
+  return [10, 11, 12].includes(digits.length);
+}
+
+function normalizePhoneLogin(identifier = '') {
+  const digits = `${identifier || ''}`.replace(/\D+/g, '');
+
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+
+  return digits;
+}
+
 function applyOptimisticMockAnswer(attempt, answerId, payload) {
   if (!attempt?.answers?.length) {
     return attempt;
@@ -2265,16 +2288,21 @@ export default function App() {
   }, []);
 
   async function login() {
-    const normalizedEmail = `${form.email || ''}`.trim();
+    const normalizedIdentifier = `${form.email || ''}`.trim();
     const password = `${form.password || ''}`;
 
-    if (!normalizedEmail) {
-      setLoginAlert(buildLoginAlert('Please enter your email.'));
+    if (!normalizedIdentifier) {
+      setLoginAlert(buildLoginAlert('Please enter your email or 10-digit mobile number.'));
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setLoginAlert(buildLoginAlert('Please enter a valid email address.'));
+    if (looksLikePhoneLogin(normalizedIdentifier)) {
+      if (normalizePhoneLogin(normalizedIdentifier).length !== 10) {
+        setLoginAlert(buildLoginAlert('Please enter a valid 10-digit mobile number.'));
+        return;
+      }
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedIdentifier)) {
+      setLoginAlert(buildLoginAlert('Please enter a valid email address or 10-digit mobile number.'));
       return;
     }
 
@@ -2289,7 +2317,9 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({
           ...form,
-          email: normalizedEmail,
+          email: looksLikePhoneLogin(normalizedIdentifier)
+            ? normalizePhoneLogin(normalizedIdentifier)
+            : normalizedIdentifier,
           password,
         }),
       }, '');
@@ -2497,12 +2527,14 @@ export default function App() {
   }
 
   function openForgotPassword() {
+    const currentIdentifier = `${form.email || ''}`.trim();
+
     setLoginAlert(null);
     setRegistrationVerification(null);
     setPasswordResetVerification(null);
     setVerificationForm({ otp: '' });
     setPasswordResetForm({
-      email: `${form.email || ''}`.trim(),
+      email: currentIdentifier.includes('@') ? currentIdentifier : '',
       otp: '',
       password: '',
       password_confirmation: '',
@@ -4821,13 +4853,13 @@ function AppBody({
                       ]}
                       autoCapitalize="none"
                       autoCorrect={false}
-                      autoComplete="email"
-                      textContentType="emailAddress"
-                      keyboardType="email-address"
+                      autoComplete="username"
+                      textContentType="username"
+                      keyboardType="default"
                       underlineColorAndroid="transparent"
                       selectionColor="#6D28D9"
                       cursorColor="#6D28D9"
-                      placeholder="Email"
+                      placeholder="Email or 10-digit mobile number"
                       placeholderTextColor="#94A3B8"
                       value={form.email}
                       onFocus={() => setAuthFocusedField('email')}
@@ -4898,7 +4930,7 @@ function AppBody({
                     >
                       <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText, styles.authSecondaryButtonTextLogin]}>Create New Account</Text>
                     </Pressable>
-                    <Text style={[styles.infoText, themeStyles.infoText, styles.authHelperTextLogin]}>Use your registered email and password to continue.</Text>
+                    <Text style={[styles.infoText, themeStyles.infoText, styles.authHelperTextLogin]}>Use your registered email or 10-digit mobile number with password to continue.</Text>
                   </>
                 )}
 

@@ -11,8 +11,8 @@
         @csrf
 
         <div>
-            <label for="email" class="mb-2 block text-xs uppercase tracking-[0.2em] text-slate-400">Email</label>
-            <input id="email" type="email" name="email" value="{{ old('email') }}" required autofocus autocomplete="username" class="field-control">
+            <label for="email" class="mb-2 block text-xs uppercase tracking-[0.2em] text-slate-400">Email or 10-digit mobile number</label>
+            <input id="email" type="text" name="email" value="{{ old('email') }}" required autofocus autocomplete="username" class="field-control" placeholder="name@example.com or 9876543210">
             <x-input-error :messages="$errors->get('email')" class="mt-2" />
         </div>
 

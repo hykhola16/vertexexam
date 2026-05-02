@@ -30,6 +30,21 @@ class AuthenticationTest extends TestCase
         $response->assertRedirect(route('dashboard', absolute: false));
     }
 
+    public function test_users_can_authenticate_using_their_phone_number_on_the_login_screen(): void
+    {
+        $user = User::factory()->create([
+            'phone' => '9876543210',
+        ]);
+
+        $response = $this->post('/login', [
+            'email' => '9876543210',
+            'password' => 'password',
+        ]);
+
+        $this->assertAuthenticatedAs($user);
+        $response->assertRedirect(route('dashboard', absolute: false));
+    }
+
     public function test_users_can_not_authenticate_with_invalid_password(): void
     {
         $user = User::factory()->create();

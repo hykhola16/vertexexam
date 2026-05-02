@@ -28,7 +28,7 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => ['required', 'string', 'email'],
+            'email' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
         ];
     }
@@ -42,7 +42,7 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        if (! Auth::attempt($this->credentials(), $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
@@ -81,6 +81,59 @@ class LoginRequest extends FormRequest
      */
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->string('email')).'|'.$this->ip());
+        return Str::transliterate(Str::lower($this->normalizedLoginIdentifier()).'|'.$this->ip());
+    }
+
+    /**
+     * Resolve credentials for email or 10-digit phone logins.
+     *
+     * @return array<string, string>
+     */
+    protected function credentials(): array
+    {
+        $identifier = $this->normalizedLoginIdentifier();
+
+        if ($this->looksLikePhoneLogin($identifier)) {
+            return [
+                'phone' => $this->normalizePhoneLogin($identifier),
+                'password' => (string) $this->input('password'),
+            ];
+        }
+
+        return [
+            'email' => Str::lower($identifier),
+            'password' => (string) $this->input('password'),
+        ];
+    }
+
+    protected function normalizedLoginIdentifier(): string
+    {
+        return trim((string) $this->input('email', ''));
+    }
+
+    protected function looksLikePhoneLogin(string $identifier): bool
+    {
+        if (str_contains($identifier, '@')) {
+            return false;
+        }
+
+        $digits = preg_replace('/\D+/', '', $identifier);
+
+        return in_array(strlen($digits), [10, 11, 12], true);
+    }
+
+    protected function normalizePhoneLogin(string $identifier): string
+    {
+        $digits = preg_replace('/\D+/', '', $identifier);
+
+        if (strlen($digits) === 12 && str_starts_with($digits, '91')) {
+            return substr($digits, 2);
+        }
+
+        if (strlen($digits) === 11 && str_starts_with($digits, '0')) {
+            return substr($digits, 1);
+        }
+
+        return $digits;
     }
 }
