@@ -6,8 +6,8 @@ use App\Models\AiCoinPack;
 use App\Models\PaymentOrder;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
-use App\Models\Referral;
 use App\Models\Subscription;
+use App\Services\ReferralRewardService;
 use App\Support\PlanType;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -15,8 +15,15 @@ use Illuminate\Support\Str;
 
 class UpgradePurchaseService
 {
+    protected const WEBSITE_PLAN_BONUS_COINS = [
+        'premium-30-day-pack' => 60,
+        'premium-90-day-pack' => 200,
+        'premium-1-year-pack' => 999,
+    ];
+
     public function __construct(
         protected CoinWalletService $coinWalletService,
+        protected ReferralRewardService $referralRewardService,
     ) {
     }
 
@@ -240,7 +247,17 @@ class UpgradePurchaseService
             ],
         ]);
 
-        $this->markReferralConversion($user->id, $paymentOrder->id);
+        $bonusCoins = $this->bonusCoinsForPlan($plan);
+        if ($bonusCoins > 0) {
+            $this->coinWalletService->creditSubscriptionBonus(
+                $user,
+                $bonusCoins,
+                $paymentOrder,
+                sprintf('%s purchase credited with %d AI coins.', $plan->name, $bonusCoins)
+            );
+        }
+
+        $this->referralRewardService->markPremiumConversion($user->id, $paymentOrder->id);
     }
 
     protected function activateCoinAccess(PaymentOrder $paymentOrder): void
@@ -293,24 +310,8 @@ class UpgradePurchaseService
         return $user->selected_exam_id ? [(int) $user->selected_exam_id] : [];
     }
 
-    protected function markReferralConversion(int $userId, int $paymentOrderId): void
+    protected function bonusCoinsForPlan(PricingPlan $plan): int
     {
-        $referral = Referral::query()
-            ->where('referred_user_id', $userId)
-            ->whereNull('premium_converted_at')
-            ->first();
-
-        if (! $referral) {
-            return;
-        }
-
-        $meta = (array) ($referral->meta ?? []);
-        $meta['cashfree_payment_order_id'] = $paymentOrderId;
-
-        $referral->forceFill([
-            'status' => 'premium_converted',
-            'premium_converted_at' => now(),
-            'meta' => $meta,
-        ])->save();
+        return max(0, (int) (self::WEBSITE_PLAN_BONUS_COINS[$plan->slug] ?? 0));
     }
 }

@@ -1,10 +1,12 @@
 <?php
 
+use App\Http\Controllers\Admin\AccountDeletionRequestController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminMailController;
 use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\CommunityController as AdminCommunityController;
 use App\Http\Controllers\Admin\ExamController;
+use App\Http\Controllers\Admin\FooterSectionController;
 use App\Http\Controllers\Admin\PricingController;
 use App\Http\Controllers\Admin\QuestionController;
 use App\Http\Controllers\Admin\QuestionImportController;
@@ -19,16 +21,29 @@ use App\Http\Controllers\Admin\ViniReviewQueueController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ReferralLandingController;
 use App\Http\Controllers\Student\StudentShellController;
 use App\Http\Controllers\UpgradeAccessController;
+use App\Services\FooterPageService;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('welcome');
+    $footerPageService = app(FooterPageService::class);
+
+    return view('welcome', [
+        'supportFooterPages' => $footerPageService->footerPagesForSection('support'),
+        'legalFooterPages' => $footerPageService->footerPagesForSection('legal'),
+        'footerPageUrlResolver' => fn ($page) => $footerPageService->resolvePublicUrl($page),
+    ]);
 });
 
 Route::get('/terms-and-conditions', [LegalPageController::class, 'terms'])->name('legal.terms');
 Route::get('/privacy-policy', [LegalPageController::class, 'privacy'])->name('legal.privacy');
+Route::get('/contact-us', [LegalPageController::class, 'contact'])->name('legal.contact');
+Route::get('/faq', [LegalPageController::class, 'faq'])->name('legal.faq');
+Route::get('/refund-and-cancellation', [LegalPageController::class, 'refund'])->name('legal.refund');
+Route::get('/refer/{referralCode}', [ReferralLandingController::class, 'show'])->name('referrals.show');
+Route::get('/footer-pages/{footerPage:slug}', [LegalPageController::class, 'show'])->name('footer-pages.show');
 Route::get('/upgrade', UpgradeAccessController::class)->name('upgrade.access');
 
 Route::get('/admin', function () {
@@ -52,7 +67,7 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/upgrade/plans', [BillingController::class, 'index'])->name('billing.plans');
     Route::get('/upgrade/history', [BillingController::class, 'history'])->name('billing.history');
-    Route::post('/payments/cashfree/orders', [BillingController::class, 'createCashfreeOrder'])->name('billing.cashfree.create');
+    Route::post('/payments/cashfree/orders', [BillingController::class, 'createCashfreeOrder'])->middleware('throttle:8,1')->name('billing.cashfree.create');
     Route::get('/payments/cashfree/checkout/{paymentOrder}', [BillingController::class, 'checkout'])->name('billing.cashfree.checkout');
     Route::get('/payments/cashfree/return/{paymentOrder}', [BillingController::class, 'cashfreeReturn'])->name('billing.cashfree.return');
 
@@ -64,6 +79,10 @@ Route::middleware('auth')->group(function () {
 Route::prefix('student-api')->middleware(['force-json', 'auth'])->group(function () {
     Route::get('/bootstrap', [\App\Http\Controllers\Api\StudentApiController::class, 'bootstrap']);
     Route::put('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'updateProfile']);
+    Route::post('/profile/verify', [\App\Http\Controllers\Api\StudentApiController::class, 'verifyProfileUpdate']);
+    Route::post('/profile/resend', [\App\Http\Controllers\Api\StudentApiController::class, 'resendProfileUpdateOtp'])->middleware('throttle:6,1');
+    Route::delete('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'destroyProfile'])->middleware('throttle:2,1');
+    Route::post('/profile/delete-request/withdraw', [\App\Http\Controllers\Api\StudentApiController::class, 'withdrawDeletionRequest'])->middleware('throttle:6,1');
     Route::put('/password', [\App\Http\Controllers\Api\StudentApiController::class, 'updatePassword']);
     Route::get('/doubts', [\App\Http\Controllers\Api\CommunityController::class, 'index']);
     Route::post('/doubt', [\App\Http\Controllers\Api\CommunityController::class, 'store']);
@@ -87,7 +106,7 @@ Route::prefix('student-api')->middleware(['force-json', 'auth'])->group(function
     Route::post('/mock-attempts/{mockAttempt}/resume', [\App\Http\Controllers\Api\MockAttemptController::class, 'resume']);
     Route::post('/mock-attempts/{mockAttempt}/violation', [\App\Http\Controllers\Api\MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [\App\Http\Controllers\Api\MockAttemptController::class, 'submit']);
-    Route::post('/v1/ai/chat', [\App\Http\Controllers\Api\ViniChatController::class, 'chat']);
+    Route::post('/v1/ai/chat', [\App\Http\Controllers\Api\ViniChatController::class, 'chat'])->middleware('throttle:vini-chat');
 });
 
 Route::post('/payments/cashfree/webhook', [BillingController::class, 'cashfreeWebhook'])->name('billing.cashfree.webhook');
@@ -95,7 +114,10 @@ Route::post('/payments/cashfree/webhook', [BillingController::class, 'cashfreeWe
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::post('/profile/verify', [ProfileController::class, 'verifyUpdate'])->name('profile.update.verify');
+    Route::post('/profile/resend', [ProfileController::class, 'resendUpdateOtp'])->name('profile.update.resend');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::post('/profile/delete-request/withdraw', [ProfileController::class, 'withdrawDeletionRequest'])->name('profile.deletion.withdraw');
 });
 
 Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(function () {
@@ -134,6 +156,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/students', [StudentController::class, 'index'])->name('students.index');
     Route::get('/students/{user}', [StudentController::class, 'show'])->name('students.show');
     Route::put('/students/{user}', [StudentController::class, 'update'])->name('students.update');
+    Route::get('/account-deletions', [AccountDeletionRequestController::class, 'index'])->name('account-deletions.index');
 
     Route::get('/mail', [AdminMailController::class, 'index'])->name('mail.index');
     Route::post('/mail', [AdminMailController::class, 'store'])->name('mail.store');
@@ -204,6 +227,10 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/settings/whatsapp/test-send', [SettingsController::class, 'sendTestWhatsapp'])->name('settings.whatsapp.test-send');
     Route::put('/settings/payments', [SettingsController::class, 'updatePayments'])->name('settings.payments.update');
     Route::put('/settings/onesignal', [SettingsController::class, 'updateOneSignal'])->name('settings.onesignal.update');
+    Route::get('/settings/footer-section', [FooterSectionController::class, 'index'])->name('footer-section.index');
+    Route::post('/settings/footer-section', [FooterSectionController::class, 'store'])->name('footer-section.store');
+    Route::put('/settings/footer-section/{footerPage}', [FooterSectionController::class, 'update'])->name('footer-section.update');
+    Route::delete('/settings/footer-section/{footerPage}', [FooterSectionController::class, 'destroy'])->name('footer-section.destroy');
     Route::put('/settings/rules/{planAccessRule}', [SettingsController::class, 'updateRule'])->name('settings.rules.update');
     Route::post('/students/{user}/whatsapp-notice', [StudentController::class, 'sendWhatsAppNotice'])->name('students.whatsapp-notice');
     Route::get('/vini/review-queue', [ViniReviewQueueController::class, 'index'])->name('vini.review.index');

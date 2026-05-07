@@ -6,12 +6,13 @@
     $logoUrl = data_get($platformBranding ?? [], 'website_logo_url');
     $faviconUrl = data_get($platformBranding ?? [], 'favicon_url');
     $brandInitial = data_get($platformBranding ?? [], 'brand_initial', 'V');
-    $supportAddress = trim((string) config('mail.from.address', ''));
-    $supportUrl = $supportAddress !== '' ? 'mailto:'.$supportAddress : route('login');
     $trialUrl = auth()->check() ? route('student.app') : route('register');
     $freeUrl = auth()->check() ? route('student.app') : route('register');
     $premiumUrl = auth()->check() ? route('billing.plans') : route('register');
     $loginUrl = auth()->check() ? route('student.app') : route('login');
+    $supportFooterPages = collect($supportFooterPages ?? []);
+    $legalFooterPages = collect($legalFooterPages ?? []);
+    $footerPageUrlResolver = $footerPageUrlResolver ?? fn ($page) => '#';
 @endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
@@ -413,6 +414,10 @@
                     max-width: 1180px;
                 }
 
+                .landing-header-row {
+                    height: 76px;
+                }
+
                 .landing-feature-grid {
                     grid-template-columns: repeat(4, minmax(0, 1fr));
                     gap: 16px;
@@ -435,35 +440,924 @@
                     gap: 24px;
                 }
 
-                .landing-visual-stack {
-                    display: block;
+                .landing-hero {
+                    min-height: 620px;
+                    padding-top: 80px;
+                    padding-bottom: 80px;
+                }
+
+                .landing-hero-grid {
+                    display: grid;
+                    grid-template-columns: 52% 48%;
+                    align-items: center;
+                    gap: 56px;
+                }
+
+                .landing-hero-copy {
+                    text-align: left;
+                }
+
+                .landing-hero-badge {
+                    height: 32px;
+                }
+
+                .landing-hero-title {
+                    max-width: 620px;
+                    font-size: 58px;
+                    line-height: 66px;
+                    font-weight: 950;
+                }
+
+                .landing-hero-subtitle {
+                    max-width: 560px;
+                    font-size: 18px;
+                    line-height: 29px;
+                }
+
+                .landing-hero-actions > a {
+                    height: 54px;
+                }
+
+                .landing-hero-trust {
+                    font-size: 13px;
+                }
+
+                .landing-hero-visual {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
                     min-height: 460px;
                 }
 
+                .landing-visual-stack {
+                    display: flex;
+                    position: relative;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 18px;
+                    width: 100%;
+                    min-height: 460px;
+                    transform: none;
+                }
+
+                .landing-visual-stack::before {
+                    content: "";
+                    position: absolute;
+                    inset: 40px 48px;
+                    border-radius: 999px;
+                    background: radial-gradient(circle, rgba(255, 255, 255, 0.25), transparent 60%);
+                    pointer-events: none;
+                }
+
                 .landing-visual-secondary-grid {
-                    display: contents;
+                    display: grid;
+                    width: 164px;
+                    gap: 16px;
+                    align-content: center;
                 }
 
                 .landing-visual-main {
-                    position: absolute;
-                    inset: 0;
+                    position: relative;
                     padding: 24px;
+                    width: 252px;
+                    min-height: 430px;
+                    box-shadow: 0 24px 70px rgba(15, 23, 42, 0.25);
+                    z-index: 1;
                 }
 
                 .landing-visual-float {
-                    position: absolute;
-                    width: 47%;
-                    top: 30px;
-                    right: -10px;
+                    position: relative;
+                    width: 164px;
+                    min-height: 176px;
                     padding: 16px;
+                    box-shadow: 0 24px 70px rgba(15, 23, 42, 0.25);
+                    z-index: 1;
                 }
 
                 .landing-visual-mini {
-                    position: absolute;
-                    width: 38%;
-                    left: -10px;
-                    bottom: 24px;
+                    position: relative;
+                    width: 164px;
+                    min-height: 144px;
                     padding: 16px;
+                    box-shadow: 0 24px 70px rgba(15, 23, 42, 0.25);
+                    z-index: 1;
+                }
+
+                .landing-visual-label {
+                    font-size: 12px;
+                }
+
+                .landing-visual-copy {
+                    font-size: 12px;
+                    line-height: 1.45;
+                }
+            }
+
+            @keyframes landingFloat {
+                0%, 100% {
+                    transform: translate3d(0, 0, 0);
+                }
+
+                50% {
+                    transform: translate3d(0, -12px, 0);
+                }
+            }
+
+            @keyframes landingDrift {
+                0% {
+                    transform: translate3d(0, 0, 0);
+                }
+
+                50% {
+                    transform: translate3d(-12px, 10px, 0);
+                }
+
+                100% {
+                    transform: translate3d(0, 0, 0);
+                }
+            }
+
+            @keyframes landingPulse {
+                0%, 100% {
+                    opacity: 0.72;
+                    transform: scale(1);
+                }
+
+                50% {
+                    opacity: 1;
+                    transform: scale(1.05);
+                }
+            }
+
+            .landing-sticky-header .landing-container,
+            .landing-hero .landing-container {
+                max-width: 1440px;
+                padding-left: 20px;
+                padding-right: 20px;
+            }
+
+            .landing-sticky-header {
+                padding-top: env(safe-area-inset-top);
+                transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+            }
+
+            .landing-sticky-header[data-scrolled='false'] {
+                background: linear-gradient(180deg, rgba(10, 14, 36, 0.24) 0%, rgba(10, 14, 36, 0.04) 72%, rgba(10, 14, 36, 0) 100%);
+                border-bottom: 1px solid transparent;
+            }
+
+            .landing-sticky-header[data-scrolled='true'] {
+                background: rgba(15, 23, 42, 0.68);
+                border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+                box-shadow: 0 18px 50px rgba(3, 7, 18, 0.24);
+                backdrop-filter: blur(20px);
+            }
+
+            html[data-theme='dark'] .landing-sticky-header[data-scrolled='true'] {
+                background: rgba(2, 6, 23, 0.76);
+                border-bottom-color: rgba(255, 255, 255, 0.08);
+            }
+
+            .landing-header-row {
+                min-height: 64px;
+            }
+
+            .landing-nav-link {
+                color: rgba(255, 255, 255, 0.82);
+                font-size: 14px;
+                font-weight: 600;
+                transition: color 160ms ease, opacity 160ms ease;
+            }
+
+            .landing-nav-link:hover,
+            .landing-nav-link:focus-visible {
+                color: #ffffff;
+                opacity: 1;
+            }
+
+            .landing-header-text,
+            .landing-mobile-menu-button {
+                color: #ffffff;
+            }
+
+            .landing-brand-sub {
+                color: rgba(255, 255, 255, 0.72);
+            }
+
+            .landing-mobile-menu {
+                background: rgba(14, 23, 55, 0.92);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                box-shadow: 0 32px 70px rgba(9, 14, 38, 0.34);
+                backdrop-filter: blur(20px);
+            }
+
+            .landing-hero {
+                position: relative;
+                overflow: hidden;
+                min-height: auto;
+                padding-top: 24px;
+                padding-bottom: 44px;
+                background: linear-gradient(135deg, #3b0764 0%, #6d28d9 45%, #2563eb 100%);
+                isolation: isolate;
+            }
+
+            .landing-hero::before {
+                content: "";
+                position: absolute;
+                right: -18%;
+                top: -10%;
+                width: 58vw;
+                height: 58vw;
+                border-radius: 999px;
+                background: radial-gradient(circle, rgba(59, 130, 246, 0.25), transparent 60%);
+                filter: blur(24px);
+                animation: landingPulse 11s ease-in-out infinite;
+                pointer-events: none;
+            }
+
+            .landing-hero::after {
+                content: "";
+                position: absolute;
+                left: 22%;
+                top: 16%;
+                width: 42vw;
+                height: 42vw;
+                border-radius: 999px;
+                background: radial-gradient(circle, rgba(109, 40, 217, 0.2), transparent 66%);
+                filter: blur(32px);
+                animation: landingDrift 16s ease-in-out infinite;
+                pointer-events: none;
+            }
+
+            .landing-hero-particles {
+                position: absolute;
+                inset: 0;
+                background-image:
+                    radial-gradient(rgba(255, 255, 255, 0.24) 1px, transparent 1px),
+                    radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+                background-position: 0 0, 24px 32px;
+                background-size: 120px 120px, 180px 180px;
+                opacity: 0.34;
+                mix-blend-mode: screen;
+                animation: landingDrift 20s linear infinite;
+                pointer-events: none;
+            }
+
+            .landing-hero-grid {
+                position: relative;
+                z-index: 1;
+                display: grid;
+                gap: 20px;
+            }
+
+            .landing-hero-copy {
+                text-align: left;
+                color: #ffffff;
+            }
+
+            .landing-hero-badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 10px;
+                min-height: 34px;
+                padding: 0 16px;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, 0.12);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.01em;
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+            }
+
+            .landing-hero-badge-icon {
+                display: inline-flex;
+                width: 16px;
+                height: 16px;
+                align-items: center;
+                justify-content: center;
+                color: #facc15;
+            }
+
+            .landing-hero-title {
+                margin-top: 28px;
+                max-width: 620px;
+                color: #ffffff;
+                font-size: 42px;
+                line-height: 1.06;
+                font-weight: 950;
+                letter-spacing: -0.055em;
+            }
+
+            .landing-hero-title-accent {
+                background: linear-gradient(135deg, #facc15 0%, #ffffff 100%);
+                -webkit-background-clip: text;
+                background-clip: text;
+                color: transparent;
+            }
+
+            .landing-hero-subtitle {
+                margin-top: 26px;
+                max-width: 560px;
+                color: rgba(255, 255, 255, 0.82);
+                font-size: 15px;
+                line-height: 24px;
+            }
+
+            .landing-hero-actions {
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
+                margin-top: 28px;
+            }
+
+            .landing-hero-actions > a {
+                width: 100%;
+            }
+
+            .landing-hero-primary,
+            .landing-hero-secondary,
+            .landing-nav-login,
+            .landing-nav-trial {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: 10px;
+                border-radius: 18px;
+                transition: transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease, border-color 180ms ease;
+            }
+
+            .landing-nav-login,
+            .landing-nav-trial {
+                height: 42px;
+                border-radius: 14px;
+                padding-left: 20px;
+                padding-right: 20px;
+                font-size: 14px;
+                font-weight: 800;
+            }
+
+            .landing-nav-login {
+                background: rgba(255, 255, 255, 0.1);
+                border: 1px solid rgba(255, 255, 255, 0.18);
+                color: #ffffff;
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            }
+
+            .landing-nav-trial {
+                padding-left: 22px;
+                padding-right: 22px;
+                background: linear-gradient(135deg, #6d28d9 0%, #3b82f6 100%);
+                color: #ffffff;
+                box-shadow: 0 18px 38px rgba(37, 99, 235, 0.28);
+            }
+
+            .landing-hero-primary {
+                min-height: 58px;
+                padding: 0 28px;
+                background: #ffffff;
+                color: #4c1d95;
+                font-size: 16px;
+                font-weight: 900;
+                box-shadow: 0 12px 30px rgba(255, 255, 255, 0.18);
+            }
+
+            .landing-hero-secondary {
+                min-height: 58px;
+                padding: 0 26px;
+                border: 1px solid rgba(255, 255, 255, 0.16);
+                background: rgba(255, 255, 255, 0.08);
+                color: #ffffff;
+                font-size: 15px;
+                font-weight: 700;
+                backdrop-filter: blur(18px);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            }
+
+            .landing-hero-primary:hover,
+            .landing-hero-primary:focus-visible,
+            .landing-hero-secondary:hover,
+            .landing-hero-secondary:focus-visible,
+            .landing-nav-login:hover,
+            .landing-nav-login:focus-visible,
+            .landing-nav-trial:hover,
+            .landing-nav-trial:focus-visible {
+                transform: translateY(-1px);
+            }
+
+            .landing-hero-trust-list {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 10px;
+                margin-top: 18px;
+                color: rgba(255, 255, 255, 0.74);
+                font-size: 13px;
+                font-weight: 600;
+            }
+
+            .landing-hero-trust-item {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .landing-hero-trust-dot {
+                width: 14px;
+                height: 14px;
+                border-radius: 999px;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                background: rgba(255, 255, 255, 0.14);
+                color: #facc15;
+                font-size: 10px;
+                line-height: 1;
+            }
+
+            .landing-hero-visual {
+                position: relative;
+                z-index: 1;
+                display: grid;
+                gap: 16px;
+            }
+
+            .landing-visual-stage {
+                position: relative;
+                display: grid;
+                gap: 16px;
+                justify-items: center;
+                width: 100%;
+                min-height: auto;
+            }
+
+            .landing-visual-glow {
+                position: absolute;
+                inset: 6% 10%;
+                border-radius: 999px;
+                background: radial-gradient(circle, rgba(255, 255, 255, 0.18), rgba(59, 130, 246, 0.18) 32%, transparent 68%);
+                filter: blur(18px);
+                animation: landingPulse 9s ease-in-out infinite;
+                pointer-events: none;
+                z-index: 1;
+            }
+
+            .landing-dashboard-card {
+                position: relative;
+                width: min(92vw, 340px);
+                padding: 22px;
+                border-radius: 32px;
+                background: rgba(255, 255, 255, 0.94);
+                border: 1px solid rgba(255, 255, 255, 0.5);
+                box-shadow: 0 40px 90px rgba(0, 0, 0, 0.28);
+                color: #111827;
+                overflow: hidden;
+                z-index: 2;
+            }
+
+            .landing-dashboard-card::before {
+                content: "";
+                position: absolute;
+                inset: auto -18% -24% auto;
+                width: 58%;
+                height: 38%;
+                border-radius: 999px;
+                background: radial-gradient(circle, rgba(109, 40, 217, 0.16), transparent 72%);
+                pointer-events: none;
+            }
+
+            .landing-dashboard-label {
+                color: #8b5cf6;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 0.16em;
+                text-transform: uppercase;
+            }
+
+            .landing-dashboard-title {
+                margin-top: 10px;
+                color: #111827;
+                font-size: 28px;
+                line-height: 1.02;
+                font-weight: 900;
+                letter-spacing: -0.05em;
+                max-width: 210px;
+            }
+
+            .landing-dashboard-copy {
+                margin-top: 16px;
+                color: #64748b;
+                font-size: 13px;
+                line-height: 20px;
+                max-width: 230px;
+            }
+
+            .landing-ring {
+                width: 84px;
+                height: 84px;
+                border-radius: 999px;
+                background: conic-gradient(#16a34a 0 73%, #e2e8f0 73% 100%);
+                position: relative;
+                flex-shrink: 0;
+                box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.06);
+            }
+
+            .landing-ring::after {
+                content: "";
+                position: absolute;
+                inset: 8px;
+                border-radius: inherit;
+                background: #ffffff;
+            }
+
+            .landing-ring > span {
+                position: absolute;
+                inset: 0;
+                display: grid;
+                place-items: center;
+                font-size: 18px;
+                font-weight: 900;
+                color: #111827;
+                z-index: 1;
+            }
+
+            .landing-dashboard-top {
+                display: flex;
+                align-items: flex-start;
+                justify-content: space-between;
+                gap: 16px;
+            }
+
+            .landing-dashboard-metrics {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 12px;
+                margin-top: 20px;
+            }
+
+            .landing-dashboard-metric {
+                border-radius: 20px;
+                padding: 14px;
+                background: #f8fafc;
+                border: 1px solid rgba(148, 163, 184, 0.18);
+            }
+
+            .landing-dashboard-metric-label {
+                color: #64748b;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 0.1em;
+                text-transform: uppercase;
+            }
+
+            .landing-dashboard-metric-value {
+                margin-top: 7px;
+                color: #111827;
+                font-size: 22px;
+                font-weight: 900;
+                letter-spacing: -0.04em;
+            }
+
+            .landing-dashboard-subjects {
+                margin-top: 22px;
+                display: grid;
+                gap: 12px;
+            }
+
+            .landing-dashboard-subject-row {
+                display: grid;
+                gap: 7px;
+            }
+
+            .landing-dashboard-subject-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                color: #111827;
+                font-size: 12px;
+                font-weight: 700;
+            }
+
+            .landing-dashboard-subject-bar {
+                height: 9px;
+                border-radius: 999px;
+                background: #e5e7eb;
+                overflow: hidden;
+            }
+
+            .landing-dashboard-subject-bar > span {
+                display: block;
+                height: 100%;
+                width: var(--fill, 0%);
+                border-radius: inherit;
+                background: var(--bar-color, #16a34a);
+            }
+
+            .landing-dashboard-link {
+                margin-top: 22px;
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                color: #6d28d9;
+                font-size: 14px;
+                font-weight: 800;
+            }
+
+            .landing-float-scroll {
+                display: flex;
+                gap: 14px;
+                width: 100%;
+                overflow-x: auto;
+                padding-bottom: 6px;
+                scroll-snap-type: x proximity;
+            }
+
+            .landing-float-card {
+                min-width: min(78vw, 280px);
+                border-radius: 28px;
+                padding: 18px;
+                background: rgba(255, 255, 255, 0.1);
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                box-shadow: 0 26px 60px rgba(4, 8, 27, 0.22);
+                backdrop-filter: blur(20px);
+                color: #ffffff;
+                scroll-snap-align: start;
+            }
+
+            .landing-float-card-kicker {
+                color: rgba(255, 255, 255, 0.68);
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 0.14em;
+                text-transform: uppercase;
+            }
+
+            .landing-float-card-title {
+                margin-top: 8px;
+                font-size: 20px;
+                line-height: 1.1;
+                font-weight: 800;
+                letter-spacing: -0.04em;
+            }
+
+            .landing-float-card-copy {
+                margin-top: 12px;
+                color: rgba(255, 255, 255, 0.82);
+                font-size: 13px;
+                line-height: 20px;
+            }
+
+            .landing-float-pill,
+            .landing-community-avatar {
+                border-radius: 999px;
+            }
+
+            .landing-float-pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 7px;
+                min-height: 32px;
+                padding: 0 12px;
+                background: rgba(255, 255, 255, 0.1);
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 700;
+            }
+
+            .landing-community-avatars {
+                display: flex;
+                align-items: center;
+                margin-top: 14px;
+            }
+
+            .landing-community-avatar {
+                display: inline-flex;
+                width: 34px;
+                height: 34px;
+                align-items: center;
+                justify-content: center;
+                margin-left: -10px;
+                border: 2px solid rgba(255, 255, 255, 0.9);
+                background: linear-gradient(135deg, rgba(250, 204, 21, 0.95), rgba(59, 130, 246, 0.95));
+                color: #0f172a;
+                font-size: 12px;
+                font-weight: 800;
+            }
+
+            .landing-community-avatar:first-child {
+                margin-left: 0;
+            }
+
+            .landing-mobile-nav-cta {
+                min-height: 42px;
+                justify-content: center;
+                border-radius: 14px;
+                padding-left: 18px;
+                padding-right: 18px;
+                font-size: 14px;
+                font-weight: 800;
+            }
+
+            @media (min-width: 481px) {
+                .landing-sticky-header .landing-container,
+                .landing-hero .landing-container {
+                    padding-left: 40px;
+                    padding-right: 40px;
+                }
+
+                .landing-hero {
+                    min-height: 760px;
+                    padding-top: 30px;
+                    padding-bottom: 56px;
+                }
+
+                .landing-hero-title {
+                    font-size: 54px;
+                }
+
+                .landing-hero-subtitle {
+                    font-size: 16px;
+                    line-height: 27px;
+                }
+
+                .landing-hero-actions {
+                    flex-direction: row;
+                    flex-wrap: wrap;
+                }
+
+                .landing-hero-actions > a {
+                    width: auto;
+                }
+
+                .landing-dashboard-card {
+                    width: min(84vw, 300px);
+                    min-height: 470px;
+                }
+
+                .landing-visual-stage {
+                    min-height: 500px;
+                }
+
+                .landing-float-card {
+                    min-width: 220px;
+                }
+            }
+
+            @media (min-width: 901px) {
+                .landing-sticky-header .landing-container,
+                .landing-hero .landing-container {
+                    padding-left: 72px;
+                    padding-right: 72px;
+                }
+
+                .landing-header-row {
+                    min-height: 72px;
+                }
+
+                .landing-hero {
+                    min-height: 860px;
+                    padding-top: 56px;
+                    padding-bottom: 64px;
+                }
+
+                .landing-hero-grid {
+                    grid-template-columns: 45% 55%;
+                    gap: 36px;
+                    align-items: center;
+                }
+
+                .landing-hero-title {
+                    font-size: 68px;
+                    line-height: 74px;
+                }
+
+                .landing-hero-subtitle {
+                    font-size: 18px;
+                    line-height: 30px;
+                }
+
+                .landing-hero-actions {
+                    gap: 16px;
+                }
+
+                .landing-hero-visual {
+                    min-height: 640px;
+                    align-content: center;
+                    overflow: visible;
+                }
+
+                .landing-visual-stage {
+                    display: grid;
+                    position: relative;
+                    grid-template-columns: 156px 332px 156px;
+                    grid-template-rows: 112px 150px 150px 150px;
+                    column-gap: 30px;
+                    row-gap: 12px;
+                    align-items: start;
+                    justify-content: center;
+                    min-height: 620px;
+                    width: min(760px, calc(100% + 72px));
+                    margin: 0 auto;
+                    overflow: visible;
+                }
+
+                .landing-visual-glow {
+                    inset: 6% 10%;
+                }
+
+                .landing-dashboard-card {
+                    position: relative;
+                    grid-column: 2;
+                    grid-row: 1 / span 4;
+                    align-self: center;
+                    justify-self: center;
+                    width: 332px;
+                    min-height: 520px;
+                }
+
+                .landing-dashboard-title {
+                    font-size: 34px;
+                    max-width: 240px;
+                }
+
+                .landing-float-scroll {
+                    display: contents;
+                    z-index: 3;
+                }
+
+                .landing-float-card {
+                    position: relative;
+                    min-width: 160px;
+                    width: 148px;
+                    padding: 16px;
+                    background: rgba(255, 255, 255, 0.94);
+                    border-color: rgba(255, 255, 255, 0.52);
+                    box-shadow: 0 28px 70px rgba(8, 15, 40, 0.22);
+                    backdrop-filter: blur(22px);
+                    animation: landingFloat 7.5s ease-in-out infinite;
+                    z-index: 3;
+                    color: #111827;
+                }
+
+                .landing-float-card-title {
+                    font-size: 22px;
+                    color: #111827;
+                }
+
+                .landing-float-card-copy {
+                    font-size: 12px;
+                    line-height: 18px;
+                    color: #64748b;
+                }
+
+                .landing-float-card-kicker {
+                    color: #8b5cf6;
+                }
+
+                .landing-float-pill {
+                    background: #eef2ff;
+                    color: #4338ca;
+                }
+
+                .landing-float-card--mentor {
+                    grid-column: 1;
+                    grid-row: 2 / span 1;
+                    justify-self: end;
+                    align-self: center;
+                    min-height: 204px;
+                    transform: translateX(18px) rotate(-2deg);
+                    animation-delay: -1.4s;
+                }
+
+                .landing-float-card--mock {
+                    grid-column: 3;
+                    grid-row: 1 / span 2;
+                    justify-self: start;
+                    align-self: end;
+                    min-height: 188px;
+                    transform: translateX(-18px) rotate(3deg);
+                    animation-delay: -3.6s;
+                }
+
+                .landing-float-card--community {
+                    grid-column: 3;
+                    grid-row: 3 / span 2;
+                    justify-self: start;
+                    align-self: start;
+                    min-height: 182px;
+                    transform: translateX(-12px) rotate(3deg);
+                    animation-delay: -5.2s;
+                }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .landing-hero::before,
+                .landing-hero::after,
+                .landing-hero-particles,
+                .landing-visual-glow,
+                .landing-float-card {
+                    animation: none !important;
                 }
             }
         </style>
@@ -476,45 +1370,41 @@
         >
             <header class="landing-sticky-header sticky top-0 z-50" x-bind:data-scrolled="scrolled ? 'true' : 'false'">
                 <div class="landing-container">
-                    <div class="flex h-16 items-center justify-between gap-3 md:h-[72px] lg:h-[76px]">
-                        <a href="{{ url('/') }}" class="flex min-w-0 items-center gap-3 landing-focus-ring rounded-2xl">
+                    <div class="landing-header-row flex items-center justify-between gap-3">
+                        <a href="{{ url('/') }}" class="landing-focus-ring flex min-w-0 items-center gap-3 rounded-2xl">
                             @if ($logoUrl)
-                                <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-[34px] w-[34px] rounded-2xl object-cover md:h-10 md:w-10 lg:h-[42px] lg:w-[42px]">
+                                <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-8 w-8 rounded-xl object-contain md:h-10 md:w-10 md:rounded-2xl lg:h-11 lg:w-11">
                             @else
-                                <span class="grid h-[34px] w-[34px] place-items-center rounded-2xl bg-white/15 text-sm font-black text-white md:h-10 md:w-10 lg:h-[42px] lg:w-[42px]">{{ $brandInitial }}</span>
+                                <span class="grid h-8 w-8 place-items-center rounded-xl bg-white/14 text-sm font-black text-white md:h-10 md:w-10 md:rounded-2xl lg:h-11 lg:w-11">{{ $brandInitial }}</span>
                             @endif
                             <span class="min-w-0">
-                                <span class="landing-header-text block truncate text-[17px] font-black md:text-xl lg:text-[22px]">{{ $brandName }}</span>
-                                <span class="landing-brand-sub hidden text-[11px] font-medium text-white/76 md:block">{{ $brandTagline }}</span>
+                                <span class="landing-header-text block truncate text-[17px] font-black uppercase tracking-[0.02em] md:text-[20px] lg:text-[22px]">{{ $brandName }}</span>
+                                <span class="landing-brand-sub block text-[10.5px] font-medium md:text-[11px]">AI Govt Exam Preparation</span>
                             </span>
                         </a>
 
-                        <nav class="hidden items-center gap-8 lg:flex">
-                            <a href="#features" class="landing-nav-link text-sm font-semibold">Features</a>
-                            <a href="#ai-mentor" class="landing-nav-link text-sm font-semibold">AI Mentor</a>
-                            <a href="#mock-preview" class="landing-nav-link text-sm font-semibold">Mock Tests</a>
-                            <a href="#pricing" class="landing-nav-link text-sm font-semibold">Pricing</a>
-                            <a href="#faq" class="landing-nav-link text-sm font-semibold">FAQ</a>
+                        <nav class="hidden items-center gap-7 lg:flex">
+                            <a href="#features" class="landing-nav-link landing-focus-ring rounded-xl px-1 py-1">Features</a>
+                            <a href="#ai-mentor" class="landing-nav-link landing-focus-ring rounded-xl px-1 py-1">AI Mentor</a>
+                            <a href="#mock-preview" class="landing-nav-link landing-focus-ring rounded-xl px-1 py-1">Mock Tests</a>
+                            <a href="#pricing" class="landing-nav-link landing-focus-ring rounded-xl px-1 py-1">Pricing</a>
+                            <a href="#faq" class="landing-nav-link landing-focus-ring rounded-xl px-1 py-1">FAQ</a>
                         </nav>
 
                         <div class="hidden items-center gap-3 lg:flex">
-                            <button type="button" data-theme-toggle class="landing-outline-cta-dark landing-focus-ring inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold">
-                                <span data-theme-toggle-state>Light</span>
-                                <span data-theme-toggle-label>Dark mode</span>
-                            </button>
-                            <a href="{{ $loginUrl }}" class="landing-outline-cta-dark landing-focus-ring inline-flex h-10 items-center rounded-xl px-5 text-sm font-semibold">
-                                {{ auth()->check() ? 'Go to App' : 'Login' }}
+                            <a href="{{ $loginUrl }}" class="landing-nav-login landing-focus-ring">
+                                {{ auth()->check() ? 'Open App' : 'Login' }}
                             </a>
-                            <a href="{{ $trialUrl }}" class="landing-primary-cta landing-focus-ring inline-flex h-[42px] items-center rounded-2xl px-5 text-sm font-black">
+                            <a href="{{ $trialUrl }}" class="landing-nav-trial landing-focus-ring">
                                 Start Free Trial
                             </a>
                         </div>
 
                         <div class="flex items-center gap-2 lg:hidden">
-                            <a href="{{ $trialUrl }}" class="landing-light-cta landing-focus-ring inline-flex h-[34px] items-center rounded-full px-3.5 text-[12.5px] font-black">
+                            <a href="{{ $trialUrl }}" class="landing-nav-trial landing-mobile-nav-cta landing-focus-ring">
                                 Start Free
                             </a>
-                            <button type="button" x-on:click="menuOpen = !menuOpen" class="landing-mobile-menu-button landing-focus-ring inline-flex h-10 w-10 items-center justify-center rounded-2xl text-white" aria-label="Open navigation menu" x-bind:aria-expanded="menuOpen ? 'true' : 'false'">
+                            <button type="button" x-on:click="menuOpen = !menuOpen" class="landing-mobile-menu-button landing-focus-ring inline-flex h-10 w-10 items-center justify-center rounded-2xl" aria-label="Open navigation menu" x-bind:aria-expanded="menuOpen ? 'true' : 'false'">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
                                 </svg>
@@ -526,19 +1416,18 @@
                 <div class="landing-container lg:hidden" x-cloak x-show="menuOpen" x-transition.opacity.origin.top>
                     <div class="landing-mobile-menu mb-4 rounded-[24px] p-4">
                         <div class="grid gap-3">
-                            <a href="#features" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-[var(--landing-text)]">Features</a>
-                            <a href="#ai-mentor" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-[var(--landing-text)]">AI Mentor</a>
-                            <a href="#mock-preview" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-[var(--landing-text)]">Mock Tests</a>
-                            <a href="#pricing" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-[var(--landing-text)]">Pricing</a>
-                            <a href="#faq" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-[var(--landing-text)]">FAQ</a>
+                            <a href="#features" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-white/90">Features</a>
+                            <a href="#ai-mentor" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-white/90">AI Mentor</a>
+                            <a href="#mock-preview" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-white/90">Mock Tests</a>
+                            <a href="#pricing" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-white/90">Pricing</a>
+                            <a href="#faq" x-on:click="menuOpen = false" class="landing-focus-ring rounded-2xl px-3 py-3 text-sm font-semibold text-white/90">FAQ</a>
                         </div>
-                        <div class="mt-4 grid gap-3 border-t border-[var(--landing-border)] pt-4">
-                            <button type="button" data-theme-toggle class="landing-outline-cta-dark landing-focus-ring inline-flex h-11 items-center justify-between rounded-2xl px-4 text-sm font-semibold">
-                                <span data-theme-toggle-state>Light</span>
-                                <span data-theme-toggle-label>Dark mode</span>
-                            </button>
-                            <a href="{{ $loginUrl }}" class="landing-outline-cta-dark landing-focus-ring inline-flex h-11 items-center justify-center rounded-2xl px-4 text-sm font-semibold">
-                                {{ auth()->check() ? 'Go to App' : 'Login' }}
+                        <div class="mt-4 grid gap-3 border-t border-white/10 pt-4">
+                            <a href="{{ $loginUrl }}" class="landing-nav-login landing-mobile-nav-cta landing-focus-ring">
+                                {{ auth()->check() ? 'Open App' : 'Login' }}
+                            </a>
+                            <a href="{{ $trialUrl }}" class="landing-nav-trial landing-mobile-nav-cta landing-focus-ring">
+                                Start Free Trial
                             </a>
                         </div>
                     </div>
@@ -546,86 +1435,130 @@
             </header>
 
             <main>
-                <section class="landing-hero relative overflow-hidden pb-9 pt-7 text-white md:pb-14 md:pt-12 lg:min-h-[620px] lg:pb-20 lg:pt-20">
-                    <div class="pointer-events-none absolute -left-12 top-20 h-44 w-44 rounded-full bg-cyan-400/18 blur-3xl"></div>
-                    <div class="pointer-events-none absolute right-0 top-8 h-56 w-56 rounded-full bg-fuchsia-400/20 blur-3xl"></div>
+                <section class="landing-hero">
+                    <div class="landing-hero-particles"></div>
                     <div class="landing-container relative">
-                        <div class="grid gap-8 lg:grid-cols-[52%,48%] lg:items-center lg:gap-10">
-                            <div class="text-center lg:text-left">
-                                <div class="inline-flex h-[30px] items-center gap-2 rounded-full border border-white/20 bg-white/16 px-3 text-[11px] font-black uppercase tracking-[0.18em]">
-                                    <span class="inline-flex h-4 w-4 items-center justify-center rounded-full bg-white/18 text-[10px]">AI</span>
-                                    AI Guided HSSC Exam Preparation
+                        <div class="landing-hero-grid">
+                            <div class="landing-hero-copy">
+                                <div class="landing-hero-badge">
+                                    <span class="landing-hero-badge-icon" aria-hidden="true">
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                                            <path d="M10 1.75l1.56 4.19 4.19 1.56-4.19 1.56L10 13.25l-1.56-4.19-4.19-1.56 4.19-1.56L10 1.75zM15.75 11.5l.94 2.31 2.31.94-2.31.94-.94 2.31-.94-2.31-2.31-.94 2.31-.94.94-2.31zM4.25 11.5l.78 1.97 1.97.78-1.97.78-.78 1.97-.78-1.97-1.97-.78 1.97-.78.78-1.97z"/>
+                                        </svg>
+                                    </span>
+                                    A I Guided Govt Job Preparation
                                 </div>
-                                <h1 class="mx-auto mt-4 max-w-[360px] text-[32px] font-black leading-[1.18] tracking-[-0.04em] md:max-w-none md:text-[44px] md:leading-[1.15] lg:mx-0 lg:text-[58px] lg:leading-[1.14]">
-                                    Crack HSSC Group D with AI-Guided Practice
+
+                                <h1 class="landing-hero-title">
+                                    Crack Govt Job Exams with <span class="landing-hero-title-accent">AI-Guided Practice</span>
                                 </h1>
-                                <p class="mx-auto mt-3 max-w-[620px] text-sm leading-[1.5rem] text-white/90 md:text-base md:leading-7 lg:mx-0 lg:text-lg lg:leading-[1.85rem]">
-                                    Vertex Exam finds your weak topics, recommends smart practice, and helps you improve with mock tests, AI mentor, and community doubts.
+
+                                <p class="landing-hero-subtitle">
+                                    Vertex Exam helps you identify weak topics, improve accuracy, and prepare smarter with AI Mentor, mock tests, analytics, and community guidance.
                                 </p>
-                                <div class="mt-6 flex flex-col gap-3 md:flex-row md:justify-center lg:justify-start">
-                                    <a href="{{ $trialUrl }}" class="landing-light-cta landing-focus-ring inline-flex h-12 items-center justify-center rounded-2xl px-6 text-[15px] font-black">
+
+                                <div class="landing-hero-actions">
+                                    <a href="{{ $trialUrl }}" class="landing-hero-primary landing-focus-ring">
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 19c5.5-1 10.5-6 11.5-11.5L19 5l-2.5 2.5C15.5 13 11 17.5 5 19zm0 0l4-4" />
+                                        </svg>
                                         Start 2-Day Free Trial
                                     </a>
-                                    <a href="#features" class="landing-outline-cta landing-focus-ring inline-flex h-[46px] items-center justify-center rounded-2xl px-6 text-sm font-semibold">
+                                    <a href="#features" class="landing-hero-secondary landing-focus-ring">
                                         Explore Features
                                     </a>
                                 </div>
-                                <p class="mt-4 text-sm font-medium text-white/82">2 days free • All premium features unlocked • No risk</p>
+
+                                <div class="landing-hero-trust-list">
+                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>2-day free access</span>
+                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>AI premium features unlocked</span>
+                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>No hidden charges</span>
+                                </div>
                             </div>
 
-                            <div class="landing-visual-stack mt-2 lg:mt-0" aria-hidden="true">
-                                <div class="landing-visual-main">
-                                    <div class="flex items-start justify-between gap-4">
-                                        <div>
-                                            <p class="text-[11px] font-black uppercase tracking-[0.2em] text-violet-700">AI Target</p>
-                                            <h2 class="mt-2 text-2xl font-black tracking-[-0.03em] text-slate-900 lg:text-[30px]">HSSC Group D Recovery Plan</h2>
-                                            <p class="mt-2 text-sm leading-6 text-slate-500">Weak topics are automatically surfaced after your diagnostic and mock attempts.</p>
-                                        </div>
-                                        <div class="landing-ring shrink-0"><span>73%</span></div>
-                                    </div>
-                                    <div class="mt-5 grid gap-3 sm:grid-cols-3">
-                                        <div class="rounded-2xl bg-violet-50 p-3">
-                                            <p class="text-[11px] font-black uppercase tracking-[0.18em] text-violet-700">Weak Topics</p>
-                                            <p class="mt-2 text-base font-black text-slate-900">General Science</p>
-                                            <div class="landing-visual-bar mt-3"><span style="width:58%;background:#ef4444;"></span></div>
-                                        </div>
-                                        <div class="rounded-2xl bg-sky-50 p-3">
-                                            <p class="text-[11px] font-black uppercase tracking-[0.18em] text-sky-700">Readiness</p>
-                                            <p class="mt-2 text-base font-black text-slate-900">Build Mode</p>
-                                            <div class="landing-visual-bar mt-3"><span style="width:66%;background:#2563eb;"></span></div>
-                                        </div>
-                                        <div class="rounded-2xl bg-emerald-50 p-3">
-                                            <p class="text-[11px] font-black uppercase tracking-[0.18em] text-emerald-700">Daily Plan</p>
-                                            <p class="mt-2 text-base font-black text-slate-900">18 Questions</p>
-                                            <div class="landing-visual-bar mt-3"><span style="width:82%;background:#16a34a;"></span></div>
-                                        </div>
-                                    </div>
-                                    <div class="mt-5 rounded-[22px] bg-slate-950 px-4 py-4 text-white">
-                                        <div class="flex items-center justify-between gap-3">
+                            <div class="landing-hero-visual" aria-hidden="true">
+                                <div class="landing-visual-stage">
+                                    <div class="landing-visual-glow"></div>
+
+                                    <article class="landing-dashboard-card">
+                                        <div class="landing-dashboard-top">
                                             <div>
-                                                <p class="text-[11px] font-black uppercase tracking-[0.2em] text-violet-300">Next Mock</p>
-                                                <p class="mt-2 text-lg font-black">Group D Mock Test 01</p>
-                                                <p class="mt-1 text-sm text-slate-300">100 questions • 105 minutes • AI insights after submit</p>
+                                                <p class="landing-dashboard-label">AI Target</p>
+                                                <h2 class="landing-dashboard-title">Govt Job Recovery Plan</h2>
+                                                <p class="landing-dashboard-copy">You're improving well. Keep practicing daily to boost your score.</p>
                                             </div>
-                                            <span class="rounded-full bg-violet-600 px-3 py-1 text-xs font-black">Resume</span>
+                                            <div class="landing-ring"><span>73%</span></div>
                                         </div>
-                                    </div>
-                                </div>
 
-                                <div class="landing-visual-secondary-grid">
-                                    <div class="landing-visual-float">
-                                        <p class="text-[11px] font-black uppercase tracking-[0.18em] text-cyan-700">Ask Vini AI Mentor</p>
-                                        <h3 class="mt-2 text-lg font-black text-slate-900">What should I practice next?</h3>
-                                        <div class="mt-4 space-y-2">
-                                            <div class="rounded-xl bg-cyan-50 px-3 py-2 text-xs font-semibold text-slate-700">Focus on analogies and Haryana GK.</div>
-                                            <div class="rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-slate-700">Take one topic test before your next full mock.</div>
+                                        <div class="landing-dashboard-metrics">
+                                            <div class="landing-dashboard-metric">
+                                                <p class="landing-dashboard-metric-label">Rank</p>
+                                                <p class="landing-dashboard-metric-value">#128</p>
+                                            </div>
+                                            <div class="landing-dashboard-metric">
+                                                <p class="landing-dashboard-metric-label">Accuracy</p>
+                                                <p class="landing-dashboard-metric-value">81%</p>
+                                            </div>
+                                            <div class="landing-dashboard-metric">
+                                                <p class="landing-dashboard-metric-label">Mock Score</p>
+                                                <p class="landing-dashboard-metric-value">68/100</p>
+                                            </div>
+                                            <div class="landing-dashboard-metric">
+                                                <p class="landing-dashboard-metric-label">Daily Goal</p>
+                                                <p class="landing-dashboard-metric-value">18 Qs</p>
+                                            </div>
                                         </div>
-                                    </div>
 
-                                    <div class="landing-visual-mini">
-                                        <p class="text-[11px] font-black uppercase tracking-[0.18em] text-orange-700">Community Doubts</p>
-                                        <h3 class="mt-2 text-lg font-black text-slate-900">Get answers fast</h3>
-                                        <div class="mt-3 rounded-2xl bg-orange-50 px-3 py-3 text-xs font-semibold text-slate-700">Organic Chemistry doubt solved by peers + mentor guidance.</div>
+                                        <div class="landing-dashboard-subjects">
+                                            <div class="landing-dashboard-subject-row">
+                                                <div class="landing-dashboard-subject-head"><span>General Science</span><span>78%</span></div>
+                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 78%; --bar-color: #16a34a;"></span></div>
+                                            </div>
+                                            <div class="landing-dashboard-subject-row">
+                                                <div class="landing-dashboard-subject-head"><span>Reasoning</span><span>69%</span></div>
+                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 69%; --bar-color: #f97316;"></span></div>
+                                            </div>
+                                            <div class="landing-dashboard-subject-row">
+                                                <div class="landing-dashboard-subject-head"><span>Maths</span><span>73%</span></div>
+                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 73%; --bar-color: #2563eb;"></span></div>
+                                            </div>
+                                            <div class="landing-dashboard-subject-row">
+                                                <div class="landing-dashboard-subject-head"><span>Hindi</span><span>64%</span></div>
+                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 64%; --bar-color: #06b6d4;"></span></div>
+                                            </div>
+                                        </div>
+
+                                        <span class="landing-dashboard-link">View Plan <span aria-hidden="true">→</span></span>
+                                    </article>
+
+                                    <div class="landing-float-scroll landing-chip-track">
+                                        <article class="landing-float-card landing-float-card--mentor">
+                                            <p class="landing-float-card-kicker">AI Mentor</p>
+                                            <h3 class="landing-float-card-title">What should I practice next?</h3>
+                                            <div class="mt-4 flex flex-wrap gap-2">
+                                                <span class="landing-float-pill">Analogies</span>
+                                                <span class="landing-float-pill">Haryana GK</span>
+                                            </div>
+                                            <p class="landing-float-card-copy">Take one targeted topic test, then a timed mini mock to lift accuracy faster.</p>
+                                        </article>
+
+                                        <article class="landing-float-card landing-float-card--mock">
+                                            <p class="landing-float-card-kicker">Mock Test</p>
+                                            <h3 class="landing-float-card-title">Govt Job Mock Test 01</h3>
+                                            <p class="landing-float-card-copy">Latest attempt score with AI recovery hints after submission.</p>
+                                            <div class="mt-4 inline-flex rounded-full bg-white/12 px-4 py-2 text-sm font-black">68/100</div>
+                                        </article>
+
+                                        <article class="landing-float-card landing-float-card--community">
+                                            <p class="landing-float-card-kicker">Community</p>
+                                            <h3 class="landing-float-card-title">Get answers from mentors</h3>
+                                            <p class="landing-float-card-copy">Doubt solving with peers, mentor nudges, and fast concept support.</p>
+                                            <div class="landing-community-avatars">
+                                                <span class="landing-community-avatar">VK</span>
+                                                <span class="landing-community-avatar">RS</span>
+                                                <span class="landing-community-avatar">AI</span>
+                                            </div>
+                                        </article>
                                     </div>
                                 </div>
                             </div>
@@ -972,7 +1905,9 @@
                         <div>
                             <p class="text-sm font-black uppercase tracking-[0.2em] text-white">Support</p>
                             <div class="mt-4 grid gap-3 text-sm">
-                                <a href="{{ $supportUrl }}">Contact Support</a>
+                                @foreach ($supportFooterPages as $page)
+                                    <a href="{{ $footerPageUrlResolver($page) }}">{{ $page->nav_label }}</a>
+                                @endforeach
                                 <a href="#faq">FAQ</a>
                                 <a href="{{ $loginUrl }}">{{ auth()->check() ? 'Dashboard' : 'Login' }}</a>
                             </div>
@@ -981,9 +1916,9 @@
                         <div>
                             <p class="text-sm font-black uppercase tracking-[0.2em] text-white">Legal</p>
                             <div class="mt-4 grid gap-3 text-sm">
-                                <a href="{{ route('legal.terms') }}">Terms &amp; Conditions</a>
-                                <a href="{{ route('legal.privacy') }}">Privacy Policy</a>
-                                <a href="{{ $trialUrl }}">Start Free Trial</a>
+                                @foreach ($legalFooterPages as $page)
+                                    <a href="{{ $footerPageUrlResolver($page) }}">{{ $page->nav_label }}</a>
+                                @endforeach
                             </div>
                         </div>
                     </div>

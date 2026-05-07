@@ -39,3 +39,4 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+/storage/app/google-play/credentials.json

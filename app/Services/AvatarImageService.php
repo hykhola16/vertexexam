@@ -72,6 +72,15 @@ class AvatarImageService
         return '/storage/'.$relativePath;
     }
 
+    public function deleteStoredAvatar(?string $storedPath): void
+    {
+        $existingRelativePath = $this->normalizeStoredPath($storedPath);
+
+        if ($existingRelativePath && Str::startsWith($existingRelativePath, 'avatars/')) {
+            Storage::disk('public')->delete($existingRelativePath);
+        }
+    }
+
     protected function resizeImage($sourceImage, int $maxDimension)
     {
         $sourceWidth = imagesx($sourceImage);

@@ -55,7 +55,7 @@
 
         <div>
             <label for="referral_code" class="mb-2 block text-xs uppercase tracking-[0.2em] text-slate-400">Referral Code</label>
-            <input id="referral_code" type="text" name="referral_code" value="{{ old('referral_code', $verification?->referral_code) }}" class="field-control" placeholder="Optional">
+            <input id="referral_code" type="text" name="referral_code" value="{{ old('referral_code', $verification?->referral_code ?: ($prefillReferralCode ?? '')) }}" class="field-control" placeholder="Optional">
             <x-input-error :messages="$errors->get('referral_code')" class="mt-2" />
         </div>
 

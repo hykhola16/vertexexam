@@ -18,15 +18,22 @@ function normalizeViniRealtimeConfig(config = {}) {
         return null;
     }
 
+    const broadcaster = String(config.broadcaster || 'pusher');
+    const cluster = config.cluster
+        ? String(config.cluster)
+        : broadcaster === 'pusher'
+            ? 'mt1'
+            : undefined;
+
     return {
         key: String(config.key),
         host: String(config.host),
         wsPort: Number(config.ws_port || config.wss_port || 6001),
         wssPort: Number(config.wss_port || config.ws_port || 6001),
-        cluster: config.cluster ? String(config.cluster) : undefined,
+        cluster,
         forceTLS: Boolean(config.force_tls),
         authEndpoint: String(config.auth_endpoint || '/broadcasting/auth'),
-        broadcaster: String(config.broadcaster || 'pusher'),
+        broadcaster,
     };
 }
 
@@ -130,8 +137,30 @@ export async function updateProfile(payload, options = {}) {
     return data;
 }
 
+export async function verifyProfileUpdate(payload) {
+    const { data } = await axios.post(`${apiBase}/profile/verify`, payload);
+    return data;
+}
+
+export async function resendProfileUpdateOtp(payload) {
+    const { data } = await axios.post(`${apiBase}/profile/resend`, payload);
+    return data;
+}
+
 export async function updateStudentPassword(payload) {
     const { data } = await axios.put(`${apiBase}/password`, payload);
+    return data;
+}
+
+export async function requestAccountDeletion(payload) {
+    const { data } = await axios.delete(`${apiBase}/profile`, {
+        data: payload,
+    });
+    return data;
+}
+
+export async function withdrawAccountDeletionRequest() {
+    const { data } = await axios.post(`${apiBase}/profile/delete-request/withdraw`);
     return data;
 }
 

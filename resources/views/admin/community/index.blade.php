@@ -111,11 +111,15 @@
                                 </form>
                             @endif
 
-                            <form method="POST" action="{{ route('admin.community.users.toggle', $post->user) }}">
-                                @csrf
-                                @method('PUT')
-                                <button class="secondary-cta">{{ $post->user?->status === 'blocked' ? 'Unblock User' : 'Block User' }}</button>
-                            </form>
+                            @if ($post->user && ! $post->user->isAdmin())
+                                <form method="POST" action="{{ route('admin.community.users.toggle', $post->user) }}">
+                                    @csrf
+                                    @method('PUT')
+                                    <button class="secondary-cta">{{ $post->user->status === 'blocked' ? 'Unblock User' : 'Block User' }}</button>
+                                </form>
+                            @else
+                                <span class="secondary-cta pointer-events-none opacity-60">{{ $post->user ? 'Admin User' : 'User Missing' }}</span>
+                            @endif
 
                             <form method="POST" action="{{ route('admin.community.destroy', $post) }}">
                                 @csrf
@@ -235,11 +239,15 @@
                             <td>{{ $reply->upvotes_count }}</td>
                             <td>
                                 <div class="flex justify-end gap-2">
-                                    <form method="POST" action="{{ route('admin.community.users.toggle', $reply->user) }}">
-                                        @csrf
-                                        @method('PUT')
-                                        <button class="secondary-cta">{{ $reply->user?->status === 'blocked' ? 'Unblock' : 'Block' }}</button>
-                                    </form>
+                                    @if ($reply->user && ! $reply->user->isAdmin())
+                                        <form method="POST" action="{{ route('admin.community.users.toggle', $reply->user) }}">
+                                            @csrf
+                                            @method('PUT')
+                                            <button class="secondary-cta">{{ $reply->user->status === 'blocked' ? 'Unblock' : 'Block' }}</button>
+                                        </form>
+                                    @else
+                                        <span class="secondary-cta pointer-events-none opacity-60">{{ $reply->user ? 'Admin User' : 'User Missing' }}</span>
+                                    @endif
                                     <form method="POST" action="{{ route('admin.community.replies.destroy', $reply) }}">
                                         @csrf
                                         @method('DELETE')

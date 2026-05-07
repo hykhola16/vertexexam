@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Services\PasswordResetVerificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Password;
@@ -24,22 +25,24 @@ class PasswordResetLinkController extends Controller
      *
      * @throws ValidationException
      */
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, PasswordResetVerificationService $passwordResetVerificationService): RedirectResponse
     {
-        $request->validate([
-            'email' => ['required', 'email'],
+        $data = $request->validate([
+            'identifier' => ['required', 'string', 'max:255'],
         ]);
+
+        $user = $passwordResetVerificationService->userForIdentifier($data['identifier']);
 
         // We will send the password reset link to this user. Once we have attempted
         // to send the link, we will examine the response then see the message we
         // need to show to the user. Finally, we'll send out a proper response.
         $status = Password::sendResetLink(
-            $request->only('email')
+            ['email' => $user->email]
         );
 
         return $status == Password::RESET_LINK_SENT
                     ? back()->with('status', __($status))
-                    : back()->withInput($request->only('email'))
-                        ->withErrors(['email' => __($status)]);
+                    : back()->withInput($request->only('identifier'))
+                        ->withErrors(['identifier' => __($status)]);
     }
 }

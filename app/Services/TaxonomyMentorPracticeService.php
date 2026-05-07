@@ -36,6 +36,24 @@ class TaxonomyMentorPracticeService
 
     protected const MAX_ALTERNATE_ROTATIONS = 2;
 
+    protected const SMART_PREMIUM_TOTAL = 12;
+
+    protected const SMART_WEAK_ONLY_TOTAL = 10;
+
+    protected const KEEP_SHARP_TOTAL = 12;
+
+    protected const SMART_PREMIUM_WEAK_TARGET = 8;
+
+    protected const SMART_PREMIUM_COVERAGE_TARGET = 4;
+
+    protected const KEEP_SHARP_COVERAGE_TARGET = 8;
+
+    protected const KEEP_SHARP_DISCOVERY_TARGET = 4;
+
+    protected const SMART_DISCOVERY_FALLBACK_LIMIT = 2;
+
+    protected const SMART_HERO_MIN_QUESTIONS = 5;
+
     protected array $weakMasterRowsCache = [];
 
     protected array $questionPoolCache = [];
@@ -174,127 +192,819 @@ class TaxonomyMentorPracticeService
             ->all();
     }
 
-    public function fullImprovementSet(User $user, ?int $subjectId = null): array
+    public function smartPracticeSet(User $user, ?int $subjectId = null, bool $trialUnlocked = true): array
     {
-        $coverage = collect(app(TaxonomyCoverageGapService::class)->getCoverageGap($user, $subjectId)['top_categories'] ?? []);
-        $discovery = collect(app(TaxonomyCoverageGapService::class)->getDiscoveryLane($user, $subjectId)['top_categories'] ?? []);
-        $weakMasters = $this->weakMasterRows($user, $subjectId)->take(5)->values();
+        $coverageService = app(TaxonomyCoverageGapService::class);
+        $coverage = collect($coverageService->getCoverageGap($user, $subjectId)['top_categories'] ?? [])->values();
+        $discovery = collect($coverageService->getDiscoveryLane($user, $subjectId)['top_categories'] ?? [])->values();
+        $weakMasters = $this->weakMasterRows($user, $subjectId)->values();
+        $heroRecommendation = $this->heroRecommendation($user, $subjectId);
+        $heroTopicId = (int) ($heroRecommendation['master']?->taxonomy_master_topic_id ?? 0);
 
-        $categoryIds = $coverage->pluck('category_id')
-            ->merge($discovery->take(2)->pluck('category_id'))
-            ->unique()
-            ->values();
-
-        $topCategoriesByMaster = $this->topWeakCategoryIdsByMaster(
-            $user,
-            $weakMasters->pluck('taxonomy_master_topic_id')->map(fn ($id) => (int) $id)->filter()->values(),
-            2
-        );
-
-        foreach ($weakMasters as $master) {
-            $categoryIds = $categoryIds
-                ->merge($topCategoriesByMaster[(int) $master->taxonomy_master_topic_id] ?? [])
-                ->unique()
-                ->values();
+        if ($weakMasters->isEmpty()) {
+            if ($coverage->isEmpty() && $discovery->isEmpty()) {
+                return [
+                    'variant' => 'no_data',
+                    'confidence_level' => 'low',
+                    'description' => 'Practice more topics to unlock Smart Practice.',
+                    'meta' => 'Not enough data yet',
+                    'cta' => 'Start Practice',
+                    'payload' => null,
+                    'coverage_topics' => [],
+                    'weak_topics' => [],
+                    'discovery_topics' => [],
+                ];
+            }
+            return $this->buildKeepSharpSet($user, $subjectId, $coverage, $discovery);
         }
 
-        $questionIds = app(TaxonomyCoverageGapService::class)->buildPracticePayload($user, [
-            'top_categories' => $categoryIds->map(fn ($id) => [
-                'category_id' => $id,
-                'master_topic_id' => null,
-            ])->all(),
-        ], $subjectId)['taxonomy_question_ids'] ?? [];
+        if ($user->plan_type === 'trial') {
+            return $this->buildWeakOnlySmartSet(
+                $user,
+                $subjectId,
+                $weakMasters,
+                $heroTopicId,
+                'trial_recovery',
+                self::SMART_WEAK_ONLY_TOTAL,
+                3,
+                'Focused recovery on your current weak areas.',
+                '~10 min | 10 questions',
+            );
+        }
+
+        if ($this->isLowConfidenceWeakProfile($user, $subjectId, $weakMasters)) {
+            return $this->buildWeakOnlySmartSet(
+                $user,
+                $subjectId,
+                $weakMasters,
+                $heroTopicId,
+                'practice_strengthen',
+                self::SMART_WEAK_ONLY_TOTAL,
+                2,
+                "We're still learning your weak areas.",
+                '~10 min | 10 questions',
+            );
+        }
+
+        return $this->buildPremiumSmartSet($user, $subjectId, $weakMasters, $coverage, $discovery, $heroTopicId);
+    }
+
+    public function fullImprovementSet(User $user, ?int $subjectId = null): array
+    {
+        return $this->smartPracticeSet($user, $subjectId, true);
+    }
+
+    public function trialWeakTopicSet(User $user, int $limit = 10, ?int $subjectId = null): array
+    {
+        return $this->buildWeakOnlySmartSet(
+            $user,
+            $subjectId,
+            $this->weakMasterRows($user, $subjectId)->values(),
+            (int) ($this->heroRecommendation($user, $subjectId)['master']?->taxonomy_master_topic_id ?? 0),
+            'trial_recovery',
+            max(1, $limit),
+            3,
+            'Focused recovery on your current weak areas.',
+            sprintf('~%d min | %d questions', max(1, $limit), max(1, $limit)),
+        );
+    }
+
+    public function buildPracticeImpact(TaxonomyPracticeSession $session): ?array
+    {
+        if (! $this->isSmartPracticeMode($session->mode)) {
+            return null;
+        }
+
+        $smartMeta = (array) data_get($session->meta, 'smart_practice', []);
+        $variant = (string) ($smartMeta['variant'] ?? 'smart_improvement');
+        $heroTopicId = (int) ($smartMeta['hero_topic_id'] ?? 0);
+        $session->loadMissing('sessionQuestions.question.categoryTopic.masterTopic.subject');
+
+        $heroQuestions = collect($session->sessionQuestions)
+            ->filter(fn ($item) => (int) ($item->question?->categoryTopic?->taxonomy_master_topic_id ?? 0) === $heroTopicId)
+            ->values();
+        $heroAnswered = $heroQuestions->filter(fn ($item) => $item->is_correct !== null)->values();
+        $heroCorrect = $heroAnswered->where('is_correct', true)->count();
+        $heroAnsweredCount = $heroAnswered->count();
+        $heroAverageSeconds = $heroAnsweredCount > 0
+            ? round(($heroAnswered->sum('time_spent_seconds')) / $heroAnsweredCount, 2)
+            : 0.0;
+        $heroAccuracy = $heroAnsweredCount > 0
+            ? round(($heroCorrect / $heroAnsweredCount) * 100, 1)
+            : 0.0;
+        $heroSkipStreak = $this->maxSkipStreakForQuestions($heroQuestions);
+        $heroTopicName = (string) ($smartMeta['hero_topic_name'] ?? $heroQuestions->first()?->question?->categoryTopic?->masterTopic?->name ?? 'your top weak topic');
+
+        $status = 'not_applicable';
+        if ($heroTopicId > 0) {
+            if ($heroQuestions->isEmpty()) {
+                $status = 'not_included';
+            } elseif ($heroQuestions->count() < self::SMART_HERO_MIN_QUESTIONS) {
+                $status = 'included_insufficient_present';
+            } elseif ($heroAnsweredCount < self::SMART_HERO_MIN_QUESTIONS) {
+                $status = 'included_insufficient_answered';
+            } elseif (
+                $heroAccuracy < self::QUALIFIED_MIN_ACCURACY
+                || $heroSkipStreak > self::QUALIFIED_MAX_SKIP_STREAK
+                || $heroAverageSeconds < self::QUALIFIED_MIN_AVG_SECONDS
+            ) {
+                $status = 'included_failed_quality';
+            } else {
+                $status = 'qualified';
+            }
+        }
+
+        $nextActionLabel = $heroTopicId > 0
+            ? sprintf('Take 10-question mock on %s', $heroTopicName)
+            : 'Continue with your next smart set';
+        $summaryText = match ($status) {
+            'qualified' => sprintf(
+                'You practiced %d questions (%d weak, %d coverage). Recovery progress on %s has been recorded.',
+                (int) ($smartMeta['total_questions'] ?? max(0, (int) $session->question_count)),
+                (int) ($smartMeta['weak_question_count'] ?? 0),
+                (int) ($smartMeta['coverage_question_count'] ?? 0),
+                $heroTopicName
+            ),
+            'included_failed_quality' => sprintf(
+                'You refreshed key topics, but %s still needs a stronger session before recovery progress can count.',
+                $heroTopicName
+            ),
+            'included_insufficient_answered' => sprintf(
+                'You started working on %s, but answer at least %d questions there for recovery progress to count.',
+                $heroTopicName,
+                self::SMART_HERO_MIN_QUESTIONS
+            ),
+            'included_insufficient_present' => sprintf(
+                'This set refreshed useful areas, but it did not include enough %s questions to count toward recovery progress.',
+                $heroTopicName
+            ),
+            'not_included' => 'You refreshed useful areas and kept your practice momentum going.',
+            default => 'Your practice has been recorded. Keep going to unlock sharper recommendations.',
+        };
 
         return [
+            'variant' => $variant,
+            'confidence_level' => (string) ($smartMeta['confidence_level'] ?? 'normal'),
+            'total_questions' => (int) ($smartMeta['total_questions'] ?? max(0, (int) $session->question_count)),
+            'weak_question_count' => (int) ($smartMeta['weak_question_count'] ?? 0),
+            'weak_topic_count' => (int) ($smartMeta['weak_topic_count'] ?? 0),
+            'weak_topic_ids' => array_values(array_map('intval', $smartMeta['weak_topic_ids'] ?? [])),
+            'coverage_question_count' => (int) ($smartMeta['coverage_question_count'] ?? 0),
+            'coverage_topic_count' => (int) ($smartMeta['coverage_topic_count'] ?? 0),
+            'coverage_topic_ids' => array_values(array_map('intval', $smartMeta['coverage_topic_ids'] ?? [])),
+            'discovery_question_count' => (int) ($smartMeta['discovery_question_count'] ?? 0),
+            'discovery_topic_count' => (int) ($smartMeta['discovery_topic_count'] ?? 0),
+            'discovery_topic_ids' => array_values(array_map('intval', $smartMeta['discovery_topic_ids'] ?? [])),
+            'hero_impact' => [
+                'status' => $status,
+                'hero_topic_id' => $heroTopicId ?: null,
+                'hero_topic_name' => $heroTopicId > 0 ? $heroTopicName : null,
+                'questions_in_set_for_hero' => $heroQuestions->count(),
+                'questions_answered_on_hero' => $heroAnsweredCount,
+                'correct_answers_on_hero' => $heroCorrect,
+                'subset_accuracy' => $heroAccuracy,
+                'subset_avg_time_seconds' => $heroAverageSeconds,
+                'subset_skip_streak' => $heroSkipStreak,
+                'subset_qualified' => $status === 'qualified',
+                'progress_earned' => null,
+                'new_hero_state' => null,
+            ],
+            'next_action' => [
+                'type' => $heroTopicId > 0 ? 'mini_mock' : 'continue_practice',
+                'topic_id' => $heroTopicId ?: null,
+                'label' => $nextActionLabel,
+            ],
+            'summary_text' => $summaryText,
+        ];
+    }
+
+    public function progressContextForMasterTopic(User $user, int $masterTopicId): array
+    {
+        $row = TaxonomyUserMasterTopicWeakness::query()
+            ->with(['masterTopic.subject', 'subject'])
+            ->where('user_id', $user->id)
+            ->where('taxonomy_master_topic_id', $masterTopicId)
+            ->first();
+
+        if (! $row) {
+            return [
+                'state' => 'identified',
+                'progress' => 0,
+                'progress_display' => '0%',
+                'caption' => 'Start your recovery',
+            ];
+        }
+
+        return $this->progressContextForMaster($user, $row, $this->latestTrustedValidationAt($user));
+    }
+
+    protected function buildPremiumSmartSet(
+        User $user,
+        ?int $subjectId,
+        Collection $weakMasters,
+        Collection $coverage,
+        Collection $discovery,
+        int $heroTopicId
+    ): array {
+        $selectedQuestionIds = [];
+        $selectedCategoryIds = [];
+        $selectedMasterIds = [];
+
+        $weakLane = $this->buildWeakLane(
+            $user,
+            $weakMasters->take(4)->values(),
+            self::SMART_PREMIUM_WEAK_TARGET,
+            $heroTopicId,
+            $selectedQuestionIds,
+        );
+        $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $weakLane['question_ids']));
+        $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $weakLane['category_ids']));
+        $selectedMasterIds = array_values(array_merge($selectedMasterIds, $weakLane['master_ids']));
+
+        $coverageLane = $this->buildCoverageLane(
+            $user,
+            $coverage,
+            self::SMART_PREMIUM_COVERAGE_TARGET,
+            $subjectId,
+            $selectedQuestionIds,
+            2
+        );
+        $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $coverageLane['question_ids']));
+        $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $coverageLane['category_ids']));
+        $selectedMasterIds = array_values(array_merge($selectedMasterIds, $coverageLane['master_ids']));
+
+        $discoveryTarget = $coverageLane['distinct_topic_count'] < 2
+            ? min(self::SMART_DISCOVERY_FALLBACK_LIMIT, self::SMART_PREMIUM_COVERAGE_TARGET - $coverageLane['question_count'])
+            : 0;
+
+        $discoveryLane = $this->buildDiscoveryLane(
+            $user,
+            $discovery,
+            $discoveryTarget,
+            $subjectId,
+            $selectedQuestionIds
+        );
+        $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $discoveryLane['question_ids']));
+        $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $discoveryLane['category_ids']));
+        $selectedMasterIds = array_values(array_merge($selectedMasterIds, $discoveryLane['master_ids']));
+
+        $remaining = self::SMART_PREMIUM_TOTAL - count($selectedQuestionIds);
+        if ($remaining > 0) {
+            $weakBackfill = $this->buildWeakLane(
+                $user,
+                $weakMasters->take(4)->values(),
+                $remaining,
+                $heroTopicId,
+                $selectedQuestionIds,
+                false
+            );
+            $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $weakBackfill['question_ids']));
+            $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $weakBackfill['category_ids']));
+            $selectedMasterIds = array_values(array_merge($selectedMasterIds, $weakBackfill['master_ids']));
+            $weakLane['question_ids'] = array_values(array_merge($weakLane['question_ids'], $weakBackfill['question_ids']));
+            $weakLane['category_ids'] = array_values(array_unique(array_merge($weakLane['category_ids'], $weakBackfill['category_ids'])));
+            $weakLane['master_ids'] = array_values(array_unique(array_merge($weakLane['master_ids'], $weakBackfill['master_ids'])));
+            $weakLane['question_count'] += $weakBackfill['question_count'];
+        }
+
+        return $this->smartPayloadResponse(
+            $user,
+            $subjectId,
+            'smart_improvement',
+            'normal',
+            'Focused mix of weak and stale topics.',
+            '~12 min | 12 questions',
+            'Start Practice',
+            array_slice($selectedQuestionIds, 0, self::SMART_PREMIUM_TOTAL),
+            $selectedCategoryIds,
+            $selectedMasterIds,
+            $heroTopicId,
+            $weakLane,
+            $coverageLane,
+            $discoveryLane
+        );
+    }
+
+    protected function buildWeakOnlySmartSet(
+        User $user,
+        ?int $subjectId,
+        Collection $weakMasters,
+        int $heroTopicId,
+        string $variant,
+        int $targetQuestions,
+        int $maxMasters,
+        string $description,
+        string $metaLabel
+    ): array {
+        $weakLane = $this->buildWeakLane(
+            $user,
+            $weakMasters->take($maxMasters)->values(),
+            $targetQuestions,
+            $heroTopicId,
+            []
+        );
+
+        return $this->smartPayloadResponse(
+            $user,
+            $subjectId,
+            $variant,
+            $variant === 'practice_strengthen' ? 'low' : 'normal',
+            $description,
+            $metaLabel,
+            'Start Practice',
+            $weakLane['question_ids'],
+            $weakLane['category_ids'],
+            $weakLane['master_ids'],
+            $heroTopicId,
+            $weakLane,
+            ['topics' => [], 'category_ids' => [], 'master_ids' => [], 'question_count' => 0, 'distinct_topic_count' => 0],
+            ['topics' => [], 'category_ids' => [], 'master_ids' => [], 'question_count' => 0, 'distinct_topic_count' => 0]
+        );
+    }
+
+    protected function buildKeepSharpSet(
+        User $user,
+        ?int $subjectId,
+        Collection $coverage,
+        Collection $discovery
+    ): array {
+        $selectedQuestionIds = [];
+        $selectedCategoryIds = [];
+        $selectedMasterIds = [];
+
+        $coverageLane = $this->buildCoverageLane(
+            $user,
+            $coverage,
+            self::KEEP_SHARP_COVERAGE_TARGET,
+            $subjectId,
+            $selectedQuestionIds,
+            3
+        );
+        $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $coverageLane['question_ids']));
+        $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $coverageLane['category_ids']));
+        $selectedMasterIds = array_values(array_merge($selectedMasterIds, $coverageLane['master_ids']));
+
+        $discoveryLane = $this->buildDiscoveryLane(
+            $user,
+            $discovery,
+            self::KEEP_SHARP_DISCOVERY_TARGET,
+            $subjectId,
+            $selectedQuestionIds
+        );
+        $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $discoveryLane['question_ids']));
+        $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $discoveryLane['category_ids']));
+        $selectedMasterIds = array_values(array_merge($selectedMasterIds, $discoveryLane['master_ids']));
+
+        return $this->smartPayloadResponse(
+            $user,
+            $subjectId,
+            'keep_sharp',
+            'normal',
+            'Practice to stay sharp across recent topics.',
+            '~12 min | 12 questions',
+            'Start Practice',
+            array_slice($selectedQuestionIds, 0, self::KEEP_SHARP_TOTAL),
+            $selectedCategoryIds,
+            $selectedMasterIds,
+            0,
+            ['topics' => [], 'category_ids' => [], 'master_ids' => [], 'question_count' => 0, 'distinct_topic_count' => 0],
+            $coverageLane,
+            $discoveryLane
+        );
+    }
+
+    protected function smartPayloadResponse(
+        User $user,
+        ?int $subjectId,
+        string $variant,
+        string $confidenceLevel,
+        string $description,
+        string $metaLabel,
+        string $cta,
+        array $questionIds,
+        array $categoryIds,
+        array $masterIds,
+        int $heroTopicId,
+        array $weakLane,
+        array $coverageLane,
+        array $discoveryLane
+    ): array {
+        $questionIds = array_values(array_slice(array_map('intval', $questionIds), 0, max(0, count($questionIds))));
+        $categoryIds = array_values(array_unique(array_map('intval', $categoryIds)));
+        $masterIds = array_values(array_unique(array_map('intval', $masterIds)));
+        $weakTopicIds = array_values(array_unique(array_map(
+            fn (array $topic) => (int) ($topic['master_topic_id'] ?? 0),
+            $weakLane['topics'] ?? []
+        )));
+        $coverageTopicIds = array_values(array_unique(array_map(
+            fn (array $topic) => (int) ($topic['master_topic_id'] ?? 0),
+            $coverageLane['topics'] ?? []
+        )));
+        $discoveryTopicIds = array_values(array_unique(array_map(
+            fn (array $topic) => (int) ($topic['master_topic_id'] ?? 0),
+            $discoveryLane['topics'] ?? []
+        )));
+        $smartMeta = [
+            'variant' => $variant,
+            'confidence_level' => $confidenceLevel,
+            'description' => $description,
+            'display_meta' => $metaLabel,
+            'cta' => $cta,
+            'total_questions' => count($questionIds),
+            'weak_question_count' => (int) ($weakLane['question_count'] ?? 0),
+            'weak_topic_count' => count($weakTopicIds),
+            'weak_topic_ids' => $weakTopicIds,
+            'coverage_question_count' => (int) ($coverageLane['question_count'] ?? 0),
+            'coverage_topic_count' => count($coverageTopicIds),
+            'coverage_topic_ids' => $coverageTopicIds,
+            'discovery_question_count' => (int) ($discoveryLane['question_count'] ?? 0),
+            'discovery_topic_count' => count($discoveryTopicIds),
+            'discovery_topic_ids' => $discoveryTopicIds,
+            'hero_topic_id' => $heroTopicId ?: null,
+            'hero_topic_name' => $heroTopicId > 0
+                ? ($this->weakMasterRows($user, $subjectId)->firstWhere('taxonomy_master_topic_id', $heroTopicId)?->masterTopic?->name)
+                : null,
+            'hero_anchor_final_rank' => $heroTopicId > 0
+                ? (float) ($this->weakMasterRows($user, $subjectId)->firstWhere('taxonomy_master_topic_id', $heroTopicId)?->weakness_index ?? 0)
+                : null,
+            'lane_breakdown_label' => trim(collect([
+                ($weakLane['question_count'] ?? 0) > 0 ? (($weakLane['question_count'] ?? 0).' weak') : null,
+                ($coverageLane['question_count'] ?? 0) > 0 ? (($coverageLane['question_count'] ?? 0).' coverage') : null,
+                ($discoveryLane['question_count'] ?? 0) > 0 ? (($discoveryLane['question_count'] ?? 0).' discovery') : null,
+            ])->filter()->implode(' | ')),
+        ];
+
+        return [
+            'variant' => $variant,
+            'confidence_level' => $confidenceLevel,
+            'description' => $description,
+            'meta' => $metaLabel,
+            'cta' => $cta,
             'payload' => empty($questionIds) ? null : [
                 'exam_id' => 1,
                 'subject_id' => $subjectId,
                 'topic_id' => null,
-                'mode' => 'mentor_full_improvement',
+                'mode' => $variant === 'smart_improvement' || $variant === 'keep_sharp'
+                    ? 'mentor_full_improvement'
+                    : 'mentor_trial_weak_topics',
                 'question_count' => count($questionIds),
                 'difficulty' => null,
                 'timed' => false,
                 'language' => $user->preferred_language ?: 'english',
                 'explanation_mode' => 'smart',
                 'taxonomy_question_ids' => $questionIds,
-                'taxonomy_category_topic_ids' => $categoryIds->all(),
-                'taxonomy_master_topic_ids' => $weakMasters->pluck('taxonomy_master_topic_id')->values()->all(),
+                'taxonomy_category_topic_ids' => $categoryIds,
+                'taxonomy_master_topic_ids' => $masterIds,
                 'mentor' => [
-                    'kind' => 'full_improvement',
-                    'coverage_topics' => $coverage->values()->all(),
-                    'weak_topics' => $weakMasters->map(fn ($row) => [
-                        'master_topic_id' => $row->taxonomy_master_topic_id,
-                        'master_topic_name' => $row->masterTopic?->name,
-                        'subject_name' => $row->subject?->name,
-                        'final_score' => $row->weakness_index,
-                    ])->values()->all(),
+                    'kind' => $variant,
+                    'coverage_topics' => $coverageLane['topics'] ?? [],
+                    'weak_topics' => $weakLane['topics'] ?? [],
+                    'discovery_topics' => $discoveryLane['topics'] ?? [],
                 ],
+                'smart_practice' => $smartMeta,
             ],
-            'coverage_topics' => $coverage->values()->all(),
-            'weak_topics' => $weakMasters->map(fn ($row) => [
-                'master_topic_id' => $row->taxonomy_master_topic_id,
-                'master_topic_name' => $row->masterTopic?->name,
-                'subject_name' => $row->subject?->name,
-                'final_score' => $row->weakness_index,
-            ])->values()->all(),
-            'meta' => sprintf('%d Questions | 4 coverage + 6 weak topics', max(1, count($questionIds))),
+            'coverage_topics' => $coverageLane['topics'] ?? [],
+            'weak_topics' => $weakLane['topics'] ?? [],
+            'discovery_topics' => $discoveryLane['topics'] ?? [],
         ];
     }
 
-    public function trialWeakTopicSet(User $user, int $limit = 10, ?int $subjectId = null): array
-    {
-        $weakMasters = $this->weakMasterRows($user, $subjectId)->take(3)->values();
-        $categoryIds = collect();
+    protected function buildWeakLane(
+        User $user,
+        Collection $masters,
+        int $targetQuestions,
+        int $heroTopicId,
+        array $excludeQuestionIds = [],
+        bool $enforceHeroFloor = true
+    ): array {
+        $masters = $masters
+            ->filter(fn (TaxonomyUserMasterTopicWeakness $row) => count($this->questionIdsForMaster($user, (int) $row->taxonomy_master_topic_id, max(1, $targetQuestions), $excludeQuestionIds)) > 0)
+            ->values();
 
-        $topCategoriesByMaster = $this->topWeakCategoryIdsByMaster(
-            $user,
-            $weakMasters->pluck('taxonomy_master_topic_id')->map(fn ($id) => (int) $id)->filter()->values(),
-            2
-        );
-
-        foreach ($weakMasters as $master) {
-            $categoryIds = $categoryIds
-                ->merge($topCategoriesByMaster[(int) $master->taxonomy_master_topic_id] ?? [])
-                ->unique()
-                ->values();
+        if ($masters->isEmpty() || $targetQuestions <= 0) {
+            return [
+                'topics' => [],
+                'question_ids' => [],
+                'category_ids' => [],
+                'master_ids' => [],
+                'question_count' => 0,
+                'distinct_topic_count' => 0,
+            ];
         }
 
-        $questionIds = app(TaxonomyCoverageGapService::class)->buildPracticePayload($user, [
-            'top_categories' => $categoryIds->map(fn ($id) => ['category_id' => $id, 'master_topic_id' => null])->all(),
-        ], $subjectId)['taxonomy_question_ids'] ?? [];
+        $weightedMasters = $masters->map(function (TaxonomyUserMasterTopicWeakness $row) use ($user, $targetQuestions, $excludeQuestionIds) {
+            $available = count($this->questionIdsForMaster($user, (int) $row->taxonomy_master_topic_id, max(1, $targetQuestions), $excludeQuestionIds));
+
+            return [
+                'row' => $row,
+                'master_topic_id' => (int) $row->taxonomy_master_topic_id,
+                'weight' => max(0.01, (float) $row->weakness_index),
+                'available' => $available,
+            ];
+        })->filter(fn (array $item) => $item['available'] > 0)->values();
+
+        if ($weightedMasters->isEmpty()) {
+            return [
+                'topics' => [],
+                'question_ids' => [],
+                'category_ids' => [],
+                'master_ids' => [],
+                'question_count' => 0,
+                'distinct_topic_count' => 0,
+            ];
+        }
+
+        $floors = [];
+        $heroAvailable = 0;
+        foreach ($weightedMasters as $item) {
+            $masterId = (int) $item['master_topic_id'];
+            $floors[$masterId] = 1;
+            if ($masterId === $heroTopicId) {
+                $heroAvailable = (int) $item['available'];
+            }
+        }
+
+        if ($enforceHeroFloor && $heroTopicId > 0 && $heroAvailable >= self::SMART_HERO_MIN_QUESTIONS && $targetQuestions >= self::SMART_HERO_MIN_QUESTIONS) {
+            $floors[$heroTopicId] = max($floors[$heroTopicId] ?? 0, self::SMART_HERO_MIN_QUESTIONS);
+        }
+
+        $allocations = $this->allocateMasterQuestionSlots($weightedMasters, $targetQuestions, $floors);
+        $selectedQuestionIds = [];
+        $selectedCategoryIds = [];
+        $selectedMasterIds = [];
+        $selectedTopics = [];
+
+        foreach ($weightedMasters as $item) {
+            $masterId = (int) $item['master_topic_id'];
+            $take = (int) ($allocations[$masterId] ?? 0);
+            if ($take <= 0) {
+                continue;
+            }
+
+            $plan = $this->weightedQuestionPlanForMaster($user, $masterId, $take, array_merge($excludeQuestionIds, $selectedQuestionIds));
+            if (empty($plan['question_ids'])) {
+                continue;
+            }
+
+            $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, array_slice($plan['question_ids'], 0, $take)));
+            $selectedCategoryIds = array_values(array_unique(array_merge(
+                $selectedCategoryIds,
+                array_map(fn (array $allocation) => (int) ($allocation['category_topic_id'] ?? 0), $plan['allocations'])
+            )));
+            $selectedMasterIds[] = $masterId;
+            $selectedTopics[] = [
+                'master_topic_id' => $masterId,
+                'master_topic_name' => $item['row']->masterTopic?->name,
+                'subject_name' => $item['row']->subject?->name,
+                'final_score' => round((float) $item['row']->weakness_index, 2),
+                'question_count' => count($plan['question_ids']),
+            ];
+        }
 
         return [
-            'payload' => empty($questionIds) ? null : [
-                'exam_id' => 1,
-                'subject_id' => $subjectId,
-                'topic_id' => null,
-                'mode' => 'mentor_trial_weak_topics',
-                'question_count' => min($limit, count($questionIds)),
-                'difficulty' => null,
-                'timed' => false,
-                'language' => $user->preferred_language ?: 'english',
-                'explanation_mode' => 'smart',
-                'taxonomy_question_ids' => array_slice($questionIds, 0, $limit),
-                'taxonomy_category_topic_ids' => $categoryIds->all(),
-                'taxonomy_master_topic_ids' => $weakMasters->pluck('taxonomy_master_topic_id')->values()->all(),
-                'mentor' => [
-                    'kind' => 'trial_weak_topics',
-                    'coverage_topics' => [],
-                    'weak_topics' => $weakMasters->map(fn ($row) => [
-                        'master_topic_name' => $row->masterTopic?->name,
-                        'subject_name' => $row->subject?->name,
-                        'final_score' => $row->weakness_index,
-                    ])->values()->all(),
-                ],
-            ],
-            'coverage_topics' => [],
-            'weak_topics' => $weakMasters->map(fn ($row) => [
-                'master_topic_name' => $row->masterTopic?->name,
-                'subject_name' => $row->subject?->name,
-                'final_score' => $row->weakness_index,
-            ])->values()->all(),
-            'meta' => sprintf('%d Questions | Weak master topic recovery', min($limit, count($questionIds))),
+            'topics' => $selectedTopics,
+            'question_ids' => array_values(array_slice($selectedQuestionIds, 0, $targetQuestions)),
+            'category_ids' => $selectedCategoryIds,
+            'master_ids' => array_values(array_unique($selectedMasterIds)),
+            'question_count' => min($targetQuestions, count($selectedQuestionIds)),
+            'distinct_topic_count' => count($selectedTopics),
         ];
+    }
+
+    protected function buildCoverageLane(
+        User $user,
+        Collection $coverageTopics,
+        int $targetQuestions,
+        ?int $subjectId,
+        array $excludeQuestionIds = [],
+        int $perTopicCap = 2
+    ): array {
+        return $this->buildCategoryLane($user, $coverageTopics, $targetQuestions, $subjectId, $excludeQuestionIds, $perTopicCap);
+    }
+
+    protected function buildDiscoveryLane(
+        User $user,
+        Collection $discoveryTopics,
+        int $targetQuestions,
+        ?int $subjectId,
+        array $excludeQuestionIds = []
+    ): array {
+        return $this->buildCategoryLane($user, $discoveryTopics, $targetQuestions, $subjectId, $excludeQuestionIds, 1);
+    }
+
+    protected function buildCategoryLane(
+        User $user,
+        Collection $topics,
+        int $targetQuestions,
+        ?int $subjectId,
+        array $excludeQuestionIds,
+        int $perTopicCap
+    ): array {
+        if ($topics->isEmpty() || $targetQuestions <= 0) {
+            return [
+                'topics' => [],
+                'question_ids' => [],
+                'category_ids' => [],
+                'master_ids' => [],
+                'question_count' => 0,
+                'distinct_topic_count' => 0,
+            ];
+        }
+
+        $eligible = $topics
+            ->map(function (array $topic) use ($user, $subjectId, $excludeQuestionIds) {
+                $categoryId = (int) ($topic['category_id'] ?? 0);
+                $available = count(app(TaxonomyCoverageGapService::class)->questionIdsForCategoryIds(
+                    $user,
+                    [$categoryId],
+                    10,
+                    $subjectId,
+                    $excludeQuestionIds
+                ));
+
+                return [
+                    'topic' => $topic,
+                    'category_id' => $categoryId,
+                    'available' => $available,
+                ];
+            })
+            ->filter(fn (array $item) => $item['category_id'] > 0 && $item['available'] > 0)
+            ->values();
+
+        if ($eligible->isEmpty()) {
+            return [
+                'topics' => [],
+                'question_ids' => [],
+                'category_ids' => [],
+                'master_ids' => [],
+                'question_count' => 0,
+                'distinct_topic_count' => 0,
+            ];
+        }
+
+        $selectedQuestionIds = [];
+        $selectedCategoryIds = [];
+        $selectedMasterIds = [];
+        $selectedTopics = [];
+        $allocations = [];
+
+        foreach ($eligible as $item) {
+            if (count($selectedQuestionIds) >= $targetQuestions) {
+                break;
+            }
+
+            $categoryId = (int) $item['category_id'];
+            $picked = app(TaxonomyCoverageGapService::class)->questionIdsForCategoryIds(
+                $user,
+                [$categoryId],
+                1,
+                $subjectId,
+                array_merge($excludeQuestionIds, $selectedQuestionIds)
+            );
+            if (empty($picked)) {
+                continue;
+            }
+
+            $selectedQuestionIds[] = (int) $picked[0];
+            $selectedCategoryIds[] = $categoryId;
+            $selectedMasterIds[] = (int) ($item['topic']['master_topic_id'] ?? 0);
+            $selectedTopics[$categoryId] = [
+                'category_id' => $categoryId,
+                'category_name' => $item['topic']['category_name'] ?? 'Category',
+                'master_topic_id' => (int) ($item['topic']['master_topic_id'] ?? 0),
+                'master_topic_name' => $item['topic']['master_topic_name'] ?? null,
+                'subject_name' => $item['topic']['subject_name'] ?? null,
+                'final_score' => round((float) ($item['topic']['final_score'] ?? 0), 4),
+                'question_count' => 1,
+            ];
+            $allocations[$categoryId] = 1;
+        }
+
+        while (count($selectedQuestionIds) < $targetQuestions) {
+            $next = $eligible
+                ->filter(function (array $item) use ($allocations, $perTopicCap) {
+                    return (int) ($allocations[(int) $item['category_id']] ?? 0) < $perTopicCap;
+                })
+                ->sortByDesc(fn (array $item) => [$item['topic']['final_score'] ?? 0, $item['available']])
+                ->first();
+
+            if (! $next) {
+                break;
+            }
+
+            $categoryId = (int) $next['category_id'];
+            $picked = app(TaxonomyCoverageGapService::class)->questionIdsForCategoryIds(
+                $user,
+                [$categoryId],
+                1,
+                $subjectId,
+                array_merge($excludeQuestionIds, $selectedQuestionIds)
+            );
+            if (empty($picked)) {
+                $allocations[$categoryId] = $perTopicCap;
+                continue;
+            }
+
+            $selectedQuestionIds[] = (int) $picked[0];
+            $allocations[$categoryId] = (int) ($allocations[$categoryId] ?? 0) + 1;
+            $selectedTopics[$categoryId]['question_count'] = (int) ($selectedTopics[$categoryId]['question_count'] ?? 0) + 1;
+        }
+
+        return [
+            'topics' => array_values($selectedTopics),
+            'question_ids' => array_values($selectedQuestionIds),
+            'category_ids' => array_values(array_unique($selectedCategoryIds)),
+            'master_ids' => array_values(array_unique(array_filter($selectedMasterIds))),
+            'question_count' => count($selectedQuestionIds),
+            'distinct_topic_count' => count($selectedTopics),
+        ];
+    }
+
+    protected function allocateMasterQuestionSlots(Collection $masters, int $target, array $floors = []): array
+    {
+        $allocations = [];
+        $availableByMaster = [];
+        $weights = [];
+        $totalWeight = max(0.01, (float) $masters->sum('weight'));
+
+        foreach ($masters as $master) {
+            $masterId = (int) $master['master_topic_id'];
+            $availableByMaster[$masterId] = (int) $master['available'];
+            $weights[$masterId] = (float) $master['weight'];
+            $allocations[$masterId] = min($availableByMaster[$masterId], max(0, (int) ($floors[$masterId] ?? 0)));
+        }
+
+        $assigned = array_sum($allocations);
+
+        if ($assigned > $target) {
+            $ordered = $masters->sortBy(fn (array $master) => [$master['weight'], $master['available']])->values();
+            foreach ($ordered as $master) {
+                $masterId = (int) $master['master_topic_id'];
+                while ($assigned > $target && ($allocations[$masterId] ?? 0) > 0) {
+                    $allocations[$masterId]--;
+                    $assigned--;
+                }
+                if ($assigned <= $target) {
+                    break;
+                }
+            }
+        }
+
+        while ($assigned < $target) {
+            $fractional = $masters
+                ->map(function (array $master) use ($allocations, $availableByMaster, $weights, $totalWeight, $target) {
+                    $masterId = (int) $master['master_topic_id'];
+                    if (($allocations[$masterId] ?? 0) >= ($availableByMaster[$masterId] ?? 0)) {
+                        return null;
+                    }
+
+                    $ideal = ($weights[$masterId] / $totalWeight) * $target;
+
+                    return [
+                        'master_topic_id' => $masterId,
+                        'fractional' => $ideal - ($allocations[$masterId] ?? 0),
+                        'weight' => $weights[$masterId],
+                    ];
+                })
+                ->filter()
+                ->sortByDesc(fn (array $item) => [$item['fractional'], $item['weight']])
+                ->values();
+
+            $next = $fractional->first();
+            if (! $next) {
+                break;
+            }
+
+            $masterId = (int) $next['master_topic_id'];
+            $allocations[$masterId] = ($allocations[$masterId] ?? 0) + 1;
+            $assigned++;
+        }
+
+        return $allocations;
+    }
+
+    protected function isLowConfidenceWeakProfile(User $user, ?int $subjectId, Collection $weakMasters): bool
+    {
+        $masters = $weakMasters->when($subjectId, fn ($rows) => $rows->where('taxonomy_subject_id', $subjectId))->take(3)->values();
+        if ($masters->isEmpty()) {
+            return false;
+        }
+
+        $topMasterQuestions = $this->masterEvidenceQuestionCount($user, (int) $masters->first()->taxonomy_master_topic_id);
+        if ($topMasterQuestions < 10) {
+            return true;
+        }
+
+        return $masters->count() >= 3
+            && $masters->every(fn (TaxonomyUserMasterTopicWeakness $row) => $this->masterEvidenceQuestionCount($user, (int) $row->taxonomy_master_topic_id) < 5);
+    }
+
+    protected function masterEvidenceQuestionCount(User $user, int $masterTopicId): int
+    {
+        return (int) TaxonomyUserCategoryGlobalWeakness::query()
+            ->where('user_id', $user->id)
+            ->whereHas('categoryTopic', fn ($query) => $query->where('taxonomy_master_topic_id', $masterTopicId))
+            ->sum('total_questions_seen');
     }
 
     protected function weakMasterRows(User $user, ?int $subjectId = null): Collection
@@ -409,9 +1119,9 @@ class TaxonomyMentorPracticeService
         ];
     }
 
-    protected function weightedQuestionPlanForMaster(User $user, int $masterTopicId, int $limit): array
+    protected function weightedQuestionPlanForMaster(User $user, int $masterTopicId, int $limit, array $excludeQuestionIds = []): array
     {
-        $fallbackIds = $this->questionIdsForMaster($user, $masterTopicId, $limit);
+        $fallbackIds = $this->questionIdsForMaster($user, $masterTopicId, $limit, $excludeQuestionIds);
         $fallbackAllocations = [];
 
         $categoryRows = TaxonomyUserCategoryGlobalWeakness::query()
@@ -428,7 +1138,7 @@ class TaxonomyMentorPracticeService
             ];
         }
 
-        $questionPool = $this->questionPoolForMaster($user, $masterTopicId)
+        $questionPool = $this->questionPoolForMaster($user, $masterTopicId, $excludeQuestionIds)
             ->groupBy('taxonomy_category_topic_id')
             ->map(fn (Collection $items) => $items->values());
 
@@ -513,9 +1223,9 @@ class TaxonomyMentorPracticeService
         ];
     }
 
-    protected function questionIdsForMaster(User $user, int $masterTopicId, int $limit): array
+    protected function questionIdsForMaster(User $user, int $masterTopicId, int $limit, array $excludeQuestionIds = []): array
     {
-        return $this->questionPoolForMaster($user, $masterTopicId)
+        return $this->questionPoolForMaster($user, $masterTopicId, $excludeQuestionIds)
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->take($limit)
@@ -523,9 +1233,12 @@ class TaxonomyMentorPracticeService
             ->all();
     }
 
-    protected function questionPoolForMaster(User $user, int $masterTopicId): Collection
+    protected function questionPoolForMaster(User $user, int $masterTopicId, array $excludeQuestionIds = []): Collection
     {
-        $cacheKey = $user->id.'|'.$masterTopicId;
+        $excludeKey = empty($excludeQuestionIds)
+            ? 'none'
+            : md5(json_encode(array_values(array_map('intval', $excludeQuestionIds))));
+        $cacheKey = $user->id.'|'.$masterTopicId.'|'.$excludeKey;
 
         if (array_key_exists($cacheKey, $this->questionPoolCache)) {
             return $this->questionPoolCache[$cacheKey];
@@ -556,6 +1269,7 @@ class TaxonomyMentorPracticeService
                 'tq.id'
             )
             ->where('tct.taxonomy_master_topic_id', $masterTopicId)
+            ->when(! empty($excludeQuestionIds), fn ($query) => $query->whereNotIn('tq.id', array_values(array_map('intval', $excludeQuestionIds))))
             ->where('tq.is_active', true)
             ->selectRaw('tq.id, tq.taxonomy_category_topic_id, COALESCE(seen.seen_count, 0) + COALESCE(practice_seen.practice_seen_count, 0) as seen_count')
             ->orderByRaw('COALESCE(seen.seen_count, 0) + COALESCE(practice_seen.practice_seen_count, 0)')
@@ -637,7 +1351,7 @@ class TaxonomyMentorPracticeService
     {
         $latestRecovery = TaxonomyPracticeSession::query()
             ->where('user_id', $user->id)
-            ->where('mode', 'mentor_weak_topic')
+            ->whereIn('mode', $this->recoverySessionModes())
             ->where('status', 'completed')
             ->where('taxonomy_master_topic_id', $masterTopicId)
             ->latest('completed_at')
@@ -668,7 +1382,7 @@ class TaxonomyMentorPracticeService
 
         $alternateMasterIds = TaxonomyPracticeSession::query()
             ->where('user_id', $user->id)
-            ->where('mode', 'mentor_weak_topic')
+            ->whereIn('mode', $this->recoverySessionModes())
             ->where('status', 'completed')
             ->whereNotNull('taxonomy_master_topic_id')
             ->where('taxonomy_master_topic_id', '!=', $masterTopicId)
@@ -700,8 +1414,37 @@ class TaxonomyMentorPracticeService
         ];
     }
 
+    protected function recoverySessionModes(): array
+    {
+        return ['mentor_weak_topic', 'mentor_full_improvement', 'mentor_trial_weak_topics'];
+    }
+
+    protected function isSmartPracticeMode(?string $mode): bool
+    {
+        return in_array((string) $mode, ['mentor_full_improvement', 'mentor_trial_weak_topics'], true);
+    }
+
+    protected function smartHeroImpactMetrics(TaxonomyPracticeSession $session): array
+    {
+        $heroImpact = (array) data_get($session->meta, 'practice_impact.hero_impact', []);
+
+        return [
+            'status' => (string) ($heroImpact['status'] ?? 'not_applicable'),
+            'question_count' => max(0, (int) ($heroImpact['questions_in_set_for_hero'] ?? 0)),
+            'answered_count' => max(0, (int) ($heroImpact['questions_answered_on_hero'] ?? 0)),
+            'correct_count' => max(0, (int) ($heroImpact['correct_answers_on_hero'] ?? 0)),
+            'accuracy' => max(0.0, (float) ($heroImpact['subset_accuracy'] ?? 0)),
+            'avg_time_seconds' => max(0.0, (float) ($heroImpact['subset_avg_time_seconds'] ?? 0)),
+            'skip_streak' => max(0, (int) ($heroImpact['subset_skip_streak'] ?? 0)),
+        ];
+    }
+
     protected function isQualifiedRecoverySession(TaxonomyPracticeSession $session): bool
     {
+        if ($this->isSmartPracticeMode($session->mode)) {
+            return $this->smartHeroImpactMetrics($session)['status'] === 'qualified';
+        }
+
         $questionCount = max(1, (int) $session->question_count);
         $answeredCount = max(0, (int) $session->answered_count);
         $accuracy = $this->sessionAccuracy($session);
@@ -717,6 +1460,10 @@ class TaxonomyMentorPracticeService
 
     protected function sessionAccuracy(TaxonomyPracticeSession $session): float
     {
+        if ($this->isSmartPracticeMode($session->mode)) {
+            return round($this->smartHeroImpactMetrics($session)['accuracy'], 1);
+        }
+
         $answered = max(1, (int) $session->answered_count);
 
         return round(((int) $session->correct_count / $answered) * 100, 1);
@@ -724,6 +1471,10 @@ class TaxonomyMentorPracticeService
 
     protected function sessionAverageAnswerSeconds(TaxonomyPracticeSession $session): float
     {
+        if ($this->isSmartPracticeMode($session->mode)) {
+            return round($this->smartHeroImpactMetrics($session)['avg_time_seconds'], 2);
+        }
+
         $answered = max(1, (int) $session->answered_count);
 
         return round(max(0, (int) $session->time_spent_seconds) / $answered, 2);
@@ -731,6 +1482,10 @@ class TaxonomyMentorPracticeService
 
     protected function maxSkipStreak(TaxonomyPracticeSession $session): int
     {
+        if ($this->isSmartPracticeMode($session->mode)) {
+            return (int) $this->smartHeroImpactMetrics($session)['skip_streak'];
+        }
+
         $session->loadMissing('sessionQuestions');
 
         if ($session->sessionQuestions->isEmpty()) {
@@ -743,6 +1498,23 @@ class TaxonomyMentorPracticeService
         $current = 0;
 
         foreach ($session->sessionQuestions->sortBy('position') as $question) {
+            if ($question->is_skipped) {
+                $current++;
+                $max = max($max, $current);
+            } else {
+                $current = 0;
+            }
+        }
+
+        return $max;
+    }
+
+    protected function maxSkipStreakForQuestions(Collection $questions): int
+    {
+        $max = 0;
+        $current = 0;
+
+        foreach ($questions->sortBy('position') as $question) {
             if ($question->is_skipped) {
                 $current++;
                 $max = max($max, $current);
@@ -863,7 +1635,7 @@ class TaxonomyMentorPracticeService
         return $this->qualifiedSessionsCache[$cacheKey] = TaxonomyPracticeSession::query()
             ->with('sessionQuestions')
             ->where('user_id', $user->id)
-            ->where('mode', 'mentor_weak_topic')
+            ->whereIn('mode', $this->recoverySessionModes())
             ->where('status', 'completed')
             ->where('taxonomy_master_topic_id', $masterTopicId)
             ->when($validationAt, function ($query) use ($validationAt) {
@@ -896,7 +1668,7 @@ class TaxonomyMentorPracticeService
         return $this->latestQualifiedBeforeValidationCache[$cacheKey] = TaxonomyPracticeSession::query()
             ->with('sessionQuestions')
             ->where('user_id', $user->id)
-            ->where('mode', 'mentor_weak_topic')
+            ->whereIn('mode', $this->recoverySessionModes())
             ->where('status', 'completed')
             ->where('taxonomy_master_topic_id', $masterTopicId)
             ->where(function ($query) use ($validationAt) {
@@ -932,8 +1704,12 @@ class TaxonomyMentorPracticeService
 
     protected function rawSessionScore(TaxonomyPracticeSession $session): float
     {
-        $questionCount = max(1, (int) $session->question_count);
-        $answeredCount = max(0, (int) $session->answered_count);
+        $questionCount = $this->isSmartPracticeMode($session->mode)
+            ? max(1, (int) $this->smartHeroImpactMetrics($session)['question_count'])
+            : max(1, (int) $session->question_count);
+        $answeredCount = $this->isSmartPracticeMode($session->mode)
+            ? max(0, (int) $this->smartHeroImpactMetrics($session)['answered_count'])
+            : max(0, (int) $session->answered_count);
         $coverage = min(1, $answeredCount / $questionCount);
         $accuracy = min(1, max(0, $this->sessionAccuracy($session) / 100));
         $timeFactor = min($this->sessionAverageAnswerSeconds($session) / 45, 1);
@@ -986,7 +1762,15 @@ class TaxonomyMentorPracticeService
 
     protected function verifiedProgressForRow(TaxonomyUserMasterTopicWeakness $row, TaxonomyPracticeSession $session): int
     {
-        $snapshot = (float) data_get($session->meta, 'mentor.anchor_final_rank', data_get($session->meta, 'mentor.final_rank', $row->weakness_index));
+        $snapshot = (float) data_get(
+            $session->meta,
+            'mentor.anchor_final_rank',
+            data_get(
+                $session->meta,
+                'smart_practice.hero_anchor_final_rank',
+                data_get($session->meta, 'mentor.final_rank', $row->weakness_index)
+            )
+        );
         $oldWeakness = min(1, max(0, $snapshot / 100));
         $newWeakness = min(1, max(0, ((float) $row->weakness_index) / 100));
         $relativeImprovement = $oldWeakness > 0

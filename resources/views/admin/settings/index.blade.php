@@ -30,6 +30,7 @@
             ] as $link)
                 <a href="#{{ $link['id'] }}" class="btn ghost small">{{ $link['label'] }}</a>
             @endforeach
+            <a href="{{ route('admin.footer-section.index') }}" class="btn ghost small">Footer Section</a>
         </div>
     </section>
 

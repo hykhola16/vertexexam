@@ -42,6 +42,11 @@ class AiCoinPack extends Model
         return $this->hasMany(PaymentTransaction::class);
     }
 
+    public function aiCoinTransactions(): HasMany
+    {
+        return $this->hasMany(AiCoinTransaction::class);
+    }
+
     public function totalCoins(): int
     {
         return (int) $this->coins + (int) $this->bonus_coins;

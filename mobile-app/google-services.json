@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "632054927554",
+    "project_id": "vertex-exam",
+    "storage_bucket": "vertex-exam.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:632054927554:android:a947d665ff9930e997eb5b",
+        "android_client_info": {
+          "package_name": "in.vertexexam.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCoGr3KOayxPLaHh7lgvj_p-KpliwDMld0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

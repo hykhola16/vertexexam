@@ -33,6 +33,7 @@ class PracticeSessionController extends Controller
             'mentor' => ['nullable', 'array'],
             'coverage_gap' => ['nullable', 'array'],
             'discovery' => ['nullable', 'array'],
+            'smart_practice' => ['nullable', 'array'],
         ]);
 
         $session = $practiceService->createSession($request->user(), $payload);

@@ -1,4 +1,4 @@
-<x-layouts.admin title="Exam Management" eyebrow="Catalog" heading="Exam management" subheading="Create scalable exam structures, keep multiple exam packs active, and control how students enter the product.">
+<x-layouts.admin title="Legacy Exam Management" eyebrow="Catalog" heading="Legacy exam management (V1)" subheading="This page belongs to the old V1 exam system. Use V2 Exams for taxonomy subjects, V2 questions, V2 mocks, and the student mock page flow.">
     <div class="grid gap-6 2xl:grid-cols-[0.8fr,1.2fr]">
         <section class="admin-card">
             <div class="flex items-start justify-between gap-4">

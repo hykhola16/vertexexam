@@ -2,10 +2,8 @@
 
 namespace App\Http\Requests;
 
-use App\Models\User;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class ProfileUpdateRequest extends FormRequest
 {
@@ -24,8 +22,14 @@ class ProfileUpdateRequest extends FormRequest
                 'lowercase',
                 'email',
                 'max:255',
-                Rule::unique(User::class)->ignore($this->user()->id),
             ],
+            'phone' => ['required', 'string', 'max:25'],
+            'state' => ['nullable', 'string', 'max:120'],
+            'district' => ['nullable', 'string', 'max:120'],
+            'selected_exam_id' => ['nullable', 'exists:taxonomy_exams,id'],
+            'preferred_language' => ['nullable', 'string', 'max:30'],
+            'target_exam_date' => ['nullable', 'date'],
+            'avatar' => ['nullable', 'file', 'max:12288'],
         ];
     }
 }

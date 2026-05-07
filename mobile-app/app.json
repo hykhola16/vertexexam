@@ -20,9 +20,14 @@
     "android": {
       "package": "in.vertexexam.app",
       "versionCode": 1,
+      "usesCleartextTraffic": true,
+      "permissions": [
+        "com.android.vending.BILLING"
+      ],
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon-live.png",
-        "backgroundColor": "#050b14"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
       },
       "edgeToEdgeEnabled": true
     },
@@ -30,7 +35,13 @@
       "favicon": "./assets/favicon-live.png"
     },
     "plugins": [
-      "expo-secure-store"
-    ]
+      "expo-secure-store",
+      "expo-iap"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "4e6dbcda-744c-4d29-9550-da5aae469871"
+      }
+    }
   }
 }

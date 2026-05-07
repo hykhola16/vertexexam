@@ -156,12 +156,21 @@ class AuthController extends Controller
     public function requestPasswordReset(Request $request, PasswordResetVerificationService $passwordResetVerificationService): JsonResponse
     {
         $data = $request->validate([
-            'email' => ['required', 'email'],
+            'identifier' => ['nullable', 'string', 'max:255'],
+            'email' => ['nullable', 'string', 'max:255'],
         ]);
+
+        $identifier = trim((string) ($data['identifier'] ?? $data['email'] ?? ''));
+
+        if ($identifier === '') {
+            throw ValidationException::withMessages([
+                'identifier' => 'Enter your registered email address or mobile number.',
+            ]);
+        }
 
         return response()->json([
             'status' => 'otp_sent',
-            'verification' => $passwordResetVerificationService->start($data['email']),
+            'verification' => $passwordResetVerificationService->start($identifier),
         ], 202);
     }
 

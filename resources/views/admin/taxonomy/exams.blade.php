@@ -1,6 +1,10 @@
-<x-layouts.admin title="Taxonomy V2 Exams" eyebrow="Parallel Workspace" heading="New Exams" subheading="Create and maintain the separate exam list for the new hierarchy. These records are not yet wired into the live student logic.">
+<x-layouts.admin title="Taxonomy V2 Exams" eyebrow="Parallel Workspace" heading="New Exams" subheading="Create and maintain the separate exam list for the new hierarchy. These V2 exams feed taxonomy subjects, V2 questions, V2 mocks, PYQ mocks, and the student mock page flow.">
     <div class="grid gap-6 xl:grid-cols-[1.15fr,0.85fr]">
         <section class="admin-card">
+            <div class="mb-5 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
+                Only exams created on this V2 page should be used for new taxonomy subjects, bulk imports, mock builder, and PYQ auto-mock imports. Legacy V1 exams do not power the V2 mock pipeline.
+            </div>
+
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <p class="text-sm font-semibold text-white">Exam table</p>

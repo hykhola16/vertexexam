@@ -10,22 +10,27 @@ class UpgradeCatalogService
 {
     public function subscriptionPlans(): Collection
     {
+        $featuredPlanOrder = [
+            'premium-30-day-pack',
+            'premium-90-day-pack',
+            'premium-1-year-pack',
+        ];
+
         return PricingPlan::query()
             ->where('is_active', true)
             ->where('plan_type', 'premium')
-            ->whereIn('billing_cycle', ['monthly', 'yearly'])
-            ->orderByRaw("CASE WHEN billing_cycle = 'monthly' THEN 0 WHEN billing_cycle = 'yearly' THEN 1 ELSE 2 END")
-            ->orderByRaw('COALESCE(discount_price, price) asc')
+            ->whereIn('slug', $featuredPlanOrder)
+            ->orderByRaw("CASE slug WHEN 'premium-30-day-pack' THEN 0 WHEN 'premium-90-day-pack' THEN 1 WHEN 'premium-1-year-pack' THEN 2 ELSE 3 END")
             ->get()
-            ->keyBy('billing_cycle');
+            ->keyBy('slug');
     }
 
     public function coinPacks(): Collection
     {
         return AiCoinPack::query()
             ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->orderBy('price')
+            ->whereIn('slug', ['play-ai-30', 'play-ai-100'])
+            ->orderByRaw("CASE slug WHEN 'play-ai-30' THEN 0 WHEN 'play-ai-100' THEN 1 ELSE 2 END")
             ->get();
     }
 }

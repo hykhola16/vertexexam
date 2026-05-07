@@ -99,6 +99,7 @@ class PracticeService
                 'mentor' => $payload['mentor'] ?? null,
                 'coverage_gap' => $payload['coverage_gap'] ?? null,
                 'discovery' => $payload['discovery'] ?? null,
+                'smart_practice' => $payload['smart_practice'] ?? null,
             ],
         ]);
 
@@ -146,6 +147,33 @@ class PracticeService
             'status' => 'completed',
             'completed_at' => now(),
         ]);
+
+        if (in_array((string) $session->mode, ['mentor_full_improvement', 'mentor_trial_weak_topics'], true)) {
+            $mentorPracticeService = app(TaxonomyMentorPracticeService::class);
+            $impact = $mentorPracticeService->buildPracticeImpact($session->fresh('sessionQuestions.question.categoryTopic.masterTopic.subject'));
+
+            if ($impact) {
+                if (($impact['hero_impact']['status'] ?? null) === 'qualified' && ! empty($impact['hero_impact']['hero_topic_id'])) {
+                    $session->taxonomy_master_topic_id = (int) $impact['hero_impact']['hero_topic_id'];
+                }
+
+                $session->meta = array_merge((array) ($session->meta ?? []), [
+                    'practice_impact' => $impact,
+                ]);
+                $session->save();
+
+                if (($impact['hero_impact']['status'] ?? null) === 'qualified' && ! empty($impact['hero_impact']['hero_topic_id'])) {
+                    $progress = $mentorPracticeService->progressContextForMasterTopic($session->user()->firstOrFail(), (int) $impact['hero_impact']['hero_topic_id']);
+                    $impact['hero_impact']['progress_earned'] = (int) ($progress['progress'] ?? 0);
+                    $impact['hero_impact']['new_hero_state'] = $progress['state'] ?? 'awaiting_validation';
+                    $impact['summary_text'] = trim(($impact['summary_text'] ?? '').' Mock validation is still needed to confirm improvement.');
+                    $session->meta = array_merge((array) ($session->meta ?? []), [
+                        'practice_impact' => $impact,
+                    ]);
+                    $session->save();
+                }
+            }
+        }
 
         app(TaxonomyCategoryProgressService::class)->sync($session->user()->firstOrFail());
 

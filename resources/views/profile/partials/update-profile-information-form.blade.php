@@ -5,7 +5,7 @@
         </h2>
 
         <p class="mt-1 text-sm text-gray-600">
-            {{ __("Update your account's profile information and email address.") }}
+            {{ __("Update your account details. Changes are saved only after WhatsApp OTP verification.") }}
         </p>
     </header>
 
@@ -13,7 +13,7 @@
         @csrf
     </form>
 
-    <form method="post" action="{{ route('profile.update') }}" class="mt-6 space-y-6">
+    <form method="post" action="{{ route('profile.update') }}" enctype="multipart/form-data" class="mt-6 space-y-6">
         @csrf
         @method('patch')
 
@@ -25,8 +25,11 @@
 
         <div>
             <x-input-label for="email" :value="__('Email')" />
-            <x-text-input id="email" name="email" type="email" class="mt-1 block w-full" :value="old('email', $user->email)" required autocomplete="username" />
+            <x-text-input id="email" name="email" type="email" class="mt-1 block w-full bg-gray-100 text-gray-500" :value="old('email', $user->email)" required autocomplete="username" readonly />
             <x-input-error class="mt-2" :messages="$errors->get('email')" />
+            <p class="mt-2 text-xs text-gray-500">
+                {{ __('Email is locked. Contact support to edit the email id.') }}
+            </p>
 
             @if ($user instanceof \Illuminate\Contracts\Auth\MustVerifyEmail && ! $user->hasVerifiedEmail())
                 <div>
@@ -47,8 +50,24 @@
             @endif
         </div>
 
+        <div>
+            <x-input-label for="phone" :value="__('WhatsApp Number')" />
+            <x-text-input id="phone" name="phone" type="text" class="mt-1 block w-full" :value="old('phone', $user->phone)" required autocomplete="tel" />
+            <x-input-error class="mt-2" :messages="$errors->get('phone')" />
+        </div>
+
+        <div>
+            <x-input-label for="avatar" :value="__('Profile Image')" />
+            <input id="avatar" name="avatar" type="file" accept="image/*" class="mt-1 block w-full rounded-md border-gray-300 text-sm text-gray-700 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+            <x-input-error class="mt-2" :messages="$errors->get('avatar')" />
+        </div>
+
+        <p class="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {{ __('When you save changes, a WhatsApp OTP will be sent to your number. Your profile updates will be applied only after verification.') }}
+        </p>
+
         <div class="flex items-center gap-4">
-            <x-primary-button>{{ __('Save') }}</x-primary-button>
+            <x-primary-button>{{ __('Send OTP') }}</x-primary-button>
 
             @if (session('status') === 'profile-updated')
                 <p
@@ -61,4 +80,36 @@
             @endif
         </div>
     </form>
+
+    @if ($pendingProfileUpdateVerification)
+        <div class="mt-6 rounded-2xl border border-orange-200 bg-orange-50 p-5">
+            <h3 class="text-base font-semibold text-orange-900">{{ __('Verify Profile Changes') }}</h3>
+            <p class="mt-2 text-sm text-orange-800">
+                {{ __('We sent an OTP to your WhatsApp number') }} <strong>{{ $pendingProfileUpdateVerification->delivery_destination }}</strong>.
+                {{ __('Enter it below to save your changes.') }}
+            </p>
+
+            <form method="post" action="{{ route('profile.update.verify') }}" class="mt-4 space-y-4">
+                @csrf
+                <input type="hidden" name="verification_token" value="{{ $pendingProfileUpdateVerification->public_token }}">
+                <div>
+                    <x-input-label for="otp" :value="__('OTP')" />
+                    <x-text-input id="otp" name="otp" type="text" class="mt-1 block w-full" inputmode="numeric" maxlength="6" required />
+                    <x-input-error class="mt-2" :messages="$errors->get('otp')" />
+                </div>
+
+                <div class="flex items-center gap-3">
+                    <x-primary-button>{{ __('Verify & Save') }}</x-primary-button>
+                </div>
+            </form>
+
+            <form method="post" action="{{ route('profile.update.resend') }}" class="mt-3">
+                @csrf
+                <input type="hidden" name="verification_token" value="{{ $pendingProfileUpdateVerification->public_token }}">
+                <button type="submit" class="text-sm font-medium text-orange-900 underline underline-offset-4">
+                    {{ __('Resend OTP') }}
+                </button>
+            </form>
+        </div>
+    @endif
 </section>

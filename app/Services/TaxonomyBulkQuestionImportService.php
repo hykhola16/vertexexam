@@ -3,17 +3,22 @@
 namespace App\Services;
 
 use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyMock;
+use App\Models\TaxonomyMockQuestion;
 use App\Models\TaxonomyQuestion;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class TaxonomyBulkQuestionImportService
 {
     /**
-     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>}
+     * @param  array<string, mixed>  $options
+     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null}
      */
-    public function import(string $jsonPayload): array
+    public function import(string $jsonPayload, array $options = []): array
     {
         $decoded = json_decode($jsonPayload, true);
 
@@ -46,6 +51,7 @@ class TaxonomyBulkQuestionImportService
             }
 
             $validator = Validator::make($row, [
+                'question_uid' => ['nullable', 'string', 'max:255'],
                 'question_text_en' => ['nullable', 'string'],
                 'question_text_hi' => ['nullable', 'string'],
                 'option_a_en' => ['nullable', 'string'],
@@ -77,6 +83,7 @@ class TaxonomyBulkQuestionImportService
             }
 
             $normalized = $validator->validated();
+            $normalized['question_uid'] = $this->normalizeOptionalString($normalized['question_uid'] ?? null);
             $normalized['category_slug'] = trim((string) $normalized['category_slug']);
             $normalized['difficulty'] = strtolower(trim((string) $normalized['difficulty']));
             $normalized['correct_option'] = strtoupper(trim((string) $normalized['correct_option']));
@@ -90,6 +97,7 @@ class TaxonomyBulkQuestionImportService
         }
 
         $slugMap = TaxonomyCategoryTopic::query()
+            ->with('masterTopic.subject.exam')
             ->whereIn('slug', array_values(array_unique($categorySlugs)))
             ->get()
             ->keyBy('slug');
@@ -104,7 +112,11 @@ class TaxonomyBulkQuestionImportService
             ]);
         }
 
-        $questionIds = DB::transaction(function () use ($normalizedRows, $slugMap): array {
+        if (($options['create_pyq_mock'] ?? false) === true) {
+            $this->validatePyqImportContext($normalizedRows, $slugMap, $options);
+        }
+
+        [$questionIds, $mockId] = DB::transaction(function () use ($normalizedRows, $slugMap, $options): array {
             $ids = [];
 
             foreach ($normalizedRows as $row) {
@@ -112,7 +124,7 @@ class TaxonomyBulkQuestionImportService
 
                 $question = TaxonomyQuestion::query()->create([
                     'taxonomy_category_topic_id' => $category->id,
-                    'question_uid' => null,
+                    'question_uid' => $row['question_uid'],
                     'question_text' => $this->resolveQuestionText($row),
                     'language' => $this->resolveStoredLanguage($row),
                     'difficulty' => $row['difficulty'],
@@ -143,13 +155,20 @@ class TaxonomyBulkQuestionImportService
                 $ids[] = $question->id;
             }
 
-            return $ids;
+            $mockId = null;
+
+            if (($options['create_pyq_mock'] ?? false) === true) {
+                $mockId = $this->createPyqMock($normalizedRows, $slugMap, $ids, $options);
+            }
+
+            return [$ids, $mockId];
         });
 
         return [
             'imported' => count($questionIds),
             'category_slugs' => array_values(array_unique($categorySlugs)),
             'question_ids' => $questionIds,
+            'mock_id' => $mockId,
         ];
     }
 
@@ -186,9 +205,166 @@ class TaxonomyBulkQuestionImportService
         return $normalized === '' ? null : $normalized;
     }
 
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  \Illuminate\Support\Collection<string, TaxonomyCategoryTopic>  $slugMap
+     * @param  array<string, mixed>  $options
+     */
+    protected function validatePyqImportContext(array $rows, Collection $slugMap, array $options): void
+    {
+        $messages = [];
+        $questionUids = collect($rows)
+            ->map(fn (array $row, int $index) => [
+                'row' => $index + 1,
+                'value' => $row['question_uid'] ?? null,
+            ]);
+
+        $missingUidRows = $questionUids
+            ->filter(fn (array $row) => ! filled($row['value']))
+            ->pluck('row')
+            ->values()
+            ->all();
+
+        if ($missingUidRows !== []) {
+            $messages[] = 'PYQ mock import requires question_uid on every row. Missing rows: '.implode(', ', $missingUidRows).'.';
+        }
+
+        $duplicateUids = $questionUids
+            ->pluck('value')
+            ->filter()
+            ->duplicates()
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($duplicateUids !== []) {
+            $messages[] = 'Duplicate question_uid values were found in this PYQ batch: '.implode(', ', $duplicateUids).'.';
+        }
+
+        $existingUids = TaxonomyQuestion::query()
+            ->whereIn('question_uid', $questionUids->pluck('value')->filter()->values()->all())
+            ->pluck('question_uid')
+            ->filter()
+            ->values()
+            ->all();
+
+        if ($existingUids !== []) {
+            $messages[] = 'These question_uid values already exist in Taxonomy V2: '.implode(', ', $existingUids).'.';
+        }
+
+        $examIds = collect($rows)
+            ->map(fn (array $row) => $slugMap->get($row['category_slug'])?->masterTopic?->subject?->taxonomy_exam_id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (count($examIds) !== 1) {
+            $messages[] = 'All PYQ rows must belong to exactly one exam so one fixed-order mock can be created.';
+        }
+
+        if (! filled($options['mock_title'] ?? null)) {
+            $messages[] = 'Mock title is required when PYQ auto mock mode is enabled.';
+        }
+
+        if (! filled($options['duration_minutes'] ?? null)) {
+            $messages[] = 'Duration minutes is required when PYQ auto mock mode is enabled.';
+        }
+
+        if (! filled($options['mark_per_question'] ?? null)) {
+            $messages[] = 'Marks per question is required when PYQ auto mock mode is enabled.';
+        }
+
+        if ($messages !== []) {
+            throw ValidationException::withMessages([
+                'json_payload' => $messages,
+            ]);
+        }
+    }
+
     protected function resolveQuestionText(array $row): string
     {
         return (string) ($row['question_text_en'] ?? $row['question_text_hi'] ?? '');
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  \Illuminate\Support\Collection<string, TaxonomyCategoryTopic>  $slugMap
+     * @param  array<int, int>  $questionIds
+     * @param  array<string, mixed>  $options
+     */
+    protected function createPyqMock(array $rows, Collection $slugMap, array $questionIds, array $options): int
+    {
+        $firstCategory = $slugMap->get($rows[0]['category_slug']);
+        $exam = $firstCategory?->masterTopic?->subject?->exam;
+        $markPerQuestion = (float) ($options['mark_per_question'] ?? 1);
+        $negativeMarkEnabled = (bool) ($options['negative_mark_enabled'] ?? false);
+        $negativeMark = $negativeMarkEnabled ? (float) ($options['negative_mark'] ?? 0) : 0.0;
+        $unselectedPenalty = (float) ($options['unselected_penalty'] ?? 0);
+        $comment = $this->normalizeOptionalString($options['comment'] ?? null);
+        $sourceNames = collect($rows)
+            ->pluck('source')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        $categoryPreview = collect($rows)
+            ->map(fn (array $row) => $slugMap->get($row['category_slug']))
+            ->filter()
+            ->map(fn (TaxonomyCategoryTopic $category) => [
+                'category_slug' => $category->slug,
+                'category_name' => $category->name,
+                'master_topic_name' => $category->masterTopic?->name,
+                'subject_name' => $category->masterTopic?->subject?->name,
+            ])
+            ->unique('category_slug')
+            ->values()
+            ->all();
+
+        $mock = TaxonomyMock::query()->create([
+            'taxonomy_exam_id' => $exam?->id,
+            'created_by' => $options['created_by'] ?? null,
+            'name' => trim((string) $options['mock_title']),
+            'slug' => $this->uniqueMockSlug(trim((string) $options['mock_title'])),
+            'mock_type' => 'pyq',
+            'total_questions' => count($questionIds),
+            'duration_minutes' => (int) $options['duration_minutes'],
+            'order_mode' => 'fixed',
+            'comment' => $comment,
+            'builder_payload' => [
+                'import_mode' => 'pyq',
+                'created_from' => 'taxonomy_bulk_questions',
+                'question_uids' => collect($rows)->pluck('question_uid')->values()->all(),
+                'question_ids' => array_values($questionIds),
+                'source_names' => $sourceNames,
+                'category_preview' => $categoryPreview,
+            ],
+            'summary_payload' => [
+                'is_pyq' => true,
+                'question_count' => count($questionIds),
+                'mark_per_question' => $markPerQuestion,
+                'negative_mark_enabled' => $negativeMarkEnabled,
+                'negative_mark' => $negativeMark,
+                'unselected_penalty' => $unselectedPenalty,
+                'scoring_rule' => 'custom_pyq',
+                'source_names' => $sourceNames,
+            ],
+            'is_active' => true,
+        ]);
+
+        foreach ($questionIds as $index => $questionId) {
+            TaxonomyMockQuestion::query()->create([
+                'taxonomy_mock_id' => $mock->id,
+                'taxonomy_question_id' => (int) $questionId,
+                'position' => $index + 1,
+                'selection_meta' => [
+                    'source_type' => 'pyq_fixed',
+                    'import_mode' => 'pyq',
+                ],
+            ]);
+        }
+
+        return (int) $mock->id;
     }
 
     protected function resolveStoredLanguage(array $row): string
@@ -239,5 +415,19 @@ class TaxonomyBulkQuestionImportService
                 ],
             ]);
         }
+    }
+
+    protected function uniqueMockSlug(string $name): string
+    {
+        $base = Str::slug($name) ?: 'taxonomy-pyq-mock';
+        $slug = $base;
+        $counter = 2;
+
+        while (TaxonomyMock::query()->where('slug', $slug)->exists()) {
+            $slug = $base.'-'.$counter;
+            $counter++;
+        }
+
+        return $slug;
     }
 }

@@ -7,7 +7,9 @@
                     <p class="mt-2 text-sm text-amber-50">Yeh preview sirf V2 mock data dikhata hai. Live mock engine aur student-facing flow ko abhi touch nahi kiya gaya hai.</p>
                 </div>
                 <div class="flex flex-wrap gap-3">
-                    <a href="{{ route('admin.taxonomy.mocks.edit', $mock) }}" class="secondary-cta">Edit Mock</a>
+                    @if ($mock->mock_type !== 'pyq')
+                        <a href="{{ route('admin.taxonomy.mocks.edit', $mock) }}" class="secondary-cta">Edit Mock</a>
+                    @endif
                     <a href="{{ route('admin.taxonomy.mocks.registry') }}" class="secondary-cta">Back to List</a>
                 </div>
             </div>
@@ -16,7 +18,7 @@
         <section class="grid gap-4 lg:grid-cols-4">
             <div class="admin-card">
                 <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Type</p>
-                <p class="mt-3 text-xl font-semibold text-white">{{ ucfirst($mock->mock_type) }} Mock</p>
+                <p class="mt-3 text-xl font-semibold text-white">{{ $mock->mock_type === 'pyq' ? 'PYQ Mock' : ucfirst($mock->mock_type).' Mock' }}</p>
             </div>
             <div class="admin-card">
                 <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Questions / Time</p>
@@ -24,7 +26,7 @@
             </div>
             <div class="admin-card">
                 <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Order Mode</p>
-                <p class="mt-3 text-xl font-semibold text-white">{{ $mock->order_mode === 'subject_ordered' ? 'Subject-wise Order' : 'Random Shuffle' }}</p>
+                <p class="mt-3 text-xl font-semibold text-white">{{ $mock->order_mode === 'fixed' ? 'Fixed Paper Order' : ($mock->order_mode === 'subject_ordered' ? 'Subject-wise Order' : 'Random Shuffle') }}</p>
             </div>
             <div class="admin-card">
                 <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Created</p>
@@ -78,6 +80,12 @@
                         <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Comment</p>
                         <p class="mt-2 text-sm text-slate-200">{{ $mock->comment ?: 'No comment added.' }}</p>
                     </div>
+                    @if ($mock->mock_type === 'pyq')
+                        <div class="rounded-2xl border border-white/10 bg-white/5 px-4 py-4">
+                            <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Import Mode</p>
+                            <p class="mt-2 text-sm text-slate-200">Bulk question JSON created this PYQ mock in fixed paper order.</p>
+                        </div>
+                    @endif
                     <div class="rounded-2xl border border-white/10 bg-white/5 px-4 py-4">
                         <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Creator</p>
                         <p class="mt-2 text-sm text-slate-200">{{ $mock->creator?->name ?: 'System / Admin' }}</p>

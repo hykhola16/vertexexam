@@ -6,6 +6,7 @@ use App\Models\Referral;
 use App\Models\ReferralReward;
 use App\Models\User;
 use App\Services\PlatformSettingsService;
+use App\Services\ReferralRewardService;
 use App\Services\TaxonomyCoverageGapService;
 use App\Services\TaxonomyMentorPracticeService;
 use Illuminate\Support\ServiceProvider;
@@ -87,7 +88,7 @@ class AppServiceProvider extends ServiceProvider
 
             $referrer->walletTransactions()->create([
                 'type' => 'referral_signup',
-                'coins' => 2,
+                'coins' => ReferralRewardService::SIGNUP_REWARD_COINS,
                 'direction' => 'credit',
                 'reference_type' => 'referral',
                 'reference_id' => $referral->id,
@@ -97,7 +98,7 @@ class AppServiceProvider extends ServiceProvider
             ReferralReward::create([
                 'referral_id' => $referral->id,
                 'reward_type' => 'ai_coins',
-                'value' => 2,
+                'value' => ReferralRewardService::SIGNUP_REWARD_COINS,
                 'granted_at' => now(),
             ]);
         });

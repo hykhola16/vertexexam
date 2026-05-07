@@ -22,6 +22,7 @@ class RegisteredUserController extends Controller
     public function create(Request $request, RegistrationVerificationService $registrationVerificationService): View
     {
         $verification = null;
+        $prefillReferralCode = trim((string) $request->string('ref', $request->string('referral_code')));
 
         if ($request->filled('verification')) {
             $verification = RegistrationVerification::query()
@@ -33,6 +34,7 @@ class RegisteredUserController extends Controller
         return view('auth.register', [
             'exams' => $registrationVerificationService->activeExams(),
             'verification' => $verification,
+            'prefillReferralCode' => $prefillReferralCode,
         ]);
     }
 

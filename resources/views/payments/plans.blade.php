@@ -1,199 +1,263 @@
-<x-dynamic-component :component="'layouts.payment'" title="Manage Plan" heading="{{ !empty($androidSafeMode) ? 'Plan Status & Support' : 'Upgrade & AI Coins' }}">
-    <section class="grid gap-6 xl:grid-cols-[0.82fr,1.18fr]">
-        <div class="space-y-6">
-            <div class="payment-shell-panel payment-shell-panel--accent rounded-[32px] p-6">
-                <p class="payment-shell-kicker text-xs">Account Status</p>
-                <h2 class="mt-3 text-2xl font-semibold text-white">{{ ucfirst($currentUser->plan_type) }} access</h2>
-                <p class="payment-shell-copy mt-3 text-sm leading-7">
-                    @if (!empty($androidSafeMode))
-                        Android app se aane par yeh page sirf current plan status, AI wallet summary, support details, aur refund/cancellation guidance dikhata hai.
-                    @elseif ($currentUser->premium_ends_at && $currentUser->premium_ends_at->isFuture())
-                        Premium active till {{ $currentUser->premium_ends_at->toDateString() }}. Naya subscription current expiry ke baad extend ho jayega.
-                    @else
-                        Abhi aap free ya trial access par ho. Monthly, yearly, ya AI coin packs niche se manage kar sakte ho.
-                    @endif
-                </p>
+<x-dynamic-component :component="'layouts.payment'" title="Upgrade & AI Coins" heading="Upgrade & AI Coins">
+    @php
+        $isPremium = $currentUser->plan_type === 'premium' && optional($currentUser->premium_ends_at)->isFuture();
+        $planDisplay = $isPremium ? 'Premium access' : 'Free access';
+        $planMeta = $isPremium
+            ? 'Valid till '.optional($currentUser->premium_ends_at)->format('d M Y')
+            : 'Upgrade anytime';
+        $premiumCards = [
+            [
+                'slug' => 'premium-30-day-pack',
+                'title' => 'Monthly',
+                'price' => '99',
+                'period' => '/month',
+                'badge' => null,
+                'cta' => 'Continue Monthly',
+                'theme' => 'violet',
+            ],
+            [
+                'slug' => 'premium-90-day-pack',
+                'title' => '3 Months',
+                'price' => '269',
+                'period' => '/3 months',
+                'badge' => 'Best Value',
+                'cta' => 'Continue 3 Months',
+                'theme' => 'orange',
+            ],
+            [
+                'slug' => 'premium-1-year-pack',
+                'title' => 'Yearly',
+                'price' => '999',
+                'period' => '/year',
+                'badge' => 'Max Saving',
+                'cta' => 'Continue Yearly',
+                'theme' => 'violet',
+            ],
+        ];
+        $coinCards = [
+            [
+                'slug' => 'play-ai-30',
+                'title' => '30 AI Coins',
+                'price' => '29',
+                'cta' => 'Buy 30 Coins',
+                'badge' => null,
+                'theme' => 'violet',
+            ],
+            [
+                'slug' => 'play-ai-100',
+                'title' => '100 AI Coins',
+                'price' => '79',
+                'cta' => 'Buy 100 Coins',
+                'badge' => 'Popular',
+                'theme' => 'cyan',
+            ],
+        ];
+    @endphp
 
-                <div class="mt-6 grid gap-4 sm:grid-cols-2">
-                    <div class="payment-shell-card rounded-[26px] p-4">
-                        <p class="payment-shell-meta text-xs uppercase tracking-[0.2em]">Current Plan</p>
-                        <p class="mt-2 text-lg font-semibold text-white">{{ ucfirst($currentUser->plan_type) }}</p>
-                    </div>
-                    <div class="payment-shell-card rounded-[26px] p-4">
-                        <p class="payment-shell-meta text-xs uppercase tracking-[0.2em]">AI Coins</p>
-                        <p class="mt-2 text-lg font-semibold text-white">{{ number_format($coinBalance) }}</p>
+    <section class="billing-upgrade-shell">
+        <div class="billing-upgrade-header">
+            <div class="billing-upgrade-header__inner">
+                <div class="billing-upgrade-header__group">
+                    @if (data_get($platformBranding ?? [], 'website_logo_url'))
+                        <span class="billing-upgrade-header__logo">
+                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="billing-upgrade-header__logo-image">
+                        </span>
+                    @else
+                        <span class="billing-upgrade-header__logo billing-upgrade-header__logo--fallback">
+                            {{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}
+                        </span>
+                    @endif
+                    <div class="billing-upgrade-header__copy">
+                        <h1 class="billing-upgrade-header__title">Upgrade & AI Coins</h1>
+                        <p class="billing-upgrade-header__subtitle">Choose a premium plan or buy AI coins.</p>
                     </div>
                 </div>
-
-                <div class="payment-shell-card mt-6 rounded-[28px] p-5 text-sm">
-                    <p class="font-semibold text-white">Website checkout notes</p>
-                    @if (!empty($androidSafeMode))
-                        <p class="payment-shell-copy mt-3 leading-7">Android app se yeh page sirf plan status, transaction history, refund/cancellation help, aur support details dikhata hai.</p>
-                        <p class="payment-shell-copy mt-3 leading-7">Android digital purchases ke liye Google Play Billing ya approved alternative billing path required hoga before enabling in-app purchase CTA.</p>
-                    @else
-                        <p class="payment-shell-copy mt-3 leading-7">App se website par aane ke baad account automatically secure sign-in ke through open hota hai. Payment verification webhook aur direct order refresh dono se hoti hai.</p>
-                        <p class="payment-shell-copy mt-3 leading-7">Agar payment ke baad browser close ho jaye, transaction history se status refresh ya retry kiya ja sakta hai.</p>
-                    @endif
-                </div>
-
-                @unless ($cashfreeEnabled)
-                    <div class="mt-6 rounded-[28px] border border-rose-400/25 bg-rose-500/10 p-5 text-sm text-rose-100">
-                        Cashfree abhi fully configured nahi hai. Admin ko payment settings complete karni hongi.
-                    </div>
-                @endunless
+                <a href="{{ route('billing.history') }}" class="billing-history-button">
+                    <svg viewBox="0 0 20 20" aria-hidden="true" class="billing-history-button__icon">
+                        <path d="M10 3.25a6.75 6.75 0 1 1-6.286 4.289" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+                        <path d="M3.25 4v4h4" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+                        <path d="M10 6.5v3.75l2.5 1.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+                    </svg>
+                    <span>History</span>
+                </a>
             </div>
+        </div>
 
-            <div class="payment-shell-panel rounded-[32px] p-6">
-                <div class="flex items-center justify-between gap-3">
-                    <div>
-                        <p class="payment-shell-kicker text-xs">Recent Transactions</p>
-                        <h3 class="mt-2 text-xl font-semibold text-white">Latest activity</h3>
-                    </div>
-                    <a href="{{ route('billing.history') }}" class="secondary-cta">View History</a>
+        <div class="billing-status-card">
+            <div class="billing-status-card__ornament" aria-hidden="true">
+                <svg viewBox="0 0 80 80" class="billing-status-card__ornament-svg">
+                    <path d="M40 12l19 7v15c0 13-8.9 24.8-19 29-10.1-4.2-19-16-19-29V19l19-7Z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
+                    <path d="M40 27l4.4 8.8 9.6 1.4-7 6.8 1.7 9.5L40 49l-8.7 4.5 1.7-9.5-7-6.8 9.6-1.4L40 27Z" fill="currentColor"/>
+                </svg>
+            </div>
+            <div class="billing-status-card__content">
+                <div>
+                    <p class="billing-status-card__eyebrow">Current Access</p>
+                    <h2 class="billing-status-card__title">{{ $planDisplay }}</h2>
+                    <p class="billing-status-card__subtitle">{{ $planMeta }}</p>
                 </div>
-
-                <div class="mt-5 space-y-3">
-                    @forelse ($history as $item)
-                        <div class="payment-shell-card rounded-[22px] px-4 py-3 text-sm text-slate-200">
-                            <div class="flex items-center justify-between gap-3">
-                                <div>
-                                    <p class="font-medium text-white">{{ $item->pricingPlan?->name ?? $item->aiCoinPack?->name ?? 'Upgrade Purchase' }}</p>
-                                    <p class="payment-shell-meta mt-1 text-xs uppercase tracking-[0.18em]">{{ ucfirst($item->type) }} | {{ strtoupper($item->status) }}</p>
-                                </div>
-                                <div class="text-right">
-                                    <p class="font-semibold text-white">Rs {{ number_format($item->amount, 2) }}</p>
-                                    <p class="payment-shell-meta mt-1 text-xs">{{ optional($item->created_at)->format('d M Y, h:i A') }}</p>
-                                </div>
-                            </div>
-                        </div>
-                    @empty
-                        <div class="payment-shell-card rounded-[22px] border-dashed px-4 py-6 text-sm text-slate-300">
-                            Abhi tak koi transaction nahi hai.
-                        </div>
-                    @endforelse
+                <div class="billing-status-grid">
+                    <div class="billing-status-mini">
+                        <p class="billing-status-mini__label">Plan</p>
+                        <p class="billing-status-mini__value">{{ $planDisplay }}</p>
+                    </div>
+                    <div class="billing-status-mini">
+                        <p class="billing-status-mini__label">AI Coins</p>
+                        <p class="billing-status-mini__value">{{ number_format($coinBalance) }}</p>
+                    </div>
                 </div>
             </div>
         </div>
 
-        <div class="space-y-6">
-            @if (!empty($androidSafeMode))
-                <div class="payment-shell-panel payment-shell-panel--soft rounded-[32px] p-6">
-                    <p class="payment-shell-kicker text-xs">Android app notice</p>
-                    <h3 class="mt-2 text-2xl font-semibold text-white">Purchases are disabled in-app</h3>
-                    <p class="payment-shell-copy mt-4 text-sm leading-7">
-                        Android app se digital subscription ya AI coin checkout intentionally disabled hai. Yahan sirf current plan status,
-                        support, refund/cancellation guidance, aur recent transaction history available hai.
+        @unless ($cashfreeEnabled)
+            <div class="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-[12px] font-semibold text-rose-700">
+                Cashfree abhi fully configured nahi hai. Admin ko payment settings complete karni hongi.
+            </div>
+        @endunless
+
+        @if (!empty($androidSafeMode))
+            <div class="billing-status-card">
+                <div class="billing-status-card__content">
+                    <p class="billing-status-card__eyebrow">Android Notice</p>
+                    <h3 class="billing-status-card__title">Website billing is view-only from Android</h3>
+                    <p class="billing-status-card__subtitle billing-status-card__subtitle--wide">
+                        Android app purchases use Google Play Billing. This page still shows your current access, coin balance, and billing history.
                     </p>
-                    <div class="mt-5 grid gap-4 md:grid-cols-2">
-                        <div class="payment-shell-card rounded-[24px] p-4 text-sm text-slate-200">
-                            <p class="font-semibold text-white">Need billing help?</p>
-                            <p class="payment-shell-copy mt-3 leading-7">Support team se contact karein aur refund/cancellation policy review karein before any independent website purchase.</p>
-                        </div>
-                        <div class="payment-shell-card rounded-[24px] p-4 text-sm text-slate-200">
-                            <p class="font-semibold text-white">Policy note</p>
-                            <p class="payment-shell-copy mt-3 leading-7">TODO: Android digital purchases require Google Play Billing or an approved alternative billing path before enabling purchase CTAs.</p>
-                        </div>
-                    </div>
                 </div>
-            @else
-                <div class="grid gap-4 md:grid-cols-2">
-                    @foreach (['monthly' => $monthlyPlan, 'yearly' => $yearlyPlan] as $cycle => $plan)
+            </div>
+        @else
+            <div>
+                <div class="billing-section-heading">
+                    <h2 class="billing-section-heading__title">Premium Plans</h2>
+                    <p class="billing-section-heading__subtitle">Unlock AI Mentor, mock analysis, smart practice and premium features.</p>
+                </div>
+
+                <div class="billing-plan-grid">
+                    @foreach ($premiumCards as $card)
                         @php
+                            $plan = $premiumPlans->get($card['slug']);
                             $isSelected = $selectedPlanId === (int) optional($plan)->id;
-                            $isBest = $cycle === 'yearly';
+                            $isRecommended = $card['slug'] === 'premium-90-day-pack';
                         @endphp
-                        <article class="payment-shell-panel rounded-[32px] p-5 {{ $isSelected ? 'payment-shell-panel--accent' : '' }}">
-                            @if ($plan)
-                                <div class="flex items-start justify-between gap-4">
+                        @if ($plan)
+                            @php
+                                $featureLines = collect($plan->features ?? [])
+                                    ->filter(fn ($feature) => filled($feature))
+                                    ->take(2)
+                                    ->values();
+                            @endphp
+                            <article class="billing-plan-card {{ $isRecommended || $isSelected ? 'is-featured' : '' }}">
+                                <div class="billing-plan-card__top">
                                     <div>
-                                        <p class="payment-shell-kicker text-xs">{{ ucfirst($cycle) }} Plan</p>
-                                        <h3 class="mt-2 text-xl font-semibold text-white">{{ $plan->name }}</h3>
+                                        <h3 class="billing-plan-card__title">{{ $card['title'] }}</h3>
+                                        <div class="billing-plan-card__price-row">
+                                            <span class="billing-plan-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $card['price'] }}</span>
+                                            <span class="billing-plan-card__period">{{ $card['period'] }}</span>
+                                        </div>
                                     </div>
-                                    @if ($isBest)
-                                        <span class="payment-shell-badge payment-shell-badge--success rounded-full px-3 py-1 text-[11px] uppercase tracking-[0.2em]">Best Value</span>
+                                    @if ($card['badge'])
+                                        <span class="billing-card-badge {{ $card['badge'] === 'Best Value' ? 'is-violet' : 'is-mint' }}">
+                                            {{ $card['badge'] }}
+                                        </span>
                                     @endif
                                 </div>
 
-                                <div class="mt-5">
-                                    @if ($plan->discount_price)
-                                        <p class="payment-shell-meta text-sm line-through">Rs {{ $plan->price }}</p>
-                                    @endif
-                                    <p class="text-3xl font-semibold text-white">Rs {{ $plan->discount_price ?? $plan->price }}</p>
-                                    <p class="payment-shell-meta mt-2 text-xs uppercase tracking-[0.2em]">{{ $plan->durationLabel() }}</p>
+                                <div class="billing-plan-features">
+                                    @forelse ($featureLines as $featureLine)
+                                        <p class="billing-plan-features__line">{{ $featureLine }}</p>
+                                    @empty
+                                        <p class="billing-plan-features__line">Premium access included</p>
+                                        <p class="billing-plan-features__line">AI Mentor + Mock Analysis</p>
+                                    @endforelse
                                 </div>
 
-                                <div class="mt-5 flex flex-wrap gap-2">
-                                    @foreach (($plan->features ?? []) as $feature)
-                                        <span class="payment-shell-card rounded-full px-3 py-1 text-xs text-slate-200">{{ $feature }}</span>
-                                    @endforeach
-                                </div>
-
-                                <form method="POST" action="{{ route('billing.cashfree.create') }}" class="mt-6">
+                                <form method="POST" action="{{ route('billing.cashfree.create') }}" class="js-checkout-form billing-plan-card__form" data-loading-text="Opening checkout...">
                                     @csrf
                                     <input type="hidden" name="pricing_plan_id" value="{{ $plan->id }}">
-                                    <button class="primary-cta w-full justify-center" @disabled(! $cashfreeEnabled)>Continue With {{ ucfirst($cycle) }} Plan</button>
+                                    <button
+                                        class="billing-gradient-button billing-gradient-button--{{ $card['theme'] }}"
+                                        style="{{ $card['theme'] === 'orange' ? 'background-image:linear-gradient(135deg,#F97316 0%,#7C3AED 100%);box-shadow:0 14px 28px rgba(249,115,22,.26);' : 'background-image:linear-gradient(135deg,#7C3AED 0%,#2563EB 100%);box-shadow:0 14px 28px rgba(99,102,241,.24);' }}"
+                                        @disabled(! $cashfreeEnabled)
+                                    >
+                                        <span class="js-button-text">{{ $card['cta'] }}</span>
+                                    </button>
                                 </form>
-                            @else
-                                <div class="payment-shell-card h-full rounded-[28px] border-dashed p-5">
-                                    <p class="payment-shell-kicker text-xs">{{ ucfirst($cycle) }} Plan</p>
-                                    <h3 class="mt-2 text-xl font-semibold text-white">Not configured</h3>
-                                    <p class="payment-shell-copy mt-3 text-sm leading-7">Admin ko is billing cycle ka premium plan create karna hoga.</p>
-                                </div>
-                            @endif
-                        </article>
+                            </article>
+                        @endif
                     @endforeach
                 </div>
+            </div>
 
-                <div class="payment-shell-panel payment-shell-panel--soft rounded-[32px] p-6">
-                    <div class="flex items-center justify-between gap-4">
-                        <div>
-                            <p class="payment-shell-kicker text-xs">AI Coins</p>
-                            <h3 class="mt-2 text-2xl font-semibold text-white">Purchase coin packs</h3>
-                        </div>
-                        <span class="payment-shell-badge payment-shell-badge--info rounded-full px-3 py-1 text-[11px] uppercase tracking-[0.2em]">Instant Wallet Credit</span>
-                    </div>
+            <div>
+                <div class="billing-section-heading">
+                    <h2 class="billing-section-heading__title">AI Coin Packs</h2>
+                    <p class="billing-section-heading__subtitle">Use coins for extra AI questions.</p>
+                </div>
 
-                    <div class="mt-5 grid gap-4 lg:grid-cols-3">
-                        @forelse ($coinPacks as $pack)
-                            @php
-                                $isSelected = $selectedCoinPackId === $pack->id;
-                            @endphp
-                            <article class="payment-shell-panel rounded-[28px] p-5 {{ $isSelected ? 'payment-shell-panel--accent' : '' }}">
-                                <div class="flex items-start justify-between gap-4">
+                <div class="billing-coin-grid">
+                    @foreach ($coinCards as $card)
+                        @php
+                            $pack = $coinPacks->firstWhere('slug', $card['slug']);
+                            $isSelected = $selectedCoinPackId === (int) optional($pack)->id;
+                            $isPopular = $card['slug'] === 'play-ai-100';
+                        @endphp
+                        @if ($pack)
+                            <article class="billing-coin-card {{ $isPopular || $isSelected ? 'is-popular' : '' }}">
+                                <div class="billing-coin-card__top">
                                     <div>
-                                        <p class="payment-shell-kicker text-xs">Coin Pack</p>
-                                        <h4 class="mt-2 text-lg font-semibold text-white">{{ $pack->name }}</h4>
+                                        <h3 class="billing-coin-card__title">{{ $card['title'] }}</h3>
+                                        <p class="billing-coin-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $card['price'] }}</p>
                                     </div>
-                                    @if ($pack->is_featured)
-                                        <span class="payment-shell-badge payment-shell-badge--accent rounded-full px-3 py-1 text-[11px] uppercase tracking-[0.2em]">Popular</span>
+                                    @if ($card['badge'])
+                                        <span class="billing-card-badge is-cyan">{{ $card['badge'] }}</span>
                                     @endif
                                 </div>
 
-                                <p class="mt-4 text-3xl font-semibold text-white">{{ number_format($pack->totalCoins()) }}</p>
-                                <p class="payment-shell-copy mt-1 text-sm">coins @if($pack->bonus_coins > 0)<span class="text-emerald-200">({{ $pack->coins }} + {{ $pack->bonus_coins }} bonus)</span>@endif</p>
-                                <p class="mt-4 text-xl font-semibold text-white">Rs {{ number_format($pack->price) }}</p>
-                                <p class="payment-shell-copy mt-3 text-sm leading-6">{{ $pack->description }}</p>
-
-                                <div class="mt-4 flex flex-wrap gap-2">
-                                    @foreach (($pack->features ?? []) as $feature)
-                                        <span class="payment-shell-card rounded-full px-3 py-1 text-xs text-slate-200">{{ $feature }}</span>
-                                    @endforeach
-                                </div>
-
-                                <form method="POST" action="{{ route('billing.cashfree.create') }}" class="mt-6">
+                                <form method="POST" action="{{ route('billing.cashfree.create') }}" class="js-checkout-form billing-coin-card__form" data-loading-text="Opening checkout...">
                                     @csrf
                                     <input type="hidden" name="ai_coin_pack_id" value="{{ $pack->id }}">
-                                    <button class="primary-cta w-full justify-center" @disabled(! $cashfreeEnabled)>Continue With Coin Pack</button>
+                                    <button
+                                        class="billing-gradient-button billing-gradient-button--{{ $card['theme'] }}"
+                                        style="{{ $card['theme'] === 'cyan' ? 'background-image:linear-gradient(135deg,#06B6D4 0%,#2563EB 100%);box-shadow:0 14px 28px rgba(37,99,235,.22);' : 'background-image:linear-gradient(135deg,#7C3AED 0%,#2563EB 100%);box-shadow:0 14px 28px rgba(99,102,241,.24);' }}"
+                                        @disabled(! $cashfreeEnabled)
+                                    >
+                                        <span class="js-button-text">{{ $card['cta'] }}</span>
+                                    </button>
                                 </form>
                             </article>
-                        @empty
-                            <div class="payment-shell-card rounded-[28px] border-dashed px-4 py-8 text-sm text-slate-300 lg:col-span-3">
-                                Coin packs abhi configure nahi hue hain.
-                            </div>
-                        @endforelse
-                    </div>
+                        @endif
+                    @endforeach
                 </div>
-            @endif
+            </div>
+        @endif
+
+        <div class="billing-payment-note">
+            Payments are processed securely on the website. Your access updates automatically after successful payment.
         </div>
     </section>
+
+    @once
+        <script>
+            document.addEventListener('DOMContentLoaded', () => {
+                document.querySelectorAll('.js-checkout-form').forEach((form) => {
+                    form.addEventListener('submit', () => {
+                        const button = form.querySelector('button');
+                        const text = form.querySelector('.js-button-text');
+                        const loadingText = form.dataset.loadingText || 'Opening checkout...';
+
+                        if (!button || button.disabled) {
+                            return;
+                        }
+
+                        button.disabled = true;
+                        if (text) {
+                            text.textContent = loadingText;
+                        } else {
+                            button.textContent = loadingText;
+                        }
+                    }, { once: true });
+                });
+            });
+        </script>
+    @endonce
 </x-dynamic-component>

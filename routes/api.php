@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CommunityController;
+use App\Http\Controllers\Api\GooglePlayBillingController;
 use App\Http\Controllers\Api\MockAttemptController;
 use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
@@ -25,11 +26,17 @@ Route::post('/mobile/password/reset', [AuthController::class, 'resetPasswordWith
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);
+    Route::get('/mobile/google-play/catalog', [GooglePlayBillingController::class, 'catalog']);
+    Route::post('/mobile/google-play/verify', [GooglePlayBillingController::class, 'verify'])->middleware('throttle:12,1');
+    Route::post('/mobile/google-play/sync', [GooglePlayBillingController::class, 'sync'])->middleware('throttle:12,1');
     Route::post('/generate-login-token', [UpgradeAccessController::class, 'store']);
     Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
     Route::get('/user/profile', [StudentApiController::class, 'profile']);
     Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
+    Route::post('/student/profile/verify', [StudentApiController::class, 'verifyProfileUpdate']);
+    Route::post('/student/profile/resend', [StudentApiController::class, 'resendProfileUpdateOtp'])->middleware('throttle:6,1');
     Route::delete('/student/profile', [StudentApiController::class, 'destroyProfile'])->middleware('throttle:2,1');
+    Route::post('/student/profile/delete-request/withdraw', [StudentApiController::class, 'withdrawDeletionRequest'])->middleware('throttle:6,1');
     Route::put('/student/password', [StudentApiController::class, 'updatePassword']);
     Route::get('/doubts', [CommunityController::class, 'index']);
     Route::post('/doubt', [CommunityController::class, 'store'])->middleware('throttle:12,1');
@@ -60,7 +67,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mock-attempts/{mockAttempt}/violation', [MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
 
-    Route::post('/v1/ai/chat', [LegacyViniChatController::class, 'chat']);
+    Route::post('/v1/ai/chat', [LegacyViniChatController::class, 'chat'])->middleware('throttle:vini-chat');
     Route::middleware('throttle:vini-chat')->group(function () {
         Route::post('/vini/chat', [ViniChatController::class, 'store'])->name('api.vini.chat.store');
         Route::get('/vini/chat/status/{id}', [ViniChatStatusController::class, 'show'])->name('api.vini.chat.status');

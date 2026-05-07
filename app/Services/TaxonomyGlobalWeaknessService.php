@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\TaxonomyCategoryPerformance;
 use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
 use App\Models\User;
 use Illuminate\Support\Arr;
@@ -14,6 +15,8 @@ class TaxonomyGlobalWeaknessService
     public function computeForUser(User $user): Collection
     {
         $config = config('global_weakness');
+        $this->purgeNonPrimaryMockAttemptContributions($user);
+
         $categories = TaxonomyCategoryTopic::query()
             ->with('masterTopic.subject')
             ->where('is_active', true)
@@ -96,6 +99,31 @@ class TaxonomyGlobalWeaknessService
         app(TaxonomyCategoryProgressService::class)->sync($user);
 
         return $results;
+    }
+
+    protected function purgeNonPrimaryMockAttemptContributions(User $user): void
+    {
+        $submittedAttempts = TaxonomyMockAttempt::query()
+            ->where('user_id', $user->id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->orderBy('submitted_at')
+            ->orderBy('id')
+            ->get(['id', 'taxonomy_mock_id'])
+            ->groupBy('taxonomy_mock_id');
+
+        $excludedAttemptIds = $submittedAttempts
+            ->flatMap(fn (Collection $attempts) => $attempts->slice(1)->pluck('id'))
+            ->values();
+
+        if ($excludedAttemptIds->isEmpty()) {
+            return;
+        }
+
+        TaxonomyCategoryPerformance::query()
+            ->where('user_id', $user->id)
+            ->whereIn('taxonomy_mock_attempt_id', $excludedAttemptIds->all())
+            ->delete();
     }
 
     protected function decoratePerformances(Collection $performances, Collection $categories, array $config): Collection

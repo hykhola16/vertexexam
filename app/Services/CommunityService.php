@@ -568,6 +568,8 @@ class CommunityService
             'blocked_user_id' => $target->id,
         ]);
 
+        unset($this->blockedUserIdsCache[$user->id]);
+
         return [
             'user_id' => (string) $target->id,
             'name' => $target->name,
@@ -591,6 +593,8 @@ class CommunityService
             ->where('blocker_user_id', $user->id)
             ->where('blocked_user_id', $target->id)
             ->delete();
+
+        unset($this->blockedUserIdsCache[$user->id]);
 
         return [
             'user_id' => (string) $target->id,
@@ -1034,6 +1038,19 @@ class CommunityService
     {
         if ($user->isAdmin()) {
             return true;
+        }
+
+        if ($doubt->relationLoaded('user')) {
+            if ($doubt->user && $doubt->user->status === 'blocked') {
+                return false;
+            }
+        } elseif (
+            User::query()
+                ->whereKey($doubt->user_id)
+                ->where('status', 'blocked')
+                ->exists()
+        ) {
+            return false;
         }
 
         if ($doubt->moderation_status === 'approved' && $doubt->visibility_status === 'public') {

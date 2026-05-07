@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Exam;
 use App\Models\Subscription;
 use App\Models\TaxonomyExam;
-use App\Services\AvatarImageService;
+use App\Services\Payments\GooglePlayBillingService;
+use App\Services\AccountDeletionService;
 use App\Services\Payments\CoinWalletService;
+use App\Services\ProfileUpdateVerificationService;
 use App\Services\StudentDashboardService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -63,14 +65,21 @@ class StudentApiController extends Controller
         ];
     }
 
-    public function profile(Request $request, CoinWalletService $coinWalletService): JsonResponse
+    public function profile(
+        Request $request,
+        CoinWalletService $coinWalletService,
+        AccountDeletionService $accountDeletionService,
+        ProfileUpdateVerificationService $profileUpdateVerificationService,
+        GooglePlayBillingService $googlePlayBillingService,
+    ): JsonResponse
     {
-        $user = $request->user()->load('aiCoinBalance');
-        $activeSubscription = Subscription::query()
+        $googlePlayBillingService->refreshLinkedPurchases($request->user());
+        $user = $request->user()->fresh()->load('aiCoinBalance');
+        $latestSubscription = Subscription::query()
             ->with('pricingPlan')
             ->where('user_id', $user->id)
-            ->where('status', 'active')
-            ->latest('ends_at')
+            ->orderByDesc('ends_at')
+            ->latest('id')
             ->first();
 
         return response()->json([
@@ -81,14 +90,17 @@ class StudentApiController extends Controller
                 'plan_type' => $user->plan_type,
                 'premium_active' => (bool) $user->premium_ends_at && $user->premium_ends_at->isFuture(),
                 'premium_ends_at' => optional($user->premium_ends_at)->toIso8601String(),
+                'account_deletion_request' => $accountDeletionService->payload($accountDeletionService->pendingForUser($user)),
+                'profile_update_verification' => $profileUpdateVerificationService->payload($profileUpdateVerificationService->pendingForUser($user)),
             ],
-            'subscription' => $activeSubscription ? [
-                'id' => $activeSubscription->id,
-                'plan_name' => $activeSubscription->pricingPlan?->name,
-                'billing_cycle' => $activeSubscription->billing_cycle,
-                'status' => $activeSubscription->status,
-                'starts_at' => optional($activeSubscription->starts_at)->toIso8601String(),
-                'ends_at' => optional($activeSubscription->ends_at)->toIso8601String(),
+            'subscription' => $latestSubscription ? [
+                'id' => $latestSubscription->id,
+                'plan_name' => $latestSubscription->pricingPlan?->name,
+                'billing_cycle' => $latestSubscription->billing_cycle,
+                'status' => $latestSubscription->status,
+                'source' => data_get($latestSubscription->meta, 'source'),
+                'starts_at' => optional($latestSubscription->starts_at)->toIso8601String(),
+                'ends_at' => optional($latestSubscription->ends_at)->toIso8601String(),
             ] : null,
             'wallet' => [
                 'coins_balance' => $coinWalletService->balanceFor($user),
@@ -96,10 +108,11 @@ class StudentApiController extends Controller
         ]);
     }
 
-    public function updateProfile(Request $request, AvatarImageService $avatarImageService): JsonResponse
+    public function updateProfile(Request $request, ProfileUpdateVerificationService $profileUpdateVerificationService): JsonResponse
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:25'],
             'state' => ['nullable', 'string', 'max:120'],
             'district' => ['nullable', 'string', 'max:120'],
@@ -126,18 +139,76 @@ class StudentApiController extends Controller
             }
         }
 
-        if ($request->hasFile('avatar')) {
-            $data['avatar_url'] = $avatarImageService->storeUploadedAvatar(
-                $request->file('avatar'),
-                $request->user()->avatar_url
-            );
+        if (filled($data['email'] ?? null) && strcasecmp((string) $data['email'], (string) $request->user()->email) !== 0) {
+            throw ValidationException::withMessages([
+                'email' => 'Email address is locked. Contact support to change it.',
+            ]);
         }
 
-        $request->user()->update($data);
+        $verification = $profileUpdateVerificationService->start(
+            $request->user(),
+            $data,
+            $request->is('api/*') ? 'android_app' : 'student_app',
+            $request->file('avatar')
+        );
 
         return response()->json([
-            'status' => 'saved',
-            'user' => $request->user()->fresh(),
+            'status' => 'otp_sent',
+            'message' => sprintf(
+                'OTP sent to your WhatsApp number %s. Verify it to save your profile changes.',
+                $verification->delivery_destination
+            ),
+            'verification' => $profileUpdateVerificationService->payload($verification),
+        ], 202);
+    }
+
+    public function resendProfileUpdateOtp(Request $request, ProfileUpdateVerificationService $profileUpdateVerificationService): JsonResponse
+    {
+        $verification = $request->validate([
+            'verification_token' => ['required', 'string'],
+        ]);
+
+        $pendingVerification = $profileUpdateVerificationService->pendingForUser($request->user());
+
+        if (! $pendingVerification || $pendingVerification->public_token !== $verification['verification_token']) {
+            throw ValidationException::withMessages([
+                'verification_token' => 'This profile update session is no longer active. Start again.',
+            ]);
+        }
+
+        $resent = $profileUpdateVerificationService->resend($pendingVerification);
+
+        return response()->json([
+            'status' => 'otp_sent',
+            'message' => sprintf(
+                'A fresh OTP has been sent to your WhatsApp number %s.',
+                $resent->delivery_destination
+            ),
+            'verification' => $profileUpdateVerificationService->payload($resent),
+        ]);
+    }
+
+    public function verifyProfileUpdate(Request $request, ProfileUpdateVerificationService $profileUpdateVerificationService): JsonResponse
+    {
+        $data = $request->validate([
+            'verification_token' => ['required', 'string'],
+            'otp' => ['required', 'digits:6'],
+        ]);
+
+        $pendingVerification = $profileUpdateVerificationService->pendingForUser($request->user());
+
+        if (! $pendingVerification || $pendingVerification->public_token !== $data['verification_token']) {
+            throw ValidationException::withMessages([
+                'verification_token' => 'This profile update session is no longer active. Start again.',
+            ]);
+        }
+
+        $user = $profileUpdateVerificationService->verify($pendingVerification, $data['otp']);
+
+        return response()->json([
+            'status' => 'verified',
+            'message' => 'Profile updated successfully.',
+            'user' => $user,
         ]);
     }
 
@@ -164,16 +235,8 @@ class StudentApiController extends Controller
         ]);
     }
 
-    public function destroyProfile(Request $request): JsonResponse
+    public function destroyProfile(Request $request, AccountDeletionService $accountDeletionService): JsonResponse
     {
-        $data = $request->validate([
-            'current_password' => ['required', 'current_password'],
-            'confirmation' => ['required', 'in:DELETE'],
-        ], [
-            'current_password.current_password' => 'Your current password is incorrect.',
-            'confirmation.in' => 'Type DELETE to confirm account deletion.',
-        ]);
-
         $user = $request->user();
 
         if (! $user) {
@@ -182,12 +245,45 @@ class StudentApiController extends Controller
             ]);
         }
 
-        $user->currentAccessToken()?->delete();
-        $user->delete();
+        $existingRequest = $accountDeletionService->pendingForUser($user);
+        if ($existingRequest) {
+            return response()->json([
+                'status' => 'scheduled',
+                'message' => 'Your account deletion is already scheduled. You can still withdraw this request before it is processed.',
+                'deletion_request' => $accountDeletionService->payload($existingRequest),
+            ]);
+        }
+
+        $data = $request->validate([
+            'current_password' => ['required', 'current_password'],
+            'confirmation' => ['required', 'in:DELETE'],
+        ], [
+            'current_password.current_password' => 'Your current password is incorrect.',
+            'confirmation.in' => 'Type DELETE to confirm account deletion.',
+        ]);
+
+        $scheduledRequest = $accountDeletionService->request($user, $request->is('api/*') ? 'android_app' : 'student_app', [
+            'guard' => $request->is('api/*') ? 'sanctum' : 'web',
+        ]);
 
         return response()->json([
-            'status' => 'deleted',
-            'message' => 'Your account has been deleted successfully.',
+            'status' => 'scheduled',
+            'message' => sprintf(
+                'Your account will be deleted after %s. You can withdraw this request anytime before then.',
+                optional($scheduledRequest->scheduled_for)->toFormattedDateString()
+            ),
+            'deletion_request' => $accountDeletionService->payload($scheduledRequest),
+        ]);
+    }
+
+    public function withdrawDeletionRequest(Request $request, AccountDeletionService $accountDeletionService): JsonResponse
+    {
+        $withdrawnRequest = $accountDeletionService->withdraw($request->user());
+
+        return response()->json([
+            'status' => 'withdrawn',
+            'message' => 'Your account deletion request has been withdrawn.',
+            'deletion_request' => $accountDeletionService->payload($withdrawnRequest),
         ]);
     }
 }

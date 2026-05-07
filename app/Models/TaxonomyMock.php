@@ -74,11 +74,12 @@ class TaxonomyMock extends Model
     {
         $summary = $this->summary_payload ?? [];
         $builder = $this->builder_payload ?? [];
-        $isHsscGroupD = (string) ($this->exam?->slug ?? '') === 'hssc-group-d';
-        $markPerQuestion = $isHsscGroupD ? 1.0 : (float) data_get($summary, 'mark_per_question', 4);
-        $negativeMarkEnabled = $isHsscGroupD ? false : (bool) data_get($summary, 'negative_mark_enabled', true);
-        $negativeMark = $isHsscGroupD ? 0.0 : (float) data_get($summary, 'negative_mark', 1);
-        $unselectedPenalty = $isHsscGroupD ? 1.0 : (float) data_get($summary, 'unselected_penalty', 0);
+        $isPyq = (bool) data_get($summary, 'is_pyq', false) || (string) data_get($builder, 'import_mode', '') === 'pyq' || (string) $this->mock_type === 'pyq';
+        $useFixedHsscRules = (string) ($this->exam?->slug ?? '') === 'hssc-group-d' && ! $isPyq;
+        $markPerQuestion = $useFixedHsscRules ? 1.0 : (float) data_get($summary, 'mark_per_question', 4);
+        $negativeMarkEnabled = $useFixedHsscRules ? false : (bool) data_get($summary, 'negative_mark_enabled', true);
+        $negativeMark = $useFixedHsscRules ? 0.0 : (float) data_get($summary, 'negative_mark', 1);
+        $unselectedPenalty = $useFixedHsscRules ? 1.0 : (float) data_get($summary, 'unselected_penalty', 0);
 
         return [
             'generated_type' => (string) ($this->mock_type ?? ''),
@@ -89,9 +90,10 @@ class TaxonomyMock extends Model
             'negative_mark' => $negativeMark,
             'negative_mark_enabled' => $negativeMarkEnabled,
             'unselected_penalty' => $unselectedPenalty,
-            'scoring_rule' => (string) data_get($summary, 'scoring_rule', $isHsscGroupD ? 'hssc_group_d_fixed' : 'standard'),
+            'scoring_rule' => (string) data_get($summary, 'scoring_rule', $useFixedHsscRules ? 'hssc_group_d_fixed' : 'standard'),
             'force_all_answered' => (bool) data_get($summary, 'force_all_answered', false),
             'diagnostic' => (bool) data_get($builder, 'is_diagnostic', false),
+            'is_pyq' => $isPyq,
         ];
     }
 
@@ -101,6 +103,7 @@ class TaxonomyMock extends Model
             'full' => 'full',
             'subject' => 'sectional',
             'topic' => 'sectional',
+            'pyq' => 'pyq',
             default => 'sectional',
         };
     }

@@ -32,7 +32,7 @@
                     @php
                         $items = [
                             ['route' => 'admin.dashboard', 'label' => 'Dashboard', 'active' => 'admin.dashboard'],
-                            ['route' => 'admin.exams.index', 'label' => 'Exam Management', 'active' => 'admin.exams.*'],
+                            ['route' => 'admin.exams.index', 'label' => 'Legacy Exams (V1)', 'active' => 'admin.exams.*'],
                             ['route' => 'admin.questions.index', 'label' => 'Question Bank', 'active' => 'admin.questions.*'],
                             ['route' => 'admin.taxonomy.dashboard', 'label' => 'Taxonomy V2', 'active' => 'admin.taxonomy.*'],
                             ['route' => 'admin.taxonomy.exams.index', 'label' => 'V2 Exams', 'active' => 'admin.taxonomy.exams.*'],
@@ -43,6 +43,7 @@
                             ['route' => 'admin.taxonomy.questions.bulk.index', 'label' => 'V2 Bulk Questions', 'active' => 'admin.taxonomy.questions.bulk.*'],
                             ['route' => 'admin.taxonomy.mocks.index', 'label' => 'V2 Mock Builder', 'active' => 'admin.taxonomy.mocks.index|admin.taxonomy.mocks.edit|admin.taxonomy.mocks.store|admin.taxonomy.mocks.update'],
                             ['route' => 'admin.taxonomy.mocks.registry', 'label' => 'V2 Mock List', 'active' => 'admin.taxonomy.mocks.registry|admin.taxonomy.mocks.show'],
+                            ['route' => 'admin.footer-section.index', 'label' => 'Footer Section', 'active' => 'admin.footer-section.*'],
                             ['route' => 'admin.students.index', 'label' => 'Students', 'active' => 'admin.students.*'],
                             ['route' => 'admin.community.index', 'label' => 'Community', 'active' => 'admin.community.*'],
                             ['route' => 'admin.pricing.index', 'label' => 'Pricing', 'active' => 'admin.pricing.*'],

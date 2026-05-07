@@ -67,7 +67,9 @@
                                 </div>
                                 <div class="rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3">
                                     <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Order Mode</p>
-                                    <p class="mt-2 text-sm text-white">{{ $mock->order_mode === 'subject_ordered' ? 'Subject-wise Order' : 'Random Shuffle' }}</p>
+                                    <p class="mt-2 text-sm text-white">
+                                        {{ $mock->order_mode === 'fixed' ? 'Fixed Paper Order' : ($mock->order_mode === 'subject_ordered' ? 'Subject-wise Order' : 'Random Shuffle') }}
+                                    </p>
                                 </div>
                             </div>
 
@@ -85,7 +87,11 @@
 
                             <div class="mt-5 flex flex-wrap gap-3">
                                 <a href="{{ route('admin.taxonomy.mocks.show', $mock) }}" class="primary-cta">Preview Questions</a>
-                                <a href="{{ route('admin.taxonomy.mocks.edit', $mock) }}" class="secondary-cta">Edit Mock</a>
+                                @if ($mock->mock_type !== 'pyq')
+                                    <a href="{{ route('admin.taxonomy.mocks.edit', $mock) }}" class="secondary-cta">Edit Mock</a>
+                                @else
+                                    <span class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300">PYQ mocks stay locked to bulk-import order.</span>
+                                @endif
                                 <span class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300">{{ $mock->mock_questions_count }} pulled questions</span>
                             </div>
                         </article>

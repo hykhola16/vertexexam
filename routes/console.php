@@ -3,6 +3,7 @@
 use App\Models\User;
 use App\Models\WhatsAppLog;
 use App\Console\Commands\BuildViniWeeklyInsightsCommand;
+use App\Console\Commands\ProcessAccountDeletionRequestsCommand;
 use App\Console\Commands\RefillViniCreditsCommand;
 use App\Services\CoverageGapService;
 use App\Services\GlobalWeaknessService;
@@ -328,5 +329,6 @@ Artisan::command('whatsapp:diagnose {provider=msg91}', function (string $provide
 })->purpose('Diagnose Laravel-to-provider network connectivity for WhatsApp integrations');
 
 Schedule::command(\App\Console\Commands\CheckSystemHealthCommand::class)->everyMinute();
+Schedule::command(ProcessAccountDeletionRequestsCommand::class)->hourly();
 Schedule::command(RefillViniCreditsCommand::class)->monthlyOn(1, '01:00');
 Schedule::command(BuildViniWeeklyInsightsCommand::class)->weeklyOn(1, '02:00');

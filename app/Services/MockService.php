@@ -28,6 +28,19 @@ class MockService
             throw ValidationException::withMessages(['plan' => $guard['message']]);
         }
 
+        $submittedAttemptsCount = TaxonomyMockAttempt::query()
+            ->where('user_id', $user->id)
+            ->where('taxonomy_mock_id', $mockTest->id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->count();
+
+        if ($submittedAttemptsCount >= 2) {
+            throw ValidationException::withMessages([
+                'attempt' => 'You can take this mock a maximum of 2 times. Review Attempt 1 and Attempt 2 from the result screen.',
+            ]);
+        }
+
         $attempt = TaxonomyMockAttempt::query()->create([
             'taxonomy_mock_id' => $mockTest->id,
             'user_id' => $user->id,
@@ -52,6 +65,18 @@ class MockService
 
         if ($attempt->status === 'submitted' && ! $this->hasWeaknessAnalysis($attempt)) {
             $this->refreshSubmittedAttempt($attempt->fresh());
+            $attempt = $attempt->fresh();
+        }
+
+        if (
+            $attempt->status === 'submitted'
+            && (
+                $attempt->rank === null
+                || $attempt->percentile === null
+                || data_get($attempt->analysis, 'ui.total_candidates') === null
+            )
+        ) {
+            $this->syncPublishedResultStandings($attempt->fresh(['mockTest', 'user']));
             $attempt = $attempt->fresh();
         }
 
@@ -180,6 +205,16 @@ class MockService
         return $this->load($attempt->fresh());
     }
 
+    public function refreshPublishedStandings(TaxonomyMockAttempt $attempt): void
+    {
+        $attempt = $attempt->fresh();
+        if ($attempt->status !== 'submitted' || ! $attempt->submitted_at) {
+            return;
+        }
+
+        $this->syncPublishedResultStandings($attempt);
+    }
+
     public function submit(TaxonomyMockAttempt $attempt): array
     {
         $attempt = $attempt->fresh();
@@ -201,7 +236,9 @@ class MockService
             'analysis' => $compiled['analysis'],
         ]);
 
-        $this->syncWeaknessArtifacts($attempt->fresh(['mockTest', 'user']), $compiled['analysis']);
+        $freshAttempt = $attempt->fresh(['mockTest', 'user']);
+        $this->syncWeaknessArtifacts($freshAttempt, $compiled['analysis']);
+        $this->syncPublishedResultStandings($freshAttempt);
 
         return $this->load($attempt->fresh());
     }
@@ -219,7 +256,9 @@ class MockService
             'analysis' => $compiled['analysis'],
         ]);
 
-        $this->syncWeaknessArtifacts($attempt->fresh(['mockTest', 'user']), $compiled['analysis']);
+        $freshAttempt = $attempt->fresh(['mockTest', 'user']);
+        $this->syncWeaknessArtifacts($freshAttempt, $compiled['analysis']);
+        $this->syncPublishedResultStandings($freshAttempt);
     }
 
     protected function compileSubmittedAttempt(TaxonomyMockAttempt $attempt): array
@@ -254,7 +293,7 @@ class MockService
         float $negativeMark,
         float $unselectedPenalty
     ): int {
-        if ((string) ($attempt->mockTest?->exam?->slug ?? '') === 'hssc-group-d') {
+        if ((string) data_get($attempt->mockTest?->meta ?? [], 'scoring_rule', '') === 'hssc_group_d_fixed') {
             return (int) round($correct - $skipped);
         }
 
@@ -273,11 +312,142 @@ class MockService
 
     protected function syncWeaknessArtifacts(TaxonomyMockAttempt $attempt, array $analysis): void
     {
-        app(TaxonomyCategoryPerformanceService::class)->syncForAttempt($attempt, $analysis);
+        if ($this->isPrimaryWeaknessAttempt($attempt)) {
+            app(TaxonomyCategoryPerformanceService::class)->syncForAttempt($attempt, $analysis);
+        }
+
         app(TaxonomyGlobalWeaknessService::class)->computeForUser($attempt->user);
     }
 
-    protected function serializeAttempt(TaxonomyMockAttempt $attempt): array
+    protected function syncPublishedResultStandings(TaxonomyMockAttempt $anchorAttempt): void
+    {
+        $submittedAttempts = TaxonomyMockAttempt::query()
+            ->where('taxonomy_mock_id', $anchorAttempt->taxonomy_mock_id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->orderBy('user_id')
+            ->orderBy('submitted_at')
+            ->orderBy('id')
+            ->get();
+
+        if ($submittedAttempts->isEmpty()) {
+            return;
+        }
+
+        $attemptNumbers = [];
+        foreach ($submittedAttempts->groupBy('user_id') as $group) {
+            foreach ($group->values() as $index => $attempt) {
+                $attemptNumbers[(int) $attempt->id] = $index + 1;
+            }
+        }
+
+        foreach ([1, 2] as $attemptNumber) {
+            $bucketAttempts = $submittedAttempts
+                ->filter(fn (TaxonomyMockAttempt $attempt) => ($attemptNumbers[(int) $attempt->id] ?? null) === $attemptNumber)
+                ->sort(function (TaxonomyMockAttempt $left, TaxonomyMockAttempt $right) {
+                    $scoreCompare = ((float) $right->score) <=> ((float) $left->score);
+                    if ($scoreCompare !== 0) {
+                        return $scoreCompare;
+                    }
+
+                    $accuracyCompare = ((float) $right->accuracy) <=> ((float) $left->accuracy);
+                    if ($accuracyCompare !== 0) {
+                        return $accuracyCompare;
+                    }
+
+                    $timeCompare = ((int) $left->time_spent_seconds) <=> ((int) $right->time_spent_seconds);
+                    if ($timeCompare !== 0) {
+                        return $timeCompare;
+                    }
+
+                    $submittedCompare = ($left->submitted_at?->timestamp ?? 0) <=> ($right->submitted_at?->timestamp ?? 0);
+                    if ($submittedCompare !== 0) {
+                        return $submittedCompare;
+                    }
+
+                    return ((int) $left->id) <=> ((int) $right->id);
+                })
+                ->values();
+
+            $totalCandidates = $bucketAttempts->count();
+            if ($totalCandidates === 0) {
+                continue;
+            }
+
+            foreach ($bucketAttempts as $index => $attempt) {
+                $rank = $index + 1;
+                $percentile = $this->resolvePublishedPercentile($rank, $totalCandidates);
+                $analysis = is_array($attempt->analysis) ? $attempt->analysis : [];
+                data_set($analysis, 'ui.total_candidates', $totalCandidates);
+                data_set($analysis, 'ui.published_attempt_number', $attemptNumber);
+
+                TaxonomyMockAttempt::query()
+                    ->whereKey($attempt->id)
+                    ->update([
+                        'rank' => $rank,
+                        'percentile' => $percentile,
+                        'analysis' => $analysis,
+                    ]);
+            }
+        }
+
+        $unpublishedAttemptIds = collect($attemptNumbers)
+            ->filter(fn (int $attemptNumber) => $attemptNumber > 2)
+            ->keys()
+            ->map(fn ($id) => (int) $id)
+            ->values();
+
+        if ($unpublishedAttemptIds->isEmpty()) {
+            return;
+        }
+
+        $unpublishedAttempts = TaxonomyMockAttempt::query()
+            ->whereIn('id', $unpublishedAttemptIds->all())
+            ->get();
+
+        foreach ($unpublishedAttempts as $attempt) {
+            $analysis = is_array($attempt->analysis) ? $attempt->analysis : [];
+            data_set($analysis, 'ui.total_candidates', null);
+            data_set($analysis, 'ui.published_attempt_number', null);
+
+            TaxonomyMockAttempt::query()
+                ->whereKey($attempt->id)
+                ->update([
+                    'rank' => null,
+                    'percentile' => null,
+                    'analysis' => $analysis,
+                ]);
+        }
+    }
+
+    protected function resolvePublishedPercentile(int $rank, int $totalCandidates): float
+    {
+        if ($totalCandidates <= 1) {
+            return 100.0;
+        }
+
+        return round((($totalCandidates - $rank) / ($totalCandidates - 1)) * 100, 1);
+    }
+
+    protected function isPrimaryWeaknessAttempt(TaxonomyMockAttempt $attempt): bool
+    {
+        if ($attempt->status !== 'submitted' || ! $attempt->submitted_at) {
+            return false;
+        }
+
+        $firstSubmittedAttemptId = TaxonomyMockAttempt::query()
+            ->where('user_id', $attempt->user_id)
+            ->where('taxonomy_mock_id', $attempt->taxonomy_mock_id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->orderBy('submitted_at')
+            ->orderBy('id')
+            ->value('id');
+
+        return (int) $firstSubmittedAttemptId === (int) $attempt->id;
+    }
+
+    protected function serializeAttempt(TaxonomyMockAttempt $attempt, bool $includeSwitchPayloads = true): array
     {
         $attempt->loadMissing([
             'mockTest.exam',
@@ -288,10 +458,17 @@ class MockService
         $isReviewMode = $attempt->status === 'submitted';
         $viewService = app(TaxonomyQuestionViewService::class);
         $language = $attempt->user?->preferred_language ?: 'english';
+        $attemptContext = $this->buildAttemptContext($attempt);
 
-        return array_merge($attempt->toArray(), [
+        $payload = array_merge($attempt->toArray(), [
             'mock_test_id' => $attempt->taxonomy_mock_id,
             'mock_test' => $attempt->mockTest?->toArray(),
+            'attempt_number' => $attemptContext['attempt_number'],
+            'attempt_label' => $attemptContext['attempt_label'],
+            'attempt_switcher' => $attemptContext['attempt_switcher'],
+            'can_reattempt' => $attemptContext['can_reattempt'],
+            'attempt_limit' => $attemptContext['attempt_limit'],
+            'total_candidates' => data_get($attempt->analysis, 'ui.total_candidates'),
             'answers' => $attempt->answers
                 ->sortBy('position')
                 ->values()
@@ -310,5 +487,103 @@ class MockService
                 })
                 ->all(),
         ]);
+
+        if ($includeSwitchPayloads && $attempt->status === 'submitted') {
+            $payload['attempt_switch_payloads'] = $this->buildAttemptSwitchPayloads($attempt);
+        }
+
+        return $payload;
+    }
+
+    protected function buildAttemptContext(TaxonomyMockAttempt $attempt): array
+    {
+        $submittedAttempts = TaxonomyMockAttempt::query()
+            ->where('user_id', $attempt->user_id)
+            ->where('taxonomy_mock_id', $attempt->taxonomy_mock_id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->orderBy('submitted_at')
+            ->orderBy('id')
+            ->get()
+            ->values();
+
+        $actualSubmittedCount = $submittedAttempts->count();
+        $publishedSubmittedWindow = $submittedAttempts->take(2)->values();
+        $attemptIndex = $publishedSubmittedWindow->search(fn (TaxonomyMockAttempt $candidate) => (int) $candidate->id === (int) $attempt->id);
+        $attemptNumber = $attemptIndex !== false ? $attemptIndex + 1 : null;
+        $attemptLabel = $publishedSubmittedWindow->count() > 1 && $attemptNumber !== null
+            ? 'Attempt '.$attemptNumber
+            : null;
+        $switcherItems = collect([0, 1])->map(function (int $slot) use ($publishedSubmittedWindow, $attempt) {
+            /** @var TaxonomyMockAttempt|null $linkedAttempt */
+            $linkedAttempt = $publishedSubmittedWindow->get($slot);
+
+            return [
+                'attempt_number' => $slot + 1,
+                'label' => 'Attempt '.($slot + 1),
+                'attempt_id' => $linkedAttempt?->id,
+                'active' => $linkedAttempt ? (int) $linkedAttempt->id === (int) $attempt->id : false,
+                'disabled' => $linkedAttempt === null,
+                'submitted_at' => optional($linkedAttempt?->submitted_at)->toIso8601String(),
+                'score_percent' => $linkedAttempt ? $this->resolveAttemptScorePercent($linkedAttempt) : null,
+            ];
+        })->values()->all();
+
+        return [
+            'attempt_number' => $attemptNumber,
+            'attempt_label' => $attemptLabel,
+            'attempt_switcher' => $switcherItems,
+            'can_reattempt' => $actualSubmittedCount < 2,
+            'attempt_limit' => [
+                'max_attempts' => 2,
+                'submitted_count' => $actualSubmittedCount,
+            ],
+        ];
+    }
+
+    protected function buildAttemptSwitchPayloads(TaxonomyMockAttempt $attempt): array
+    {
+        $submittedAttempts = TaxonomyMockAttempt::query()
+            ->where('user_id', $attempt->user_id)
+            ->where('taxonomy_mock_id', $attempt->taxonomy_mock_id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->orderBy('submitted_at')
+            ->orderBy('id')
+            ->get()
+            ->values();
+
+        $publishedSubmittedWindow = $submittedAttempts->take(2)->values();
+
+        return $publishedSubmittedWindow
+            ->mapWithKeys(fn (TaxonomyMockAttempt $linkedAttempt) => [
+                (string) $linkedAttempt->id => $this->serializeAttempt($linkedAttempt->fresh(), false),
+            ])
+            ->all();
+    }
+
+    protected function resolveAttemptScorePercent(TaxonomyMockAttempt $attempt): ?float
+    {
+        if ($attempt->accuracy !== null) {
+            return round((float) $attempt->accuracy, 1);
+        }
+
+        $instructionSnapshot = $attempt->instruction_snapshot;
+        $markPerQuestion = (float) ($instructionSnapshot['mark_per_question'] ?? 0);
+        $questionCount = (int) ($instructionSnapshot['question_count'] ?? 0);
+        $totalMarks = $markPerQuestion > 0 && $questionCount > 0
+            ? ($markPerQuestion * $questionCount)
+            : 0;
+
+        if ($totalMarks > 0) {
+            return round((((float) ($attempt->score ?? 0)) / $totalMarks) * 100, 1);
+        }
+
+        $attempted = (int) (($attempt->correct_count ?? 0) + ($attempt->wrong_count ?? 0));
+        if ($attempted > 0) {
+            return round((((int) ($attempt->correct_count ?? 0)) / $attempted) * 100, 1);
+        }
+
+        return null;
     }
 }

@@ -14,9 +14,12 @@
     </head>
     <body class="admin-shell">
         @php
+            $pendingAccountDeletionCount = \App\Models\AccountDeletionRequest::query()
+                ->where('status', 'pending')
+                ->count();
             $items = [
                 ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
-                ['route' => 'admin.exams.index', 'active' => 'admin.exams.*|admin.subjects.*', 'label' => 'Exam Management'],
+                ['route' => 'admin.exams.index', 'active' => 'admin.exams.*|admin.subjects.*', 'label' => 'Legacy Exams (V1)'],
                 ['route' => 'admin.topics.index', 'active' => 'admin.topics.*', 'label' => 'Topics'],
                 ['route' => 'admin.questions.index', 'active' => 'admin.questions.*', 'label' => 'Question Bank'],
                 ['route' => 'admin.taxonomy.dashboard', 'active' => 'admin.taxonomy.*', 'label' => 'Taxonomy V2'],
@@ -28,8 +31,10 @@
                 ['route' => 'admin.taxonomy.questions.bulk.index', 'active' => 'admin.taxonomy.questions.bulk.*', 'label' => 'V2 Bulk Questions'],
                 ['route' => 'admin.taxonomy.mocks.index', 'active' => 'admin.taxonomy.mocks.index|admin.taxonomy.mocks.edit|admin.taxonomy.mocks.store|admin.taxonomy.mocks.update', 'label' => 'V2 Mock Builder'],
                 ['route' => 'admin.taxonomy.mocks.registry', 'active' => 'admin.taxonomy.mocks.registry|admin.taxonomy.mocks.show', 'label' => 'V2 Mock List'],
+                ['route' => 'admin.footer-section.index', 'active' => 'admin.footer-section.*', 'label' => 'Footer Section'],
                 ['route' => 'admin.question-imports.index', 'active' => 'admin.question-imports.*', 'label' => 'Bulk Question Upload'],
                 ['route' => 'admin.students.index', 'active' => 'admin.students.*', 'label' => 'Students'],
+                ['route' => 'admin.account-deletions.index', 'active' => 'admin.account-deletions.*', 'label' => 'Account Deletions', 'badge' => $pendingAccountDeletionCount > 0 ? $pendingAccountDeletionCount : null],
                 ['route' => 'admin.mail.index', 'active' => 'admin.mail.*', 'label' => 'Mail'],
                 ['route' => 'admin.notifications.index', 'active' => 'admin.notifications.*', 'label' => 'Notifications'],
                 ['route' => 'admin.community.index', 'active' => 'admin.community.*', 'label' => 'Community'],
@@ -70,7 +75,12 @@
                             }
                         @endphp
                         <a href="{{ route($item['route']) }}" class="block rounded-2xl px-4 py-3 {{ $isActive ? 'bg-orange-500 text-white' : 'bg-white/5 text-slate-200 hover:bg-white/10' }}">
-                            {{ $item['label'] }}
+                            <span class="flex items-center justify-between gap-3">
+                                <span>{{ $item['label'] }}</span>
+                                @if (!empty($item['badge']))
+                                    <span class="rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">{{ $item['badge'] }}</span>
+                                @endif
+                            </span>
                         </a>
                     @endforeach
                 </nav>
@@ -102,7 +112,7 @@
                                 }
                             @endphp
                             <a href="{{ route($item['route']) }}" class="admin-top-nav__link {{ $isActive ? 'admin-top-nav__link--active' : '' }}">
-                                {{ $item['label'] }}
+                                {{ $item['label'] }}@if (!empty($item['badge'])) ({{ $item['badge'] }}) @endif
                             </a>
                         @endforeach
                     </nav>

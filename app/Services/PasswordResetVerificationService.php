@@ -27,16 +27,9 @@ class PasswordResetVerificationService
     ) {
     }
 
-    public function start(string $email): array
+    public function start(string $identifier): array
     {
-        $normalizedEmail = Str::lower(trim($email));
-        $user = User::query()->where('email', $normalizedEmail)->first();
-
-        if (! $user) {
-            throw ValidationException::withMessages([
-                'email' => 'No account found with this email address.',
-            ]);
-        }
+        $user = $this->userForIdentifier($identifier);
 
         $this->ensureDestinationAvailable($user);
 
@@ -59,6 +52,37 @@ class PasswordResetVerificationService
         $this->dispatchOtp($verification, $user);
 
         return $this->payload($verification->fresh());
+    }
+
+    public function userForIdentifier(string $identifier): User
+    {
+        $normalized = trim($identifier);
+
+        if ($this->looksLikePhoneIdentifier($normalized)) {
+            $user = User::query()
+                ->where('phone', $this->normalizePhoneIdentifier($normalized))
+                ->first();
+
+            if (! $user) {
+                throw ValidationException::withMessages([
+                    'identifier' => 'No account found with this mobile number.',
+                ]);
+            }
+
+            return $user;
+        }
+
+        $user = User::query()
+            ->where('email', Str::lower($normalized))
+            ->first();
+
+        if (! $user) {
+            throw ValidationException::withMessages([
+                'identifier' => 'No account found with this email address.',
+            ]);
+        }
+
+        return $user;
     }
 
     public function resend(PasswordResetVerification $verification): array
@@ -269,6 +293,32 @@ class PasswordResetVerificationService
     protected function generateOtp(): string
     {
         return str_pad((string) random_int(0, 999999), self::OTP_LENGTH, '0', STR_PAD_LEFT);
+    }
+
+    protected function looksLikePhoneIdentifier(string $identifier): bool
+    {
+        if (str_contains($identifier, '@')) {
+            return false;
+        }
+
+        $digits = preg_replace('/\D+/', '', $identifier);
+
+        return in_array(strlen($digits), [10, 11, 12], true);
+    }
+
+    protected function normalizePhoneIdentifier(string $identifier): string
+    {
+        $digits = preg_replace('/\D+/', '', $identifier);
+
+        if (strlen($digits) === 12 && str_starts_with($digits, '91')) {
+            return substr($digits, 2);
+        }
+
+        if (strlen($digits) === 11 && str_starts_with($digits, '0')) {
+            return substr($digits, 1);
+        }
+
+        return $digits;
     }
 
     protected function remainingWholeSeconds(?\DateTimeInterface $target): int

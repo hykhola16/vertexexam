@@ -50,6 +50,7 @@ import {
     Sun,
     Target,
     TimerReset,
+    Trash2,
     Trophy,
     TrendingDown,
     TrendingUp,
@@ -93,6 +94,7 @@ import {
     submitMock,
     generateViniSessionId,
     sendAiMessage,
+    requestAccountDeletion,
     toggleCommunityDownvote,
     toggleCommunityUpvote,
     toggleSolved,
@@ -100,7 +102,10 @@ import {
     updateReply,
     updateStudentPassword,
     updateProfile,
+    verifyProfileUpdate,
+    resendProfileUpdateOtp,
     logoutStudent,
+    withdrawAccountDeletionRequest,
 } from './services/student-api';
 
 const navItems = [
@@ -427,6 +432,14 @@ function StudentApp() {
         setBusy(true);
         try {
             setMockSubmittedView(view || 'result');
+            const cachedAttempt = mockAttemptRef.current?.attempt_switch_payloads?.[String(attemptId)] || null;
+            if (cachedAttempt) {
+                setMockAttempt({
+                    ...cachedAttempt,
+                    attempt_switch_payloads: mockAttemptRef.current?.attempt_switch_payloads || cachedAttempt.attempt_switch_payloads || {},
+                });
+            }
+
             setMockAttempt(await loadMockAttempt(attemptId));
         } catch (error) {
             setNotice(error?.response?.data?.message || 'Completed mock could not be opened.');
@@ -1027,6 +1040,9 @@ function formatRelativeTime(timestamp) {
 }
 
 function toFiniteNumber(value, fallback = null) {
+    if (value === null || value === undefined || value === '') {
+        return fallback;
+    }
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
 }
@@ -1103,8 +1119,18 @@ function getAttemptStatusLabel(scorePercent, delta) {
     return { label: 'Stable', tone: 'warning', icon: 'remove-outline' };
 }
 
-function getBackendAttemptStatusLabel(label) {
-    const normalized = String(label || '').trim().toLowerCase();
+function getBackendAttemptStatusLabel(trendOrLabel, payload = null) {
+    const trendPayload = payload || (trendOrLabel && typeof trendOrLabel === 'object' ? trendOrLabel : null);
+
+    if (trendPayload?.label) {
+        return {
+            label: trendPayload.label,
+            tone: trendPayload.tone || 'neutral',
+            icon: trendPayload.icon || 'remove-outline',
+        };
+    }
+
+    const normalized = String(trendOrLabel || '').trim().toLowerCase();
 
     if (normalized === 'improving') {
         return { label: 'Improving', tone: 'success', icon: 'trending-up-outline' };
@@ -1116,6 +1142,10 @@ function getBackendAttemptStatusLabel(label) {
 
     if (normalized === 'stable') {
         return { label: 'Stable', tone: 'warning', icon: 'remove-outline' };
+    }
+
+    if (normalized === 'building') {
+        return { label: 'Building', tone: 'neutral', icon: 'remove-outline' };
     }
 
     return null;
@@ -1368,9 +1398,17 @@ function AppScaffold(props) {
 
         if (item.action_type === 'submitted_mock' && item.payload?.submitted_attempt_id) {
             if (action === 'reattempt' && item.payload?.mock_id) {
-                await onAction(async () => {
-                    setMockSubmittedView('result');
-                    setMockAttempt(await startMock(item.payload.mock_id));
+                if (item.can_reattempt === false) {
+                    setNotice('This mock already has 2 submitted attempts. Review Attempt 1 and Attempt 2 from the result screen.');
+                    return;
+                }
+
+                setMockSubmittedView('result');
+                setMockAttempt(null);
+                setMockIntroError('');
+                setMockIntro({
+                    ...item,
+                    action_type: 'mock',
                 });
                 navigate('/mock?view=full');
                 return;
@@ -1415,6 +1453,27 @@ function AppScaffold(props) {
         }
 
         navigate('/practice');
+    };
+
+    const buildMockIntroItemFromAttempt = (attempt) => {
+        if (!attempt) {
+            return null;
+        }
+
+        const mockId = attempt?.mock_test?.id || attempt?.mock_test_id || attempt?.payload?.mock_id || null;
+        if (!mockId) {
+            return null;
+        }
+
+        return {
+            action_type: 'mock',
+            payload: { mock_id: mockId },
+            title: attempt?.mock_test?.name || attempt?.title || 'Mock Test',
+            exam: attempt?.mock_test?.exam?.name || attempt?.instruction_snapshot?.exam || '',
+            question_count: attempt?.instruction_snapshot?.question_count || attempt?.question_count || attempt?.mock_test?.question_count || 0,
+            duration: attempt?.instruction_snapshot?.duration_minutes || attempt?.duration || attempt?.mock_test?.duration_minutes || 0,
+            instruction_snapshot: attempt?.instruction_snapshot || {},
+        };
     };
 
     const openUpgradePortal = (notice = '') => {
@@ -1531,13 +1590,22 @@ function AppScaffold(props) {
                             onOpenSubmittedAttempt={onOpenSubmittedAttempt}
                             onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
                             onOpenUpgrade={(notice) => openUpgradePortal(notice)}
-                            onReattemptMock={(item) => onAction(async () => {
+                            onReattemptMock={(item) => {
                                 if (!item?.payload?.mock_id) {
                                     return;
                                 }
+                                if (item?.can_reattempt === false) {
+                                    setNotice('This mock already has 2 submitted attempts. Review Attempt 1 and Attempt 2 from the result screen.');
+                                    return;
+                                }
                                 setMockSubmittedView('result');
-                                setMockAttempt(await startMock(item.payload.mock_id));
-                            })}
+                                setMockAttempt(null);
+                                setMockIntroError('');
+                                setMockIntro({
+                                    ...item,
+                                    action_type: 'mock',
+                                });
+                            }}
                         />
                     } />
                     <Route path="/revision" element={
@@ -1562,13 +1630,33 @@ function AppScaffold(props) {
                             onToggleTheme={onToggleTheme}
                             onOpenUpgrade={(notice) => openUpgradePortal(notice)}
                             onSave={async (payload, options = {}) => {
-                                await updateProfile(payload, {
+                                return updateProfile(payload, {
                                     onUploadProgress: options.onProgress,
                                 });
-                                return refreshBootstrap(true);
+                            }}
+                            onVerifyProfileUpdate={async (payload) => {
+                                await verifyProfileUpdate(payload);
+                                const refreshed = await refreshBootstrap(true);
+                                return {
+                                    message: 'Profile updated successfully.',
+                                    bootstrap: refreshed,
+                                };
+                            }}
+                            onResendProfileUpdateOtp={async (payload) => {
+                                return resendProfileUpdateOtp(payload);
                             }}
                             onChangePassword={async (payload) => {
                                 await updateStudentPassword(payload);
+                            }}
+                            onRequestAccountDeletion={async (payload) => {
+                                const response = await requestAccountDeletion(payload);
+                                await refreshBootstrap(true);
+                                return response;
+                            }}
+                            onWithdrawAccountDeletion={async () => {
+                                const response = await withdrawAccountDeletionRequest();
+                                await refreshBootstrap(true);
+                                return response;
                             }}
                             onLogout={async () => {
                                 await logoutStudent();
@@ -1645,16 +1733,27 @@ function AppScaffold(props) {
                         setMockSubmittedView('result');
                         setMockAttempt(await submitMock(mockAttempt.id));
                     })}
-                    onReattempt={() => onAction(async () => {
+                    onReattempt={() => {
+                        if (mockAttempt?.can_reattempt === false) {
+                            setNotice('This mock already has 2 submitted attempts. Review Attempt 1 and Attempt 2 from the result screen.');
+                            return;
+                        }
                         setMockSubmittedView('result');
-                        setMockAttempt(await startMock(mockAttempt.mock_test?.id || mockAttempt.mock_test_id));
-                    })}
+                        const introItem = buildMockIntroItemFromAttempt(mockAttempt);
+                        if (!introItem) {
+                            return;
+                        }
+                        setMockAttempt(null);
+                        setMockIntroError('');
+                        setMockIntro(introItem);
+                    }}
                     onPause={() => onAction(async () => {
                         await pauseMock(mockAttempt.id);
                         setMockSubmittedView('result');
                         setMockAttempt(null);
                     })}
                     onRegisterViolation={() => onAction(async () => setMockAttempt(await registerMockViolation(mockAttempt.id)))}
+                    onSwitchSubmittedAttempt={onOpenSubmittedAttempt}
                 />
             )}
 
@@ -1698,6 +1797,15 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
     const coachSummary = resolveCoachSummary(bootstrap, 'Focus on the topic that will move your score fastest.');
     const coachCtaLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
     const coachActionPath = derivePath(resolveCoachActionType(bootstrap, 'mixed_practice'));
+    const branding = bootstrap.platform?.branding || null;
+    const referralInvite = buildReferralInvitePayload(bootstrap.user, branding);
+    const handleShareReferral = async () => {
+        const result = await shareReferralInvite(referralInvite);
+
+        if (result === 'missing' || result === 'unsupported') {
+            navigate('/profile');
+        }
+    };
 
     const actionCards = [
         { 
@@ -1960,8 +2068,8 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
                         <h3 className="home-referral__title">Refer & Earn 🎁</h3>
                         <p className="home-referral__text">Invite friends and unlock premium benefits</p>
                     </div>
-                    <button 
-                        onClick={() => navigate('/profile')}
+                    <button
+                        onClick={handleShareReferral}
                         className="home-referral__cta"
                     >
                         <Gift className="h-4 w-4" />
@@ -1999,12 +2107,13 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const branding = bootstrap.platform?.branding || null;
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
+    const referralInvite = buildReferralInvitePayload(bootstrap.user, branding);
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
     const selectedExamName = bootstrap.user?.selected_exam || catalog.exam_name || catalog.exams?.[0]?.name || recommendation.title || 'Active Exam';
     const subjectCount = Number(catalog.subjects?.length || homeUi.subject_count || 0);
     const unreadCount = bootstrap.notifications?.length ?? 0;
     const ThemeIcon = theme === 'light' ? Moon : Sun;
-    const recentAccuracy = Math.round(Number(overview.recent_accuracy || 0));
+    const homeAccuracy = Math.round(Number(overview.accuracy || 0));
     const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
     const streakDays = Math.max(0, Number(overview.streak || 0));
     const performanceTrend = overview.performance_trend || {};
@@ -2094,12 +2203,12 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         {
             icon: CheckCircle2,
             label: 'Accuracy',
-            value: `${recentAccuracy}%`,
-            progress: Math.max(0, Math.min(100, recentAccuracy)),
+            value: `${homeAccuracy}%`,
+            progress: Math.max(0, Math.min(100, homeAccuracy)),
             ringColor: '#ef4444',
-            status: recentAccuracy >= 70 ? 'Strong performance' : recentAccuracy >= 40 ? 'Improving' : 'Needs practice',
-            statusTone: recentAccuracy >= 70 ? 'success' : recentAccuracy >= 40 ? 'warning' : 'danger',
-            footer: recentAccuracy >= 70 ? 'Keep building consistency' : recentAccuracy >= 40 ? 'Push accuracy with revision' : "Improve with today's plan",
+            status: homeAccuracy >= 70 ? 'Strong performance' : homeAccuracy >= 40 ? 'Improving' : 'Needs practice',
+            statusTone: homeAccuracy >= 70 ? 'success' : homeAccuracy >= 40 ? 'warning' : 'danger',
+            footer: homeAccuracy >= 70 ? 'Keep building consistency' : homeAccuracy >= 40 ? 'Push accuracy with revision' : "Improve with today's plan",
         },
         {
             icon: TrendingUp,
@@ -2125,8 +2234,30 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const renderRingStyle = (progress, ringColor) => ({
         background: `conic-gradient(${ringColor} ${Math.max(0, Math.min(100, progress)) * 3.6}deg, #e5e7eb 0deg)`,
     });
+    const handleShareReferral = async () => {
+        const result = await shareReferralInvite(referralInvite);
+
+        if (result === 'copied_message') {
+            onShowNotice?.('Referral invite copied. Share it with your friends.');
+            return;
+        }
+
+        if (result === 'shared') {
+            onShowNotice?.('Referral invite opened.');
+            return;
+        }
+
+        if (result === 'missing') {
+            onShowNotice?.('Referral code is not available right now.');
+            return;
+        }
+
+        if (result === 'unsupported') {
+            onShowNotice?.('Sharing is not supported on this device right now.');
+        }
+    };
     const renderReferralCard = (className = '') => (
-        <button type="button" className={clsx('ve-home-referral-card', className)} onClick={() => navigate('/profile')}>
+        <button type="button" className={clsx('ve-home-referral-card', className)} onClick={handleShareReferral}>
             <span className="ve-home-referral-card__gift" aria-hidden="true">🎁</span>
             <div className="ve-home-referral-card__copy">
                 <h3 className="ve-home-referral-card__title">Refer &amp; Earn</h3>
@@ -2595,13 +2726,17 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const discoveryCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('new coverage')) || {};
     const coverageCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('coverage gap')) || {};
     const smartCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('smart')) || {};
+    const smartMeta = smartCard?.payload?.smart_practice || {};
 
     const heroQuestionCount = mentorQuestionCount(resolvedMentorHero.payload, resolvedMentorHero.meta, 0);
     const discoveryTopics = mentorTopicPreview(discoveryCard.payload, 'discovery').slice(0, 4);
     const coverageTopics = mentorTopicPreview(coverageCard.payload, 'coverage_gap').slice(0, 4);
-    const smartCoverageCount = Number(smartCard?.payload?.mentor?.coverage_topics?.length || discoveryCard?.payload?.topic_ids?.length || 0);
-    const smartWeakCount = Number(smartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
+    const smartCoverageCount = Number(smartMeta?.coverage_topic_count || smartCard?.payload?.mentor?.coverage_topics?.length || discoveryCard?.payload?.topic_ids?.length || 0);
+    const smartWeakCount = Number(smartMeta?.weak_topic_count || smartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
     const smartQuestionCount = mentorQuestionCount(smartCard.payload, smartCard.meta, 0);
+    const smartDisplayMeta = `${smartCard?.meta || smartMeta?.display_meta || 'How it works'}`.trim() || 'How it works';
+    const smartDescription = `${smartCard?.description || smartMeta?.description || 'Focused practice on what matters most right now.'}`.trim();
+    const smartCta = `${smartCard?.cta || smartMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice';
     const coverageQuestionCount = mentorQuestionCount(coverageCard.payload, coverageCard.meta, 0);
     const showCoverageGapSuccess = coverageTopics.length === 0 && coverageQuestionCount === 0;
     const discoveryQuestionCount = mentorQuestionCount(discoveryCard.payload, discoveryCard.meta, 0);
@@ -2965,8 +3100,9 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                             <section className="ve-mentor-smart-card">
                                 <div className="ve-mentor-smart-card__header">
                                     <h3 className="ve-mentor-smart-card__title">Smart Practice Set</h3>
-                                    <span className="ve-mentor-smart-card__chip">How it works</span>
+                                    <span className="ve-mentor-smart-card__chip">{smartDisplayMeta}</span>
                                 </div>
+                                <p className="ve-mentor-smart-card__subtitle">{smartDescription}</p>
 
                                 <div className="ve-mentor-smart-card__metrics">
                                     <MentorMetricTileWeb icon={ClipboardList} label="Coverage Topics" value={mentorData.smartPractice.coverageTopics} subtext="Mapped for recovery" />
@@ -2979,7 +3115,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                         onClick={() => openMentorAction(smartCard.payload, 'Boost score set is not ready yet.')}
                                     >
                                         <TrendingUp className="h-[18px] w-[18px] self-center" />
-                                        <span>Boost Score</span>
+                                        <span>{smartCta}</span>
                                     </button>
                                 </div>
                             </section>
@@ -3467,6 +3603,12 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
         : detail.trendDirection === 'flat'
             ? Activity
             : TrendingUp;
+    const improvementMeta = detail.improvement_payload?.smart_practice || {};
+    const improvementTitle = improvementMeta?.variant ? 'Smart Practice Set' : 'Full Improvement';
+    const improvementDesc = detail.fullMeta || improvementMeta?.display_meta || 'Focused practice on what matters most right now.';
+    const improvementMetaLine = improvementMeta?.lane_breakdown_label || 'Why this?';
+    const improvementNote = improvementMeta?.description || 'Mix of weak and forgotten topics';
+    const improvementCta = improvementMeta?.cta || 'Start Practice';
 
     return (
         <div className="subject-mentor">
@@ -3495,7 +3637,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                         </div>
                         <div className="subject-mentor__insight-copy">
                             <p className="subject-mentor__subject-name">{detail.title}</p>
-                            <p className="subject-mentor__insight-text">Based on recent performance</p>
+                            <p className="subject-mentor__insight-text">Built from submitted mocks and completed study activity</p>
                             <p className="subject-mentor__insight-meta">{detail.readinessMeta}</p>
                         </div>
                     </div>
@@ -3593,15 +3735,15 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                     onClick={() => detail.coverage_payload && onStart(detail.coverage_payload)}
                     className="subject-mentor__action-button subject-mentor__action-button--coverage"
                 >
-                    Review Now
+                    Review Gaps
                 </button>
             </article>
 
             <article className="subject-mentor__action subject-mentor__action--improvement">
                 <div className="subject-mentor__action-head">
                     <div>
-                        <h3 className="subject-mentor__action-title">Full Improvement</h3>
-                        <p className="subject-mentor__action-desc">{detail.fullMeta}</p>
+                        <h3 className="subject-mentor__action-title">{improvementTitle}</h3>
+                        <p className="subject-mentor__action-desc">{improvementDesc}</p>
                     </div>
                     <div className="subject-mentor__action-icon">
                         <TrendingUp className="h-4 w-4" />
@@ -3609,16 +3751,16 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                 </div>
                 <div className="subject-mentor__action-meta">
                     <span>Suggested by AI</span>
-                    <span>Why this?</span>
+                    <span>{improvementMetaLine}</span>
                 </div>
-                <p className="subject-mentor__action-note">Mix of weak and forgotten topics</p>
+                <p className="subject-mentor__action-note">{improvementNote}</p>
                 <button
                     type="button"
                     disabled={busy}
                     onClick={() => detail.improvement_payload && onStart(detail.improvement_payload)}
                     className="subject-mentor__action-button subject-mentor__action-button--improvement"
                 >
-                    Start Practice
+                    {improvementCta}
                 </button>
             </article>
         </div>
@@ -3689,6 +3831,10 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
 
         if (item.action_type === 'submitted_mock' && item.payload?.submitted_attempt_id) {
             if (action === 'reattempt') {
+                if (item.can_reattempt === false) {
+                    showSoonToast();
+                    return;
+                }
                 onReattemptMock?.(item);
                 return;
             }
@@ -3714,26 +3860,6 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
                 icon={ClipboardCheck}
                 branding={bootstrap.platform?.branding || null}
             />
-
-            {freeModeEnabled ? (
-                <div className="mx-4 rounded-[24px] border border-[#dbe4f0] bg-white p-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#2563eb]">Free Mode</p>
-                    <h3 className="mt-2 text-[22px] font-bold text-[#1e293b]">{freeMockExperience.title || '1 weekly full mock stays active'}</h3>
-                    <p className="mt-2 text-[14px] leading-6 text-[#64748b]">{freeMockExperience.subtitle}</p>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                        <span className="rounded-full bg-[#eff6ff] px-3 py-1.5 text-[11px] font-semibold text-[#2563eb]">
-                            {freeMockExperience.limit_note || '1 weekly full mock available'}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
-                            className="rounded-full border border-[#dbe4f0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1e293b] transition duration-150 active:scale-[0.98]"
-                        >
-                            {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
-                        </button>
-                    </div>
-                </div>
-            ) : null}
 
             <div className="mock-search-row">
                 {isSubscreen && (
@@ -3921,7 +4047,7 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
 
             {toast && (
                 <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2">
-                    <div className="rounded-2xl border border-white/10 bg-slate-950/90 px-4 py-3 text-center text-sm font-medium text-white shadow-2xl shadow-black/30 backdrop-blur">
+                    <div className="rounded-2xl border border-[#dbe7ff] bg-white/95 px-4 py-3 text-center text-sm font-semibold text-[#0f172a] shadow-[0_18px_42px_rgba(37,99,235,0.16)] backdrop-blur-xl">
                         {toast}
                     </div>
                 </div>
@@ -3990,22 +4116,29 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
         () => buildResolvedMockLibrary({ fullMocks, subjectGroups, topicGroups, pyqMocks }),
         [fullMocks, subjectGroups, topicGroups, pyqMocks]
     );
-    const listFeaturedMock = useMemo(
-        () => resolvedAllMockItems.find((item) => item.statusFilterKey === 'progress' || item.statusFilterKey === 'paused')
-            || resolvedAllMockItems[0]
-            || null,
+    const resolvedFullMockLibraryItems = useMemo(
+        () => resolvedAllMockItems.filter((item) => item.typeKey === 'full'),
         [resolvedAllMockItems]
+    );
+    const listFeaturedMock = useMemo(
+        () => resolvedFullMockLibraryItems.find((item) => item.statusFilterKey === 'progress' || item.statusFilterKey === 'paused')
+            || resolvedFullMockLibraryItems[0]
+            || null,
+        [resolvedFullMockLibraryItems]
     );
     const filteredFullMocks = useMemo(() => fullMocks.filter(filterBySearch), [fullMocks, query]);
     const filteredMockAttempts = useMemo(() => resolvedMockAttempts.filter(filterBySearch), [resolvedMockAttempts, query]);
     const visibleMainAttempts = filteredMockAttempts.slice(0, 6);
+    const latestSubmittedFullMock = filteredFullMocks.find((item) => item?.action_type === 'submitted_mock')
+        || fullMocks.find((item) => item?.action_type === 'submitted_mock')
+        || null;
     const pausedMock = useMemo(
         () => filteredFullMocks.find((item) => item?.action_type === 'resume_mock' || item?.attempt_status === 'paused')
             || fullMocks.find((item) => item?.action_type === 'resume_mock' || item?.attempt_status === 'paused')
             || null,
         [filteredFullMocks, fullMocks]
     );
-    const featuredMock = filteredFullMocks[0] || fullMocks[0] || null;
+    const featuredMock = pausedMock || latestSubmittedFullMock || filteredFullMocks[0] || fullMocks[0] || null;
     const featuredMockStatus = getMockOverviewStatus(featuredMock);
     const analysisSummary = useMemo(() => buildMockAnalysisSummary(resolvedMockAttempts), [resolvedMockAttempts]);
     const fullMockMeta = fullMocks[0]?.meta || `${fullMocks.length || '--'} live tests`;
@@ -4036,6 +4169,10 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
 
         if (item.action_type === 'submitted_mock' && item.payload?.submitted_attempt_id) {
             if (action === 'reattempt') {
+                if (item.can_reattempt === false) {
+                    setToast('This mock already has 2 submitted attempts.');
+                    return;
+                }
                 onReattemptMock?.(item);
                 return;
             }
@@ -4121,22 +4258,6 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
             </header>
 
             <div className="ve-mock-shell">
-                {freeModeEnabled ? (
-                    <section className="ve-mock-free-banner">
-                        <div>
-                            <p className="ve-mock-free-banner__eyebrow">Free Mode</p>
-                            <h2 className="ve-mock-free-banner__title">{freeMockExperience.title || '1 weekly full mock stays active'}</h2>
-                            <p className="ve-mock-free-banner__subtitle">{freeMockExperience.subtitle || 'Keep building momentum with the active weekly test lane.'}</p>
-                        </div>
-                        <div className="ve-mock-free-banner__actions">
-                            <span className="ve-mock-free-banner__chip">{freeMockExperience.limit_note || '1 weekly full mock available'}</span>
-                            <button type="button" className="ve-mock-free-banner__button" onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}>
-                                {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
-                            </button>
-                        </div>
-                    </section>
-                ) : null}
-
                 <div className={clsx('ve-mock-search-row', isSubscreen && 've-mock-search-row--subscreen')}>
                     {isSubscreen ? (
                         <button
@@ -4282,7 +4403,10 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                                                             <ClipboardCheck className="h-[18px] w-[18px]" />
                                                         </div>
                                                         <div className="ve-mock-attempt-row__copy">
-                                                            <p className="ve-mock-attempt-row__title">{attempt.title}</p>
+                                                            <p className="ve-mock-attempt-row__title">
+                                                                {attempt.title}
+                                                                {attempt.attemptLabel ? <span className="ml-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">{attempt.attemptLabel}</span> : null}
+                                                            </p>
                                                             <p className="ve-mock-attempt-row__meta">{attempt.mobileMeta}</p>
                                                         </div>
                                                     </div>
@@ -4307,9 +4431,12 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                                                 <span>Action</span>
                                             </div>
                                             {visibleMainAttempts.map((attempt) => (
-                                                <div key={`table-${attempt.uniqueKey}`} className="ve-mock-attempts-table__row">
+                                                    <div key={`table-${attempt.uniqueKey}`} className="ve-mock-attempts-table__row">
                                                     <div className="ve-mock-attempts-table__title-cell">
-                                                        <span className="ve-mock-attempts-table__title">{attempt.title}</span>
+                                                        <span className="ve-mock-attempts-table__title">
+                                                            {attempt.title}
+                                                            {attempt.attemptLabel ? <span className="ml-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">{attempt.attemptLabel}</span> : null}
+                                                        </span>
                                                         <span className="ve-mock-attempts-table__subtitle">{attempt.desktopSubtitle}</span>
                                                     </div>
                                                     <div><span className="ve-mock-attempts-table__chip">{attempt.typeLabel}</span></div>
@@ -4462,7 +4589,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
 
             {toast && (
                 <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2">
-                    <div className="rounded-2xl border border-white/10 bg-slate-950/90 px-4 py-3 text-center text-sm font-medium text-white shadow-2xl shadow-black/30 backdrop-blur">
+                    <div className="rounded-2xl border border-[#dbe7ff] bg-white/95 px-4 py-3 text-center text-sm font-semibold text-[#0f172a] shadow-[0_18px_42px_rgba(37,99,235,0.16)] backdrop-blur-xl">
                         {toast}
                     </div>
                 </div>
@@ -4642,8 +4769,8 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                                                 <div className="ve-mock-library__item-stats">
                                                     <div className="ve-mock-library__item-stat">
                                                         <Trophy className="h-[15px] w-[15px]" />
-                                                        <strong>{item.rank || '--'}</strong>
-                                                        <span>{item.total_candidates ? `of ${item.total_candidates}` : 'Rank'}</span>
+                                                        <strong>{item.rank ? `${item.rank}/${item.total_candidates || item.rank}` : '--'}</strong>
+                                                        <span>Attempt rank</span>
                                                     </div>
                                                     <div className="ve-mock-library__item-stat">
                                                         <Gauge className="h-[15px] w-[15px]" />
@@ -4828,42 +4955,59 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
 }
 
 function buildResolvedMockAttempts(previousAttempts) {
-    const seen = new Set();
-    const ordered = [];
-
-    (previousAttempts || []).forEach((attempt) => {
-        const uniqueKey = getMockAttemptUniqueKey(attempt);
-
-        if (seen.has(uniqueKey)) {
-            return;
-        }
-
-        seen.add(uniqueKey);
-        ordered.push(attempt);
+    const ordered = [...(previousAttempts || [])].sort((left, right) => {
+        const leftTime = getAttemptTimestamp(left)?.getTime() || 0;
+        const rightTime = getAttemptTimestamp(right)?.getTime() || 0;
+        return rightTime - leftTime;
     });
 
     return ordered.map((attempt, index) => {
         const scorePercent = getAttemptScorePercent(attempt);
         const nextScore = ordered.slice(index + 1).map(getAttemptScorePercent).find((value) => value !== null);
         const delta = scorePercent !== null && nextScore !== undefined ? scorePercent - nextScore : 0;
-        const status = getBackendAttemptStatusLabel(attempt?.trend) || getAttemptStatusLabel(scorePercent, delta);
+        const status = getBackendAttemptStatusLabel(attempt?.trend, attempt?.trend_payload) || getAttemptStatusLabel(scorePercent, delta);
         const typeLabel = getMockAttemptTypeLabel(attempt);
         const dateLabel = attempt?.date || 'Recent attempt';
+        const attemptLabel = `${attempt?.attempt_label || ''}`.trim();
 
         return {
             ...attempt,
-            uniqueKey: getMockAttemptUniqueKey(attempt),
+            uniqueKey: String(attempt?.id || getMockAttemptUniqueKey(attempt)),
             scorePercent,
             scoreLabel: scorePercent === null ? '--' : `${scorePercent}%`,
             statusLabel: status.label,
             statusTone: status.tone,
             typeLabel,
             dateLabel,
+            attemptLabel,
             mobileMeta: attempt?.meta || `Recent attempt • ${typeLabel}`,
             desktopSubtitle: attempt?.meta || `Recent attempt • ${typeLabel}`,
             actionLabel: attempt?.action_type === 'resume_mock' ? 'Continue' : 'View Result',
         };
     });
+}
+
+function getAttemptTimestamp(attempt) {
+    const candidates = [
+        attempt?.submitted_at,
+        attempt?.completed_at,
+        attempt?.updated_at,
+        attempt?.paused_at,
+        attempt?.started_at,
+        attempt?.created_at,
+        attempt?.attempted_at,
+        attempt?.date,
+    ];
+
+    for (const candidate of candidates) {
+        if (!candidate) continue;
+        const parsed = new Date(candidate);
+        if (!Number.isNaN(parsed.getTime())) {
+            return parsed;
+        }
+    }
+
+    return null;
 }
 
 function getMarksObtained(item) {
@@ -5190,6 +5334,7 @@ function MockActionCard({ item, onStart }) {
     const handleStart = (action = null) => onStart(item, action);
     const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
     const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+    const reattemptDisabled = Boolean(isCompleted && item?.can_reattempt === false);
 
     if (isDead) {
         return (
@@ -5247,9 +5392,10 @@ function MockActionCard({ item, onStart }) {
                             event.stopPropagation();
                             handleStart('reattempt');
                         }}
-                        className="w-full rounded-2xl bg-[#0f63f6] px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97]"
+                        disabled={reattemptDisabled}
+                        className="w-full rounded-2xl bg-[#0f63f6] px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        Reattempt
+                        {reattemptDisabled ? 'Max Attempts Used' : 'Reattempt'}
                     </button>
                     <div className="grid grid-cols-2 gap-2">
                         <button
@@ -5298,6 +5444,7 @@ function FullMockCard({ item, onStart }) {
     const handleStart = (action = null) => onStart(item, action);
     const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
     const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+    const reattemptDisabled = Boolean(isCompleted && item?.can_reattempt === false);
     const title = item?.title || 'FULL MOCK 01';
     const difficulty = item?.difficulty || 'Medium';
     const questionCount = Number(item?.question_count || 0);
@@ -5323,7 +5470,9 @@ function FullMockCard({ item, onStart }) {
             <div className="mock-actions">
                 {isCompleted ? (
                     <>
-                        <button type="button" className="btn primary" onClick={() => handleStart('reattempt')}>Reattempt</button>
+                        <button type="button" className="btn primary" onClick={() => handleStart('reattempt')} disabled={reattemptDisabled}>
+                            {reattemptDisabled ? 'Max Attempts Used' : 'Reattempt'}
+                        </button>
                         <button type="button" className="btn secondary" onClick={() => handleStart('result')}>Analyse Result</button>
                         <button type="button" className="btn secondary" onClick={() => handleStart('explanation')}>Explanation</button>
                     </>
@@ -6380,7 +6529,20 @@ function CommunityReplyCard({ reply, onUpvote, onDownvote, onOpenImage, onEdit, 
     );
 }
 
-function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword, onLogout, theme = 'light', onToggleTheme }) {
+function ProfilePage({
+    bootstrap,
+    busy,
+    onOpenUpgrade,
+    onSave,
+    onVerifyProfileUpdate,
+    onResendProfileUpdateOtp,
+    onChangePassword,
+    onRequestAccountDeletion,
+    onWithdrawAccountDeletion,
+    onLogout,
+    theme = 'light',
+    onToggleTheme,
+}) {
     const initialState = profileStateDistricts[bootstrap.user.state] ? bootstrap.user.state : '';
     const initialDistrict = initialState && profileStateDistricts[initialState]?.includes(bootstrap.user.district || '')
         ? bootstrap.user.district
@@ -6403,6 +6565,16 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
         confirm_password: '',
     });
     const [passwordErrors, setPasswordErrors] = useState({});
+    const [accountDeletionRequest, setAccountDeletionRequest] = useState(bootstrap.user.account_deletion_request || null);
+    const [profileUpdateVerification, setProfileUpdateVerification] = useState(bootstrap.user.profile_update_verification || null);
+    const [profileOtp, setProfileOtp] = useState('');
+    const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
+    const [deleteBusy, setDeleteBusy] = useState(false);
+    const [deleteErrors, setDeleteErrors] = useState({});
+    const [deleteForm, setDeleteForm] = useState({
+        current_password: '',
+        confirmation: '',
+    });
     const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
     const editAvatarInputRef = useRef(null);
     const isPremium = bootstrap.user.plan_type === 'premium';
@@ -6431,6 +6603,11 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
     const planButtonLabel = isPremium ? 'Manage Plan' : 'Upgrade Plan';
     const planDateLabel = isPremium ? planEndsAt : 'Not available';
     const heroBadgeLabel = isPremium ? 'Premium User' : `${planLabel} Plan`;
+    const referralInvite = buildReferralInvitePayload(bootstrap.user, branding);
+    const invitedCount = Number(bootstrap.referral?.invited || 0);
+    const convertedCount = Number(bootstrap.referral?.converted || 0);
+    const premiumDaysEarned = Number(bootstrap.referral?.premium_days_earned || 0);
+    const deletionScheduledLabel = formatProfileDateLabel(accountDeletionRequest?.scheduled_for);
     const summaryBlocks = [
         { key: 'coins', label: 'Coins Left', value: coinsBalance === null ? '--' : String(coinsBalance), icon: Wallet, tone: 'orange' },
         { key: 'plan', label: 'Plan Status', value: planLabel || '--', icon: Crown, tone: 'orange' },
@@ -6489,6 +6666,39 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
         setNotice('Issue reporting is not configured yet.');
     };
 
+    const handleShareReferral = async () => {
+        const result = await shareReferralInvite(referralInvite);
+
+        if (result === 'copied_message') {
+            setNotice('Referral invite copied. Share it with your friends.');
+            return;
+        }
+
+        if (result === 'shared') {
+            setNotice('Referral invite opened.');
+            return;
+        }
+
+        if (result === 'missing') {
+            setNotice('Referral code is not available right now.');
+            return;
+        }
+
+        if (result === 'unsupported') {
+            setNotice('Sharing is not supported on this device right now.');
+        }
+    };
+
+    const handleCopyReferralCode = async () => {
+        if (!referralInvite.referralCode) {
+            setNotice('Referral code is not available right now.');
+            return;
+        }
+
+        const copied = await copyTextToClipboard(referralInvite.referralCode);
+        setNotice(copied ? 'Referral code copied.' : 'Could not copy referral code right now.');
+    };
+
     const handleLogoutConfirm = async () => {
         try {
             await onLogout();
@@ -6515,6 +6725,14 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
         setAvatarPreview(bootstrap.user.avatar_url || '');
         return undefined;
     }, [avatarFile, bootstrap.user.avatar_url]);
+
+    useEffect(() => {
+        setAccountDeletionRequest(bootstrap.user.account_deletion_request || null);
+    }, [bootstrap.user.account_deletion_request]);
+
+    useEffect(() => {
+        setProfileUpdateVerification(bootstrap.user.profile_update_verification || null);
+    }, [bootstrap.user.profile_update_verification]);
 
     useEffect(() => {
         if (!notice) return undefined;
@@ -6553,7 +6771,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 setAvatarUploadProgress(null);
             }
 
-            const refreshedBootstrap = await onSave(payload, {
+            const response = await onSave(payload, {
                 onProgress: (event) => {
                     const total = Number(event?.total || 0);
                     const loaded = Number(event?.loaded || 0);
@@ -6566,16 +6784,59 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 setAvatarUploadProgress(100);
                 await new Promise((resolve) => window.setTimeout(resolve, 320));
             }
-            const latestAvatarUrl = appendClientAssetVersion(refreshedBootstrap?.user?.avatar_url || '', Date.now());
-            if (latestAvatarUrl) {
-                setAvatarPreview(latestAvatarUrl);
-            }
             setAvatarUploadProgress(null);
             setAvatarFile(null);
-            setNotice('Profile updated successfully.');
+            setProfileUpdateVerification(response?.verification || null);
+            setProfileOtp('');
+            setNotice(response?.message || 'OTP sent to your WhatsApp number. Verify it to save changes.');
         } catch (error) {
             setAvatarUploadProgress(null);
             setNotice(error?.response?.data?.message || error?.response?.data?.errors?.name?.[0] || error?.response?.data?.errors?.preferred_language?.[0] || 'Unable to update profile.');
+        }
+    };
+
+    const submitProfileOtp = async () => {
+        if (!profileUpdateVerification?.verification_token) {
+            setNotice('No active profile update verification was found.');
+            return;
+        }
+
+        if (!`${profileOtp || ''}`.trim()) {
+            setNotice('Enter the OTP sent to your WhatsApp number.');
+            return;
+        }
+
+        try {
+            const response = await onVerifyProfileUpdate?.({
+                verification_token: profileUpdateVerification.verification_token,
+                otp: `${profileOtp || ''}`.trim(),
+            });
+            const latestAvatarUrl = appendClientAssetVersion(response?.bootstrap?.user?.avatar_url || '', Date.now());
+            if (latestAvatarUrl) {
+                setAvatarPreview(latestAvatarUrl);
+            }
+            setProfileUpdateVerification(null);
+            setProfileOtp('');
+            setNotice(response?.message || 'Profile updated successfully.');
+        } catch (error) {
+            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.otp?.[0] || 'Unable to verify profile OTP.');
+        }
+    };
+
+    const resendProfileOtp = async () => {
+        if (!profileUpdateVerification?.verification_token) {
+            setNotice('No active profile update verification was found.');
+            return;
+        }
+
+        try {
+            const response = await onResendProfileUpdateOtp?.({
+                verification_token: profileUpdateVerification.verification_token,
+            });
+            setProfileUpdateVerification(response?.verification || profileUpdateVerification);
+            setNotice(response?.message || 'A fresh OTP has been sent to your WhatsApp number.');
+        } catch (error) {
+            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.otp?.[0] || 'Unable to resend OTP right now.');
         }
     };
 
@@ -6609,6 +6870,78 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
         }
     };
 
+    const closeDeleteRequestModal = () => {
+        setDeleteConfirmVisible(false);
+        setDeleteErrors({});
+
+        if (!accountDeletionRequest) {
+            setDeleteForm({
+                current_password: '',
+                confirmation: '',
+            });
+        }
+    };
+
+    const submitDeleteRequest = async () => {
+        const nextErrors = {};
+
+        if (!deleteForm.current_password.trim()) {
+            nextErrors.current_password = 'Enter your current password.';
+        }
+
+        if (deleteForm.confirmation.trim() !== 'DELETE') {
+            nextErrors.confirmation = 'Type DELETE to confirm account deletion.';
+        }
+
+        setDeleteErrors(nextErrors);
+        if (Object.keys(nextErrors).length > 0) {
+            return;
+        }
+
+        try {
+            setDeleteBusy(true);
+            const response = await onRequestAccountDeletion?.({
+                current_password: deleteForm.current_password,
+                confirmation: deleteForm.confirmation,
+            });
+
+            setAccountDeletionRequest(response?.deletion_request || null);
+            setDeleteForm({
+                current_password: '',
+                confirmation: '',
+            });
+            setDeleteErrors({});
+            setNotice(response?.message || 'Your account deletion has been scheduled.');
+        } catch (error) {
+            setDeleteErrors({
+                current_password: error?.response?.data?.errors?.current_password?.[0] || '',
+                confirmation: error?.response?.data?.errors?.confirmation?.[0] || '',
+            });
+            setNotice(getActionErrorMessage(error, 'Unable to schedule account deletion.'));
+        } finally {
+            setDeleteBusy(false);
+        }
+    };
+
+    const withdrawDeleteRequest = async () => {
+        try {
+            setDeleteBusy(true);
+            await onWithdrawAccountDeletion?.();
+            setAccountDeletionRequest(null);
+            setDeleteConfirmVisible(false);
+            setDeleteForm({
+                current_password: '',
+                confirmation: '',
+            });
+            setDeleteErrors({});
+            setNotice('Your account deletion request has been withdrawn.');
+        } catch (error) {
+            setNotice(getActionErrorMessage(error, 'Unable to withdraw the delete request.'));
+        } finally {
+            setDeleteBusy(false);
+        }
+    };
+
     if (screen === 'edit') {
         return (
             <ProfileSubScreen
@@ -6626,7 +6959,7 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                         className="w-full rounded-[14px] px-4 py-3 text-sm font-semibold text-white transition duration-150 active:scale-[0.98]"
                         style={{ background: 'var(--accent)' }}
                     >
-                        {busy ? 'Saving...' : 'Save Changes'}
+                        {busy ? 'Sending OTP...' : 'Send OTP'}
                     </button>
                 )}
             >
@@ -6640,8 +6973,12 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 </div>
 
                 <div className="space-y-3">
-                    <ProfileInput label="Name" value={profileForm.name} onChange={(value) => setProfileForm((current) => ({ ...current, name: value }))} />
-                    <ProfileInput label="WhatsApp Number" value={profileForm.phone} onChange={(value) => setProfileForm((current) => ({ ...current, phone: value }))} inputMode="numeric" />
+                    <ProfileInput label="Name" value={profileForm.name} onChange={(event) => setProfileForm((current) => ({ ...current, name: event.target.value }))} />
+                    <ProfileInput label="WhatsApp Number" value={profileForm.phone} onChange={(event) => setProfileForm((current) => ({ ...current, phone: event.target.value }))} inputMode="numeric" />
+                    <ProfileInput label="Email ID" value={bootstrap.user.email || ''} readOnly disabled />
+                    <p className="rounded-[14px] border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                        Contact support to edit the email id.
+                    </p>
                     <ProfileSelect
                         label="State"
                         value={profileForm.state}
@@ -6658,6 +6995,28 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                         disabled={!profileForm.state}
                     />
                     <ProfileSelect label="Target Exam" value={profileForm.selected_exam_id} onChange={(value) => setProfileForm((current) => ({ ...current, selected_exam_id: value }))} options={examOptions} />
+                    <p className="rounded-[14px] border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900">
+                        Any profile change will be saved only after WhatsApp OTP verification.
+                    </p>
+                    {profileUpdateVerification ? (
+                        <div className="space-y-3 rounded-[18px] border border-orange-200 bg-orange-50 p-4">
+                            <div>
+                                <h3 className="text-[15px] font-semibold text-orange-900">Verify Profile Changes</h3>
+                                <p className="mt-1 text-sm text-orange-800">
+                                    OTP sent to {profileUpdateVerification.destination || 'your WhatsApp number'}. Enter it below to save your updates.
+                                </p>
+                            </div>
+                            <ProfileInput label="OTP" value={profileOtp} onChange={(event) => setProfileOtp(event.target.value)} inputMode="numeric" maxLength={6} />
+                            <div className="flex flex-wrap gap-3">
+                                <button type="button" className="ve-profile-modal__button is-danger" onClick={submitProfileOtp} disabled={busy}>
+                                    Verify & Save
+                                </button>
+                                <button type="button" className="ve-profile-modal__button is-cancel" onClick={resendProfileOtp} disabled={busy}>
+                                    Resend OTP
+                                </button>
+                            </div>
+                        </div>
+                    ) : null}
                 </div>
             </ProfileSubScreen>
         );
@@ -6685,9 +7044,9 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 )}
             >
                 <div className="space-y-3">
-                    <ProfileInput label="Old Password" type="password" value={passwordForm.old_password} onChange={(value) => setPasswordForm((current) => ({ ...current, old_password: value }))} error={passwordErrors.old_password} />
-                    <ProfileInput label="New Password" type="password" value={passwordForm.new_password} onChange={(value) => setPasswordForm((current) => ({ ...current, new_password: value }))} error={passwordErrors.new_password} />
-                    <ProfileInput label="Confirm Password" type="password" value={passwordForm.confirm_password} onChange={(value) => setPasswordForm((current) => ({ ...current, confirm_password: value }))} error={passwordErrors.confirm_password} />
+                    <ProfileInput label="Old Password" type="password" value={passwordForm.old_password} onChange={(event) => setPasswordForm((current) => ({ ...current, old_password: event.target.value }))} error={passwordErrors.old_password} />
+                    <ProfileInput label="New Password" type="password" value={passwordForm.new_password} onChange={(event) => setPasswordForm((current) => ({ ...current, new_password: event.target.value }))} error={passwordErrors.new_password} />
+                    <ProfileInput label="Confirm Password" type="password" value={passwordForm.confirm_password} onChange={(event) => setPasswordForm((current) => ({ ...current, confirm_password: event.target.value }))} error={passwordErrors.confirm_password} />
                     <div className="rounded-[16px] border p-3" style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)' }}>
                         <p className="text-[12px] font-semibold" style={{ color: 'var(--text-strong)' }}>Password rules</p>
                         <div className="mt-2 space-y-1 text-[12px]" style={{ color: 'var(--text-soft)' }}>
@@ -6799,6 +7158,76 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                         </section>
 
                         <section className="ve-profile-card">
+                            <h3 className="ve-profile-card__title">Refer &amp; Earn</h3>
+                            <div className="mt-4 rounded-[22px] border border-violet-100 bg-[linear-gradient(135deg,rgba(124,58,237,0.08),rgba(37,99,235,0.04))] p-4 sm:p-5">
+                                <div className="flex items-start gap-3">
+                                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-violet-100 text-violet-700">
+                                        <Gift className="h-5 w-5" />
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-sm font-black text-slate-900">Invite friends and unlock rewards</p>
+                                        <p className="mt-1 text-sm leading-6 text-slate-600">You get 2 AI coins when a friend registers with your code, and 7 premium days when that friend buys premium.</p>
+                                    </div>
+                                </div>
+
+                                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                                    <div className="rounded-2xl border border-white/70 bg-white/80 px-4 py-3">
+                                        <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Invited</p>
+                                        <p className="mt-2 text-2xl font-black text-slate-900">{invitedCount}</p>
+                                    </div>
+                                    <div className="rounded-2xl border border-white/70 bg-white/80 px-4 py-3">
+                                        <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Converted</p>
+                                        <p className="mt-2 text-2xl font-black text-slate-900">{convertedCount}</p>
+                                    </div>
+                                    <div className="rounded-2xl border border-white/70 bg-white/80 px-4 py-3">
+                                        <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Premium Days</p>
+                                        <p className="mt-2 text-2xl font-black text-slate-900">{premiumDaysEarned}</p>
+                                    </div>
+                                </div>
+
+                                <div className="mt-4 rounded-2xl border border-dashed border-violet-200 bg-white/80 px-4 py-3">
+                                    <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Your Referral Code</p>
+                                    <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                                        <strong className="text-lg font-black tracking-[0.18em] text-slate-900">{referralInvite.referralCode || '--'}</strong>
+                                        <div className="flex flex-wrap gap-2">
+                                            <button
+                                                type="button"
+                                                className="inline-flex min-h-[42px] items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700"
+                                                onClick={handleCopyReferralCode}
+                                            >
+                                                Copy Code
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="inline-flex min-h-[42px] items-center justify-center rounded-2xl bg-violet-600 px-4 text-sm font-bold text-white shadow-[0_14px_30px_rgba(124,58,237,0.24)]"
+                                                onClick={handleShareReferral}
+                                            >
+                                                Invite Friends
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        {accountDeletionRequest ? (
+                            <section className="ve-profile-card">
+                                <h3 className="ve-profile-card__title">Deletion Request</h3>
+                                <div className="rounded-[18px] border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-900">
+                                    <p className="font-semibold">Your account will be deleted on {deletionScheduledLabel}.</p>
+                                    <p className="mt-1">Until then, the app will keep working exactly as usual and you can still withdraw this request.</p>
+                                    <button
+                                        type="button"
+                                        onClick={() => setDeleteConfirmVisible(true)}
+                                        className="mt-3 inline-flex rounded-2xl border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition duration-100 active:scale-[0.98]"
+                                    >
+                                        Withdraw Delete Request
+                                    </button>
+                                </div>
+                            </section>
+                        ) : null}
+
+                        <section className="ve-profile-card">
                             <h3 className="ve-profile-card__title">Account</h3>
                             <button type="button" className="ve-profile-row" onClick={() => setScreen('edit')}>
                                 <span className="ve-profile-row__icon is-purple"><Pencil className="h-[18px] w-[18px]" /></span>
@@ -6813,6 +7242,14 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                                 <span className="ve-profile-row__copy">
                                     <strong>Change Password</strong>
                                     <small>Update your account password</small>
+                                </span>
+                                <ChevronRight className="ve-profile-row__chevron" />
+                            </button>
+                            <button type="button" className="ve-profile-row is-bordered" onClick={() => setDeleteConfirmVisible(true)}>
+                                <span className="ve-profile-row__icon is-orange"><Trash2 className="h-[18px] w-[18px]" /></span>
+                                <span className="ve-profile-row__copy">
+                                    <strong>{accountDeletionRequest ? 'Withdraw Delete Request' : 'Delete Account'}</strong>
+                                    <small>{accountDeletionRequest ? `Scheduled for ${deletionScheduledLabel}` : 'Schedule permanent deletion after a 7-day safety window'}</small>
                                 </span>
                                 <ChevronRight className="ve-profile-row__chevron" />
                             </button>
@@ -6965,9 +7402,68 @@ function ProfilePage({ bootstrap, busy, onOpenUpgrade, onSave, onChangePassword,
                 </div>
             ) : null}
 
+            {deleteConfirmVisible ? (
+                <div className="ve-profile-modal">
+                    <div className="ve-profile-modal__backdrop" onClick={deleteBusy ? undefined : closeDeleteRequestModal} />
+                    <div className="ve-profile-modal__panel">
+                        {accountDeletionRequest ? (
+                            <>
+                                <h3 className="ve-profile-modal__title">Deletion scheduled</h3>
+                                <p className="ve-profile-modal__copy">
+                                    Your account will be deleted on {deletionScheduledLabel}. Till then, the app will keep working normally and you can still take back this decision.
+                                </p>
+                                <div className="mt-4 rounded-[16px] border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900">
+                                    <p className="font-semibold">Deletion window active</p>
+                                    <p className="mt-1">Tap below if you want to withdraw this delete request before the 7-day window ends.</p>
+                                </div>
+                                <div className="ve-profile-modal__actions">
+                                    <button type="button" className="ve-profile-modal__button is-cancel" onClick={closeDeleteRequestModal} disabled={deleteBusy}>
+                                        Close
+                                    </button>
+                                    <button type="button" className="ve-profile-modal__button is-danger" onClick={withdrawDeleteRequest} disabled={deleteBusy}>
+                                        {deleteBusy ? 'Withdrawing...' : 'Withdraw Delete Request'}
+                                    </button>
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <h3 className="ve-profile-modal__title">Delete account?</h3>
+                                <p className="ve-profile-modal__copy">
+                                    Your account will stay fully active for the next 7 days. Enter your current password and type DELETE to schedule permanent deletion.
+                                </p>
+                                <div className="mt-4 space-y-3 text-left">
+                                    <ProfileInput
+                                        label="Current Password"
+                                        type="password"
+                                        value={deleteForm.current_password}
+                                        onChange={(event) => setDeleteForm((current) => ({ ...current, current_password: event.target.value }))}
+                                        error={deleteErrors.current_password}
+                                    />
+                                    <ProfileInput
+                                        label="Type DELETE to Confirm"
+                                        type="text"
+                                        value={deleteForm.confirmation}
+                                        onChange={(event) => setDeleteForm((current) => ({ ...current, confirmation: event.target.value }))}
+                                        error={deleteErrors.confirmation}
+                                    />
+                                </div>
+                                <div className="ve-profile-modal__actions">
+                                    <button type="button" className="ve-profile-modal__button is-cancel" onClick={closeDeleteRequestModal} disabled={deleteBusy}>
+                                        Cancel
+                                    </button>
+                                    <button type="button" className="ve-profile-modal__button is-danger" onClick={submitDeleteRequest} disabled={busy || deleteBusy}>
+                                        {deleteBusy ? 'Scheduling...' : 'Schedule Deletion'}
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            ) : null}
+
             {notice && (
                 <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2">
-                    <div className="rounded-2xl border border-[#fed7aa] bg-white px-4 py-3 text-center text-sm font-medium text-[#111827] shadow-[0_16px_36px_rgba(15,23,42,0.12)]">
+                    <div className="rounded-2xl border border-[#dbe7ff] bg-white/95 px-4 py-3 text-center text-sm font-semibold text-[#0f172a] shadow-[0_18px_42px_rgba(37,99,235,0.16)] backdrop-blur-xl">
                         {notice}
                     </div>
                 </div>
@@ -7216,6 +7712,37 @@ function formatCoins(user = {}, wallet = {}) {
     return '-- coins';
 }
 
+async function copyTextToClipboard(text) {
+    if (!text || typeof document === 'undefined') {
+        return false;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+
+            return true;
+        } catch {
+        }
+    }
+
+    try {
+        const textArea = document.createElement('textarea');
+        textArea.value = text;
+        textArea.setAttribute('readonly', '');
+        textArea.style.position = 'absolute';
+        textArea.style.left = '-9999px';
+        document.body.appendChild(textArea);
+        textArea.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(textArea);
+
+        return copied;
+    } catch {
+        return false;
+    }
+}
+
 function buildProfileWebsiteUrl(path) {
     if (typeof window === 'undefined' || !window.location?.origin) {
         return null;
@@ -7226,6 +7753,68 @@ function buildProfileWebsiteUrl(path) {
     } catch {
         return null;
     }
+}
+
+function buildReferralInvitePayload(user = {}, branding = null) {
+    const referralCode = `${user?.referral_code || ''}`.trim();
+    const brandName = `${branding?.website_name || branding?.app_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
+    const inviteUrl = referralCode ? buildProfileWebsiteUrl(`/refer/${encodeURIComponent(referralCode)}`) : null;
+    const posterUrl = buildProfileWebsiteUrl('/images/referrals/refer-and-earn-poster.png');
+    const inviteMessage = referralCode
+        ? `Join ${brandName} with my referral code ${referralCode}. Open my invite here: ${inviteUrl || buildProfileWebsiteUrl('/') || ''}`
+        : '';
+
+    return {
+        referralCode,
+        brandName,
+        inviteUrl,
+        posterUrl,
+        inviteMessage,
+        shareTitle: `${brandName} Referral`,
+    };
+}
+
+async function shareReferralInvite(invite) {
+    if (!invite?.referralCode) {
+        return 'missing';
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+            if (invite.posterUrl && typeof File !== 'undefined' && typeof navigator.canShare === 'function') {
+                const response = await fetch(invite.posterUrl, { cache: 'no-store' });
+
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const file = new File([blob], 'vertex-referral-poster.png', { type: blob.type || 'image/png' });
+
+                    if (navigator.canShare({ files: [file] })) {
+                        await navigator.share({
+                            title: invite.shareTitle,
+                            text: invite.inviteMessage,
+                            files: [file],
+                        });
+
+                        return 'shared';
+                    }
+                }
+            }
+
+            await navigator.share({
+                title: invite.shareTitle,
+                text: invite.inviteMessage,
+                url: invite.inviteUrl || undefined,
+            });
+
+            return 'shared';
+        } catch (error) {
+            if (error?.name === 'AbortError') {
+                return 'cancelled';
+            }
+        }
+    }
+
+    return (await copyTextToClipboard(invite.inviteMessage)) ? 'copied_message' : 'unsupported';
 }
 
 function validateProfilePasswordForm(passwordForm) {
@@ -8014,11 +8603,15 @@ function buildMockResultSummary(attempt) {
         ? (safeScore >= cutoffReference ? 'Aap clear karne ki strong position me ho.' : (scoreGap <= 10 ? 'Bas thoda aur push chahiye.' : 'Ab weak topics par kaam karna hoga.'))
         : `Overall weakness: ${Number(attempt?.analysis?.overall_mock_weakness ?? 0).toFixed(2)}`;
 
+    const publishedRank = toFiniteNumber(attempt?.rank, null);
+    const publishedPercentile = toFiniteNumber(attempt?.percentile, null);
+    const totalCandidates = toFiniteNumber(attempt?.total_candidates ?? attempt?.analysis?.ui?.total_candidates, null);
+
     return {
         headline: analysisUi.headline || 'You need improvement',
         scoreText: `${safeScore} / ${totalMarks}`,
-        rankText: attempt?.rank ? `#${attempt.rank}` : 'Not published',
-        percentileText: attempt?.percentile ? `${attempt.percentile}%` : 'Not published',
+        rankText: publishedRank !== null ? `${clampNumber(publishedRank)}/${totalCandidates !== null ? clampNumber(totalCandidates, 1) : '--'}` : 'Not published',
+        percentileText: publishedPercentile !== null ? `${clampPercent(publishedPercentile)}%` : 'Not published',
         accuracyText: `${safeAccuracy}%`,
         attempted,
         correct,
@@ -8241,7 +8834,9 @@ function buildMockResultSummaryV2(attempt) {
         scoreText: `${scorePair.obtained} / ${scorePair.total}`,
         scoreObtained: scorePair.obtained,
         scoreTotal: scorePair.total,
-        rankText: toFiniteNumber(attempt?.rank, null) ? `#${clampNumber(attempt.rank)}` : 'Not published',
+        rankText: toFiniteNumber(attempt?.rank, null) !== null
+            ? `${clampNumber(attempt.rank)}/${toFiniteNumber(attempt?.total_candidates ?? attempt?.analysis?.ui?.total_candidates, null) !== null ? clampNumber(attempt?.total_candidates ?? attempt?.analysis?.ui?.total_candidates, 1) : '--'}`
+            : 'Not published',
         percentileText: toFiniteNumber(attempt?.percentile, null) !== null ? `${clampPercent(attempt.percentile)}%` : 'Not published',
         accuracyText: `${accuracyPercent}%`,
         accuracyPercent,
@@ -8326,7 +8921,7 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
     );
 }
 
-function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'light', onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt }) {
+function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'light', onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt }) {
     const [currentAnswerId, setCurrentAnswerId] = useState(() => {
         const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
         return firstPending?.id || attempt.answers?.[0]?.id || null;
@@ -8696,6 +9291,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
 
     const submittedResultSummary = attempt.status === 'submitted' ? buildMockResultSummaryV2(attempt) : null;
     const submittedPerformanceMeta = submittedResultSummary?.performanceMeta || getMockResultPerformanceMetaV2(0);
+    const submittedAttemptSwitcher = Array.isArray(attempt?.attempt_switcher) ? attempt.attempt_switcher : [];
     if (attempt.status === 'submitted' && submittedTab === 'explanation' && reviewCurrent) {
         return (
             <FullscreenPlayer title="Mock Explanation" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
@@ -8866,6 +9462,29 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                     </div>
                 </header>
 
+                {submittedAttemptSwitcher.length ? (
+                    <div className="px-4 pt-3">
+                        <div className="mx-auto flex max-w-[1120px] gap-2">
+                            {submittedAttemptSwitcher.map((switchItem) => (
+                                <button
+                                    key={`attempt-switch-${switchItem.label}`}
+                                    type="button"
+                                    disabled={switchItem.disabled || switchItem.active || !switchItem.attempt_id}
+                                    onClick={() => onSwitchSubmittedAttempt?.('result', switchItem.attempt_id)}
+                                    className="rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] transition duration-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45"
+                                    style={{
+                                        background: switchItem.active ? 'var(--surface)' : 'var(--panel-strong)',
+                                        borderColor: switchItem.active ? 'var(--border-strong)' : 'var(--border)',
+                                        color: switchItem.active ? 'var(--text-strong)' : 'var(--text-soft)',
+                                    }}
+                                >
+                                    {switchItem.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                ) : null}
+
                 <div className="ve-mock-result-shell">
                     <section
                         className="ve-mock-result-hero"
@@ -9023,7 +9642,9 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                 </button>
                                 <div className="ve-mock-result-buttons__secondary">
                                     <button type="button" className="ve-mock-result-buttons__ghost" onClick={() => setSubmittedTab('explanation')}>Review Solutions</button>
-                                    <button type="button" className="ve-mock-result-buttons__ghost" onClick={onReattempt}>Retry Mock</button>
+                                    <button type="button" className="ve-mock-result-buttons__ghost" onClick={onReattempt} disabled={attempt?.can_reattempt === false}>
+                                        {attempt?.can_reattempt === false ? 'Max Attempts Used' : 'Retry Mock'}
+                                    </button>
                                 </div>
                                 <button type="button" className="ve-mock-result-buttons__plain" onClick={onClose}>Go to Tests</button>
                             </section>

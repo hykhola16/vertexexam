@@ -14,6 +14,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -25,8 +26,7 @@ class BillingController extends Controller
         $androidSafeMode = $this->isAndroidSafeMode($request);
 
         return view('payments.plans', [
-            'monthlyPlan' => $plans->get('monthly'),
-            'yearlyPlan' => $plans->get('yearly'),
+            'premiumPlans' => $plans,
             'coinPacks' => $catalogService->coinPacks(),
             'selectedPlanId' => (int) $request->integer('plan'),
             'selectedCoinPackId' => (int) $request->integer('coins'),
@@ -34,12 +34,6 @@ class BillingController extends Controller
             'currentUser' => $request->user()->loadMissing('aiCoinBalance'),
             'coinBalance' => $coinWalletService->balanceFor($request->user()),
             'androidSafeMode' => $androidSafeMode,
-            'history' => PaymentTransaction::query()
-                ->with(['pricingPlan', 'aiCoinPack', 'paymentOrder'])
-                ->where('user_id', $request->user()->id)
-                ->latest('id')
-                ->take(6)
-                ->get(),
         ]);
     }
 
@@ -143,15 +137,23 @@ class BillingController extends Controller
 
             return redirect()->route('billing.cashfree.checkout', $paymentOrder);
         } catch (Throwable $exception) {
+            Log::error('Cashfree checkout start failed.', [
+                'payment_order_id' => $paymentOrder->id,
+                'user_id' => $request->user()->id,
+                'purchase_type' => $paymentOrder->purchase_type,
+                'gateway' => $paymentOrder->gateway,
+                'exception' => $exception,
+            ]);
+
             $paymentOrder->forceFill([
                 'status' => 'failed',
-                'payment_message' => $exception->getMessage(),
+                'payment_message' => 'Payment could not be started. Please try again.',
             ])->save();
 
             $purchaseService->markStatus($paymentOrder, 'payment_failed');
 
             return back()->withErrors([
-                'pricing_plan_id' => $exception->getMessage(),
+                'pricing_plan_id' => 'Payment could not be started. Please try again.',
             ]);
         }
     }
@@ -188,7 +190,14 @@ class BillingController extends Controller
             $gatewayOrder = $cashfreeService->fetchOrder($paymentOrder->order_id);
             $paymentOrder = $purchaseService->syncFromOrderFetch($paymentOrder, $gatewayOrder, $request->query())->load(['pricingPlan', 'aiCoinPack', 'user', 'paymentTransaction']);
         } catch (Throwable $exception) {
-            $error = $exception->getMessage();
+            Log::warning('Cashfree return sync failed.', [
+                'payment_order_id' => $paymentOrder->id,
+                'user_id' => $request->user()->id,
+                'gateway' => $paymentOrder->gateway,
+                'exception' => $exception,
+            ]);
+
+            $error = 'Payment status could not be refreshed right now. Please check your order history in a moment.';
             $paymentOrder = $paymentOrder->fresh(['pricingPlan', 'aiCoinPack', 'user', 'paymentTransaction']);
         }
 

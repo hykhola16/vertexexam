@@ -13,6 +13,7 @@
 
             <div class="mt-5 grid gap-3 md:grid-cols-3">
                 @foreach ([
+                    'question_uid stays optional for normal imports, but becomes required when PYQ auto mock mode is selected',
                     'correct_option is stored as an uppercase string',
                     'difficulty is stored as lowercase text',
                     'is_active accepts true/false, and also "yes" which auto-converts to true',
@@ -41,6 +42,113 @@
 
             <form method="POST" action="{{ route('admin.taxonomy.questions.bulk.store') }}" class="mt-5 space-y-4">
                 @csrf
+
+                <div class="grid gap-4 md:grid-cols-2">
+                    <label class="rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-slate-200">
+                        <span class="flex items-center gap-3">
+                            <input
+                                type="radio"
+                                name="import_mode"
+                                value="questions_only"
+                                class="h-4 w-4 border-white/20 bg-slate-950 text-orange-400"
+                                @checked(old('import_mode', 'questions_only') === 'questions_only')
+                            >
+                            <span class="font-semibold text-white">Questions Only</span>
+                        </span>
+                        <span class="mt-2 block text-sm text-slate-300">JSON sirf taxonomy-v2 question bank me import hoga. Koi mock create nahi hoga.</span>
+                    </label>
+
+                    <label class="rounded-2xl border border-orange-400/25 bg-orange-500/10 p-4 text-sm text-slate-100">
+                        <span class="flex items-center gap-3">
+                            <input
+                                type="radio"
+                                name="import_mode"
+                                value="pyq_with_mock"
+                                class="h-4 w-4 border-white/20 bg-slate-950 text-orange-400"
+                                @checked(old('import_mode') === 'pyq_with_mock')
+                            >
+                            <span class="font-semibold text-white">PYQ Import + Auto Mock</span>
+                        </span>
+                        <span class="mt-2 block text-sm text-orange-50">Questions apni category me import honge aur isi JSON array order me ek fixed-order PYQ mock bhi ban jayega.</span>
+                    </label>
+                </div>
+
+                <div id="pyq-config-panel" class="rounded-[28px] border border-orange-400/25 bg-orange-500/10 p-5">
+                    <div class="flex items-start justify-between gap-4">
+                        <div>
+                            <p class="text-sm font-semibold text-white">PYQ Mock Configuration</p>
+                            <p class="mt-1 text-sm text-orange-50">Yeh fields tab use hongi jab PYQ auto mock mode selected ho. JSON ke har row me <code>question_uid</code> filled hona chahiye.</p>
+                        </div>
+                        <div class="rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3 text-xs text-slate-200">
+                            Fixed paper order preserved from the uploaded JSON array.
+                        </div>
+                    </div>
+
+                    <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                        <label class="block text-sm text-slate-100 md:col-span-2">
+                            <span>Mock Title</span>
+                            <input class="admin-input mt-2 w-full" type="text" name="mock_title" value="{{ old('mock_title') }}" placeholder="e.g. HSSC Group D 2023 Shift 2">
+                        </label>
+
+                        <div class="block text-sm text-slate-100">
+                            <span>Mock Type</span>
+                            <div class="mt-2 flex min-h-[44px] items-center rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3 text-sm font-semibold text-white">
+                                PYQ (Auto)
+                            </div>
+                        </div>
+
+                        <label class="block text-sm text-slate-100">
+                            <span>Time (minutes)</span>
+                            <input class="admin-input mt-2 w-full" type="number" min="1" name="duration_minutes" value="{{ old('duration_minutes') }}" placeholder="e.g. 90">
+                        </label>
+
+                        <label class="block text-sm text-slate-100">
+                            <span>Marks Per Question</span>
+                            <input class="admin-input mt-2 w-full" type="number" min="0.01" step="0.01" name="mark_per_question" value="{{ old('mark_per_question') }}" placeholder="e.g. 1">
+                        </label>
+                    </div>
+
+                    <div class="mt-4 grid gap-4 lg:grid-cols-[0.95fr,0.95fr,1.1fr]">
+                        <div class="block text-sm text-slate-100">
+                            <span>Negative Marking</span>
+                            <label class="mt-2 flex min-h-[44px] items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                                <input
+                                    id="negative-mark-enabled"
+                                    name="negative_mark_enabled"
+                                    value="1"
+                                    type="checkbox"
+                                    class="h-4 w-4 border-white/20 bg-slate-950 text-orange-400"
+                                    @checked(old('negative_mark_enabled'))
+                                >
+                                <span class="text-sm text-slate-100">Deduct marks for wrong answers</span>
+                            </label>
+                        </div>
+
+                        <label class="block text-sm text-slate-100">
+                            <span>Deduct Per Wrong</span>
+                            <input
+                                id="negative-mark-input"
+                                class="admin-input mt-2 w-full"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                name="negative_mark"
+                                value="{{ old('negative_mark') }}"
+                                placeholder="e.g. 0.25"
+                            >
+                        </label>
+
+                        <label class="block text-sm text-slate-100">
+                            <span>Deduct Per Unattempted</span>
+                            <input class="admin-input mt-2 w-full" type="number" min="0" step="0.01" name="unselected_penalty" value="{{ old('unselected_penalty') }}" placeholder="e.g. 1">
+                        </label>
+                    </div>
+
+                    <label class="mt-4 block text-sm text-slate-100">
+                        <span>Comment</span>
+                        <textarea class="admin-input mt-2 min-h-[104px] w-full" name="comment" placeholder="Internal note, paper details, shift note, ya review instruction.">{{ old('comment') }}</textarea>
+                    </label>
+                </div>
 
                 <label class="block text-sm text-slate-200">
                     <span>JSON payload</span>
@@ -93,4 +201,29 @@
             </table>
         </div>
     </section>
+
+    <script>
+        (() => {
+            const panel = document.getElementById('pyq-config-panel');
+            const radios = Array.from(document.querySelectorAll('input[name="import_mode"]'));
+            const negativeCheckbox = document.getElementById('negative-mark-enabled');
+            const negativeInput = document.getElementById('negative-mark-input');
+
+            if (!panel || radios.length === 0) {
+                return;
+            }
+
+            const syncPanel = () => {
+                const mode = radios.find((input) => input.checked)?.value || 'questions_only';
+                const enabled = mode === 'pyq_with_mock';
+
+                panel.classList.toggle('hidden', !enabled);
+                negativeInput.toggleAttribute('disabled', !enabled || !negativeCheckbox?.checked);
+            };
+
+            radios.forEach((input) => input.addEventListener('change', syncPanel));
+            negativeCheckbox?.addEventListener('change', syncPanel);
+            syncPanel();
+        })();
+    </script>
 </x-layouts.admin>

@@ -149,6 +149,16 @@ class User extends Authenticatable
         return $this->hasMany(PaymentTransaction::class);
     }
 
+    public function purchaseTransactions(): HasMany
+    {
+        return $this->hasMany(PurchaseTransaction::class);
+    }
+
+    public function aiCoinTransactions(): HasMany
+    {
+        return $this->hasMany(AiCoinTransaction::class);
+    }
+
     public function upgradeLoginTokens(): HasMany
     {
         return $this->hasMany(UpgradeLoginToken::class);
@@ -157,6 +167,16 @@ class User extends Authenticatable
     public function notificationsFeed(): HasMany
     {
         return $this->hasMany(AppNotification::class);
+    }
+
+    public function accountDeletionRequests(): HasMany
+    {
+        return $this->hasMany(AccountDeletionRequest::class);
+    }
+
+    public function profileUpdateVerifications(): HasMany
+    {
+        return $this->hasMany(ProfileUpdateVerification::class);
     }
 
     public function doubts(): HasMany

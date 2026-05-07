@@ -17,6 +17,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   StatusBar,
   Text,
@@ -28,20 +29,29 @@ import {
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Asset } from 'expo-asset';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
 import * as SecureStore from 'expo-secure-store';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo/node_modules/expo-keep-awake';
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
+import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
+import {
+  GOOGLE_PLAY_CONSUMABLE_IDS,
+  GOOGLE_PLAY_PACKAGE_NAME,
+  GOOGLE_PLAY_PENDING_QUEUE_KEY,
+  GOOGLE_PLAY_PRODUCTS,
+  GOOGLE_PLAY_SUBSCRIPTION_IDS,
+  resolveGooglePlayProduct,
+} from './src/config/googlePlay';
 import { disconnectViniRealtime, subscribeToViniRealtime } from './viniRealtime';
 
-const DEV_LOCAL_API_FALLBACK = 'http://10.232.21.186:8000';
 const SUPPORT_EMAIL = 'support@vertexexam.in';
-const API_BASE_URL = resolveApiBaseUrl();
-const DEFAULT_UPGRADE_RETURN_URL = 'vertexexam://upgrade/complete';
 const APP_KEEP_AWAKE_TAG = 'VertexExamAppActive';
+const GOOGLE_PLAY_UNAVAILABLE_MESSAGE = 'Google Play Billing needs an Android dev or production build. Expo Go does not include the ExpoIap native module.';
 const resolvedAsyncStorage = AsyncStorage?.default || AsyncStorage;
 const resolvedSecureStore = SecureStore?.default || SecureStore;
 const AUTH_TOKEN_STORAGE_KEY = 'vertexexam.auth.token';
@@ -53,6 +63,149 @@ const normalizedMentorTargetSvg = mentorTargetSvg
   );
 const localAppLogo = require('./assets/app-icon-live.png');
 const localLandingMascot = require('./assets/ai_robot_mascot.png');
+const localReferralPoster = require('./assets/referral-poster.png');
+const expoIapNativeModule = (() => {
+  try {
+    return typeof requireOptionalNativeModule === 'function'
+      ? requireOptionalNativeModule('ExpoIap')
+      : null;
+  } catch {
+    return null;
+  }
+})();
+
+let ResolvedErrorCode = { UserCancelled: 'user-cancelled' };
+let resolvedUseIAP = null;
+
+if (expoIapNativeModule) {
+  try {
+    const expoIap = require('expo-iap');
+    ResolvedErrorCode = expoIap?.ErrorCode || ResolvedErrorCode;
+    resolvedUseIAP = typeof expoIap?.useIAP === 'function' ? expoIap.useIAP : null;
+  } catch {
+    resolvedUseIAP = null;
+  }
+}
+
+function useFallbackIAP() {
+  return {
+    connected: false,
+    products: [],
+    subscriptions: [],
+    availablePurchases: [],
+    fetchProducts: async () => [],
+    requestPurchase: async () => {
+      throw new Error(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+    },
+    finishTransaction: async () => null,
+    getAvailablePurchases: async () => [],
+    reconnect: async () => false,
+  };
+}
+
+const useSafeIAP = resolvedUseIAP || useFallbackIAP;
+
+function getGooglePlayPurchaseToken(purchase = {}) {
+  return `${purchase?.purchaseToken || purchase?.purchaseTokenAndroid || ''}`.trim();
+}
+
+function getGooglePlayOrderId(purchase = {}) {
+  return `${purchase?.transactionId || purchase?.id || ''}`.trim();
+}
+
+function toGooglePlayPendingPurchase(purchase = {}) {
+  const productId = `${purchase?.productId || ''}`.trim();
+  const purchaseToken = getGooglePlayPurchaseToken(purchase);
+
+  if (!productId || !purchaseToken) {
+    return null;
+  }
+
+  return {
+    product_id: productId,
+    purchase_token: purchaseToken,
+    order_id: getGooglePlayOrderId(purchase) || null,
+    package_name: `${purchase?.packageNameAndroid || GOOGLE_PLAY_PACKAGE_NAME}`.trim() || GOOGLE_PLAY_PACKAGE_NAME,
+    purchase_state: `${purchase?.purchaseState || ''}`.trim() || null,
+    queued_at: new Date().toISOString(),
+  };
+}
+
+function mergePendingGooglePlayPurchases(current = [], incoming = []) {
+  const map = new Map();
+
+  [...(Array.isArray(current) ? current : []), ...(Array.isArray(incoming) ? incoming : [])]
+    .filter(Boolean)
+    .forEach((item) => {
+      const purchaseToken = `${item?.purchase_token || ''}`.trim();
+      if (!purchaseToken) return;
+      map.set(purchaseToken, {
+        ...map.get(purchaseToken),
+        ...item,
+      });
+    });
+
+  return Array.from(map.values());
+}
+
+function formatGooglePlayDisplayPrice(item = {}, fallbackLabel = '') {
+  const displayPrice = `${item?.displayPrice || ''}`.trim();
+  if (displayPrice) {
+    return displayPrice;
+  }
+
+  const priceNumber = Number(item?.price ?? NaN);
+  if (Number.isFinite(priceNumber) && priceNumber > 0) {
+    return `₹${priceNumber}`;
+  }
+
+  return fallbackLabel;
+}
+
+function isGooglePlayPremiumActive(premiumEndsAt) {
+  if (!premiumEndsAt) {
+    return false;
+  }
+
+  const parsed = new Date(premiumEndsAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return false;
+  }
+
+  return parsed.getTime() > Date.now();
+}
+
+function resolveGooglePlayUserFacingMessage(error, mode = 'purchase') {
+  const rawMessage = `${error?.message || ''}`.trim().toLowerCase();
+  const code = `${error?.code || ''}`.trim().toLowerCase();
+
+  if (
+    error?.code === ResolvedErrorCode.UserCancelled
+    || code.includes('cancel')
+    || rawMessage.includes('cancel')
+  ) {
+    return 'Purchase was cancelled.';
+  }
+
+  if (
+    rawMessage.includes('expo go')
+    || rawMessage.includes('native module')
+    || rawMessage.includes('android dev or production build')
+    || rawMessage.includes('google play billing needs')
+  ) {
+    return GOOGLE_PLAY_UNAVAILABLE_MESSAGE;
+  }
+
+  if (mode === 'verify') {
+    return 'Unable to verify purchase. Please contact support.';
+  }
+
+  return 'Purchase could not be completed. Please try again.';
+}
+
+function getGooglePlayCatalogProductId(product = {}) {
+  return `${product?.id || product?.productId || ''}`.trim();
+}
 
 const tabs = [
   ['home', 'Home', 'home-outline'],
@@ -99,7 +252,7 @@ const communityFilterOptions = [
   ['hindi', 'Hindi'],
   ['biology', 'Biology'],
 ];
-const profileVersion = '1.0.3';
+const profileVersion = '1.0.0';
 const profileStateDistricts = {
   Haryana: [
     'Ambala',
@@ -197,46 +350,21 @@ const defaultPlatformBranding = {
   brand_initial: 'V',
 };
 
-function isPrivateOrLocalHost(hostname = '') {
-  const normalized = `${hostname || ''}`.trim().toLowerCase();
+function openCommunityReportPrompt(targetLabel, onSelectReason) {
+  const safeTargetLabel = targetLabel === 'reply' ? 'reply' : 'post';
+  const handleReason = (reason) => {
+    if (typeof onSelectReason === 'function') {
+      onSelectReason(reason);
+    }
+  };
 
-  if (!normalized) return true;
-  if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(normalized)) return true;
-  if (/^10\./.test(normalized)) return true;
-  if (/^192\.168\./.test(normalized)) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(normalized)) return true;
-
-  return false;
-}
-
-function resolveApiBaseUrl() {
-  const configured = `${process.env.EXPO_PUBLIC_API_URL || ''}`.trim();
-
-  if (__DEV__) {
-    return configured || DEV_LOCAL_API_FALLBACK;
-  }
-
-  if (!configured) {
-    throw new Error('Production API URL missing. Set EXPO_PUBLIC_API_URL to an HTTPS domain.');
-  }
-
-  let parsed;
-
-  try {
-    parsed = new URL(configured);
-  } catch {
-    throw new Error('Production API URL is invalid. Use a full HTTPS URL like https://vertexexam.in.');
-  }
-
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Production API URL must use HTTPS.');
-  }
-
-  if (isPrivateOrLocalHost(parsed.hostname)) {
-    throw new Error('Production API URL cannot use localhost or a private IP address.');
-  }
-
-  return configured;
+  Alert.alert('Report Content', `Why are you reporting this ${safeTargetLabel}?`, [
+    { text: 'Abuse', onPress: () => handleReason('abuse') },
+    { text: 'Spam', onPress: () => handleReason('spam') },
+    { text: 'Hate', onPress: () => handleReason('hate') },
+    { text: 'Other', onPress: () => handleReason('other') },
+    { text: 'Cancel', style: 'cancel' },
+  ]);
 }
 
 function looksLikePhoneLogin(identifier = '') {
@@ -417,6 +545,22 @@ function clampPercent(value) {
   return Math.max(0, Math.min(100, Math.round(numeric)));
 }
 
+function toFiniteNumber(value, fallback = 0) {
+  if (value === null || value === undefined || value === '') {
+    return fallback;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+}
+
+function clampNumber(value, min = 0, max = 999999) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return min;
+  }
+  return Math.max(min, Math.min(max, Math.round(numeric)));
+}
+
 function getAttemptScore(attempt) {
   const directScoreCandidates = [
     attempt?.percentage,
@@ -469,7 +613,17 @@ function getAttemptScore(attempt) {
   return clampPercent(rawScore);
 }
 
-function getBackendAttemptTrendNative(label) {
+function getBackendAttemptTrendNative(label, payload = null) {
+  const trendPayload = payload || (label && typeof label === 'object' ? label : null);
+
+  if (trendPayload?.label) {
+    return {
+      label: trendPayload.label,
+      tone: trendPayload.tone || 'neutral',
+      icon: trendPayload.icon || 'remove-outline',
+    };
+  }
+
   const normalized = `${label || ''}`.trim().toLowerCase();
 
   if (normalized === 'improving') {
@@ -492,6 +646,14 @@ function getBackendAttemptTrendNative(label) {
     return {
       label: 'Stable',
       tone: 'warning',
+      icon: 'remove-outline',
+    };
+  }
+
+  if (normalized === 'building') {
+    return {
+      label: 'Building',
+      tone: 'neutral',
       icon: 'remove-outline',
     };
   }
@@ -524,7 +686,7 @@ function getAttemptTimestamp(attempt) {
 
 function buildAttemptTrend(attempt, allAttempts = []) {
   const score = getAttemptScore(attempt);
-  const backendTrend = getBackendAttemptTrendNative(attempt?.trend);
+  const backendTrend = getBackendAttemptTrendNative(attempt?.trend, attempt?.trend_payload);
 
   if (backendTrend) {
     return {
@@ -591,24 +753,14 @@ function buildAttemptTrend(attempt, allAttempts = []) {
   };
 }
 
-function getLatestUniqueAttempts(attempts = [], limit = 3) {
-  const map = new Map();
-
-  (attempts || [])
+function getLatestAttempts(attempts = [], limit = 3) {
+  const values = (attempts || [])
     .filter(Boolean)
     .sort((left, right) => {
       const leftTime = getAttemptTimestamp(left)?.getTime() || 0;
       const rightTime = getAttemptTimestamp(right)?.getTime() || 0;
       return rightTime - leftTime;
-    })
-    .forEach((attempt) => {
-      const key = getAttemptKey(attempt);
-      if (key && !map.has(key)) {
-        map.set(key, attempt);
-      }
     });
-
-  const values = Array.from(map.values());
   return Number.isFinite(limit) ? values.slice(0, limit) : values;
 }
 
@@ -1475,79 +1627,6 @@ function getBannerToneColors(tone = 'home') {
   }
 }
 
-function resolveUpgradeReturnUrl(baseUrl = '') {
-  const trimmed = String(baseUrl || '').trim();
-
-  if (!trimmed) {
-    return DEFAULT_UPGRADE_RETURN_URL;
-  }
-
-  if (/^https?:\/\//i.test(trimmed)) {
-    return DEFAULT_UPGRADE_RETURN_URL;
-  }
-
-  if (/^exp(s)?:\/\//i.test(trimmed)) {
-    const withoutQuery = trimmed.split('?')[0];
-    const base = withoutQuery.includes('/--/')
-      ? withoutQuery.split('/--/')[0]
-      : withoutQuery.replace(/\/+$/, '');
-
-    return `${base}/--/upgrade/complete`;
-  }
-
-  if (/^[a-z][a-z0-9+.\-]*:\/\//i.test(trimmed)) {
-    const scheme = trimmed.split('?')[0].replace(/\/+$/, '');
-    if (scheme.includes('/upgrade/complete')) {
-      return scheme;
-    }
-
-    return `${scheme}/upgrade/complete`;
-  }
-
-  return DEFAULT_UPGRADE_RETURN_URL;
-}
-
-function parseUpgradeReturnUrl(incomingUrl = '') {
-  const raw = String(incomingUrl || '').trim();
-
-  if (!raw) {
-    return null;
-  }
-
-  if (/^vertexexam:\/\/upgrade\//i.test(raw)) {
-    try {
-      const parsed = new URL(raw.replace('vertexexam://', 'https://vertexexam.local/'));
-
-      return {
-        path: 'upgrade/complete',
-        status: parsed.searchParams.get('status') || 'pending',
-      };
-    } catch {
-      return { path: 'upgrade/complete', status: 'pending' };
-    }
-  }
-
-  if (/^exp(s)?:\/\//i.test(raw)) {
-    try {
-      const parsed = new URL(raw.replace(/^exp(s)?:\/\//i, 'https://expo.local/'));
-      const normalizedPath = (parsed.pathname || '')
-        .replace(/^\/--\//, '')
-        .replace(/^\/+/, '');
-
-      return normalizedPath === 'upgrade/complete'
-        ? {
-            path: normalizedPath,
-            status: parsed.searchParams.get('status') || 'pending',
-          }
-        : null;
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
-}
-
 function deriveNotificationMockView(actionUrl = '') {
   const match = String(actionUrl || '').toLowerCase().match(/[?&]view=(overview|full|subject|topic|pyq)/);
   return match?.[1] || 'full';
@@ -1631,7 +1710,6 @@ export default function App() {
   const tokenRef = useRef('');
   const authStorageHydratedRef = useRef(false);
   const bootstrapRequestRef = useRef(null);
-  const upgradeReturnUrlRef = useRef(DEFAULT_UPGRADE_RETURN_URL);
   const [bootstrap, setBootstrap] = useState(null);
   const [publicBranding, setPublicBranding] = useState(defaultPlatformBranding);
   const [screen, setScreen] = useState('home');
@@ -1984,14 +2062,21 @@ export default function App() {
 
   async function fetchJson(path, options = {}, authToken = token) {
     const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      headers: {
-        Accept: 'application/json',
-        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-      },
-      ...options,
-    });
+    const targetUrl = buildApiUrl(path);
+    let response;
+
+    try {
+      response = await fetch(targetUrl, {
+        headers: {
+          Accept: 'application/json',
+          ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        ...options,
+      });
+    } catch (error) {
+      throw new Error(`API connection failed. Verify backend is reachable at ${API_ROOT_URL}`);
+    }
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -2205,7 +2290,7 @@ export default function App() {
 
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}${path}`);
+      xhr.open('POST', buildApiUrl(path));
       xhr.setRequestHeader('Accept', 'application/json');
       if (authToken) {
         xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
@@ -2246,46 +2331,6 @@ export default function App() {
       xhr.send(formData);
     });
   }
-
-  async function handleUpgradeReturn(incomingUrl) {
-    const payload = parseUpgradeReturnUrl(incomingUrl);
-
-    if (!payload) {
-      return;
-    }
-    const status = payload.status || 'pending';
-
-    setScreen('profile');
-    setMessage(
-      status === 'success'
-        ? 'Account updated successfully. Refreshing your profile...'
-        : (status === 'failed'
-          ? 'Payment not completed. You can reopen Manage Plan anytime.'
-          : 'Payment verification is still in progress. Profile is refreshing.')
-    );
-
-    if (tokenRef.current) {
-      await refreshBootstrap(tokenRef.current);
-    }
-  }
-
-  useEffect(() => {
-    const subscription = Linking.addEventListener('url', ({ url }) => {
-      upgradeReturnUrlRef.current = resolveUpgradeReturnUrl(url || upgradeReturnUrlRef.current);
-      handleUpgradeReturn(url).catch(() => {});
-    });
-
-    Linking.getInitialURL().then((url) => {
-      if (url) {
-        upgradeReturnUrlRef.current = resolveUpgradeReturnUrl(url);
-      }
-      if (url) {
-        handleUpgradeReturn(url).catch(() => {});
-      }
-    }).catch(() => {});
-
-    return () => subscription.remove();
-  }, []);
 
   async function login() {
     const normalizedIdentifier = `${form.email || ''}`.trim();
@@ -2544,15 +2589,10 @@ export default function App() {
   }
 
   async function requestPasswordResetOtp() {
-    const normalizedEmail = `${passwordResetForm.email || ''}`.trim();
+    const normalizedIdentifier = `${passwordResetForm.email || ''}`.trim();
 
-    if (!normalizedEmail) {
-      setLoginAlert(buildLoginAlert('Please enter your email.'));
-      return;
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setLoginAlert(buildLoginAlert('Please enter a valid email address.'));
+    if (!normalizedIdentifier) {
+      setLoginAlert(buildLoginAlert('Please enter your registered email or mobile number.'));
       return;
     }
 
@@ -2560,12 +2600,12 @@ export default function App() {
     try {
       const data = await fetchJson('/api/mobile/password/forgot', {
         method: 'POST',
-        body: JSON.stringify({ email: normalizedEmail }),
+        body: JSON.stringify({ identifier: normalizedIdentifier }),
       }, '');
       setPasswordResetVerification(data.verification);
       setPasswordResetForm((current) => ({
         ...current,
-        email: normalizedEmail,
+        email: normalizedIdentifier,
         otp: '',
         password: '',
         password_confirmation: '',
@@ -2730,9 +2770,20 @@ export default function App() {
     if (!practiceSession || busy) return;
     setBusy(true);
     try {
-      await fetchJson(`/api/practice-sessions/${practiceSession.id}/complete`, { method: 'POST' });
+      const data = await fetchJson(`/api/practice-sessions/${practiceSession.id}/complete`, { method: 'POST' });
+      const impact = data?.meta?.practice_impact || null;
+      const nextActionLabel = `${impact?.next_action?.label || ''}`.trim();
       setPracticeSession(null);
       await refreshBootstrap();
+      if (impact?.summary_text) {
+        setMessage(impact.summary_text);
+        Alert.alert(
+          'Practice Complete',
+          nextActionLabel
+            ? `${impact.summary_text}\n\nNext: ${nextActionLabel}`
+            : impact.summary_text,
+        );
+      }
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -2848,6 +2899,14 @@ export default function App() {
     setBusy(true);
     try {
       setMockSubmittedView(view || 'result');
+      const cachedAttempt = mockAttemptRef.current?.attempt_switch_payloads?.[String(attemptId)] || null;
+      if (cachedAttempt) {
+        setMockAttempt({
+          ...cachedAttempt,
+          attempt_switch_payloads: mockAttemptRef.current?.attempt_switch_payloads || cachedAttempt.attempt_switch_payloads || {},
+        });
+      }
+
       const data = await fetchJson(`/api/mock-attempts/${attemptId}`);
       setMockAttempt(data);
     } catch (error) {
@@ -2873,39 +2932,52 @@ export default function App() {
             method: 'POST',
             body: payload,
           });
-      if (data?.user) {
-        setBootstrap((current) => current ? {
-          ...current,
-          user: {
-            ...current.user,
-            ...data.user,
-            avatar_url: resolveApiAssetUrl(data.user.avatar_url || current.user?.avatar_url || '') || current.user?.avatar_url || '',
-          },
-        } : current);
-      }
-      const refreshed = await refreshBootstrap(tokenRef.current || token, { force: true });
-      if (refreshed?.user?.avatar_url) {
-        const refreshedAvatarUrl = appendClientAssetVersion(resolveApiAssetUrl(refreshed.user.avatar_url || ''), Date.now());
-        const refreshedBootstrap = {
-          ...refreshed,
-          user: {
-            ...refreshed.user,
-            avatar_url: refreshedAvatarUrl,
-          },
-        };
-        setBootstrap((current) => current ? {
-          ...current,
-          ...refreshedBootstrap,
-          user: {
-            ...current.user,
-            ...refreshedBootstrap.user,
-          },
-        } : refreshedBootstrap);
-        return refreshedBootstrap;
-      }
 
-      return refreshed;
+      setMessage(data?.message || 'OTP sent to your WhatsApp number. Verify it to save changes.');
+
+      return data;
     } catch (error) {
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyStudentProfileUpdate(payload) {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/student/profile/verify', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }, tokenRef.current || token);
+
+      const refreshed = await refreshBootstrap(tokenRef.current || token, { force: true });
+      setMessage(data?.message || 'Profile updated successfully.');
+
+      return {
+        ...data,
+        bootstrap: refreshed,
+      };
+    } catch (error) {
+      setMessage(error.message);
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resendStudentProfileUpdateOtp(payload) {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/student/profile/resend', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }, tokenRef.current || token);
+
+      setMessage(data?.message || 'A fresh OTP has been sent to your WhatsApp number.');
+      return data;
+    } catch (error) {
+      setMessage(error.message);
       throw error;
     } finally {
       setBusy(false);
@@ -2965,9 +3037,27 @@ export default function App() {
         body: JSON.stringify(payload),
       }, tokenRef.current || token);
 
-      await clearAuthenticatedLocalState({
-        nextMessage: data?.message || 'Your account has been deleted successfully.',
-      });
+      await refreshBootstrap(tokenRef.current || token, { force: true });
+      setMessage(data?.message || 'Your account deletion has been scheduled.');
+      return data;
+    } catch (error) {
+      setMessage(error.message);
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function withdrawStudentAccountDeletion() {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/student/profile/delete-request/withdraw', {
+        method: 'POST',
+      }, tokenRef.current || token);
+
+      await refreshBootstrap(tokenRef.current || token, { force: true });
+      setMessage(data?.message || 'Your account deletion request has been withdrawn.');
+      return data;
     } catch (error) {
       setMessage(error.message);
       throw error;
@@ -3243,16 +3333,16 @@ export default function App() {
     ]);
   }
 
-  function confirmReportCommunityTarget({ doubtId = null, replyId = null, label = 'content' } = {}) {
-    const targetLabel = label === 'reply' ? 'reply' : 'post';
+  function handleReportCommunityDoubt(doubtId) {
+    openCommunityReportPrompt('post', (reason) => {
+      submitCommunityReport({ doubtId, reason });
+    });
+  }
 
-    Alert.alert('Report Content', `Why are you reporting this ${targetLabel}?`, [
-      { text: 'Abuse', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'abuse' }) },
-      { text: 'Spam', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'spam' }) },
-      { text: 'Hate', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'hate' }) },
-      { text: 'Other', onPress: () => submitCommunityReport({ doubtId, replyId, reason: 'other' }) },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+  function handleReportCommunityReply(replyId) {
+    openCommunityReportPrompt('reply', (reason) => {
+      submitCommunityReport({ replyId, reason });
+    });
   }
 
   async function submitCommunityReport({ doubtId = null, replyId = null, reason = 'other' } = {}) {
@@ -3702,7 +3792,6 @@ export default function App() {
 
   const value = {
     token,
-    upgradeReturnUrlRef,
     bootstrap,
     screen,
     setScreen,
@@ -3720,6 +3809,7 @@ export default function App() {
     setMockSubmittedView,
     login,
     fetchJson,
+    refreshBootstrap,
     startPractice,
     answerPractice,
     finishPractice,
@@ -3731,8 +3821,11 @@ export default function App() {
     answerMock,
     submitCurrentMock,
     saveStudentProfile,
+    verifyStudentProfileUpdate,
+    resendStudentProfileUpdateOtp,
     updateStudentPassword,
     deleteStudentAccount,
+    withdrawStudentAccountDeletion,
     logoutStudent,
     form,
     setForm,
@@ -3842,7 +3935,6 @@ export default function App() {
 
 function AppBody({
   token,
-  upgradeReturnUrlRef,
   bootstrap,
   busy,
   setBusy,
@@ -3858,6 +3950,7 @@ function AppBody({
   setMockSubmittedView,
   login,
   fetchJson,
+  refreshBootstrap,
   startPractice,
   answerPractice,
   finishPractice,
@@ -3869,8 +3962,11 @@ function AppBody({
   answerMock,
   submitCurrentMock,
   saveStudentProfile,
+  verifyStudentProfileUpdate,
+  resendStudentProfileUpdateOtp,
   updateStudentPassword,
   deleteStudentAccount,
+  withdrawStudentAccountDeletion,
   logoutStudent,
   form,
   setForm,
@@ -4028,6 +4124,34 @@ function AppBody({
   const practiceStripViewportWidthRef = useRef(0);
   const practiceStripContentWidthRef = useRef(0);
   const practiceAiTypingTimerRef = useRef(null);
+  const pendingGooglePlayQueueRef = useRef([]);
+  const processingGooglePlayTokensRef = useRef(new Set());
+  const googlePlayBootstrapSyncRef = useRef(false);
+  const [billingModalVisible, setBillingModalVisible] = useState(false);
+  const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
+  const [billingSyncing, setBillingSyncing] = useState(false);
+  const [billingRestoreLoading, setBillingRestoreLoading] = useState(false);
+  const {
+    connected: billingConnected,
+    products: googlePlayProducts,
+    subscriptions: googlePlaySubscriptions,
+    availablePurchases: googlePlayAvailablePurchases,
+    fetchProducts: fetchGooglePlayProducts,
+    requestPurchase: requestGooglePlayPurchase,
+    finishTransaction: finishGooglePlayTransaction,
+    getAvailablePurchases: getGooglePlayAvailablePurchases,
+    reconnect: reconnectGooglePlay,
+  } = useSafeIAP({
+    onPurchaseSuccess(purchase) {
+      handleGooglePlayPurchaseSuccess(purchase);
+    },
+    onPurchaseError(error) {
+      handleGooglePlayPurchaseError(error);
+    },
+    onError(error) {
+      setMessage(resolveGooglePlayUserFacingMessage(error));
+    },
+  });
   const user = bootstrap?.user || {};
   const overview = bootstrap?.overview || {};
   const readiness = bootstrap?.readiness || {};
@@ -4040,6 +4164,8 @@ function AppBody({
   const coachActionType = resolveCoachActionType(bootstrap, recommendation.action_type || 'mixed_practice');
   const coachPrimaryLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
   const referral = bootstrap?.referral || {};
+  const coinsBalance = Math.max(0, Number(bootstrap?.wallet?.coins_balance ?? referral?.coins ?? 0));
+  const referralInvite = buildReferralInvitePayloadNative(user, currentBranding);
   const catalog = bootstrap?.catalog || {};
   const notificationFeed = Array.isArray(bootstrap?.notifications) ? bootstrap.notifications : [];
   const revisionQueue = bootstrap?.revision_queue || [];
@@ -4055,6 +4181,9 @@ function AppBody({
   const freeMentor = freeModeExperience?.mentor || {};
   const freeMockExperience = freeModeExperience?.mock || {};
   const freeHomeBanner = freeModeExperience?.home_banner || null;
+  const premiumPlayProduct = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.premium_monthly.id) || null;
+  const playCoin30Product = googlePlayProducts.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.ai_coin_30.id) || null;
+  const playCoin100Product = googlePlayProducts.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.ai_coin_100.id) || null;
   const resolvedHomeBanners = freeModeEnabled && freeHomeBanner
     ? [freeHomeBanner]
     : (Array.isArray(homeUi.banners) && homeUi.banners.length ? homeUi.banners : homeBannerData);
@@ -4065,12 +4194,16 @@ function AppBody({
   const mentorDiscoveryCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('new coverage')) || {};
   const mentorCoverageCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('coverage gap')) || {};
   const mentorSmartCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('smart')) || {};
+  const mentorSmartMeta = mentorSmartCard?.payload?.smart_practice || {};
   const mentorHeroQuestionCount = getMentorQuestionCount(resolvedMentorHero.payload, resolvedMentorHero.meta, 0);
   const mentorDiscoveryTopics = getMentorTopicPreview(mentorDiscoveryCard.payload, 'discovery').slice(0, 4);
   const mentorCoverageTopics = getMentorTopicPreview(mentorCoverageCard.payload, 'coverage_gap').slice(0, 4);
-  const mentorSmartCoverageCount = Number(mentorSmartCard?.payload?.mentor?.coverage_topics?.length || mentorDiscoveryCard?.payload?.topic_ids?.length || 0);
-  const mentorSmartWeakCount = Number(mentorSmartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
+  const mentorSmartCoverageCount = Number(mentorSmartMeta?.coverage_topic_count || mentorSmartCard?.payload?.mentor?.coverage_topics?.length || mentorDiscoveryCard?.payload?.topic_ids?.length || 0);
+  const mentorSmartWeakCount = Number(mentorSmartMeta?.weak_topic_count || mentorSmartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
   const mentorSmartQuestionCount = getMentorQuestionCount(mentorSmartCard.payload, mentorSmartCard.meta, 0);
+  const mentorSmartDisplayMeta = `${mentorSmartCard?.meta || mentorSmartMeta?.display_meta || 'How it works'}`.trim() || 'How it works';
+  const mentorSmartDescription = `${mentorSmartCard?.description || mentorSmartMeta?.description || 'Focused practice on what matters most right now.'}`.trim();
+  const mentorSmartCta = `${mentorSmartCard?.cta || mentorSmartMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice';
   const mentorCoverageQuestionCount = getMentorQuestionCount(mentorCoverageCard.payload, mentorCoverageCard.meta, 0);
   const mentorShowCoverageGapSuccess = mentorCoverageTopics.length === 0 && mentorCoverageQuestionCount === 0;
   const mentorSubjectSource = resolvedMentorSubjectCards.length
@@ -4146,20 +4279,22 @@ function AppBody({
   const mockTypeCardWidth = Math.floor((contentWidth - (mockGridGap * (mockTypeColumns - 1))) / mockTypeColumns);
   const homeBannerCount = resolvedHomeBanners.length;
   const unreadNotificationCount = notificationFeed.filter((item) => !seenNotificationIds.includes(String(item?.id))).length;
-  const recentAccuracy = Math.round(Number(overview.recent_accuracy || 0));
+  const homeAccuracy = Math.round(Number(overview.accuracy || 0));
   const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
   const performanceTrend = overview.performance_trend || {};
   const trendLabel = performanceTrend?.label || performanceTrend?.status || performanceTrend?.direction || readiness.band || 'Building';
   const focusLabel = recommendation.topic || recommendation.action_label || coachHeadline || 'Next Weak Area';
   const readinessScore = Number(readiness.score || 0);
   const streakDays = Math.max(0, Number(overview.streak || 0));
-  const mockHeroItem = resolvedFullMocks.find((item) => item?.action_type === 'resume_mock')
-    || resolvedPreviousAttempts.find((item) => item?.action_type === 'resume_mock')
-    || resolvedFullMocks[0]
-    || resolvedPreviousAttempts[0]
+  const latestMockAttempts = getLatestAttempts(resolvedPreviousAttempts, 3);
+  const allMockAttempts = getLatestAttempts(resolvedPreviousAttempts, Number.POSITIVE_INFINITY);
+  const pausedMockHero = resolvedFullMocks.find((item) => item?.action_type === 'resume_mock')
     || null;
-  const latestMockAttempts = getLatestUniqueAttempts(resolvedPreviousAttempts, 3);
-  const allUniqueMockAttempts = getLatestUniqueAttempts(resolvedPreviousAttempts, Number.POSITIVE_INFINITY);
+  const latestSubmittedMock = resolvedFullMocks.find((item) => item?.action_type === 'submitted_mock') || null;
+  const mockHeroItem = pausedMockHero
+    || latestSubmittedMock
+    || resolvedFullMocks[0]
+    || null;
   const homePrimaryMock = resolvedFullMocks[0] || null;
   const homePrimaryMockActionType = `${homePrimaryMock?.action_type || ''}`;
   const homePrimaryMockCtaLabel = freeModeEnabled
@@ -4177,7 +4312,7 @@ function AppBody({
           homeMockDurationMinutes > 0 ? `${homeMockDurationMinutes} mins` : null,
         ].filter(Boolean).join(' | ')
       : '');
-  const accuracyState = getHomeMetricState('accuracy', recentAccuracy);
+  const accuracyState = getHomeMetricState('accuracy', homeAccuracy);
   const readinessState = getHomeMetricState('readiness', readinessScore);
   const streakState = getHomeMetricState('streak', streakDays);
   const homeStatsCardWidth = Math.floor((resolvedHomeContentWidth - 16) / 3);
@@ -4191,13 +4326,44 @@ function AppBody({
   const homeRingSize = isTinyPhone ? 51 : 53;
   const homeRingFontSize = isTinyPhone ? 12.5 : 13;
   const homeBannerBadgeFontSize = 10;
+
+  async function submitCommunityReportFromAppBody({ doubtId = null, replyId = null, reason = 'other' } = {}) {
+    try {
+      const data = await fetchJson('/api/report', {
+        method: 'POST',
+        body: JSON.stringify({
+          doubt_id: doubtId || null,
+          reply_id: replyId || null,
+          reason,
+          details: '',
+        }),
+      });
+
+      setMessage(data?.reported ? 'Thanks. Your report has been submitted for review.' : 'Report submitted.');
+    } catch (error) {
+      setMessage(error.message || 'Unable to submit the report right now.');
+    }
+  }
+
+  function reportCommunityDoubtFromAppBody(doubtId) {
+    openCommunityReportPrompt('post', (reason) => {
+      submitCommunityReportFromAppBody({ doubtId, reason });
+    });
+  }
+
+  function reportCommunityReplyFromAppBody(replyId) {
+    openCommunityReportPrompt('reply', (reason) => {
+      submitCommunityReportFromAppBody({ replyId, reason });
+    });
+  }
+
   const homeStatsCards = [
     {
       key: 'accuracy',
       icon: 'locate-outline',
       metricLabel: 'Accuracy',
-      value: `${recentAccuracy}%`,
-      progress: clampPercentage(recentAccuracy),
+      value: `${homeAccuracy}%`,
+      progress: clampPercentage(homeAccuracy),
       tone: accuracyState.tone,
       statusLabel: accuracyState.label,
       footer: accuracyState.footer,
@@ -4309,6 +4475,48 @@ function AppBody({
   const mentorFabBottomOffset = 81 + insets.bottom;
   const mockPageBottomPadding = 120 + insets.bottom;
   const mockFabBottomOffset = 88 + insets.bottom;
+  const handleHomeReferralInvite = async () => {
+    if (!referralInvite.referralCode) {
+      setToastMessage('Referral code is not available right now.');
+      return;
+    }
+
+    try {
+      const referralPosterAsset = Asset.fromModule(localReferralPoster);
+      if (!referralPosterAsset.localUri) {
+        await referralPosterAsset.downloadAsync();
+      }
+
+      if (referralPosterAsset.localUri) {
+        await Share.share({
+          title: `${referralInvite.brandName} Referral`,
+          message: referralInvite.inviteMessage,
+          url: referralPosterAsset.localUri,
+        });
+        setToastMessage('Referral poster is ready to share.');
+        return;
+      }
+
+      await Share.share({
+        title: `${referralInvite.brandName} Referral`,
+        message: referralInvite.inviteMessage,
+        url: referralInvite.inviteUrl || undefined,
+      });
+      setToastMessage('Referral invite opened.');
+      return;
+    } catch (error) {
+      if (referralInvite.inviteUrl) {
+        try {
+          await Linking.openURL(referralInvite.inviteUrl);
+          setToastMessage('Referral invite link opened.');
+          return;
+        } catch {
+        }
+      }
+
+      setToastMessage(error?.message || 'Referral invite could not be opened right now.');
+    }
+  };
   const mentorTabBarCompact = screen === 'practice';
   const mockTabBarCompact = screen === 'mock';
   const homeLikeTabBar = screen === 'home' || mentorTabBarCompact || mockTabBarCompact;
@@ -4321,37 +4529,322 @@ function AppBody({
   const getMentorSubjectToneStyle = (tone) => (!isDarkTheme ? styles[`mentorSubjectCard${capitalize(tone)}`] : null);
   const getMentorSubjectButtonToneStyle = (tone) => styles[`mentorButton${capitalize(tone)}`];
   const getMentorSubjectDotToneStyle = (tone) => styles[`mentorSubjectDot${capitalize(tone)}`];
-  const openUpgrade = async () => {
-    // TODO: Android digital purchases must use Google Play Billing or an approved alternative billing flow
-    // before any in-app purchase or checkout CTA is enabled again.
-    const safeNotice = 'Plan purchases are not available inside the Android app. You can review plan status, refund help, and support options here.';
-    setScreen('profile');
-    Alert.alert('Manage Plan', safeNotice, [
-      {
-        text: 'Email Support',
-        onPress: () => {
-          Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Vertex Exam Plan Help')}`).catch(() => {
-            setMessage('Support email could not be opened right now.');
-          });
-        },
-      },
-      {
-        text: 'Terms',
-        onPress: () => {
-          const termsUrl = buildProfileWebUrl('/terms-and-conditions');
-          if (!termsUrl) {
-            setMessage('Terms page is not configured yet.');
-            return;
+  async function loadPendingGooglePlayQueue() {
+    try {
+      const raw = await resolvedAsyncStorage.getItem(GOOGLE_PLAY_PENDING_QUEUE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function persistPendingGooglePlayQueue(queue = []) {
+    pendingGooglePlayQueueRef.current = Array.isArray(queue) ? queue : [];
+
+    try {
+      if (!pendingGooglePlayQueueRef.current.length) {
+        await resolvedAsyncStorage.removeItem(GOOGLE_PLAY_PENDING_QUEUE_KEY);
+        return;
+      }
+
+      await resolvedAsyncStorage.setItem(
+        GOOGLE_PLAY_PENDING_QUEUE_KEY,
+        JSON.stringify(pendingGooglePlayQueueRef.current),
+      );
+    } catch {
+    }
+  }
+
+  async function enqueuePendingGooglePlayPurchases(entries = []) {
+    const merged = mergePendingGooglePlayPurchases(pendingGooglePlayQueueRef.current, entries);
+    await persistPendingGooglePlayQueue(merged);
+    return merged;
+  }
+
+  async function removePendingGooglePlayPurchase(purchaseToken) {
+    const normalizedToken = `${purchaseToken || ''}`.trim();
+    if (!normalizedToken) {
+      return pendingGooglePlayQueueRef.current;
+    }
+
+    const nextQueue = pendingGooglePlayQueueRef.current.filter(
+      (item) => `${item?.purchase_token || ''}`.trim() !== normalizedToken,
+    );
+
+    await persistPendingGooglePlayQueue(nextQueue);
+    return nextQueue;
+  }
+
+  async function processPendingGooglePlayQueue(queue = pendingGooglePlayQueueRef.current) {
+    if (!token || !Array.isArray(queue) || !queue.length) {
+      return;
+    }
+
+    let shouldRefreshBootstrap = false;
+    setBillingSyncing(true);
+
+    try {
+      for (const entry of queue) {
+        const purchaseToken = `${entry?.purchase_token || ''}`.trim();
+        if (!purchaseToken || processingGooglePlayTokensRef.current.has(purchaseToken)) {
+          continue;
+        }
+
+        processingGooglePlayTokensRef.current.add(purchaseToken);
+
+        try {
+          const response = await fetchJson('/api/mobile/google-play/verify', {
+            method: 'POST',
+            body: JSON.stringify({
+              product_id: entry.product_id,
+              purchase_token: purchaseToken,
+              order_id: entry.order_id || null,
+              package_name: entry.package_name || GOOGLE_PLAY_PACKAGE_NAME,
+            }),
+          }, token);
+
+          const result = response?.result || {};
+          if (`${result?.status || ''}`.trim().toLowerCase() === 'pending') {
+            continue;
           }
 
-          Linking.openURL(termsUrl).catch(() => {
-            setMessage('Unable to open terms right now.');
-          });
+          const purchase = googlePlayAvailablePurchases.find((item) => (
+            getGooglePlayPurchaseToken(item) === purchaseToken
+              || (`${item?.productId || ''}`.trim() === `${entry?.product_id || ''}`.trim()
+                && getGooglePlayOrderId(item) === `${entry?.order_id || ''}`.trim())
+          ));
+          const productMeta = resolveGooglePlayProduct(entry?.product_id);
+
+          if (purchase) {
+            try {
+              await finishGooglePlayTransaction({
+                purchase,
+                isConsumable: productMeta?.type === 'in-app',
+              });
+            } catch {
+            }
+          }
+
+          await removePendingGooglePlayPurchase(purchaseToken);
+          shouldRefreshBootstrap = true;
+        } catch (error) {
+          setToastMessage(resolveGooglePlayUserFacingMessage(error, 'verify'));
+        } finally {
+          processingGooglePlayTokensRef.current.delete(purchaseToken);
+        }
+      }
+    } finally {
+      setBillingSyncing(false);
+    }
+
+    if (shouldRefreshBootstrap) {
+      await refreshBootstrap(token, { force: true }).catch(() => {});
+    }
+  }
+
+  async function handleGooglePlayPurchaseSuccess(purchase) {
+    const entry = toGooglePlayPendingPurchase(purchase);
+
+    setBillingProcessingProductId('');
+
+    if (!entry) {
+      setToastMessage('Unable to verify purchase. Please contact support.');
+      return;
+    }
+
+    const queue = await enqueuePendingGooglePlayPurchases([entry]);
+    await processPendingGooglePlayQueue(queue);
+  }
+
+  function handleGooglePlayPurchaseError(error) {
+    setBillingProcessingProductId('');
+
+    if (error?.code === ResolvedErrorCode.UserCancelled) {
+      setToastMessage('Purchase was cancelled.');
+      return;
+    }
+
+    setToastMessage(resolveGooglePlayUserFacingMessage(error));
+  }
+
+  async function requestGooglePlayProductPurchase(productId) {
+    const productMeta = resolveGooglePlayProduct(productId);
+
+    if (!productMeta) {
+      setToastMessage('Purchase could not be completed. Please try again.');
+      return;
+    }
+
+    if (Platform.OS !== 'android') {
+      setToastMessage('Purchase could not be completed. Please try again.');
+      return;
+    }
+
+    if (!expoIapNativeModule) {
+      setToastMessage(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+      return;
+    }
+
+    if (!billingConnected) {
+      const reconnected = await reconnectGooglePlay().catch(() => false);
+      if (!reconnected) {
+        setToastMessage(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+        return;
+      }
+    }
+
+    setBillingProcessingProductId(productId);
+
+    try {
+      if (productMeta.type === 'subs') {
+        const firstOffer = premiumPlayProduct?.subscriptionOffers?.[0] || null;
+        await requestGooglePlayPurchase({
+          request: {
+            google: {
+              skus: [productId],
+              ...(firstOffer?.offerTokenAndroid ? {
+                subscriptionOffers: [{
+                  sku: productId,
+                  offerToken: firstOffer.offerTokenAndroid,
+                }],
+              } : {}),
+            },
+          },
+          type: 'subs',
+        });
+        return;
+      }
+
+      await requestGooglePlayPurchase({
+        request: {
+          google: {
+            skus: [productId],
+          },
         },
-      },
-      { text: 'OK', style: 'cancel' },
-    ]);
+        type: 'in-app',
+      });
+    } catch (error) {
+      setBillingProcessingProductId('');
+      setToastMessage(resolveGooglePlayUserFacingMessage(error));
+    }
+  }
+
+  async function restoreGooglePlayPurchases() {
+    if (billingRestoreLoading) {
+      return;
+    }
+
+    if (Platform.OS !== 'android') {
+      setToastMessage('Purchase could not be completed. Please try again.');
+      return;
+    }
+
+    if (!expoIapNativeModule) {
+      setToastMessage(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+      return;
+    }
+
+    setBillingRestoreLoading(true);
+
+    try {
+      if (!billingConnected) {
+        const reconnected = await reconnectGooglePlay().catch(() => false);
+        if (!reconnected) {
+          throw new Error(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+        }
+      }
+
+      const purchases = await getGooglePlayAvailablePurchases({
+        includeSuspendedAndroid: true,
+      });
+      const pendingEntries = (Array.isArray(purchases) ? purchases : [])
+        .map((purchase) => toGooglePlayPendingPurchase(purchase))
+        .filter(Boolean);
+
+      if (pendingEntries.length) {
+        const queue = await enqueuePendingGooglePlayPurchases(pendingEntries);
+        await processPendingGooglePlayQueue(queue);
+      } else if (token) {
+        await refreshBootstrap(token, { force: true }).catch(() => {});
+      }
+    } catch (error) {
+      setToastMessage(resolveGooglePlayUserFacingMessage(error, 'verify'));
+    } finally {
+      setBillingRestoreLoading(false);
+    }
+  }
+
+  const openUpgrade = async (_notice = '') => {
+    setBillingModalVisible(true);
   };
+
+  useEffect(() => {
+    let active = true;
+
+    async function hydratePendingQueue() {
+      const storedQueue = await loadPendingGooglePlayQueue();
+      if (!active) {
+        return;
+      }
+
+      pendingGooglePlayQueueRef.current = storedQueue;
+    }
+
+    hydratePendingQueue();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    googlePlayBootstrapSyncRef.current = false;
+  }, [token]);
+
+  useEffect(() => {
+    if (!billingConnected) {
+      return;
+    }
+
+    fetchGooglePlayProducts({
+      skus: GOOGLE_PLAY_SUBSCRIPTION_IDS,
+      type: 'subs',
+    }).catch(() => {});
+
+    fetchGooglePlayProducts({
+      skus: GOOGLE_PLAY_CONSUMABLE_IDS,
+      type: 'in-app',
+    }).catch(() => {});
+
+    if (!token || googlePlayBootstrapSyncRef.current) {
+      return;
+    }
+
+    googlePlayBootstrapSyncRef.current = true;
+    getGooglePlayAvailablePurchases({
+      includeSuspendedAndroid: true,
+    }).catch(() => {});
+    processPendingGooglePlayQueue().catch(() => {});
+  }, [billingConnected, fetchGooglePlayProducts, getGooglePlayAvailablePurchases, token, refreshBootstrap]);
+
+  useEffect(() => {
+    if (!token || !googlePlayAvailablePurchases.length) {
+      return;
+    }
+
+    const pendingEntries = googlePlayAvailablePurchases
+      .map((purchase) => toGooglePlayPendingPurchase(purchase))
+      .filter(Boolean);
+
+    if (!pendingEntries.length) {
+      return;
+    }
+
+    enqueuePendingGooglePlayPurchases(pendingEntries)
+      .then((queue) => processPendingGooglePlayQueue(queue))
+      .catch(() => {});
+  }, [googlePlayAvailablePurchases, token]);
   const handleNotificationPress = async (notification) => {
     const actionUrl = `${notification?.action_url || ''}`.trim();
     setNotificationsVisible(false);
@@ -4532,6 +5025,22 @@ function AppBody({
     }
     runCoachAction(banner.action_type, banner.payload || {});
   };
+  const buildMockIntroItemFromAttempt = (attempt) => {
+    if (!attempt) return null;
+
+    const mockId = attempt?.mock_test?.id || attempt?.mock_test_id || attempt?.payload?.mock_id || null;
+    if (!mockId) return null;
+
+    return {
+      action_type: 'mock',
+      payload: { mock_id: mockId },
+      title: attempt?.mock_test?.name || attempt?.title || 'Mock Test',
+      exam: attempt?.mock_test?.exam?.name || attempt?.instruction_snapshot?.exam || '',
+      question_count: attempt?.instruction_snapshot?.question_count || attempt?.question_count || attempt?.mock_test?.question_count || 0,
+      duration: attempt?.instruction_snapshot?.duration_minutes || attempt?.duration || attempt?.mock_test?.duration_minutes || 0,
+      instruction_snapshot: attempt?.instruction_snapshot || {},
+    };
+  };
   const handleMockItemAction = (item, action = null) => {
     if (item?.action_type === 'resume_mock' && item.payload?.attempt_id) {
       resumeMockAttempt(item.payload.attempt_id);
@@ -4543,9 +5052,17 @@ function AppBody({
     }
     if (item?.action_type === 'submitted_mock' && item.payload?.submitted_attempt_id) {
       if (action === 'reattempt') {
+        if (item?.can_reattempt === false) {
+          setToastMessage('This mock already has 2 submitted attempts.');
+          return;
+        }
         if (item.payload?.mock_id) {
           setMockSubmittedView('result');
-          startMock(item.payload.mock_id);
+          setMockAttempt(null);
+          setMockIntro({
+            ...item,
+            action_type: 'mock',
+          });
         }
         return;
       }
@@ -4836,7 +5353,7 @@ function AppBody({
                       : authMode === 'verify'
                         ? `Enter the OTP sent to your ${registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${registrationVerification?.destination || ''}`
                         : authMode === 'forgot-request'
-                          ? 'Enter your registered email. We will send an OTP to your WhatsApp number and email address.'
+                          ? 'Enter your registered email or mobile number. We will send an OTP to your WhatsApp number and email address.'
                           : authMode === 'forgot-verify'
                             ? 'Enter the same OTP sent to your WhatsApp number and email address.'
                             : 'Enter your new password twice to continue.'}
@@ -5118,13 +5635,13 @@ function AppBody({
                       ]}
                       autoCapitalize="none"
                       autoCorrect={false}
-                      autoComplete="email"
-                      textContentType="emailAddress"
-                      keyboardType="email-address"
+                      autoComplete="off"
+                      textContentType="username"
+                      keyboardType="default"
                       underlineColorAndroid="transparent"
                       selectionColor="#6D28D9"
                       cursorColor="#6D28D9"
-                      placeholder="Registered Email"
+                      placeholder="Registered Email or Mobile Number"
                       placeholderTextColor="#94A3B8"
                       value={passwordResetForm.email}
                       onFocus={() => setAuthFocusedField('forgot-email')}
@@ -5432,10 +5949,10 @@ function AppBody({
             onToggleSolved={toggleCommunitySolved}
             onEditDoubt={startCommunityDoubtEdit}
             onDeleteDoubt={confirmDeleteCommunityDoubt}
-            onReportDoubt={(doubtId) => confirmReportCommunityTarget({ doubtId, label: 'post' })}
+            onReportDoubt={reportCommunityDoubtFromAppBody}
             onEditReply={startCommunityReplyEdit}
             onDeleteReply={confirmDeleteCommunityReply}
-            onReportReply={(replyId) => confirmReportCommunityTarget({ replyId, label: 'reply' })}
+            onReportReply={reportCommunityReplyFromAppBody}
             viewerUserId={String(bootstrap?.user?.id || '')}
             blockedUsers={communityBlockedUsers}
             guidelinesVisible={communityGuidelinesVisible}
@@ -5766,7 +6283,7 @@ function AppBody({
 
             <Pressable
               style={({ pressed }) => [styles.homePremiumReferBanner, homeSurfaceCardThemeStyle, { height: REFER_H, maxHeight: REFER_H, padding: 10, borderRadius: 18, marginTop: 0, marginBottom: 22 }, getCardPressState(pressed)]}
-              onPress={() => setScreen('profile')}
+              onPress={handleHomeReferralInvite}
             >
               <Text style={[styles.homePremiumReferEmoji, { fontSize: 30 }]}>🎁</Text>
               <View style={{ flex: 1 }}>
@@ -5884,6 +6401,9 @@ function AppBody({
                     smartCoverageCount={mentorSmartCoverageCount}
                     smartWeakCount={mentorSmartWeakCount}
                     smartQuestionCount={mentorSmartQuestionCount}
+                    smartDisplayMeta={mentorSmartDisplayMeta}
+                    smartDescription={mentorSmartDescription}
+                    smartCta={mentorSmartCta}
                     smartPayload={mentorSmartCard.payload}
                     discoveryTopics={mentorDiscoveryTopics}
                     discoveryQuestionCount={mentorDiscoveryQuestionCount}
@@ -6109,8 +6629,11 @@ function AppBody({
             bootstrap={bootstrap}
             busy={busy}
             onSaveProfile={saveStudentProfile}
+            onVerifyProfileUpdate={verifyStudentProfileUpdate}
+            onResendProfileUpdateOtp={resendStudentProfileUpdateOtp}
             onChangePassword={updateStudentPassword}
             onDeleteAccount={deleteStudentAccount}
+            onWithdrawDeleteAccount={withdrawStudentAccountDeletion}
             onLogout={logoutStudent}
             onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
@@ -6477,14 +7000,40 @@ function AppBody({
         onAnswer={(answerId, payload) => answerMock(answerId, payload)}
         onSubmit={submitCurrentMock}
         onReattempt={() => {
+          if (mockAttempt?.can_reattempt === false) {
+            setMessage('This mock already has 2 submitted attempts. Review Attempt 1 and Attempt 2 from the result screen.');
+            return;
+          }
           setMockSubmittedView('result');
-          return (mockAttempt?.mock_test?.id || mockAttempt?.mock_test_id) && startMock(mockAttempt?.mock_test?.id || mockAttempt?.mock_test_id);
+          const introItem = buildMockIntroItemFromAttempt(mockAttempt);
+          if (!introItem) {
+            return;
+          }
+          setMockAttempt(null);
+          setMockIntro(introItem);
         }}
         onPause={() => {
           setMockSubmittedView('result');
           return mockAttempt?.id && pauseMockAttempt(mockAttempt.id);
         }}
         onRegisterViolation={() => mockAttempt?.id && registerMockViolation(mockAttempt.id)}
+        onSwitchSubmittedAttempt={openSubmittedMockAttempt}
+      />
+
+      <GooglePlayBillingModal
+        visible={billingModalVisible}
+        premiumProduct={premiumPlayProduct}
+        coin30Product={playCoin30Product}
+        coin100Product={playCoin100Product}
+        premiumEndsAt={bootstrap?.user?.premium_ends_at}
+        coinsBalance={coinsBalance}
+        busy={busy || billingSyncing}
+        restoreLoading={billingRestoreLoading}
+        processingProductId={billingProcessingProductId}
+        connected={billingConnected}
+        onClose={() => setBillingModalVisible(false)}
+        onBuy={requestGooglePlayProductPurchase}
+        onRestore={restoreGooglePlayPurchases}
       />
 
       {!!(toastMessage || message) && (
@@ -6519,6 +7068,241 @@ function AppBody({
       />
       </SafeAreaView>
     </View>
+  );
+}
+
+function GooglePlayBillingModal({
+  visible,
+  premiumProduct,
+  coin30Product,
+  coin100Product,
+  premiumEndsAt,
+  coinsBalance,
+  busy,
+  restoreLoading,
+  processingProductId,
+  connected,
+  onClose,
+  onBuy,
+  onRestore,
+}) {
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const sheetMaxHeight = Math.max(420, Math.min(height * 0.86, 760));
+  const premiumPrice = formatGooglePlayDisplayPrice(premiumProduct, '₹129');
+  const coin30Label = formatGooglePlayDisplayPrice(coin30Product, '₹29');
+  const coin100Label = formatGooglePlayDisplayPrice(coin100Product, '₹79');
+  const premiumExpiryLabel = formatProfileDateLabel(premiumEndsAt);
+  const premiumActive = isGooglePlayPremiumActive(premiumEndsAt);
+  const premiumSubtext = premiumActive && premiumExpiryLabel !== '--'
+    ? `Valid till ${premiumExpiryLabel}`
+    : 'Upgrade anytime';
+  const showCoinCardsInRow = width >= 360;
+  const featureChips = [
+    'AI Mentor',
+    'Mock Analysis',
+    'Smart Practice',
+    'Weak Topic Recovery',
+  ];
+  const subscriptionProcessing = processingProductId === GOOGLE_PLAY_PRODUCTS.premium_monthly.id;
+  const coin30Processing = processingProductId === GOOGLE_PLAY_PRODUCTS.ai_coin_30.id;
+  const coin100Processing = processingProductId === GOOGLE_PLAY_PRODUCTS.ai_coin_100.id;
+  const disablePremiumPurchase = busy || subscriptionProcessing || !connected || premiumActive;
+  const disableCoin30Purchase = busy || coin30Processing || !connected;
+  const disableCoin100Purchase = busy || coin100Processing || !connected;
+  const disableRestore = restoreLoading || busy || !connected;
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(15,23,42,0.62)' }]}>
+        <View style={[styles.billingSheet, { maxHeight: sheetMaxHeight, minHeight: Math.min(sheetMaxHeight, 420), paddingBottom: insets.bottom + 18 }]}>
+          <ScrollView contentContainerStyle={styles.billingScrollContent} showsVerticalScrollIndicator={false}>
+            <View style={styles.billingHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.billingEyebrow}>PREMIUM ACCESS</Text>
+                <Text style={styles.billingTitle}>Manage Premium & AI Coins</Text>
+                <Text style={styles.billingSubtitle}>
+                  Upgrade premium access or buy AI coins with Google Play.
+                </Text>
+              </View>
+              <Pressable style={({ pressed }) => [styles.billingCloseButton, getButtonPressState(pressed)]} onPress={onClose}>
+                <Ionicons name="close" size={24} color="#111827" />
+              </Pressable>
+            </View>
+
+            <View style={styles.billingStatusRow}>
+              <View style={styles.billingStatusCard}>
+                <Text style={styles.billingStatusLabel}>Premium</Text>
+                <Text style={styles.billingStatusValue}>{premiumActive ? 'Active' : 'Free Plan'}</Text>
+                <Text style={styles.billingStatusSubtext}>{premiumSubtext}</Text>
+              </View>
+              <View style={styles.billingStatusCard}>
+                <Text style={styles.billingStatusLabel}>AI Coins</Text>
+                <Text style={styles.billingStatusValue}>{coinsBalance}</Text>
+                <Text style={styles.billingStatusSubtext}>Available balance</Text>
+              </View>
+            </View>
+
+            {!connected ? (
+              <View style={styles.billingConnectionCard}>
+                <Text style={styles.billingConnectionText}>
+                  {expoIapNativeModule
+                    ? 'Google Play Billing is connecting. If this takes too long, reopen the sheet and try again.'
+                    : GOOGLE_PLAY_UNAVAILABLE_MESSAGE}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.billingSection}>
+              <Text style={styles.billingSectionTitle}>Premium Monthly</Text>
+              <View style={styles.billingPremiumCard}>
+                <View style={styles.billingPremiumTopRow}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.billingPremiumCardTitle}>Premium Monthly</Text>
+                    <Text style={styles.billingPremiumCardSubtitle}>For serious exam preparation</Text>
+                  </View>
+                  <View style={styles.billingPremiumBadge}>
+                    <Text style={styles.billingPremiumBadgeText}>RECOMMENDED</Text>
+                  </View>
+                </View>
+
+                <View style={styles.billingPremiumPriceRow}>
+                  <Text style={styles.billingPremiumPrice}>{premiumPrice}</Text>
+                  <Text style={styles.billingPremiumPeriod}>/month</Text>
+                </View>
+
+                <View style={styles.billingFeatureGrid}>
+                  {featureChips.map((feature) => (
+                    <View
+                      key={feature}
+                      style={[
+                        styles.billingFeatureChip,
+                        width >= 430 ? styles.billingFeatureChipHalf : null,
+                      ]}
+                    >
+                      <Ionicons name="checkmark-circle" size={16} color="#16A34A" />
+                      <Text style={styles.billingFeatureChipText}>{feature}</Text>
+                    </View>
+                  ))}
+                </View>
+
+                <Pressable
+                  disabled={disablePremiumPurchase}
+                  style={({ pressed }) => [
+                    styles.billingPrimaryActionButton,
+                    disablePremiumPurchase ? styles.billingButtonDisabled : null,
+                    getButtonPressState(pressed),
+                  ]}
+                  onPress={() => onBuy?.(GOOGLE_PLAY_PRODUCTS.premium_monthly.id)}
+                >
+                  <LinearGradient
+                    colors={['#7C3AED', '#2563EB']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.billingPrimaryActionGradient}
+                  >
+                    <Text style={styles.billingActionButtonText}>
+                      {subscriptionProcessing
+                        ? 'Opening Google Play...'
+                        : premiumActive
+                          ? 'Premium Active'
+                          : 'Upgrade Now'}
+                    </Text>
+                  </LinearGradient>
+                </Pressable>
+
+                <Text style={styles.billingPremiumFootnote}>Renews monthly via Google Play.</Text>
+              </View>
+            </View>
+
+            <View style={styles.billingSection}>
+              <Text style={styles.billingSectionTitle}>AI Coin Packs</Text>
+              <Text style={styles.billingSectionSubtitle}>Use coins for extra AI questions.</Text>
+
+              <View style={[styles.billingCoinGrid, !showCoinCardsInRow ? styles.billingCoinGridStacked : null]}>
+                <View style={styles.billingCoinCard}>
+                  <Text style={styles.billingCoinTitle}>30 AI Coins</Text>
+                  <Text style={styles.billingCoinSubtitle}>Extra AI questions</Text>
+                  <Text style={styles.billingCoinPrice}>{coin30Label}</Text>
+                  <Pressable
+                    disabled={disableCoin30Purchase}
+                    style={({ pressed }) => [
+                      styles.billingCoinActionButton,
+                      disableCoin30Purchase ? styles.billingButtonDisabled : null,
+                      getButtonPressState(pressed),
+                    ]}
+                    onPress={() => onBuy?.(GOOGLE_PLAY_PRODUCTS.ai_coin_30.id)}
+                  >
+                    <LinearGradient
+                      colors={['#7C3AED', '#2563EB']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={styles.billingCoinActionGradient}
+                    >
+                      <Text style={styles.billingCoinActionText}>
+                        {coin30Processing ? 'Opening Google Play...' : 'Buy 30 Coins'}
+                      </Text>
+                    </LinearGradient>
+                  </Pressable>
+                </View>
+
+                <View style={[styles.billingCoinCard, styles.billingCoinCardPopular]}>
+                  <View style={styles.billingCoinBadge}>
+                    <Text style={styles.billingCoinBadgeText}>POPULAR</Text>
+                  </View>
+                  <Text style={styles.billingCoinTitle}>100 AI Coins</Text>
+                  <Text style={styles.billingCoinSubtitle}>Extra AI questions</Text>
+                  <Text style={styles.billingCoinPrice}>{coin100Label}</Text>
+                  <Pressable
+                    disabled={disableCoin100Purchase}
+                    style={({ pressed }) => [
+                      styles.billingCoinActionButton,
+                      disableCoin100Purchase ? styles.billingButtonDisabled : null,
+                      getButtonPressState(pressed),
+                    ]}
+                    onPress={() => onBuy?.(GOOGLE_PLAY_PRODUCTS.ai_coin_100.id)}
+                  >
+                    <LinearGradient
+                      colors={['#06B6D4', '#2563EB']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={styles.billingCoinActionGradient}
+                    >
+                      <Text style={styles.billingCoinActionText}>
+                        {coin100Processing ? 'Opening Google Play...' : 'Buy 100 Coins'}
+                      </Text>
+                    </LinearGradient>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.billingInfoCard}>
+              <Ionicons name="shield-checkmark" size={18} color="#2563EB" />
+              <Text style={styles.billingInfoText}>
+                Payments are handled securely by Google Play. Your access updates after successful verification.
+              </Text>
+            </View>
+
+            <Pressable
+              disabled={disableRestore}
+              style={({ pressed }) => [
+                styles.billingRestoreButton,
+                disableRestore ? styles.billingRestoreButtonDisabled : null,
+                getButtonPressState(pressed),
+              ]}
+              onPress={() => onRestore?.()}
+            >
+              <Text style={styles.billingRestoreButtonText}>
+                {restoreLoading ? 'Checking purchases...' : 'Restore Purchases'}
+              </Text>
+            </Pressable>
+
+            <Text style={styles.billingSupportHint}>Need help? Contact support</Text>
+          </ScrollView>
+        </View>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -7415,7 +8199,7 @@ function getProfileDailyLimitLabel(planRule = {}) {
 }
 
 function buildProfileWebUrl(path) {
-  const trimmed = String(API_BASE_URL || '').trim();
+  const trimmed = String(API_ROOT_URL || '').trim();
 
   if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
     return null;
@@ -7428,6 +8212,22 @@ function buildProfileWebUrl(path) {
   }
 }
 
+function buildReferralInvitePayloadNative(user = {}, branding = null) {
+  const referralCode = `${user?.referral_code || ''}`.trim();
+  const brandName = `${branding?.website_name || branding?.app_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
+  const inviteUrl = referralCode ? buildProfileWebUrl(`/refer/${encodeURIComponent(referralCode)}`) : null;
+  const inviteMessage = referralCode
+    ? `Join ${brandName} with my referral code ${referralCode}. Open my invite here: ${inviteUrl || buildProfileWebUrl('/') || ''}`
+    : '';
+
+  return {
+    referralCode,
+    brandName,
+    inviteUrl,
+    inviteMessage,
+  };
+}
+
 function resolveApiAssetUrl(path) {
   const value = `${path || ''}`.trim();
   if (!value) {
@@ -7438,7 +8238,7 @@ function resolveApiAssetUrl(path) {
     return value;
   }
 
-  const trimmed = String(API_BASE_URL || '').trim();
+  const trimmed = String(API_ROOT_URL || '').trim();
   if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
     return value;
   }
@@ -7509,7 +8309,20 @@ function buildNativeImageUploadPayload(asset, fallbackName) {
   };
 }
 
-function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDeleteAccount, onLogout, onOpenUpgrade, onToast, branding = null }) {
+function ProfileScreen({
+  bootstrap,
+  busy,
+  onSaveProfile,
+  onVerifyProfileUpdate,
+  onResendProfileUpdateOtp,
+  onChangePassword,
+  onDeleteAccount,
+  onWithdrawDeleteAccount,
+  onLogout,
+  onOpenUpgrade,
+  onToast,
+  branding = null,
+}) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { palette, themeStyles, theme } = useThemeMode();
@@ -7547,6 +8360,9 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
     current_password: '',
     confirmation: '',
   });
+  const [accountDeletionRequest, setAccountDeletionRequest] = useState(bootstrap.user.account_deletion_request || null);
+  const [profileUpdateVerification, setProfileUpdateVerification] = useState(bootstrap.user.profile_update_verification || null);
+  const [profileOtp, setProfileOtp] = useState('');
 
   const isPremium = bootstrap.user.plan_type === 'premium';
   const examOptions = getMobileProfileExamOptions(bootstrap);
@@ -7555,14 +8371,18 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
   const isDarkTheme = theme === 'dark';
   const planLabel = formatProfilePlanLabel(bootstrap.user.plan_type);
   const planEndsAt = formatProfileDateLabel(bootstrap.user.premium_ends_at || bootstrap.user.trial_ends_at || null);
+  const deletionScheduledLabel = formatProfileDateLabel(accountDeletionRequest?.scheduled_for || null);
   const coinsBalance = Math.max(0, Number(bootstrap.wallet?.coins_balance ?? bootstrap.referral?.coins ?? 0));
   const coinsLine = `${coinsBalance} coin${coinsBalance === 1 ? '' : 's'} left`;
   const dailyLimitLabel = getProfileDailyLimitLabel(bootstrap.plan_rule);
   const termsUrl = buildProfileWebUrl('/terms-and-conditions');
   const privacyUrl = buildProfileWebUrl('/privacy-policy');
+  const contactUsUrl = buildProfileWebUrl('/contact-us');
+  const faqPageUrl = buildProfileWebUrl('/faq');
+  const refundCancellationUrl = buildProfileWebUrl('/refund-and-cancellation');
   const supportEmail = `${branding?.support_email || bootstrap?.platform?.branding?.support_email || 'support@vertexexam.in'}`.trim();
   const supportWhatsapp = `${branding?.support_whatsapp || bootstrap?.platform?.branding?.support_whatsapp || ''}`.trim();
-  const faqUrl = `${branding?.faq_url || bootstrap?.platform?.branding?.faq_url || ''}`.trim();
+  const faqUrl = `${faqPageUrl || branding?.faq_url || bootstrap?.platform?.branding?.faq_url || ''}`.trim();
   const supportWhatsappUrl = supportWhatsapp
     ? `https://wa.me/${supportWhatsapp.replace(/\D+/g, '')}`
     : '';
@@ -7626,6 +8446,11 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
   };
 
   const handleContactSupport = () => {
+    if (contactUsUrl) {
+      openExternalUrl(contactUsUrl, 'Contact support page is not available right now.');
+      return;
+    }
+
     if (supportWhatsappUrl) {
       openExternalUrl(supportWhatsappUrl, 'Support contact is not configured yet.');
       return;
@@ -7649,10 +8474,12 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
   };
 
   const handleBillingHelp = () => {
-    openExternalUrl(
-      `mailto:${supportEmail}?subject=${encodeURIComponent('Refund / Cancellation / Billing Help')}`,
-      'Billing help contact is not configured yet.',
-    );
+    if (refundCancellationUrl) {
+      openExternalUrl(refundCancellationUrl, 'Refund and cancellation page is not available right now.');
+      return;
+    }
+
+    openExternalUrl(`mailto:${supportEmail}?subject=${encodeURIComponent('Refund / Cancellation / Billing Help')}`, 'Billing help contact is not configured yet.');
   };
 
   const handleLogoutConfirm = async () => {
@@ -7665,6 +8492,20 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
   };
 
   const handleDeleteAccount = async () => {
+    if (accountDeletionRequest) {
+      try {
+        await onWithdrawDeleteAccount?.();
+        setAccountDeletionRequest(null);
+        setDeleteAccountVisible(false);
+        setDeleteAccountForm({ current_password: '', confirmation: '' });
+        onToast('Your account deletion request has been withdrawn.');
+      } catch (error) {
+        onToast(error.message || 'Unable to withdraw the delete request right now.');
+      }
+
+      return;
+    }
+
     const confirmation = `${deleteAccountForm.confirmation || ''}`.trim().toUpperCase();
     if (confirmation !== 'DELETE') {
       onToast('Type DELETE to confirm account deletion.');
@@ -7677,12 +8518,13 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
     }
 
     try {
-      await onDeleteAccount?.({
+      const response = await onDeleteAccount?.({
         current_password: deleteAccountForm.current_password,
         confirmation: 'DELETE',
       });
-      setDeleteAccountVisible(false);
+      setAccountDeletionRequest(response?.deletion_request || null);
       setDeleteAccountForm({ current_password: '', confirmation: '' });
+      onToast(response?.message || 'Your account deletion has been scheduled.');
     } catch (error) {
       onToast(error.message || 'Unable to delete account right now.');
     }
@@ -7708,6 +8550,14 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
 
     setAvatarPreview(resolveApiAssetUrl(bootstrap.user.avatar_url || ''));
   }, [avatarAsset, bootstrap.user.avatar_url]);
+
+  useEffect(() => {
+    setAccountDeletionRequest(bootstrap.user.account_deletion_request || null);
+  }, [bootstrap.user.account_deletion_request]);
+
+  useEffect(() => {
+    setProfileUpdateVerification(bootstrap.user.profile_update_verification || null);
+  }, [bootstrap.user.profile_update_verification]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || subScreen === 'main') {
@@ -7818,16 +8668,59 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
         setAvatarUploadProgress(100);
         await new Promise((resolve) => setTimeout(resolve, 320));
       }
-      const latestAvatarUrl = resolveApiAssetUrl(refreshedBootstrap?.user?.avatar_url || '');
-      if (latestAvatarUrl) {
-        setAvatarPreview(latestAvatarUrl);
-      }
       setAvatarUploadProgress(null);
       setAvatarAsset(null);
-      onToast('Profile updated successfully.');
+      setProfileUpdateVerification(refreshedBootstrap?.verification || null);
+      setProfileOtp('');
+      onToast(refreshedBootstrap?.message || 'OTP sent to your WhatsApp number. Verify it to save changes.');
     } catch (error) {
       setAvatarUploadProgress(null);
       onToast(error.message || 'Unable to update profile.');
+    }
+  };
+
+  const submitProfileOtp = async () => {
+    if (!profileUpdateVerification?.verification_token) {
+      onToast('No active profile update verification was found.');
+      return;
+    }
+
+    if (!`${profileOtp || ''}`.trim()) {
+      onToast('Enter the OTP sent to your WhatsApp number.');
+      return;
+    }
+
+    try {
+      const response = await onVerifyProfileUpdate?.({
+        verification_token: profileUpdateVerification.verification_token,
+        otp: `${profileOtp || ''}`.trim(),
+      });
+      const latestAvatarUrl = resolveApiAssetUrl(response?.bootstrap?.user?.avatar_url || '');
+      if (latestAvatarUrl) {
+        setAvatarPreview(latestAvatarUrl);
+      }
+      setProfileUpdateVerification(null);
+      setProfileOtp('');
+      onToast(response?.message || 'Profile updated successfully.');
+    } catch (error) {
+      onToast(error.message || 'Unable to verify profile OTP.');
+    }
+  };
+
+  const resendProfileOtp = async () => {
+    if (!profileUpdateVerification?.verification_token) {
+      onToast('No active profile update verification was found.');
+      return;
+    }
+
+    try {
+      const response = await onResendProfileUpdateOtp?.({
+        verification_token: profileUpdateVerification.verification_token,
+      });
+      setProfileUpdateVerification(response?.verification || profileUpdateVerification);
+      onToast(response?.message || 'A fresh OTP has been sent to your WhatsApp number.');
+    } catch (error) {
+      onToast(error.message || 'Unable to resend OTP right now.');
     }
   };
 
@@ -7894,6 +8787,11 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
           <View style={styles.profileFormStack}>
             <ProfileField label="Name" value={profileForm.name} onChangeText={(name) => setProfileForm((current) => ({ ...current, name }))} palette={palette} />
             <ProfileField label="WhatsApp Number" value={profileForm.phone} onChangeText={(phone) => setProfileForm((current) => ({ ...current, phone }))} keyboardType="number-pad" palette={palette} />
+            <ProfileField label="Email ID" value={bootstrap.user.email || ''} editable={false} palette={palette} />
+            <View style={[styles.profileRulesCard, { borderColor: '#FCD34D', backgroundColor: '#FFFBEB' }]}>
+              <Text style={[styles.profileRulesTitle, { color: '#9A3412' }]}>Email is locked</Text>
+              <Text style={[styles.profileRulesText, { color: '#B45309' }]}>Contact support to edit the email id.</Text>
+            </View>
             <ProfileSelectField
               label="State"
               value={profileForm.state}
@@ -7926,11 +8824,32 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
               open={openDropdown === 'exam'}
               onOpenChange={(isOpen) => setOpenDropdown(isOpen ? 'exam' : null)}
             />
+            <View style={[styles.profileRulesCard, { borderColor: '#FDBA74', backgroundColor: '#FFF7ED' }]}>
+              <Text style={[styles.profileRulesTitle, { color: '#9A3412' }]}>OTP verification required</Text>
+              <Text style={[styles.profileRulesText, { color: '#C2410C' }]}>Any profile change will be saved only after WhatsApp OTP verification.</Text>
+            </View>
+            {profileUpdateVerification ? (
+              <View style={[styles.profileRulesCard, { borderColor: '#FDBA74', backgroundColor: '#FFF7ED' }]}>
+                <Text style={[styles.profileRulesTitle, { color: '#9A3412' }]}>Verify Profile Changes</Text>
+                <Text style={[styles.profileRulesText, { color: '#C2410C' }]}>
+                  OTP sent to {profileUpdateVerification.destination || 'your WhatsApp number'}.
+                </Text>
+                <ProfileField label="OTP" value={profileOtp} onChangeText={setProfileOtp} keyboardType="number-pad" palette={palette} />
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                  <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent, flex: 1, marginTop: 0 }, getButtonPressState(pressed)]} disabled={busy} onPress={submitProfileOtp}>
+                    <Text style={styles.profilePrimaryButtonText}>Verify & Save</Text>
+                  </Pressable>
+                  <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.panelSoft, flex: 1, marginTop: 0 }, getButtonPressState(pressed)]} disabled={busy} onPress={resendProfileOtp}>
+                    <Text style={[styles.profilePrimaryButtonText, { color: palette.textStrong }]}>Resend OTP</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
           </View>
         </View>
 
         <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent }, getButtonPressState(pressed)]} disabled={busy} onPress={submitProfile}>
-          <Text style={styles.profilePrimaryButtonText}>{busy ? 'Saving...' : 'Save Changes'}</Text>
+          <Text style={styles.profilePrimaryButtonText}>{busy ? 'Sending OTP...' : 'Send OTP'}</Text>
         </Pressable>
       </View>
     );
@@ -8128,6 +9047,49 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
         </View>
       </View>
 
+      {accountDeletionRequest ? (
+        <ProfileSectionNative
+          title="Deletion Request"
+          palette={palette}
+          style={{
+            minHeight: 96,
+            borderRadius: 20,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            ...neutralCardStyle,
+            backgroundColor: isDarkTheme ? 'rgba(245,158,11,0.14)' : '#FFF7ED',
+            borderColor: isDarkTheme ? 'rgba(251,191,36,0.3)' : '#FCD34D',
+          }}
+        >
+          <Text style={{ color: palette.textStrong, fontSize: 13.5, fontWeight: '800' }}>
+            Your account will be deleted on {deletionScheduledLabel}.
+          </Text>
+          <Text style={{ color: palette.textSoft, fontSize: 12.5, lineHeight: 18, marginTop: 6 }}>
+            Till then, your account will keep working normally and you can still withdraw this delete request.
+          </Text>
+          <Pressable
+            style={({ pressed }) => [
+              {
+                marginTop: 12,
+                minHeight: 40,
+                borderRadius: 14,
+                borderWidth: 1,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: isDarkTheme ? 'rgba(255,255,255,0.04)' : '#FFFFFF',
+                borderColor: isDarkTheme ? 'rgba(251,191,36,0.32)' : '#F59E0B',
+              },
+              getButtonPressState(pressed),
+            ]}
+            onPress={() => setDeleteAccountVisible(true)}
+          >
+            <Text style={{ color: isDarkTheme ? '#FCD34D' : '#B45309', fontSize: 13, fontWeight: '800' }}>
+              Withdraw Delete Request
+            </Text>
+          </Pressable>
+        </ProfileSectionNative>
+      ) : null}
+
       <ProfileSectionNative
         title="Account"
         palette={palette}
@@ -8166,7 +9128,16 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
         palette={palette}
         style={{ minHeight: 86, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
       >
-        <ProfileListRowNative icon="trash-outline" label="Delete Account" palette={palette} onPress={() => setDeleteAccountVisible(true)} iconColor="#DC2626" textColor="#DC2626" minHeight={34} fontSize={13} />
+        <ProfileListRowNative
+          icon="trash-outline"
+          label={accountDeletionRequest ? `Withdraw Delete Request (${deletionScheduledLabel})` : 'Delete Account'}
+          palette={palette}
+          onPress={() => setDeleteAccountVisible(true)}
+          iconColor="#DC2626"
+          textColor="#DC2626"
+          minHeight={34}
+          fontSize={13}
+        />
       </ProfileSectionNative>
 
       <Pressable
@@ -8244,26 +9215,34 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
       <Modal visible={deleteAccountVisible} transparent animationType="fade" onRequestClose={() => setDeleteAccountVisible(false)}>
         <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.44)', justifyContent: 'center', paddingHorizontal: 24 }}>
           <View style={{ borderRadius: 22, padding: 18, borderWidth: 1, ...modalSurfaceStyle }}>
-            <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '800' }}>Delete Account?</Text>
-            <Text style={{ color: palette.textSoft, fontSize: 13.5, lineHeight: 20, marginTop: 8 }}>
-              This permanently removes your account data. Enter your current password and type DELETE to confirm.
+            <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '800' }}>
+              {accountDeletionRequest ? 'Deletion Scheduled' : 'Delete Account?'}
             </Text>
-            <TextInput
-              style={[styles.profileFieldInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft, marginTop: 14 }]}
-              placeholder="Current password"
-              placeholderTextColor={palette.muted}
-              secureTextEntry
-              value={deleteAccountForm.current_password}
-              onChangeText={(current_password) => setDeleteAccountForm((current) => ({ ...current, current_password }))}
-            />
-            <TextInput
-              style={[styles.profileFieldInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft, marginTop: 10 }]}
-              placeholder="Type DELETE"
-              placeholderTextColor={palette.muted}
-              autoCapitalize="characters"
-              value={deleteAccountForm.confirmation}
-              onChangeText={(confirmation) => setDeleteAccountForm((current) => ({ ...current, confirmation }))}
-            />
+            <Text style={{ color: palette.textSoft, fontSize: 13.5, lineHeight: 20, marginTop: 8 }}>
+              {accountDeletionRequest
+                ? `Your account will be deleted on ${deletionScheduledLabel}. Till then, everything stays normal and you can still withdraw this delete request.`
+                : 'Your account will not be deleted immediately. Enter your current password and type DELETE to schedule deletion after 7 days.'}
+            </Text>
+            {!accountDeletionRequest ? (
+              <>
+                <TextInput
+                  style={[styles.profileFieldInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft, marginTop: 14 }]}
+                  placeholder="Current password"
+                  placeholderTextColor={palette.muted}
+                  secureTextEntry
+                  value={deleteAccountForm.current_password}
+                  onChangeText={(current_password) => setDeleteAccountForm((current) => ({ ...current, current_password }))}
+                />
+                <TextInput
+                  style={[styles.profileFieldInput, { color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft, marginTop: 10 }]}
+                  placeholder="Type DELETE"
+                  placeholderTextColor={palette.muted}
+                  autoCapitalize="characters"
+                  value={deleteAccountForm.confirmation}
+                  onChangeText={(confirmation) => setDeleteAccountForm((current) => ({ ...current, confirmation }))}
+                />
+              </>
+            ) : null}
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
               <Pressable
                 style={({ pressed }) => [
@@ -8301,7 +9280,11 @@ function ProfileScreen({ bootstrap, busy, onSaveProfile, onChangePassword, onDel
                 disabled={busy}
                 onPress={handleDeleteAccount}
               >
-                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' }}>{busy ? 'Deleting...' : 'Delete'}</Text>
+                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' }}>
+                  {busy
+                    ? (accountDeletionRequest ? 'Withdrawing...' : 'Scheduling...')
+                    : (accountDeletionRequest ? 'Withdraw Delete Request' : 'Schedule Deletion')}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -8917,6 +9900,12 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
     : detail.trendDirection === 'flat'
       ? 'remove-outline'
       : 'trending-up-outline';
+  const improvementMeta = detail?.improvement_payload?.smart_practice || {};
+  const improvementTitle = improvementMeta?.variant ? 'Smart Practice Set' : 'Full Improvement';
+  const improvementDesc = detail.fullMeta || improvementMeta?.display_meta || 'Focused practice on what matters most right now.';
+  const improvementMetaLine = improvementMeta?.lane_breakdown_label || 'Why this?';
+  const improvementNote = improvementMeta?.description || 'Mix of weak and forgotten topics';
+  const improvementCta = improvementMeta?.cta || 'Start Practice';
   const primaryRotation = `${22 + ((Math.min(readiness, 50) / 50) * 180)}deg`;
   const secondaryRotation = `${202 + ((Math.max(readiness - 50, 0) / 50) * 180)}deg`;
 
@@ -8948,7 +9937,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
             </View>
             <View style={styles.mentorInsightCopy}>
               <Text style={[styles.mentorInsightSubject, themeStyles.mentorInsightSubject]}>{detail.title}</Text>
-              <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Based on recent performance</Text>
+              <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Built from submitted mocks and completed study activity</Text>
               <Text style={[styles.mentorInsightMeta, themeStyles.mentorInsightMeta]}>{detail.readinessMeta}</Text>
             </View>
           </View>
@@ -9044,15 +10033,15 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
           style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, (!detail.coverage_payload || busy) && { opacity: 0.45 }, getButtonPressState(pressed)]}
           onPress={() => detail.coverage_payload && onStart(detail.coverage_payload)}
         >
-          <Text style={styles.mentorDetailActionButtonText}>Review Now</Text>
+          <Text style={styles.mentorDetailActionButtonText}>Review Gaps</Text>
         </Pressable>
       </View>
 
       <View style={[styles.mentorDetailActionCard, themeStyles.mentorDetailActionCard, styles.mentorDetailActionCardImprovement]}>
         <View style={styles.mentorDetailActionHeader}>
           <View>
-            <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>Full Improvement</Text>
-            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{detail.fullMeta}</Text>
+            <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>{improvementTitle}</Text>
+            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{improvementDesc}</Text>
           </View>
           <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
             <Ionicons name="trending-up-outline" size={18} color={palette.accent} />
@@ -9060,15 +10049,15 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
         </View>
         <View style={styles.mentorDetailActionMeta}>
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
-          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Why this?</Text>
+          <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>{improvementMetaLine}</Text>
         </View>
-        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>Mix of weak and forgotten topics</Text>
+        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>{improvementNote}</Text>
         <Pressable
           disabled={busy}
           style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonImprovement, themeStyles.mentorDetailActionButtonImprovement, getButtonPressState(pressed)]}
           onPress={() => detail.improvement_payload && onStart(detail.improvement_payload)}
         >
-          <Text style={styles.mentorDetailActionButtonText}>Start Practice</Text>
+          <Text style={styles.mentorDetailActionButtonText}>{improvementCta}</Text>
         </Pressable>
       </View>
     </View>
@@ -9225,7 +10214,7 @@ function MockCenterContent({
   const { palette, themeStyles } = useThemeMode();
   const subjectTabsResolved = ['All', ...Object.keys(subjectGroups || {})];
   const topicTabsResolved = ['All', ...Object.keys(topicGroups || {})];
-  const uniqueAttempts = getLatestUniqueAttempts(previousAttempts, Number.POSITIVE_INFINITY);
+  const orderedAttempts = getLatestAttempts(previousAttempts, Number.POSITIVE_INFINITY);
 
   if (mockView === 'result') {
     return <MockResultScreen branding={branding} />;
@@ -9241,7 +10230,7 @@ function MockCenterContent({
           </Pressable>
         </View>
         <View style={styles.listContainer}>
-          {uniqueAttempts.map((item) => (
+          {orderedAttempts.map((item) => (
             <MockCompactAttemptRowNative
               key={item?.id || getAttemptKey(item) || getMockAttemptTitle(item)}
               attempt={item}
@@ -9323,23 +10312,29 @@ function MockCenterContent({
         </Pressable>
       </View>
       <View style={styles.listContainer}>
-        {previousAttempts.map((item) => (
+        {previousAttempts.map((item) => {
+          const trend = buildAttemptTrend(item, previousAttempts);
+          const score = getAttemptScore(item);
+          return (
           <Pressable key={item.id || item.title} style={({ pressed }) => [styles.previousAttemptCard, themeStyles.previousAttemptCard, getCardPressState(pressed)]} onPress={() => onStartTest(item)}>
             <View style={styles.leftSection}>
               <View style={[styles.iconBox, themeStyles.iconBox]}>
                 <Ionicons name="clipboard-outline" size={18} color={palette.textStrong} />
               </View>
               <View style={styles.textBlock}>
-                <Text style={[styles.previousAttemptTitle, themeStyles.previousAttemptTitle]}>{item.title}</Text>
+                <Text style={[styles.previousAttemptTitle, themeStyles.previousAttemptTitle]}>
+                  {item.title}
+                  {item?.attempt_label ? <Text style={{ fontSize: 10.5, fontWeight: '800', color: palette.textSoft }}>  {item.attempt_label}</Text> : null}
+                </Text>
                 <Text style={[styles.previousAttemptDate, themeStyles.previousAttemptDate]}>{item.date}</Text>
               </View>
             </View>
             <View style={styles.rightSection}>
-              <Text style={[styles.previousAttemptScore, themeStyles.previousAttemptScore]}>{item.score}</Text>
-              <Text style={[styles.previousAttemptTrend, themeStyles.previousAttemptTrend]}>{item.trend}</Text>
+              <Text style={[styles.previousAttemptScore, themeStyles.previousAttemptScore]}>{score}%</Text>
+              <Text style={[styles.previousAttemptTrend, themeStyles.previousAttemptTrend]}>{trend.label}</Text>
             </View>
           </Pressable>
-        ))}
+        )})}
       </View>
     </View>
   );
@@ -9385,6 +10380,7 @@ function UnifiedTestCard({ item, onPress }) {
   const { themeStyles } = useThemeMode();
   const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
   const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+  const reattemptDisabled = Boolean(isCompleted && item?.can_reattempt === false);
 
   const handleButtonPress = (event, action = null) => {
     event?.stopPropagation?.();
@@ -9403,8 +10399,8 @@ function UnifiedTestCard({ item, onPress }) {
       ) : null}
       {isCompleted ? (
         <View style={{ marginTop: 10, gap: 8 }}>
-          <Pressable style={({ pressed }) => [styles.primaryButton, styles.startTestButton, getButtonPressState(pressed)]} onPress={(event) => handleButtonPress(event, 'reattempt')}>
-            <Text style={[styles.primaryButtonText, styles.startTestButtonText]}>Reattempt</Text>
+          <Pressable style={({ pressed }) => [styles.primaryButton, styles.startTestButton, { opacity: reattemptDisabled ? 0.5 : 1 }, getButtonPressState(pressed)]} disabled={reattemptDisabled} onPress={(event) => handleButtonPress(event, 'reattempt')}>
+            <Text style={[styles.primaryButtonText, styles.startTestButtonText]}>{reattemptDisabled ? 'Max Attempts Used' : 'Reattempt'}</Text>
           </Pressable>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <Pressable style={({ pressed }) => [{ flex: 1, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(148,163,184,0.18)' }, getButtonPressState(pressed)]} onPress={(event) => handleButtonPress(event, 'result')}>
@@ -9875,7 +10871,7 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
 
       {isCompleted && isExpanded ? (
         <View style={styles.mockListCompletedStatsCard}>
-          <MockCompletedStatColumn icon="trophy-outline" iconColor="#F59E0B" label="Rank" value={completedStats.rank ? `#${formatCompactNumber(completedStats.rank)}` : '--'} subvalue={completedStats.totalCandidates ? `of ${formatCompactNumber(completedStats.totalCandidates)}` : '--'} />
+          <MockCompletedStatColumn icon="trophy-outline" iconColor="#F59E0B" label="Rank" value={completedStats.rank ? `${formatCompactNumber(completedStats.rank)}/${formatCompactNumber(completedStats.totalCandidates || completedStats.rank)}` : '--'} subvalue="Attempt rank" />
           <MockCompletedStatColumn icon="stats-chart-outline" iconColor="#2563EB" label="Score" value={completedStats.totalMarks > 0 ? `${formatCompactNumber(completedStats.score)} / ${formatCompactNumber(completedStats.totalMarks)}` : formatCompactNumber(completedStats.score)} subvalue={`${Math.round(completedStats.percentage)}%`} />
           <View style={styles.mockListCompletedStatColumn}>
             <Text style={styles.mockListCompletedStatLabel}>Performance</Text>
@@ -10076,6 +11072,9 @@ function MentorScreenNative({
   smartCoverageCount,
   smartWeakCount,
   smartQuestionCount,
+  smartDisplayMeta,
+  smartDescription,
+  smartCta,
   smartPayload,
   discoveryTopics,
   discoveryQuestionCount,
@@ -10098,7 +11097,7 @@ function MentorScreenNative({
   const isTablet = screenWidth >= 768;
   const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
   const MENTOR_HERO_H = 210;
-  const SMART_CARD_H = 120;
+  const SMART_CARD_H = 138;
   const COVERAGE_ROW_H = 122;
   const SUBJECT_HEADER_H = 24;
   const SUBJECT_CARD_H = 89.5;
@@ -10293,13 +11292,14 @@ function MentorScreenNative({
           ) : null}
         </View>
 
-        <View style={[styles.mentorCompactSmartCard, { height: SMART_CARD_H, backgroundColor: mentorSmartSurface, borderColor: mentorCardBorder, shadowColor: palette.textStrong }]}>
+        <View style={[styles.mentorCompactSmartCard, { minHeight: SMART_CARD_H, backgroundColor: mentorSmartSurface, borderColor: mentorCardBorder, shadowColor: palette.textStrong }]}>
           <View style={styles.mentorCompactSmartHeader}>
             <Text numberOfLines={1} style={[styles.mentorCompactSmartTitle, { color: palette.textStrong }]}>Smart Practice Set</Text>
             <View style={[styles.mentorCompactSmartChip, { backgroundColor: palette.panelSoft, borderColor: mentorCardBorder }]}>
-              <Text numberOfLines={1} style={[styles.mentorCompactSmartChipText, { color: mentorMutedText }]}>How it works</Text>
+              <Text numberOfLines={1} style={[styles.mentorCompactSmartChipText, { color: mentorMutedText }]}>{smartDisplayMeta}</Text>
             </View>
           </View>
+          <Text numberOfLines={2} style={[styles.mentorCompactSmartSubtitle, { color: mentorMutedText }]}>{smartDescription}</Text>
 
           <View style={styles.mentorCompactMetricsRow}>
             <MentorMetricCardNative icon="clipboard-outline" label="Coverage Topics" value={smartCoverageCount || 0} subtext="covered" compact palette={{ surface: mentorMetricSurface, border: mentorMetricBorder, iconBg: mentorMetricIconBg, textStrong: palette.textStrong, textSoft: mentorMutedText }} />
@@ -10310,7 +11310,7 @@ function MentorScreenNative({
               style={({ pressed }) => [styles.mentorCompactBoostCard, { backgroundColor: mentorBoostBg }, (busy || !smartPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
               onPress={() => onStart(smartPayload)}
             >
-              <Text numberOfLines={2} style={styles.mentorCompactBoostText}>Boost{'\n'}Score</Text>
+              <Text numberOfLines={2} style={styles.mentorCompactBoostText}>{smartCta}</Text>
             </Pressable>
           </View>
         </View>
@@ -10804,6 +11804,14 @@ function getMockAttemptTrendToneMeta(tone = 'neutral') {
     };
   }
 
+  if (tone === 'neutral') {
+    return {
+      tint: '#64748B',
+      chipBg: 'rgba(100,116,139,0.12)',
+      icon: 'remove-outline',
+    };
+  }
+
   return {
     tint: '#D97706',
     chipBg: 'rgba(217,119,6,0.12)',
@@ -10840,12 +11848,12 @@ function MockCenterCompactOverview({
   const resolvedHero = query
     ? heroCandidates.find((item) => `${item?.title || ''} ${item?.meta || ''}`.toLowerCase().includes(query)) || heroItem
     : heroItem;
-  const uniqueAttempts = getLatestUniqueAttempts(previousAttempts, 3).filter((attempt) => {
+  const latestAttempts = getLatestAttempts(previousAttempts, 3).filter((attempt) => {
     if (!query) return true;
     const haystack = `${getMockAttemptTitle(attempt)} ${getMockAttemptTypeLabel(attempt)} ${formatMockAttemptDateLabel(attempt)}`.toLowerCase();
     return haystack.includes(query);
   });
-  const allUniqueAttempts = getLatestUniqueAttempts(previousAttempts, Number.POSITIVE_INFINITY);
+  const allAttempts = getLatestAttempts(previousAttempts, Number.POSITIVE_INFINITY);
   const typeCards = [
     ['full', 'clipboard-outline', '#4F46E5', 'Full Mock', '100 Q | 90 mins'],
     ['subject', 'book-outline', '#2563EB', 'Subject Test', '30 Q | 25 mins'],
@@ -10963,7 +11971,7 @@ function MockCenterCompactOverview({
       </View>
 
       <View style={[styles.mockCompactAttemptsList, { minHeight: ATTEMPTS_LIST_H, maxHeight: ATTEMPTS_LIST_H }]}>
-        {uniqueAttempts.map((attempt) => (
+        {latestAttempts.map((attempt) => (
           <MockCompactAttemptRowNative
             key={attempt?.id || getAttemptKey(attempt) || getMockAttemptTitle(attempt)}
             attempt={attempt}
@@ -10972,7 +11980,7 @@ function MockCenterCompactOverview({
           />
         ))}
       </View>
-      {allUniqueAttempts.length > 3 ? (
+      {allAttempts.length > 3 ? (
         <Pressable style={({ pressed }) => [styles.mockCompactViewAll, getButtonPressState(pressed)]} onPress={onViewAllAttempts}>
           <Text numberOfLines={1} style={[styles.mockCompactViewAllText, { color: palette.accent }]}>View All Attempts</Text>
           <Ionicons name="chevron-forward-outline" size={14} color={palette.accent} />
@@ -10987,7 +11995,8 @@ function MockCompactAttemptRowNative({ attempt, allAttempts, onPress }) {
   const trend = buildAttemptTrend(attempt, allAttempts);
   const trendMeta = getMockAttemptTrendToneMeta(trend.tone);
   const title = getMockAttemptTitle(attempt);
-  const meta = `${formatMockAttemptDateLabel(attempt)} • ${getMockAttemptTypeLabel(attempt)}`;
+  const attemptLabel = `${attempt?.attempt_label || ''}`.trim();
+  const meta = [attemptLabel || null, `${formatMockAttemptDateLabel(attempt)} • ${getMockAttemptTypeLabel(attempt)}`].filter(Boolean).join(' • ');
 
   return (
     <Pressable
@@ -11284,11 +12293,15 @@ function buildMockResultSummaryNative(attempt) {
         ? 'Average'
         : 'Poor';
 
+  const publishedRank = toFiniteNumber(attempt?.rank, null);
+  const publishedPercentile = toFiniteNumber(attempt?.percentile, null);
+  const totalCandidates = toFiniteNumber(attempt?.total_candidates ?? attempt?.analysis?.ui?.total_candidates, null);
+
   return {
     headline: analysisUi.headline || 'You need improvement',
     scoreText: `${safeScore} / ${totalMarks}`,
-    rankText: attempt?.rank ? `#${attempt.rank}` : 'Not published',
-    percentileText: attempt?.percentile ? `${attempt.percentile}%` : 'Not published',
+    rankText: publishedRank !== null ? `${clampNumber(publishedRank)}/${totalCandidates !== null ? clampNumber(totalCandidates, 1) : '--'}` : 'Not published',
+    percentileText: publishedPercentile !== null ? `${clampPercent(publishedPercentile)}%` : 'Not published',
     accuracyText: `${safeAccuracy}%`,
     attempted,
     correct,
@@ -11485,7 +12498,7 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   );
 }
 
-function MockExamModalNative({ visible, attempt, busy, submittedView = 'result', palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt }) {
+function MockExamModalNative({ visible, attempt, busy, submittedView = 'result', palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = screenWidth >= 768;
@@ -11870,6 +12883,8 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
     onPause?.();
   };
 
+  const submittedAttemptSwitcher = Array.isArray(attempt?.attempt_switcher) ? attempt.attempt_switcher : [];
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: palette.overlay }}>
@@ -12023,6 +13038,36 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                         </Pressable>
                       </View>
                     </LinearGradient>
+
+                    {submittedAttemptSwitcher.length ? (
+                      <View style={{ paddingHorizontal: 12, paddingTop: 8, flexDirection: 'row', gap: 8 }}>
+                        {submittedAttemptSwitcher.map((switchItem) => (
+                          <Pressable
+                            key={`attempt-switch-${switchItem.label}`}
+                            style={({ pressed }) => [
+                              {
+                                flex: 1,
+                                height: 38,
+                                borderRadius: 14,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                backgroundColor: switchItem.active ? '#E0E7FF' : '#FFFFFF',
+                                borderWidth: 1,
+                                borderColor: switchItem.active ? '#6366F1' : '#E5E7EB',
+                                opacity: switchItem.disabled ? 0.45 : 1,
+                              },
+                              getButtonPressState(pressed),
+                            ]}
+                            disabled={switchItem.disabled || switchItem.active || !switchItem.attempt_id}
+                            onPress={() => onSwitchSubmittedAttempt?.('result', switchItem.attempt_id)}
+                          >
+                            <Text style={{ fontSize: 11.5, fontWeight: '800', color: switchItem.active ? '#312E81' : '#475569', textTransform: 'uppercase', letterSpacing: 0.8 }}>
+                              {switchItem.label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
 
                     <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 96 + insets.bottom, gap: 8 }} showsVerticalScrollIndicator={false}>
                       <LinearGradient colors={performanceMeta.heroGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ minHeight: 128, borderRadius: 18, padding: 12, borderWidth: 1, borderColor: performanceMeta.heroBorder }}>
@@ -12226,9 +13271,9 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                             <Ionicons name="document-text-outline" size={14} color="#2563EB" />
                             <Text style={{ fontSize: 12, fontWeight: '700', color: '#1F2937' }}>View Solutions</Text>
                           </Pressable>
-                          <Pressable style={({ pressed }) => [{ flex: 1, height: 36, borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#FFFFFF' }, getButtonPressState(pressed)]} onPress={onReattempt}>
+                          <Pressable style={({ pressed }) => [{ flex: 1, height: 36, borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#FFFFFF', opacity: attempt?.can_reattempt === false ? 0.5 : 1 }, getButtonPressState(pressed)]} disabled={attempt?.can_reattempt === false} onPress={onReattempt}>
                             <Ionicons name="refresh-outline" size={14} color="#2563EB" />
-                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#1F2937' }}>Retry Mock</Text>
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#1F2937' }}>{attempt?.can_reattempt === false ? 'Max Attempts Used' : 'Retry Mock'}</Text>
                           </Pressable>
                         </View>
                         <Pressable style={({ pressed }) => [{ marginTop: 8, height: 30, borderRadius: 10, borderWidth: 1, borderColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#FFFFFF' }, getButtonPressState(pressed)]} onPress={onClose}>
@@ -14258,6 +15303,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     lineHeight: 18,
+  },
+  mentorCompactSmartSubtitle: {
+    marginTop: 6,
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '600',
   },
   mentorCompactSmartChip: {
     minHeight: 22,
@@ -20214,6 +21265,366 @@ const styles = StyleSheet.create({
   },
   pyqSubtitle: {
     fontSize: 12,
+  },
+  billingSheet: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 640,
+    maxHeight: '86%',
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: -12 },
+    shadowOpacity: 0.22,
+    shadowRadius: 30,
+    elevation: 18,
+  },
+  billingHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+    paddingTop: 18,
+    paddingHorizontal: 20,
+  },
+  billingEyebrow: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '900',
+    letterSpacing: 2,
+    color: '#4C1D95',
+  },
+  billingTitle: {
+    marginTop: 8,
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  billingSubtitle: {
+    marginTop: 6,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#64748B',
+  },
+  billingCloseButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  billingStatusRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 18,
+    paddingHorizontal: 20,
+  },
+  billingStatusCard: {
+    flex: 1,
+    minHeight: 96,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    padding: 14,
+    backgroundColor: '#F8FAFC',
+  },
+  billingStatusLabel: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#64748B',
+  },
+  billingStatusValue: {
+    marginTop: 8,
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  billingStatusSubtext: {
+    marginTop: 4,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: '#64748B',
+  },
+  billingScrollContent: {
+    paddingBottom: 2,
+    gap: 16,
+  },
+  billingConnectionCard: {
+    marginTop: 2,
+    marginHorizontal: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  billingConnectionText: {
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: '#1E3A8A',
+  },
+  billingSection: {
+    paddingHorizontal: 20,
+  },
+  billingSectionTitle: {
+    marginTop: 6,
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  billingSectionSubtitle: {
+    marginTop: 2,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#64748B',
+  },
+  billingPremiumCard: {
+    marginTop: 10,
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: '#7C3AED',
+    backgroundColor: '#FFFFFF',
+    padding: 16,
+    shadowColor: '#7C3AED',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.16,
+    shadowRadius: 34,
+    elevation: 8,
+  },
+  billingPremiumTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  billingPremiumCardTitle: {
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  billingPremiumCardSubtitle: {
+    marginTop: 4,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: '#64748B',
+  },
+  billingPremiumBadge: {
+    minHeight: 26,
+    borderRadius: 999,
+    backgroundColor: '#EDE9FE',
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  billingPremiumBadgeText: {
+    fontSize: 10,
+    lineHeight: 12,
+    fontWeight: '900',
+    color: '#6D28D9',
+  },
+  billingPremiumPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    marginTop: 14,
+    gap: 4,
+  },
+  billingPremiumPrice: {
+    fontSize: 34,
+    lineHeight: 38,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  billingPremiumPeriod: {
+    fontSize: 13,
+    lineHeight: 20,
+    color: '#64748B',
+    marginBottom: 4,
+  },
+  billingFeatureGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 14,
+  },
+  billingFeatureChip: {
+    minHeight: 34,
+    width: '100%',
+    borderRadius: 999,
+    backgroundColor: '#F8FAFC',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  billingFeatureChipHalf: {
+    width: '48.5%',
+  },
+  billingFeatureChipText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 16,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  billingPrimaryActionButton: {
+    marginTop: 14,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  billingPrimaryActionGradient: {
+    minHeight: 50,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  billingActionButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    lineHeight: 18,
+    fontWeight: '900',
+  },
+  billingCoinActionText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    lineHeight: 17,
+    fontWeight: '900',
+  },
+  billingPremiumFootnote: {
+    marginTop: 8,
+    fontSize: 11,
+    lineHeight: 15,
+    textAlign: 'center',
+    color: '#64748B',
+  },
+  billingCoinGrid: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 10,
+  },
+  billingCoinGridStacked: {
+    flexDirection: 'column',
+  },
+  billingInfoCard: {
+    marginTop: 16,
+    marginHorizontal: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#EFF6FF',
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  billingInfoText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 18,
+    color: '#1E3A8A',
+  },
+  billingCoinCard: {
+    flex: 1,
+    minHeight: 132,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#FFFFFF',
+    padding: 14,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 28,
+    elevation: 6,
+  },
+  billingCoinCardPopular: {
+    borderWidth: 2,
+    borderColor: '#06B6D4',
+  },
+  billingCoinBadge: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    minHeight: 24,
+    borderRadius: 999,
+    backgroundColor: '#ECFEFF',
+    paddingHorizontal: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  billingCoinBadgeText: {
+    fontSize: 10,
+    lineHeight: 12,
+    fontWeight: '900',
+    color: '#0891B2',
+  },
+  billingCoinTitle: {
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  billingCoinSubtitle: {
+    marginTop: 4,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#64748B',
+  },
+  billingCoinPrice: {
+    marginTop: 8,
+    fontSize: 28,
+    lineHeight: 32,
+    fontWeight: '900',
+    color: '#111827',
+  },
+  billingCoinActionButton: {
+    marginTop: 12,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  billingCoinActionGradient: {
+    height: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  billingButtonDisabled: {
+    opacity: 0.56,
+  },
+  billingRestoreButton: {
+    alignSelf: 'center',
+    marginTop: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  billingRestoreButtonDisabled: {
+    opacity: 0.56,
+  },
+  billingRestoreButtonText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '900',
+    color: '#6D28D9',
+  },
+  billingSupportHint: {
+    marginTop: 2,
+    paddingHorizontal: 20,
+    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#64748B',
   },
   toastWrap: {
     position: 'absolute',

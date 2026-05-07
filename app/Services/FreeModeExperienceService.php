@@ -24,7 +24,7 @@ class FreeModeExperienceService
         $mockUsage = app(PlanService::class)->mockUsage($user);
         $weeklyRemaining = max(0, 1 - (int) ($mockUsage['week'] ?? 0));
         $freePracticePayload = $this->freePracticePayload($user);
-        $upgradeNotice = 'Account upgrades are managed securely on the website.';
+        $upgradeNotice = 'Premium access unlocks only after secure purchase verification.';
 
         return [
             'enabled' => $enabled,
@@ -68,7 +68,7 @@ class FreeModeExperienceService
             ],
             'mentor' => [
                 'title' => 'AI Mentor is available in Premium',
-                'subtitle' => 'Manage your access on the website to unlock weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.',
+                'subtitle' => 'Manage your access to unlock weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.',
                 'benefits' => [
                     'Weak-topic guided practice',
                     'Coverage-gap recovery sets',
@@ -92,10 +92,10 @@ class FreeModeExperienceService
                 'weekly_remaining' => $weeklyRemaining,
                 'allowed_view' => 'full',
                 'locked_views' => ['subject', 'topic', 'pyq'],
-                'locked_message' => 'Subject, topic, and PYQ tests are locked in free mode. Manage your plan on the website to unlock them.',
+                'locked_message' => 'Subject, topic, and PYQ tests are locked in free mode. Manage your plan to unlock them.',
                 'limit_note' => $weeklyRemaining > 0
                     ? sprintf('%d weekly full mock remaining in free mode.', $weeklyRemaining)
-                    : 'Your weekly free full mock has been used. Manage your plan on the website for more tests or wait for the weekly reset.',
+                    : 'Your weekly free full mock has been used. Manage your plan for more tests or wait for the weekly reset.',
                 'upgrade_cta' => [
                     'label' => 'Manage Plan',
                     'action_type' => 'profile',

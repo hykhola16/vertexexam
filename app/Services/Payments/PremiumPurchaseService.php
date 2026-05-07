@@ -3,8 +3,8 @@
 namespace App\Services\Payments;
 
 use App\Models\PaymentOrder;
-use App\Models\Referral;
 use App\Models\Subscription;
+use App\Services\ReferralRewardService;
 use App\Services\WhatsApp\WhatsAppManager;
 use App\Support\PlanType;
 use Carbon\Carbon;
@@ -14,6 +14,7 @@ class PremiumPurchaseService
 {
     public function __construct(
         protected WhatsAppManager $whatsAppManager,
+        protected ReferralRewardService $referralRewardService,
     ) {
     }
 
@@ -171,7 +172,7 @@ class PremiumPurchaseService
             ],
         ]);
 
-        $this->markReferralConversion($user, $paymentOrder);
+        $this->referralRewardService->markPremiumConversion($user->id, $paymentOrder->id);
     }
 
     protected function resolveExamIds($user, $plan): array
@@ -185,26 +186,5 @@ class PremiumPurchaseService
         }
 
         return $user->selected_exam_id ? [(int) $user->selected_exam_id] : [];
-    }
-
-    protected function markReferralConversion($user, PaymentOrder $paymentOrder): void
-    {
-        $referral = Referral::query()
-            ->where('referred_user_id', $user->id)
-            ->whereNull('premium_converted_at')
-            ->first();
-
-        if (! $referral) {
-            return;
-        }
-
-        $meta = (array) ($referral->meta ?? []);
-        $meta['cashfree_payment_order_id'] = $paymentOrder->id;
-
-        $referral->forceFill([
-            'status' => 'premium_converted',
-            'premium_converted_at' => now(),
-            'meta' => $meta,
-        ])->save();
     }
 }

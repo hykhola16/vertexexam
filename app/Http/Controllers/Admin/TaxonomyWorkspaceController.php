@@ -144,6 +144,7 @@ class TaxonomyWorkspaceController extends Controller
                 ['value' => 'full', 'label' => 'Full Mock'],
                 ['value' => 'subject', 'label' => 'Subject Mock'],
                 ['value' => 'topic', 'label' => 'Topic Mock'],
+                ['value' => 'pyq', 'label' => 'PYQ Mock'],
             ],
         ]);
     }
@@ -613,21 +614,71 @@ class TaxonomyWorkspaceController extends Controller
     {
         $data = $request->validate([
             'json_payload' => ['required', 'string'],
+            'import_mode' => ['required', Rule::in(['questions_only', 'pyq_with_mock'])],
+            'mock_title' => [
+                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'string',
+                'max:255',
+            ],
+            'duration_minutes' => [
+                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'integer',
+                'min:1',
+            ],
+            'mark_per_question' => [
+                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'numeric',
+                'min:0.01',
+            ],
+            'negative_mark_enabled' => ['nullable', 'boolean'],
+            'negative_mark' => [
+                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock' && $request->boolean('negative_mark_enabled')),
+                'nullable',
+                'numeric',
+                'min:0',
+            ],
+            'unselected_penalty' => [
+                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'numeric',
+                'min:0',
+            ],
+            'comment' => ['nullable', 'string'],
         ]);
 
         try {
-            $result = $service->import($data['json_payload']);
+            $createPyqMock = $data['import_mode'] === 'pyq_with_mock';
+            $result = $service->import($data['json_payload'], [
+                'create_pyq_mock' => $createPyqMock,
+                'created_by' => $request->user()?->id,
+                'mock_title' => $data['mock_title'] ?? null,
+                'duration_minutes' => isset($data['duration_minutes']) ? (int) $data['duration_minutes'] : null,
+                'mark_per_question' => isset($data['mark_per_question']) ? (float) $data['mark_per_question'] : null,
+                'negative_mark_enabled' => $request->boolean('negative_mark_enabled'),
+                'negative_mark' => isset($data['negative_mark']) ? (float) $data['negative_mark'] : null,
+                'unselected_penalty' => isset($data['unselected_penalty']) ? (float) $data['unselected_penalty'] : null,
+                'comment' => $data['comment'] ?? null,
+            ]);
         } catch (ValidationException $exception) {
             throw $exception;
         }
 
+        $status = sprintf(
+            'Imported %d taxonomy-v2 questions into %d matched categories.',
+            $result['imported'],
+            count($result['category_slugs'])
+        );
+
+        if ($result['mock_id']) {
+            $status .= ' Fixed-order PYQ mock created successfully.';
+        }
+
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
-            ->with('status', sprintf(
-                'Imported %d taxonomy-v2 questions into %d matched categories.',
-                $result['imported'],
-                count($result['category_slugs'])
-            ));
+            ->with('status', $status);
     }
 
     public function storeQuestion(Request $request): RedirectResponse
@@ -1024,6 +1075,7 @@ class TaxonomyWorkspaceController extends Controller
         return <<<'JSON'
 [
   {
+    "question_uid": "",
     "question_text_en": "",
     "question_text_hi": "",
     "option_a_en": "",
