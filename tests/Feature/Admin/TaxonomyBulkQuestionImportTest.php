@@ -2,7 +2,11 @@
 
 namespace Tests\Feature\Admin;
 
+use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -17,6 +21,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             'role' => 'admin',
             'status' => 'active',
         ]);
+        $category = $this->createCategory();
 
         $payload = json_encode([
             [
@@ -33,7 +38,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
                 'correct_option' => 'b',
                 'explanation_en' => '',
                 'explanation_hi' => '',
-                'category_slug' => 'english-vocab-spelling',
+                'category_slug' => $category->slug,
                 'difficulty' => 'MeDIum',
                 'source' => 'Unit test',
                 'tag' => 'demo',
@@ -45,6 +50,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ->actingAs($admin)
             ->from(route('admin.taxonomy.questions.bulk.index'))
             ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
                 'json_payload' => $payload,
             ]);
 
@@ -70,12 +76,13 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             'role' => 'admin',
             'status' => 'active',
         ]);
+        $category = $this->createCategory();
 
         $payload = json_encode([
             [
                 'question_text_en' => 'Sample question',
                 'correct_option' => 'a',
-                'category_slug' => 'english-vocab-spelling',
+                'category_slug' => $category->slug,
                 'difficulty' => 'easy',
                 'source' => 'Unit test',
                 'tag' => '',
@@ -87,6 +94,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ->actingAs($admin)
             ->from(route('admin.taxonomy.questions.bulk.index'))
             ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
                 'json_payload' => $payload,
             ]);
 
@@ -106,12 +114,13 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             'role' => 'admin',
             'status' => 'active',
         ]);
+        $category = $this->createCategory();
 
         $payload = json_encode([
             [
                 'question_text_en' => 'Sample question',
                 'correct_option' => 'a',
-                'category_slug' => 'english-vocab-spelling',
+                'category_slug' => $category->slug,
                 'difficulty' => 'easy',
                 'source' => 'Unit test',
                 'tag' => '',
@@ -123,11 +132,44 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ->actingAs($admin)
             ->from(route('admin.taxonomy.questions.bulk.index'))
             ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
                 'json_payload' => $payload,
             ]);
 
         $response
             ->assertRedirect(route('admin.taxonomy.questions.bulk.index'))
             ->assertSessionHasErrors('json_payload');
+    }
+
+    protected function createCategory(): TaxonomyCategoryTopic
+    {
+        $exam = TaxonomyExam::query()->create([
+            'name' => 'English Exam',
+            'slug' => 'english-exam',
+            'is_active' => true,
+        ]);
+
+        $subject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => 'English',
+            'slug' => 'english',
+            'is_active' => true,
+        ]);
+
+        $master = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => 'Vocabulary',
+            'slug' => 'vocabulary',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        return TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $master->id,
+            'name' => 'Spelling',
+            'slug' => 'english-vocab-spelling-'.uniqid(),
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
     }
 }

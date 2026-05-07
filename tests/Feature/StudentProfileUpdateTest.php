@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\Exam;
+use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -14,6 +16,16 @@ class StudentProfileUpdateTest extends TestCase
 
     public function test_student_profile_can_be_updated_with_multipart_method_spoofing(): void
     {
+        Http::fake([
+            'https://graph.facebook.com/*' => Http::response([
+                'messages' => [
+                    ['id' => 'wamid.PROFILEFORM1'],
+                ],
+            ], 200),
+        ]);
+
+        $this->configureMetaWhatsapp();
+
         $exam = Exam::query()->create([
             'name' => 'Profile Update Exam',
             'slug' => 'profile-update-exam',
@@ -42,20 +54,49 @@ class StudentProfileUpdateTest extends TestCase
         ]);
 
         $response
-            ->assertOk()
-            ->assertJsonPath('status', 'saved')
-            ->assertJsonPath('user.name', 'New Name')
-            ->assertJsonPath('user.phone', '9999999999')
-            ->assertJsonPath('user.state', 'Uttar Pradesh')
-            ->assertJsonPath('user.district', 'Lucknow');
+            ->assertStatus(202)
+            ->assertJsonPath('status', 'otp_sent')
+            ->assertJsonPath('verification.channel', 'whatsapp');
 
-        $this->assertDatabaseHas('users', [
-            'id' => $user->id,
-            'name' => 'New Name',
-            'phone' => '9999999999',
-            'state' => 'Uttar Pradesh',
-            'district' => 'Lucknow',
-            'selected_exam_id' => $exam->id,
+        $user->refresh();
+
+        $this->assertSame('Old Name', $user->name);
+        $this->assertDatabaseHas('profile_update_verifications', [
+            'user_id' => $user->id,
+            'status' => 'pending',
+            'requested_phone' => '9999999999',
+        ]);
+    }
+
+    protected function configureMetaWhatsapp(): void
+    {
+        SystemSetting::query()->create([
+            'group' => 'platform_settings',
+            'key' => 'platform_settings.whatsapp',
+            'value' => [
+                'active_provider' => 'meta',
+                'meta_enabled' => true,
+                'meta_access_token' => 'meta-token',
+                'meta_phone_number_id' => '123456789',
+                'meta_business_account_id' => '987654321',
+                'meta_verify_token' => 'verify-token',
+                'meta_graph_version' => 'v23.0',
+                'template_language' => 'en_US',
+                'meta_template_namespace' => '',
+                'msg91_enabled' => false,
+                'msg91_auth_key' => '',
+                'msg91_sender_id' => '',
+                'msg91_template_id' => '',
+                'msg91_endpoint' => 'https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/',
+                'msg91_template_ids' => [
+                    'vertex_otp_register' => '',
+                    'vertex_result_ready' => '',
+                    'vertex_trial_ending' => '',
+                    'vertex_plan_expiry' => '',
+                    'vertex_payment_success' => '',
+                    'vertex_admin_notice' => '',
+                ],
+            ],
         ]);
     }
 }

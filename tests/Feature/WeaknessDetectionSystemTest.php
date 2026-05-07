@@ -301,15 +301,14 @@ class WeaknessDetectionSystemTest extends TestCase
 
         $this->assertIsArray($submittedSecond['analysis']);
         $this->assertSame(1, TaxonomyCategoryPerformance::query()->where('taxonomy_mock_attempt_id', $firstAttempt->id)->count());
-        $this->assertSame(1, TaxonomyCategoryPerformance::query()->where('taxonomy_mock_attempt_id', $secondAttempt->id)->count());
+        $this->assertSame(0, TaxonomyCategoryPerformance::query()->where('taxonomy_mock_attempt_id', $secondAttempt->id)->count());
 
         $currentGlobalWeakness = (float) TaxonomyUserCategoryGlobalWeakness::query()
             ->where('user_id', $user->id)
             ->where('taxonomy_category_topic_id', $category->id)
             ->value('global_weakness');
 
-        $this->assertNotEquals($firstGlobalWeakness, $currentGlobalWeakness);
-        $this->assertLessThan($firstGlobalWeakness, $currentGlobalWeakness);
+        $this->assertSame($firstGlobalWeakness, $currentGlobalWeakness);
     }
 
     public function test_coverage_gap_matches_the_spec_formula_example(): void

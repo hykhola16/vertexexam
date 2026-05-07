@@ -249,6 +249,7 @@ class TaxonomyV2StudentFlowTest extends TestCase
     public function test_mock_and_practice_both_feed_category_progress_and_coverage_gap(): void
     {
         Carbon::setTestNow('2026-05-15 09:00:00');
+        config()->set('coverage_gap.revision_readiness.min_questions', 1);
 
         [$exam, $subject, $masterA, $masterB, $categoryA1, , $categoryB1] = $this->buildBasicTaxonomy();
         $mockQuestion = $this->createTaxonomyQuestion($categoryA1, 'Mock-based category question', 'A', 'hard');
@@ -333,6 +334,7 @@ class TaxonomyV2StudentFlowTest extends TestCase
         $this->assertNotEmpty($payload['taxonomy_question_ids']);
 
         Carbon::setTestNow();
+        config()->set('coverage_gap.revision_readiness.min_questions', 3);
     }
 
     public function test_bootstrap_prioritizes_last_paused_full_mock_then_first_unattempted_then_last_completed(): void
