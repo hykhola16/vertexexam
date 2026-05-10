@@ -8,7 +8,6 @@ use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
 use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\UpgradeAccessController;
-use App\Http\Controllers\Api\ViniChatController as LegacyViniChatController;
 use App\Http\Controllers\ViniChatController;
 use App\Http\Controllers\ViniChatStatusController;
 use App\Http\Controllers\ViniChatSyncController;
@@ -67,7 +66,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/mock-attempts/{mockAttempt}/violation', [MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
 
-    Route::post('/v1/ai/chat', [LegacyViniChatController::class, 'chat'])->middleware('throttle:vini-chat');
     Route::middleware('throttle:vini-chat')->group(function () {
         Route::post('/vini/chat', [ViniChatController::class, 'store'])->name('api.vini.chat.store');
         Route::get('/vini/chat/status/{id}', [ViniChatStatusController::class, 'show'])->name('api.vini.chat.status');

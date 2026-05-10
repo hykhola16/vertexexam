@@ -10,4 +10,32 @@ export default defineConfig({
             refresh: true,
         }),
     ],
+    build: {
+        chunkSizeWarningLimit: 650,
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    if (!id.includes('node_modules')) {
+                        return;
+                    }
+
+                    if (id.includes('recharts')) {
+                        return 'vendor-charts';
+                    }
+
+                    if (id.includes('lucide-react')) {
+                        return 'vendor-icons';
+                    }
+
+                    if (id.includes('react') || id.includes('scheduler')) {
+                        return 'vendor-react';
+                    }
+
+                    if (id.includes('axios') || id.includes('pusher-js') || id.includes('laravel-echo')) {
+                        return 'vendor-network';
+                    }
+                },
+            },
+        },
+    },
 });

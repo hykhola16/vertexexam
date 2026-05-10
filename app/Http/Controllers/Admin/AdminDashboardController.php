@@ -5,10 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Doubt;
 use App\Models\DoubtReply;
-use App\Models\MockAttempt;
 use App\Models\PracticeSession;
 use App\Models\Referral;
 use App\Models\Subscription;
+use App\Models\TaxonomyMockAttempt;
 use App\Models\User;
 use Illuminate\Contracts\View\View;
 
@@ -24,7 +24,7 @@ class AdminDashboardController extends Controller
                 'free_users' => User::query()->where('role', 'student')->where('plan_type', 'free')->count(),
                 'premium_users' => User::query()->where('role', 'student')->where('plan_type', 'premium')->count(),
                 'practice_volume' => PracticeSession::query()->sum('question_count'),
-                'mock_volume' => MockAttempt::query()->count(),
+                'mock_volume' => TaxonomyMockAttempt::query()->count(),
                 'referrals' => Referral::query()->count(),
                 'revenue' => Subscription::query()->sum('amount_paid'),
                 'community_posts' => Doubt::query()->count(),

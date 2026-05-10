@@ -112,12 +112,14 @@ class FreeModeExperienceService
 
     protected function freePracticePayload(User $user): ?array
     {
-        if (! $user->selected_exam_id) {
+        $taxonomyExamId = app(ExamCatalogBridgeService::class)->resolveTaxonomyExamId($user->selected_exam_id);
+
+        if (! $taxonomyExamId) {
             return null;
         }
 
         return [
-            'exam_id' => $user->selected_exam_id,
+            'exam_id' => $taxonomyExamId,
             'subject_id' => null,
             'topic_id' => null,
             'mode' => 'mixed',

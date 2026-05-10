@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\Exam;
 use App\Models\Subscription;
+use App\Models\TaxonomyExam;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -29,11 +29,10 @@ class AdminStudentPlanManagementTest extends TestCase
             'status' => 'active',
         ]);
 
-        $exam = Exam::query()->create([
+        $exam = TaxonomyExam::query()->create([
             'name' => 'Group D',
             'slug' => 'group-d',
-            'code' => 'GD',
-            'status' => 'active',
+            'is_active' => true,
         ]);
 
         $student = User::factory()->create([
@@ -58,7 +57,6 @@ class AdminStudentPlanManagementTest extends TestCase
             ->assertRedirect(route('admin.students.show', $student));
 
         $student->refresh();
-
         $this->assertSame('premium', $student->plan_type);
         $this->assertSame($exam->id, $student->selected_exam_id);
         $this->assertSame('2026-05-22', optional($student->premium_ends_at)->toDateString());

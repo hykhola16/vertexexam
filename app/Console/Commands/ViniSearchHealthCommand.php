@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Question;
 use App\Models\TaxonomyQuestion;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
@@ -32,14 +31,12 @@ class ViniSearchHealthCommand extends Command
         }
 
         $models = [
-            [Question::class, (new Question())->searchableAs()],
             [TaxonomyQuestion::class, (new TaxonomyQuestion())->searchableAs()],
         ];
 
         $sampleCount = 0;
         if ($reachable) {
             try {
-                $sampleCount += Question::search('pital ki nagri')->take(5)->get()->count();
                 $sampleCount += TaxonomyQuestion::search('pital ki nagri')->take(5)->get()->count();
             } catch (\Throwable $throwable) {
                 $warning = $warning ?: $throwable->getMessage();

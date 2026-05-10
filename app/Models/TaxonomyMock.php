@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Mocks\MockExamRules;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -75,22 +76,22 @@ class TaxonomyMock extends Model
         $summary = $this->summary_payload ?? [];
         $builder = $this->builder_payload ?? [];
         $isPyq = (bool) data_get($summary, 'is_pyq', false) || (string) data_get($builder, 'import_mode', '') === 'pyq' || (string) $this->mock_type === 'pyq';
-        $useFixedHsscRules = (string) ($this->exam?->slug ?? '') === 'hssc-group-d' && ! $isPyq;
-        $markPerQuestion = $useFixedHsscRules ? 1.0 : (float) data_get($summary, 'mark_per_question', 4);
-        $negativeMarkEnabled = $useFixedHsscRules ? false : (bool) data_get($summary, 'negative_mark_enabled', true);
-        $negativeMark = $useFixedHsscRules ? 0.0 : (float) data_get($summary, 'negative_mark', 1);
-        $unselectedPenalty = $useFixedHsscRules ? 1.0 : (float) data_get($summary, 'unselected_penalty', 0);
+        $markPerQuestion = (float) data_get($summary, 'mark_per_question', data_get($builder, 'mark_per_question', MockExamRules::MARK_PER_QUESTION));
+        $negativeMarkEnabled = (bool) data_get($summary, 'negative_mark_enabled', data_get($builder, 'negative_mark_enabled', MockExamRules::NEGATIVE_MARK_ENABLED));
+        $negativeMark = (float) data_get($summary, 'negative_mark', data_get($builder, 'negative_mark', MockExamRules::NEGATIVE_MARK));
+        $unselectedPenalty = (float) data_get($summary, 'unselected_penalty', data_get($builder, 'unselected_penalty', MockExamRules::UNSELECTED_PENALTY));
+        $scoringRule = (string) data_get($summary, 'scoring_rule', data_get($builder, 'scoring_rule', MockExamRules::SCORING_RULE));
 
         return [
             'generated_type' => (string) ($this->mock_type ?? ''),
             'subject_id' => data_get($summary, 'primary_subject_id'),
             'topic_id' => data_get($summary, 'primary_master_topic_id'),
-            'options_per_question' => 4,
+            'options_per_question' => MockExamRules::OPTIONS_PER_QUESTION,
             'mark_per_question' => $markPerQuestion,
             'negative_mark' => $negativeMark,
             'negative_mark_enabled' => $negativeMarkEnabled,
             'unselected_penalty' => $unselectedPenalty,
-            'scoring_rule' => (string) data_get($summary, 'scoring_rule', $useFixedHsscRules ? 'hssc_group_d_fixed' : 'standard'),
+            'scoring_rule' => $scoringRule,
             'force_all_answered' => (bool) data_get($summary, 'force_all_answered', false),
             'diagnostic' => (bool) data_get($builder, 'is_diagnostic', false),
             'is_pyq' => $isPyq,

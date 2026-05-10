@@ -20,6 +20,7 @@
     </head>
     <body class="student-shell student-body font-sans antialiased">
         <div class="min-h-screen">
+            @include('partials.admin-impersonation-banner')
             @include('layouts.navigation')
 
             <!-- Page Heading -->

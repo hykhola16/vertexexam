@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Exam;
 use App\Models\MarketingAsset;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
@@ -11,7 +10,10 @@ use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomySubject;
+use App\Models\UserActivityLog;
 use App\Models\User;
+use App\Support\Mocks\MockExamRules;
+use App\Support\Mocks\MockSubmitLock;
 use App\Services\Payments\CoinWalletService;
 use App\Services\Payments\GooglePlayBillingService;
 use Illuminate\Support\Collection;
@@ -20,6 +22,11 @@ use Illuminate\Support\Str;
 
 class StudentDashboardService
 {
+    public function __construct(
+        protected ExamCatalogBridgeService $examCatalogBridge,
+    ) {
+    }
+
     public function bootstrap(User $user): array
     {
         $planService = app(PlanService::class);
@@ -34,6 +41,25 @@ class StudentDashboardService
         $coinWalletService = app(CoinWalletService::class);
         app(GooglePlayBillingService::class)->refreshLinkedPurchases($user);
         $user->refresh();
+        $user->forceFill([
+            'last_seen_at' => now(),
+        ])->saveQuietly();
+
+        $hasDailySeenLog = UserActivityLog::query()
+            ->where('user_id', $user->id)
+            ->where('action', 'daily_seen')
+            ->whereDate('created_at', now()->toDateString())
+            ->exists();
+
+        if (! $hasDailySeenLog) {
+            UserActivityLog::query()->create([
+                'user_id' => $user->id,
+                'action' => 'daily_seen',
+                'payload' => [
+                    'source' => 'student_bootstrap',
+                ],
+            ]);
+        }
 
         $plan = $planService->syncUserPlan($user);
         $rule = $planService->ruleFor($user);
@@ -108,7 +134,7 @@ class StudentDashboardService
         $mockLibrary = $this->buildMockLibrary($user, $selectedExam, $catalogSubjects);
         $diagnosticState = $this->buildDiagnosticState($user, $mockLibrary);
         $mockAttemptHistory = $this->buildMockAttemptHistory($user, $selectedExam, 6);
-        $mockCenterAttemptHistory = $this->buildMockAttemptHistory($user, $selectedExam, 24);
+        $mockCenterAttemptHistory = $this->buildMockAttemptHistory($user, $selectedExam, null, false);
         $campaigns = $this->buildCampaigns();
         $coinBalance = $coinWalletService->balanceFor($user);
         $latestTransaction = PaymentTransaction::query()->where('user_id', $user->id)->latest('id')->first();
@@ -244,20 +270,8 @@ class StudentDashboardService
     protected function resolveSelectedExam(User $user, Collection $taxonomyExams): ?TaxonomyExam
     {
         if ($user->selected_exam_id) {
-            $legacyExam = Exam::query()->find((int) $user->selected_exam_id);
-            if ($legacyExam) {
-                $slugMatch = $taxonomyExams->firstWhere('slug', $legacyExam->slug);
-                if ($slugMatch) {
-                    return $slugMatch;
-                }
-
-                $nameMatch = $taxonomyExams->first(fn (TaxonomyExam $exam) => strcasecmp(trim($exam->name), trim((string) $legacyExam->name)) === 0);
-                if ($nameMatch) {
-                    return $nameMatch;
-                }
-            }
-
-            $matched = $taxonomyExams->firstWhere('id', (int) $user->selected_exam_id);
+            $resolvedExamId = $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id);
+            $matched = $resolvedExamId ? $taxonomyExams->firstWhere('id', $resolvedExamId) : null;
             if ($matched) {
                 return $matched;
             }
@@ -269,72 +283,63 @@ class StudentDashboardService
     protected function buildMockLibrary(User $user, ?TaxonomyExam $selectedExam, Collection $catalogSubjects): Collection
     {
         $subjectNameMap = $catalogSubjects->pluck('name', 'id');
-        $activeAttempts = TaxonomyMockAttempt::query()
+        $attemptTimeline = TaxonomyMockAttempt::query()
             ->with(['mockTest', 'answers'])
             ->where('user_id', $user->id)
-            ->whereIn('status', ['in_progress', 'paused'])
-            ->latest('updated_at')
-            ->get()
-            ->filter(fn (TaxonomyMockAttempt $attempt) => $attempt->time_remaining_seconds > 0)
-            ->unique('taxonomy_mock_id')
-            ->keyBy('taxonomy_mock_id');
-        $completedAttempts = TaxonomyMockAttempt::query()
-            ->with('mockTest')
-            ->where('user_id', $user->id)
-            ->where('status', 'submitted')
-            ->whereNotNull('submitted_at')
-            ->latest('submitted_at')
-            ->get()
-            ->unique('taxonomy_mock_id')
-            ->keyBy('taxonomy_mock_id');
-        $submittedAttemptWindows = TaxonomyMockAttempt::query()
-            ->with('mockTest')
-            ->where('user_id', $user->id)
-            ->where('status', 'submitted')
-            ->whereNotNull('submitted_at')
+            ->whereIn('status', ['in_progress', 'paused', 'submitted'])
             ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
-            ->orderBy('submitted_at')
+            ->orderBy('created_at')
             ->orderBy('id')
             ->get()
+            ->values()
             ->groupBy('taxonomy_mock_id')
-            ->map(fn (Collection $group) => $group->take(2)->values());
-        $submittedAttemptCounts = TaxonomyMockAttempt::query()
-            ->where('user_id', $user->id)
-            ->where('status', 'submitted')
-            ->whereNotNull('submitted_at')
-            ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
-            ->selectRaw('taxonomy_mock_id, COUNT(*) as aggregate_count')
-            ->groupBy('taxonomy_mock_id')
-            ->pluck('aggregate_count', 'taxonomy_mock_id')
-            ->map(fn ($count) => (int) $count);
+            ->map(fn (Collection $group) => $group->values());
+
+        $activeAttempts = $attemptTimeline
+            ->map(function (Collection $group) {
+                return $group
+                    ->filter(fn (TaxonomyMockAttempt $attempt) => in_array($attempt->status, ['in_progress', 'paused'], true) && $attempt->time_remaining_seconds > 0)
+                    ->sortByDesc(fn (TaxonomyMockAttempt $attempt) => sprintf(
+                        '%010d-%010d',
+                        optional($attempt->updated_at ?? $attempt->paused_at ?? $attempt->started_at ?? $attempt->created_at)?->timestamp ?? 0,
+                        (int) $attempt->id
+                    ))
+                    ->first();
+            })
+            ->filter();
+
+        $submittedAttemptWindows = $attemptTimeline
+            ->map(fn (Collection $group) => $group
+                ->filter(fn (TaxonomyMockAttempt $attempt) => $attempt->status === 'submitted' && $attempt->submitted_at !== null)
+                ->sortBy(fn (TaxonomyMockAttempt $attempt) => sprintf(
+                    '%010d-%010d',
+                    $attempt->submitted_at?->timestamp ?? 0,
+                    (int) $attempt->id
+                ))
+                ->take(2)
+                ->values());
+
+        $submittedAttemptCounts = $attemptTimeline
+            ->map(fn (Collection $group) => $group
+                ->filter(fn (TaxonomyMockAttempt $attempt) => $attempt->status === 'submitted' && $attempt->submitted_at !== null)
+                ->count())
+            ->filter(fn (int $count) => $count > 0);
 
         $this->primePublishedMockStandings(
-            $completedAttempts->values(),
             $submittedAttemptWindows->flatMap(fn (Collection $group) => $group)->values()
         );
 
         $completedAttempts = $submittedAttemptWindows
             ->map(fn (Collection $group) => $group->last())
             ->filter()
+            ->values()
             ->keyBy('taxonomy_mock_id');
-        $submittedAttemptWindows = TaxonomyMockAttempt::query()
-            ->with('mockTest')
-            ->where('user_id', $user->id)
-            ->where('status', 'submitted')
-            ->whereNotNull('submitted_at')
-            ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
-            ->orderBy('submitted_at')
-            ->orderBy('id')
-            ->get()
-            ->groupBy('taxonomy_mock_id')
-            ->map(fn (Collection $group) => $group->take(2)->values());
 
         return TaxonomyMock::query()
             ->with('exam')
             ->where('is_active', true)
             ->when($selectedExam, fn ($query) => $query->where('taxonomy_exam_id', $selectedExam->id))
             ->latest('updated_at')
-            ->take(120)
             ->get()
             ->map(function (TaxonomyMock $mock) use ($subjectNameMap, $activeAttempts, $completedAttempts, $submittedAttemptCounts, $submittedAttemptWindows) {
                 $summary = $mock->summary_payload ?? [];
@@ -346,12 +351,11 @@ class StudentDashboardService
                 $activeAttempt = $activeAttempts->get($mock->id);
                 $completedAttempt = $completedAttempts->get($mock->id);
                 $submittedWindow = $submittedAttemptWindows->get($mock->id, collect());
-                $displayAttempt = $submittedWindow->first() ?: $completedAttempt;
-                $resultAttempt = $displayAttempt ?: $completedAttempt;
-                $displayAttemptIndex = $submittedWindow->count() > 1 && $displayAttempt
-                    ? $submittedWindow->search(fn (TaxonomyMockAttempt $candidate) => (int) $candidate->id === (int) $displayAttempt->id)
+                $resultAttempt = $completedAttempt ?: $submittedWindow->last();
+                $resultAttemptIndex = $submittedWindow->count() > 1 && $resultAttempt
+                    ? $submittedWindow->search(fn (TaxonomyMockAttempt $candidate) => (int) $candidate->id === (int) $resultAttempt->id)
                     : false;
-                $displayAttemptNumber = $displayAttemptIndex !== false ? ($displayAttemptIndex + 1) : null;
+                $displayAttemptNumber = $resultAttemptIndex !== false ? ($resultAttemptIndex + 1) : null;
                 $displayAttemptLabel = $displayAttemptNumber ? 'Attempt '.$displayAttemptNumber : null;
                 $submittedAttemptCount = (int) ($submittedAttemptCounts->get($mock->id) ?? 0);
                 $actionType = $activeAttempt ? 'resume_mock' : ($completedAttempt ? 'submitted_mock' : 'mock');
@@ -362,15 +366,16 @@ class StudentDashboardService
                 $completedAttemptTimestamp = $completedAttempt?->submitted_at
                     ?? $completedAttempt?->updated_at
                     ?? $completedAttempt?->created_at;
+                $mockMeta = $mock->meta;
                 $instructionSnapshot = [
                     'question_count' => (int) $mock->total_questions,
-                    'options_per_question' => 4,
+                    'options_per_question' => (int) ($mockMeta['options_per_question'] ?? MockExamRules::OPTIONS_PER_QUESTION),
                     'duration_minutes' => (int) $mock->duration_minutes,
-                    'mark_per_question' => (float) ($mock->meta['mark_per_question'] ?? 4),
-                    'negative_mark' => (float) ($mock->meta['negative_mark'] ?? 1),
-                    'negative_mark_enabled' => (bool) ($mock->meta['negative_mark_enabled'] ?? true),
-                    'unselected_penalty' => (float) ($mock->meta['unselected_penalty'] ?? 0),
-                    'scoring_rule' => (string) ($mock->meta['scoring_rule'] ?? 'standard'),
+                    'mark_per_question' => (float) ($mockMeta['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION),
+                    'negative_mark' => (float) ($mockMeta['negative_mark'] ?? MockExamRules::NEGATIVE_MARK),
+                    'negative_mark_enabled' => (bool) ($mockMeta['negative_mark_enabled'] ?? MockExamRules::NEGATIVE_MARK_ENABLED),
+                    'unselected_penalty' => (float) ($mockMeta['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY),
+                    'scoring_rule' => (string) ($mockMeta['scoring_rule'] ?? MockExamRules::SCORING_RULE),
                 ];
                 $answeredProgressCount = $activeAttempt
                     ? $activeAttempt->answers
@@ -384,6 +389,7 @@ class StudentDashboardService
                     ? min((int) $mock->total_questions, $answeredProgressCount + 1)
                     : null;
                 $totalMarks = (int) round(((float) ($instructionSnapshot['mark_per_question'] ?? 1)) * max(1, (int) $mock->total_questions));
+                $attemptCards = $this->buildMockAttemptCards($mock, $submittedWindow, $activeAttempt, $totalMarks);
                 $isPyq = (bool) ($mock->meta['is_pyq'] ?? false);
                 $category = $isPyq ? 'pyq' : ($mock->mock_type === 'full' ? 'full' : 'sectional');
                 $categoryLabel = match ($mock->mock_type) {
@@ -411,6 +417,7 @@ class StudentDashboardService
                     'generated_type' => $mock->mock_type,
                     'is_pyq' => $isPyq,
                     'instruction_snapshot' => $instructionSnapshot,
+                    'submit_lock' => MockSubmitLock::buildPayload($mock->mock_type),
                     'meta' => sprintf('%d Qs | %d mins', (int) $mock->total_questions, (int) $mock->duration_minutes),
                     'action_type' => $actionType,
                     'cta_label' => $activeAttempt ? 'Resume Test' : ($completedAttempt ? 'Analyse Result' : 'Start Test'),
@@ -418,26 +425,28 @@ class StudentDashboardService
                     'progress_percent' => $progressPercent,
                     'last_question_index' => $lastQuestionIndex,
                     'answered_count' => $answeredProgressCount,
-                    'score' => $displayAttempt?->score,
-                    'accuracy' => $displayAttempt?->accuracy,
-                    'rank' => $displayAttempt?->rank,
-                    'percentile' => $displayAttempt?->percentile,
-                    'correct_count' => $displayAttempt?->correct_count,
-                    'wrong_count' => $displayAttempt?->wrong_count,
-                    'skipped_count' => $displayAttempt?->skipped_count,
+                    'score' => $resultAttempt?->score,
+                    'accuracy' => $resultAttempt ? $this->resolveMockAttemptAccuracy($resultAttempt) : null,
+                    'rank' => $resultAttempt?->rank,
+                    'percentile' => $resultAttempt?->percentile,
+                    'correct_count' => $resultAttempt?->correct_count,
+                    'wrong_count' => $resultAttempt?->wrong_count,
+                    'skipped_count' => $resultAttempt?->skipped_count,
                     'attempt_number' => $displayAttemptNumber,
                     'attempt_label' => $displayAttemptLabel,
                     'display_attempt_label' => $displayAttemptLabel,
                     'submitted_attempt_count' => $submittedAttemptCount,
                     'can_reattempt' => $submittedAttemptCount < 2,
-                    'marks_obtained' => $displayAttempt?->score,
+                    'marks_obtained' => $resultAttempt?->score,
                     'total_marks' => $totalMarks,
-                    'total_candidates' => data_get($displayAttempt?->analysis, 'ui.total_candidates'),
+                    'total_candidates' => data_get($resultAttempt?->analysis, 'ui.total_candidates'),
                     'library_order' => (int) $mock->id,
                     'active_attempt_at' => $activeAttemptTimestamp?->toIso8601String(),
                     'active_attempt_ts' => $activeAttemptTimestamp?->timestamp,
                     'submitted_attempt_at' => optional($resultAttempt?->submitted_at ?? $completedAttemptTimestamp)?->toIso8601String(),
                     'submitted_attempt_ts' => optional($resultAttempt?->submitted_at ?? $completedAttemptTimestamp)?->timestamp,
+                    'attempt_cards' => $attemptCards,
+                    'attempt_card_count' => count($attemptCards),
                     'payload' => [
                         'mock_id' => $mock->id,
                         'attempt_id' => $activeAttempt?->id,
@@ -448,42 +457,54 @@ class StudentDashboardService
             ->values();
     }
 
-    protected function buildMockAttemptHistory(User $user, ?TaxonomyExam $selectedExam, int $limit = 6): Collection
+    protected function buildMockAttemptHistory(User $user, ?TaxonomyExam $selectedExam, ?int $limit = 6, bool $perMockLimit = true): Collection
     {
-        $contextLimit = max($limit * 6, 60);
-        $attempts = TaxonomyMockAttempt::query()
+        $normalizedLimit = $limit !== null ? max(1, $limit) : null;
+        $contextLimit = $normalizedLimit !== null ? max($normalizedLimit * 6, 60) : null;
+        $attemptsQuery = TaxonomyMockAttempt::query()
             ->with('mockTest')
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
             ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
             ->orderByDesc('submitted_at')
-            ->orderByDesc('id')
-            ->take($contextLimit)
-            ->get()
-            ->values();
+            ->orderByDesc('id');
+
+        if ($contextLimit !== null) {
+            $attemptsQuery->take($contextLimit);
+        }
+
+        $attempts = $attemptsQuery->get()->values();
 
         $this->primePublishedMockStandings($attempts);
 
-        $attempts = TaxonomyMockAttempt::query()
+        $attemptsQuery = TaxonomyMockAttempt::query()
             ->with('mockTest')
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
             ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
             ->orderByDesc('submitted_at')
-            ->orderByDesc('id')
-            ->take($contextLimit)
-            ->get()
-            ->values();
+            ->orderByDesc('id');
+
+        if ($contextLimit !== null) {
+            $attemptsQuery->take($contextLimit);
+        }
+
+        $attempts = $attemptsQuery->get()->values();
         $submittedAttemptCounts = $attempts
             ->groupBy('taxonomy_mock_id')
             ->map(fn (Collection $group) => $group->count());
-        $visibleAttempts = $this->limitMockAttemptsPerMock($attempts, 2, true);
+        $visibleAttempts = $perMockLimit
+            ? $this->limitMockAttemptsPerMock($attempts, 2, true)
+            : $attempts->values();
         $attemptMeta = $this->buildMockAttemptMetaMap($visibleAttempts, $submittedAttemptCounts);
 
+        if ($normalizedLimit !== null) {
+            $visibleAttempts = $visibleAttempts->take($normalizedLimit)->values();
+        }
+
         return $visibleAttempts
-            ->take(max(1, $limit))
             ->values()
             ->map(function (TaxonomyMockAttempt $attempt, int $index) use ($visibleAttempts, $attemptMeta) {
                 $scorePercent = $this->resolveMockAttemptScorePercent($attempt);
@@ -517,7 +538,7 @@ class StudentDashboardService
                     'result_percentage' => $scorePercent,
                     'trend' => $trend['label'],
                     'trend_payload' => $trend,
-                    'accuracy' => (float) $attempt->accuracy,
+                    'accuracy' => $this->resolveMockAttemptAccuracy($attempt),
                     'rank' => $attempt->rank,
                     'percentile' => $attempt->percentile,
                     'total_candidates' => data_get($attempt->analysis, 'ui.total_candidates'),
@@ -623,10 +644,104 @@ class StudentDashboardService
         return $meta;
     }
 
+    protected function buildMockAttemptCards(TaxonomyMock $mock, Collection $submittedWindow, ?TaxonomyMockAttempt $activeAttempt, int $totalMarks): array
+    {
+        $cards = $submittedWindow
+            ->values()
+            ->map(function (TaxonomyMockAttempt $attempt, int $index) use ($mock, $totalMarks) {
+                return $this->buildCompletedMockAttemptCard($mock, $attempt, $index + 1, $totalMarks);
+            });
+
+        if ($activeAttempt && $activeAttempt->time_remaining_seconds > 0) {
+            $cards->push(
+                $this->buildResumeMockAttemptCard($mock, $activeAttempt, $submittedWindow->count() + 1, $totalMarks)
+            );
+        }
+
+        return $cards
+            ->take(2)
+            ->values()
+            ->all();
+    }
+
+    protected function buildCompletedMockAttemptCard(TaxonomyMock $mock, TaxonomyMockAttempt $attempt, int $attemptNumber, int $totalMarks): array
+    {
+        return [
+            'id' => (int) $attempt->id,
+            'title' => $mock->name,
+            'attempt_number' => $attemptNumber,
+            'attempt_label' => 'Attempt '.$attemptNumber,
+            'status' => 'completed',
+            'status_label' => 'Completed',
+            'action_type' => 'submitted_mock',
+            'attempt_status' => 'submitted',
+            'score' => $attempt->score,
+            'accuracy' => $this->resolveMockAttemptAccuracy($attempt),
+            'rank' => $attempt->rank,
+            'percentile' => $attempt->percentile,
+            'correct_count' => $attempt->correct_count,
+            'wrong_count' => $attempt->wrong_count,
+            'skipped_count' => $attempt->skipped_count,
+            'marks_obtained' => $attempt->score,
+            'total_marks' => $totalMarks,
+            'total_candidates' => data_get($attempt->analysis, 'ui.total_candidates'),
+            'submitted_at' => optional($attempt->submitted_at)->toIso8601String(),
+            'submitted_attempt_at' => optional($attempt->submitted_at)->toIso8601String(),
+            'submitted_attempt_ts' => optional($attempt->submitted_at)->timestamp,
+            'payload' => [
+                'mock_id' => $mock->id,
+                'submitted_attempt_id' => $attempt->id,
+            ],
+        ];
+    }
+
+    protected function buildResumeMockAttemptCard(TaxonomyMock $mock, TaxonomyMockAttempt $attempt, int $attemptNumber, int $totalMarks): array
+    {
+        $answeredCount = $attempt->answers
+            ->filter(fn ($answer) => $answer->selected_option_key !== null || $answer->is_marked_for_review || (int) $answer->time_spent_seconds > 0)
+            ->count();
+        $progressPercent = (int) round(($answeredCount / max(1, (int) $mock->total_questions)) * 100);
+        $lastQuestionIndex = $answeredCount > 0
+            ? min((int) $mock->total_questions, $answeredCount + 1)
+            : null;
+        $activityAt = $attempt->paused_at
+            ?? $attempt->updated_at
+            ?? $attempt->started_at
+            ?? $attempt->created_at;
+
+        return [
+            'id' => (int) $attempt->id,
+            'title' => $mock->name,
+            'attempt_number' => $attemptNumber,
+            'attempt_label' => 'Attempt '.$attemptNumber,
+            'status' => 'resume',
+            'status_label' => 'Resume',
+            'action_type' => 'resume_mock',
+            'attempt_status' => $attempt->status,
+            'progress_percent' => $progressPercent,
+            'answered_count' => $answeredCount,
+            'last_question_index' => $lastQuestionIndex,
+            'time_remaining_seconds' => (int) $attempt->time_remaining_seconds,
+            'elapsed_seconds' => (int) $attempt->elapsed_seconds,
+            'total_marks' => $totalMarks,
+            'active_attempt_at' => optional($activityAt)->toIso8601String(),
+            'active_attempt_ts' => optional($activityAt)->timestamp,
+            'payload' => [
+                'mock_id' => $mock->id,
+                'attempt_id' => $attempt->id,
+            ],
+        ];
+    }
+
     protected function buildMockAttemptTrendPayload(TaxonomyMockAttempt $attempt, Collection $attempts, int $index, ?float $scorePercent): array
     {
         if ($scorePercent === null) {
             return $this->mockAttemptTrendPayload('Building', 'neutral', 'remove-outline', 0.0, 'missing_score');
+        }
+
+        $comparableType = $this->resolveComparableMockType($attempt);
+        if ($comparableType === null) {
+            return $this->mockAttemptTrendPayload('Completed', 'neutral', 'checkmark-circle-outline', 0.0, 'non_comparable_type');
         }
 
         $previousSameMock = $attempts
@@ -642,6 +757,7 @@ class StudentDashboardService
 
         $recentPreviousScores = $attempts
             ->slice($index + 1)
+            ->filter(fn (TaxonomyMockAttempt $candidate) => $this->resolveComparableMockType($candidate) === $comparableType)
             ->map(fn (TaxonomyMockAttempt $candidate) => $this->resolveMockAttemptScorePercent($candidate))
             ->filter(fn ($value) => $value !== null)
             ->take(3)
@@ -653,6 +769,13 @@ class StudentDashboardService
         }
 
         return $this->mockAttemptTrendPayload('Building', 'neutral', 'remove-outline', 0.0, 'low_data');
+    }
+
+    protected function resolveComparableMockType(TaxonomyMockAttempt $attempt): ?string
+    {
+        $mockType = strtolower(trim((string) ($attempt->mockTest?->mock_type ?? '')));
+
+        return in_array($mockType, ['full', 'pyq'], true) ? $mockType : null;
     }
 
     protected function resolveMockAttemptTrendFromDelta(float $delta, string $basis): array
@@ -681,8 +804,9 @@ class StudentDashboardService
 
     protected function resolveMockAttemptScorePercent(TaxonomyMockAttempt $attempt): ?float
     {
-        if ($attempt->accuracy !== null) {
-            return round((float) $attempt->accuracy, 1);
+        $accuracy = $this->resolveMockAttemptAccuracy($attempt);
+        if ($accuracy !== null) {
+            return $accuracy;
         }
 
         $attempted = (int) (($attempt->correct_count ?? 0) + ($attempt->wrong_count ?? 0));
@@ -692,6 +816,20 @@ class StudentDashboardService
 
         if ($attempt->total_marks !== null && (float) $attempt->total_marks > 0) {
             return round((((float) ($attempt->score ?? 0)) / (float) $attempt->total_marks) * 100, 1);
+        }
+
+        return null;
+    }
+
+    protected function resolveMockAttemptAccuracy(TaxonomyMockAttempt $attempt): ?float
+    {
+        $attempted = (int) (($attempt->correct_count ?? 0) + ($attempt->wrong_count ?? 0));
+        if ($attempted > 0) {
+            return round((((int) ($attempt->correct_count ?? 0)) / $attempted) * 100);
+        }
+
+        if ($attempt->accuracy !== null) {
+            return round((float) $attempt->accuracy);
         }
 
         return null;
@@ -730,7 +868,7 @@ class StudentDashboardService
                 'id' => 'diagnostic-banner',
                 'eyebrow' => 'Trial setup',
                 'title' => $diagnosticCard['title'],
-                'subtitle' => 'Complete this baseline mock to unlock Mentor guidance and weak master-topic suggestions.',
+                'subtitle' => $this->mentorUnlockRuleText(),
                 'cta' => $diagnosticCard['cta_label'] ?? 'Start Diagnostic',
                 'tone' => 'orange',
                 'image_url' => null,
@@ -865,7 +1003,66 @@ class StudentDashboardService
                 $studyHours = (float) ($stats['study_hours'] ?? 0);
                 $studyTimeDisplay = (string) ($stats['study_time_display'] ?? (($studyHours > 0 ? rtrim(rtrim(number_format($studyHours, 1), '0'), '.') : '0').' hrs'));
                 $trend = (array) ($stats['trend'] ?? []);
-                $subjectHero = $mentorPracticeService->weakestMasterRecommendation($user, (int) $subject['id']);
+                $subjectHero = $mentorPracticeService->heroRecommendation($user, (int) $subject['id']);
+                $subjectHeroCards = collect($mentorPracticeService->heroRecommendations($user, 4, (int) $subject['id']))
+                    ->filter(function (array $card) {
+                        $payload = $card['payload'] ?? null;
+
+                        if (! is_array($payload) || empty($payload)) {
+                            return false;
+                        }
+
+                        $questionIds = collect($payload['taxonomy_question_ids'] ?? $payload['question_ids'] ?? [])
+                            ->filter()
+                            ->values();
+
+                        return $questionIds->isNotEmpty();
+                    })
+                    ->values()
+                    ->all();
+
+                $subjectHeroPayload = is_array($subjectHero['payload'] ?? null) ? $subjectHero['payload'] : null;
+                $subjectHeroQuestionIds = collect($subjectHeroPayload['taxonomy_question_ids'] ?? $subjectHeroPayload['question_ids'] ?? [])
+                    ->filter()
+                    ->values();
+
+                if (empty($subjectHeroCards) && $subjectHeroPayload && $subjectHeroQuestionIds->isNotEmpty()) {
+                    $subjectHeroCards = [[
+                        'id' => 'mentor-hero-subject-'.$subject['id'],
+                        'eyebrow' => 'AI Recommended',
+                        'subject' => $subject['name'],
+                        'subject_name' => $subject['name'],
+                        'topic' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
+                        'topic_name' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
+                        'tag' => $subjectHero['tag'] ?? 'Next Best Step',
+                        'meta' => $subjectHero['meta'] ?? 'Not enough data yet',
+                        'progress' => $subjectHero['progress'] ?? null,
+                        'progress_display' => $subjectHero['progress_display'] ?? '--',
+                        'progress_caption' => $subjectHero['progress_caption'] ?? 'Not enough data',
+                        'progress_state' => $subjectHero['progress_state'] ?? $subjectHero['state'] ?? 'no_data',
+                        'reason' => $subjectHero['reason'] ?? 'Take a guided practice burst to build your first mentor signal.',
+                        'payload' => $subjectHeroPayload,
+                    ]];
+                }
+
+                if (empty($subjectHeroCards)) {
+                    $subjectHeroCards = [[
+                        'id' => 'mentor-hero-subject-'.$subject['id'],
+                        'eyebrow' => 'AI Recommended',
+                        'subject' => $subject['name'],
+                        'subject_name' => $subject['name'],
+                        'topic' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
+                        'topic_name' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
+                        'tag' => $subjectHero['tag'] ?? 'Next Best Step',
+                        'meta' => $subjectHero['meta'] ?? 'Not enough data yet',
+                        'progress' => $subjectHero['progress'] ?? null,
+                        'progress_display' => $subjectHero['progress_display'] ?? '--',
+                        'progress_caption' => $subjectHero['progress_caption'] ?? 'Not enough data',
+                        'progress_state' => $subjectHero['progress_state'] ?? $subjectHero['state'] ?? 'no_data',
+                        'reason' => $subjectHero['reason'] ?? 'Take a guided practice burst to build your first mentor signal.',
+                        'payload' => null,
+                    ]];
+                }
                 $subjectCoverage = $coverageGapService->getCoverageGap($user, (int) $subject['id']);
                 $subjectCoveragePayload = $coverageGapService->buildPracticePayload($user, $subjectCoverage, (int) $subject['id']);
                 $subjectDiscovery = $coverageGapService->getDiscoveryLane($user, (int) $subject['id']);
@@ -878,7 +1075,7 @@ class StudentDashboardService
                     'tone' => ['blue', 'orange', 'green', 'violet'][$index % 4],
                     'subject_id' => $subject['id'],
                     'subject_name' => $subject['name'],
-                    'topic_name' => $subjectHero['label'] ?? 'Focused practice',
+                    'topic_name' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? $subjectHero['label'] ?? 'Focused practice',
                     'readiness' => (int) ($stats['subject_readiness'] ?? round(max(25, min(98, $accuracy > 0 ? $accuracy : 48)))),
                     'readinessMeta' => ($stats['subject_readiness_meta'] ?? 'Built from submitted mocks, subject coverage, revision and recent study.'),
                     'trendLabel' => $trend['label'] ?? ($stats['mastery'] ?? 'Recovering'),
@@ -886,6 +1083,11 @@ class StudentDashboardService
                     'studyTime' => $studyTimeDisplay,
                     'recentAccuracy' => round($recentAccuracy, 1),
                     'heroMeta' => $subjectHero['meta'] ?? '10 Questions | Weakest master topic focus',
+                    'hero_cards' => $subjectHeroCards,
+                    'hero_progress' => $subjectHero['progress'] ?? null,
+                    'hero_progress_display' => $subjectHero['progress_display'] ?? '--',
+                    'hero_progress_caption' => $subjectHero['progress_caption'] ?? 'Start your recovery',
+                    'hero_state' => $subjectHero['progress_state'] ?? $subjectHero['state'] ?? 'identified',
                     'discoverySystem' => $this->discoveryLaneNote($subjectDiscovery),
                     'coverageSystem' => $this->coverageGapNote($subjectCoverage),
                     'fullMeta' => $subjectImprovement['meta'] ?? '10 Questions | Improvement mix',
@@ -993,19 +1195,19 @@ class StudentDashboardService
     protected function buildDiagnosticState(User $user, Collection $mockLibrary): array
     {
         $isTrial = $user->plan_type === 'trial';
-        $completed = TaxonomyMockAttempt::query()
-            ->where('user_id', $user->id)
-            ->where('status', 'submitted')
-            ->exists();
+        $unlockingAttempt = $this->resolveMentorUnlockingAttempt($user);
+        $completed = $unlockingAttempt !== null;
         $mentorLocked = $isTrial && ! $completed;
         $card = $mentorLocked
-            ? $this->prioritizeFullMocks($mockLibrary)->first()
+            ? ($this->prioritizeFullMocks($mockLibrary)->first()
+                ?? $mockLibrary->first(fn (array $item) => (bool) ($item['is_pyq'] ?? false) || ($item['generated_type'] ?? null) === 'pyq'))
             : null;
 
         return [
             'mentor_locked' => $mentorLocked,
             'completed' => $completed,
             'card' => $card,
+            'unlocking_attempt_id' => $unlockingAttempt?->id,
         ];
     }
 
@@ -1019,10 +1221,29 @@ class StudentDashboardService
             'diagnostic_card' => $card,
             'mentor_lock' => [
                 'title' => 'Take Diagnostic Mock',
-                'subtitle' => 'Mentor unlocks after your first submitted mock. Finish one full mock to activate weak-master guidance.',
+                'subtitle' => $this->mentorUnlockRuleText(),
                 'cta' => $mentorLocked ? ($card['cta_label'] ?? 'Start Diagnostic') : 'Mentor Unlocked',
             ],
         ];
+    }
+
+    protected function resolveMentorUnlockingAttempt(User $user): ?TaxonomyMockAttempt
+    {
+        return TaxonomyMockAttempt::query()
+            ->with('mockTest')
+            ->where('user_id', $user->id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->where('time_spent_seconds', '>=', 600)
+            ->whereHas('mockTest', fn ($query) => $query->whereIn('mock_type', ['full', 'pyq']))
+            ->latest('submitted_at')
+            ->latest('id')
+            ->first();
+    }
+
+    protected function mentorUnlockRuleText(): string
+    {
+        return 'Mentor unlocks after you submit one Full Mock or PYQ Mock with at least 10 minutes spent in that test.';
     }
 
     protected function withMasterTopicPreview(?array $payload, Collection $categories): ?array

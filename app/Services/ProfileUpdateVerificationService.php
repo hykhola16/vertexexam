@@ -23,6 +23,7 @@ class ProfileUpdateVerificationService
         protected PhoneNumberFormatter $phoneNumberFormatter,
         protected WhatsAppManager $whatsAppManager,
         protected AvatarImageService $avatarImageService,
+        protected ExamCatalogBridgeService $examCatalogBridge,
     ) {
     }
 
@@ -31,6 +32,25 @@ class ProfileUpdateVerificationService
         return ProfileUpdateVerification::query()
             ->where('user_id', $user->id)
             ->where('status', 'pending')
+            ->latest('id')
+            ->first();
+    }
+
+    public function pendingForUserToken(User $user, string $token): ?ProfileUpdateVerification
+    {
+        return ProfileUpdateVerification::query()
+            ->where('user_id', $user->id)
+            ->where('status', 'pending')
+            ->where('public_token', $token)
+            ->latest('id')
+            ->first();
+    }
+
+    public function forUserToken(User $user, string $token): ?ProfileUpdateVerification
+    {
+        return ProfileUpdateVerification::query()
+            ->where('user_id', $user->id)
+            ->where('public_token', $token)
             ->latest('id')
             ->first();
     }
@@ -68,6 +88,59 @@ class ProfileUpdateVerificationService
         }
 
         return $verification->fresh();
+    }
+
+    public function requiresOtp(User $user, array $data): bool
+    {
+        if (! array_key_exists('phone', $data)) {
+            return false;
+        }
+
+        $countryCode = $this->phoneNumberFormatter->formatCountryCode($user->phone_country_code ?: '+91');
+        $nextNormalizedPhone = $this->phoneNumberFormatter->normalize((string) ($data['phone'] ?? ''), $countryCode);
+        $currentNormalizedPhone = $this->phoneNumberFormatter->normalize((string) ($user->phone ?? ''), $countryCode);
+        $nextRawPhone = trim((string) ($data['phone'] ?? ''));
+        $currentRawPhone = trim((string) ($user->phone ?? ''));
+
+        if ($nextNormalizedPhone !== null && $currentNormalizedPhone !== null) {
+            return $nextNormalizedPhone !== $currentNormalizedPhone;
+        }
+
+        return $nextRawPhone !== $currentRawPhone;
+    }
+
+    public function applyDirectUpdate(User $user, array $data, ?UploadedFile $avatar = null): User
+    {
+        return DB::transaction(function () use ($user, $data, $avatar) {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+
+            $updateData = [
+                'name' => trim((string) ($data['name'] ?? $lockedUser->name)),
+                'state' => array_key_exists('state', $data)
+                    ? (trim((string) ($data['state'] ?? '')) ?: null)
+                    : $lockedUser->state,
+                'district' => array_key_exists('district', $data)
+                    ? (trim((string) ($data['district'] ?? '')) ?: null)
+                    : $lockedUser->district,
+                'preferred_language' => trim((string) ($data['preferred_language'] ?? $lockedUser->preferred_language ?: 'english')) ?: 'english',
+                'target_exam_date' => array_key_exists('target_exam_date', $data)
+                    ? ($data['target_exam_date'] ?: null)
+                    : optional($lockedUser->target_exam_date)->toDateString(),
+                'selected_exam_id' => array_key_exists('selected_exam_id', $data)
+                    ? $this->examCatalogBridge->prepareStoredSelectedExamId($data['selected_exam_id'] ?? null, 'users')
+                    : $lockedUser->selected_exam_id,
+            ];
+
+            if ($avatar) {
+                $updateData['avatar_url'] = $this->avatarImageService->storeUploadedAvatar($avatar, $lockedUser->avatar_url);
+            }
+
+            $lockedUser->update($updateData);
+
+            $this->clearPendingForUser($lockedUser);
+
+            return $lockedUser->fresh();
+        });
     }
 
     public function resend(ProfileUpdateVerification $verification): ProfileUpdateVerification
@@ -123,7 +196,10 @@ class ProfileUpdateVerificationService
                 'district' => $payload['district'] ?? null,
                 'preferred_language' => $payload['preferred_language'] ?? $user->preferred_language,
                 'target_exam_date' => $payload['target_exam_date'] ?? $user->target_exam_date,
-                'selected_exam_id' => $payload['selected_exam_id'] ?? $user->selected_exam_id,
+                'selected_exam_id' => $this->examCatalogBridge->prepareStoredSelectedExamId(
+                    $payload['selected_exam_id'] ?? $user->selected_exam_id,
+                    'users'
+                ),
             ];
 
             if ($draftAvatar) {
@@ -201,7 +277,7 @@ class ProfileUpdateVerificationService
             'target_exam_date' => $data['target_exam_date'] ?? $user->target_exam_date?->toDateString(),
             'selected_exam_id' => array_key_exists('selected_exam_id', $data)
                 ? (($data['selected_exam_id'] ?? null) ?: null)
-                : $user->selected_exam_id,
+                : $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id),
         ];
 
         if ($avatar) {
@@ -213,13 +289,15 @@ class ProfileUpdateVerificationService
 
     protected function ensureChangesExist(User $user, array $payload): void
     {
+        $currentSelectedTaxonomyExamId = $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id);
+
         $hasProfileChanges = trim((string) ($payload['name'] ?? '')) !== trim((string) $user->name)
             || trim((string) ($payload['phone'] ?? '')) !== trim((string) $user->phone)
             || trim((string) ($payload['state'] ?? '')) !== trim((string) $user->state)
             || trim((string) ($payload['district'] ?? '')) !== trim((string) $user->district)
             || trim((string) ($payload['preferred_language'] ?? '')) !== trim((string) $user->preferred_language)
             || (string) ($payload['target_exam_date'] ?? '') !== (string) optional($user->target_exam_date)->toDateString()
-            || (int) ($payload['selected_exam_id'] ?? 0) !== (int) ($user->selected_exam_id ?? 0)
+            || (int) ($payload['selected_exam_id'] ?? 0) !== (int) ($currentSelectedTaxonomyExamId ?? 0)
             || filled($payload['avatar_url'] ?? null);
 
         if (! $hasProfileChanges) {
@@ -271,6 +349,17 @@ class ProfileUpdateVerificationService
                 'otp' => 'This profile update session is no longer active. Start again.',
             ]);
         }
+    }
+
+    protected function clearPendingForUser(User $user): void
+    {
+        ProfileUpdateVerification::query()
+            ->where('user_id', $user->id)
+            ->where('status', 'pending')
+            ->update([
+                'status' => 'cancelled',
+                'verified_at' => now(),
+            ]);
     }
 
     protected function draftAvatarPathFromPayload(array $payload): ?string

@@ -43,7 +43,7 @@ Artisan::command('weakness:rebuild {user? : User ID or email}', function (?strin
             $result['global_rows']
         ));
     }
-})->purpose('Rebuild topic performance and global weakness data for students');
+})->purpose('Rebuild taxonomy weakness and coverage data for students');
 
 Artisan::command('weakness:report {user : User ID or email}', function (string $user) {
     $user = User::query()
@@ -60,13 +60,13 @@ Artisan::command('weakness:report {user : User ID or email}', function (string $
     $maintenance = app(WeaknessMaintenanceService::class);
     $maintenance->rebuildForUser($user);
 
-    $this->line('ALL TOPICS LIST');
+    $this->line('ALL MASTER TOPICS LIST');
     foreach ($maintenance->allTopicsListForUser($user) as $topic) {
         $this->line(sprintf('%d -> %s', $topic->id, $topic->name));
     }
 
     $this->newLine();
-    $this->line('TOP GLOBAL WEAK TOPICS');
+    $this->line('TOP GLOBAL WEAK AREAS');
 
     $rows = app(GlobalWeaknessService::class)->topWeakTopicsForUser(
         $user,
@@ -76,14 +76,14 @@ Artisan::command('weakness:report {user : User ID or email}', function (string $
     foreach ($rows as $row) {
         $this->line(sprintf(
             '%s | Global Weakness = %.2f | Normalized = %.2f | Evidence = %.2f | Final Rank = %.2f',
-            $row->topic?->name ?? ('Topic '.$row->topic_id),
+            data_get($row, 'topic.master_topic_name') ?: ($row->topic?->name ?? ('Category '.$row->topic_id)),
             $row->global_weakness,
             $row->normalized_weakness,
             $row->evidence,
             $row->final_rank
         ));
     }
-})->purpose('Print all topics and top global weakness rows for a user');
+})->purpose('Print all master topics and top global weakness rows for a user');
 
 Artisan::command('coverage-gap:report {user : User ID or email} {--subject=} {--limit=20}', function (string $user) {
     $user = User::query()
@@ -113,8 +113,9 @@ Artisan::command('coverage-gap:report {user : User ID or email} {--subject=} {--
 
     foreach ($rows as $row) {
         $this->line(sprintf(
-            '%s | Subject = %s | Days Since = %d | Weakness = %.2f | Practiced = %d | Final Score = %.4f',
-            $row['topic_name'] ?? ('Topic '.$row['topic_id']),
+            '%s | Master = %s | Subject = %s | Days Since = %d | Weakness = %.2f | Practiced = %d | Final Score = %.4f',
+            $row['topic_name'] ?? ('Category '.$row['topic_id']),
+            $row['master_topic_name'] ?? 'N/A',
             $row['subject_name'] ?? 'N/A',
             (int) ($row['days_since'] ?? 0),
             (float) ($row['weakness'] ?? 0),
@@ -122,7 +123,7 @@ Artisan::command('coverage-gap:report {user : User ID or email} {--subject=} {--
             (float) ($row['final_score'] ?? 0)
         ));
     }
-})->purpose('Print top coverage-gap topics for a user');
+})->purpose('Print top taxonomy coverage-gap categories for a user');
 
 Artisan::command('discovery-lane:report {user : User ID or email} {--subject=} {--limit=20}', function (string $user) {
     $user = User::query()
@@ -151,15 +152,16 @@ Artisan::command('discovery-lane:report {user : User ID or email} {--subject=} {
 
     foreach ($rows as $row) {
         $this->line(sprintf(
-            '%s | Subject = %s | Questions Available = %d | Weakness = %.2f | Final Score = %.4f',
-            $row['topic_name'] ?? ('Topic '.$row['topic_id']),
+            '%s | Master = %s | Subject = %s | Questions Available = %d | Weakness = %.2f | Final Score = %.4f',
+            $row['topic_name'] ?? ('Category '.$row['topic_id']),
+            $row['master_topic_name'] ?? 'N/A',
             $row['subject_name'] ?? 'N/A',
             (int) ($row['questions_available'] ?? 0),
             (float) ($row['weakness'] ?? 0),
             (float) ($row['final_score'] ?? 0)
         ));
     }
-})->purpose('Print top never-practiced discovery topics for a user');
+})->purpose('Print top discovery categories for a user');
 
 Artisan::command('whatsapp:reminders {--dry-run}', function () {
     $dryRun = (bool) $this->option('dry-run');

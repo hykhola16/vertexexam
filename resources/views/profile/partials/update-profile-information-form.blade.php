@@ -1,3 +1,10 @@
+@php
+    $pendingProfilePayload = (array) data_get($pendingProfileUpdateVerification, 'pending_payload', []);
+    $defaultName = old('name', data_get($pendingProfilePayload, 'name', $user->name));
+    $defaultEmail = old('email', $user->email);
+    $defaultPhone = old('phone', data_get($pendingProfilePayload, 'phone', $user->phone));
+@endphp
+
 <section>
     <header>
         <h2 class="text-lg font-medium text-gray-900">
@@ -5,7 +12,7 @@
         </h2>
 
         <p class="mt-1 text-sm text-gray-600">
-            {{ __("Update your account details. Changes are saved only after WhatsApp OTP verification.") }}
+            {{ __("Update your account details. WhatsApp OTP is required only when you change your mobile number.") }}
         </p>
     </header>
 
@@ -13,19 +20,25 @@
         @csrf
     </form>
 
-    <form method="post" action="{{ route('profile.update') }}" enctype="multipart/form-data" class="mt-6 space-y-6">
+    <form
+        method="post"
+        action="{{ route('profile.update') }}"
+        enctype="multipart/form-data"
+        class="mt-6 space-y-6"
+        x-data="{ phone: @js((string) $defaultPhone), originalPhone: @js((string) $user->phone) }"
+    >
         @csrf
         @method('patch')
 
         <div>
             <x-input-label for="name" :value="__('Name')" />
-            <x-text-input id="name" name="name" type="text" class="mt-1 block w-full" :value="old('name', $user->name)" required autofocus autocomplete="name" />
+            <x-text-input id="name" name="name" type="text" class="mt-1 block w-full" :value="$defaultName" required autofocus autocomplete="name" />
             <x-input-error class="mt-2" :messages="$errors->get('name')" />
         </div>
 
         <div>
             <x-input-label for="email" :value="__('Email')" />
-            <x-text-input id="email" name="email" type="email" class="mt-1 block w-full bg-gray-100 text-gray-500" :value="old('email', $user->email)" required autocomplete="username" readonly />
+            <x-text-input id="email" name="email" type="email" class="mt-1 block w-full bg-gray-100 text-gray-500" :value="$defaultEmail" required autocomplete="username" readonly />
             <x-input-error class="mt-2" :messages="$errors->get('email')" />
             <p class="mt-2 text-xs text-gray-500">
                 {{ __('Email is locked. Contact support to edit the email id.') }}
@@ -52,7 +65,16 @@
 
         <div>
             <x-input-label for="phone" :value="__('WhatsApp Number')" />
-            <x-text-input id="phone" name="phone" type="text" class="mt-1 block w-full" :value="old('phone', $user->phone)" required autocomplete="tel" />
+            <x-text-input
+                id="phone"
+                name="phone"
+                type="text"
+                class="mt-1 block w-full"
+                :value="$defaultPhone"
+                required
+                autocomplete="tel"
+                x-model="phone"
+            />
             <x-input-error class="mt-2" :messages="$errors->get('phone')" />
         </div>
 
@@ -63,22 +85,26 @@
         </div>
 
         <p class="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            {{ __('When you save changes, a WhatsApp OTP will be sent to your number. Your profile updates will be applied only after verification.') }}
+            {{ __('Name, avatar, exam, and location changes save directly. WhatsApp OTP is sent only when you change your mobile number.') }}
         </p>
 
-        <div class="flex items-center gap-4">
-            <x-primary-button>{{ __('Send OTP') }}</x-primary-button>
+        @if (! $pendingProfileUpdateVerification)
+            <div class="flex items-center gap-4">
+                <x-primary-button x-text="phone.trim() !== originalPhone.trim() ? @js(__('Send OTP')) : @js(__('Submit Changes'))">
+                    {{ __('Submit Changes') }}
+                </x-primary-button>
 
-            @if (session('status') === 'profile-updated')
-                <p
-                    x-data="{ show: true }"
-                    x-show="show"
-                    x-transition
-                    x-init="setTimeout(() => show = false, 2000)"
-                    class="text-sm text-gray-600"
-                >{{ __('Saved.') }}</p>
-            @endif
-        </div>
+                @if (session('status') === 'profile-updated')
+                    <p
+                        x-data="{ show: true }"
+                        x-show="show"
+                        x-transition
+                        x-init="setTimeout(() => show = false, 2000)"
+                        class="text-sm text-gray-600"
+                    >{{ __('Saved.') }}</p>
+                @endif
+            </div>
+        @endif
     </form>
 
     @if ($pendingProfileUpdateVerification)
@@ -86,7 +112,7 @@
             <h3 class="text-base font-semibold text-orange-900">{{ __('Verify Profile Changes') }}</h3>
             <p class="mt-2 text-sm text-orange-800">
                 {{ __('We sent an OTP to your WhatsApp number') }} <strong>{{ $pendingProfileUpdateVerification->delivery_destination }}</strong>.
-                {{ __('Enter it below to save your changes.') }}
+                {{ __('Enter it below, then press Submit Changes to finish saving the mobile number update.') }}
             </p>
 
             <form method="post" action="{{ route('profile.update.verify') }}" class="mt-4 space-y-4">
@@ -99,7 +125,7 @@
                 </div>
 
                 <div class="flex items-center gap-3">
-                    <x-primary-button>{{ __('Verify & Save') }}</x-primary-button>
+                    <x-primary-button>{{ __('Submit Changes') }}</x-primary-button>
                 </div>
             </form>
 

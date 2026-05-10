@@ -97,10 +97,17 @@ class RecommendationService
 
     protected function persist(User $user, array $recommendation): array
     {
+        $selectedTaxonomyExamId = app(ExamCatalogBridgeService::class)->resolveTaxonomyExamId($user->selected_exam_id);
+        $storedExamId = app(ExamCatalogBridgeService::class)->prepareStoredSelectedExamId(
+            $selectedTaxonomyExamId,
+            'recommendation_snapshots',
+            'exam_id'
+        );
+
         RecommendationSnapshot::updateOrCreate(
             [
                 'user_id' => $user->id,
-                'exam_id' => $user->selected_exam_id,
+                'exam_id' => $storedExamId,
             ],
             $recommendation
         );

@@ -1,5 +1,33 @@
-<x-layouts.admin title="Taxonomy V2 Questions" eyebrow="Parallel Workspace" heading="New Questions" subheading="Store questions against the separate category-topic tree first. Bulk-import changes can later be pointed here without disturbing the current runtime logic.">
-    <div class="grid gap-6 xl:grid-cols-[1.25fr,0.75fr]">
+<x-layouts.admin title="Taxonomy Questions" eyebrow="Content System" heading="Questions" subheading="Store live questions against the taxonomy category-topic tree so mocks, practice, and analytics stay on the same content graph.">
+    @php
+        $showQuestionForm = $editingQuestion || $errors->any();
+    @endphp
+
+    <div class="space-y-6">
+        <section class="admin-card">
+            <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div class="max-w-2xl">
+                    <p class="text-sm font-semibold text-white">Question table</p>
+                    <p class="mt-1 text-sm text-slate-300">Keep the question list visible and open the form only when you need to add or edit a question.</p>
+                </div>
+                <div class="flex flex-wrap gap-3">
+                    <button
+                        type="button"
+                        class="secondary-cta"
+                        data-toggle-target="question-form-panel"
+                        data-toggle-label-open="{{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}"
+                        data-toggle-label-closed="{{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}"
+                        aria-expanded="{{ $showQuestionForm ? 'true' : 'false' }}"
+                    >
+                        {{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}
+                    </button>
+                    @if ($editingQuestion)
+                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '']) }}" class="primary-cta">Close Edit</a>
+                    @endif
+                </div>
+            </div>
+        </section>
+
         <section class="admin-card">
             <form method="GET" action="{{ route('admin.taxonomy.questions.index') }}" class="grid gap-4 md:grid-cols-6">
                 <label class="block text-sm text-slate-200">
@@ -102,9 +130,23 @@
             </div>
         </section>
 
-        <section class="admin-card">
-            <p class="text-sm font-semibold text-white">{{ $editingQuestion ? 'Edit question' : 'Create question' }}</p>
-            <p class="mt-1 text-sm text-slate-300">This section is intentionally separate so we can later redirect the bulk-import workflow here.</p>
+        <section id="question-form-panel" class="admin-card" @if (! $showQuestionForm) hidden @endif>
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                    <p class="text-sm font-semibold text-white">{{ $editingQuestion ? 'Edit question' : 'Create question' }}</p>
+                    <p class="mt-1 text-sm text-slate-300">{{ $editingQuestion ? 'Update the selected question without leaving the table.' : 'This is the live question workspace for taxonomy-driven content and bulk-import output.' }}</p>
+                </div>
+                <button
+                    type="button"
+                    class="secondary-cta"
+                    data-toggle-target="question-form-panel"
+                    data-toggle-label-open="{{ $editingQuestion ? 'Hide Question Form' : 'Hide Create Form' }}"
+                    data-toggle-label-closed="{{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}"
+                    aria-expanded="{{ $showQuestionForm ? 'true' : 'false' }}"
+                >
+                    {{ $editingQuestion ? 'Hide Question Form' : 'Hide Create Form' }}
+                </button>
+            </div>
 
             <form method="POST" action="{{ $editingQuestion ? route('admin.taxonomy.questions.update', $editingQuestion) : route('admin.taxonomy.questions.store') }}" class="mt-5 space-y-4">
                 @csrf
@@ -167,4 +209,34 @@
             </form>
         </section>
     </div>
+
+    <script>
+        (() => {
+            document.querySelectorAll('[data-toggle-target]').forEach((button) => {
+                button.addEventListener('click', () => {
+                    const targetId = button.getAttribute('data-toggle-target');
+                    const panel = targetId ? document.getElementById(targetId) : null;
+                    if (!panel) {
+                        return;
+                    }
+
+                    const isHidden = panel.hasAttribute('hidden');
+                    if (isHidden) {
+                        panel.removeAttribute('hidden');
+                        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    } else {
+                        panel.setAttribute('hidden', 'hidden');
+                    }
+
+                    const nextExpanded = isHidden ? 'true' : 'false';
+                    document.querySelectorAll(`[data-toggle-target="${targetId}"]`).forEach((toggle) => {
+                        toggle.setAttribute('aria-expanded', nextExpanded);
+                        const openLabel = toggle.getAttribute('data-toggle-label-open');
+                        const closedLabel = toggle.getAttribute('data-toggle-label-closed');
+                        toggle.textContent = isHidden ? (openLabel || 'Hide Form') : (closedLabel || 'Open Form');
+                    });
+                });
+            });
+        })();
+    </script>
 </x-layouts.admin>

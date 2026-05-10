@@ -112,9 +112,16 @@ class PlatformSettingsService
             'gemini_model' => 'gemini-2.5-flash',
             'daily_api_limit' => 5,
             'daily_free_clarifications' => 1,
-            'search_threshold' => 0.6,
+            'search_threshold' => 0.7,
             'premium_monthly_credits' => 50,
             'review_enabled' => true,
+            'subject_percentile_min_sample' => 50,
+            'mock_subject_time_defaults' => [
+                'general' => ['easy' => 15, 'medium' => 20, 'hard' => 25],
+                'mathematics' => ['easy' => 45, 'medium' => 65, 'hard' => 90],
+                'logical-reasoning' => ['easy' => 45, 'medium' => 65, 'hard' => 90],
+            ],
+            'mock_subject_time_overrides' => [],
         ],
     ];
 
@@ -282,6 +289,9 @@ class PlatformSettingsService
             'vini.search.threshold' => (float) $vini['search_threshold'],
             'vini.credits.premium_monthly' => (int) $vini['premium_monthly_credits'],
             'vini.review.enabled' => (bool) $vini['review_enabled'],
+            'vini.subjects.percentile_min_sample' => (int) data_get($vini, 'subject_percentile_min_sample', 50),
+            'vini.subjects.time_defaults' => (array) data_get($vini, 'mock_subject_time_defaults', []),
+            'vini.subjects.time_overrides' => (array) data_get($vini, 'mock_subject_time_overrides', []),
             'services.whatsapp' => [
                 'active_provider' => $whatsapp['active_provider'],
                 'template_language' => $whatsapp['template_language'],
@@ -461,8 +471,11 @@ class PlatformSettingsService
         if ($section === 'vini') {
             $resolved['daily_api_limit'] = max(1, (int) ($resolved['daily_api_limit'] ?? 5));
             $resolved['daily_free_clarifications'] = max(0, (int) ($resolved['daily_free_clarifications'] ?? 1));
-            $resolved['search_threshold'] = max(0.1, min(1.0, (float) ($resolved['search_threshold'] ?? 0.6)));
+            $resolved['search_threshold'] = max(0.1, min(1.0, (float) ($resolved['search_threshold'] ?? 0.7)));
             $resolved['premium_monthly_credits'] = max(0, (int) ($resolved['premium_monthly_credits'] ?? 50));
+            $resolved['subject_percentile_min_sample'] = max(1, (int) ($resolved['subject_percentile_min_sample'] ?? 50));
+            $resolved['mock_subject_time_defaults'] = $this->normalizeMockSubjectTimeProfiles((array) ($resolved['mock_subject_time_defaults'] ?? []), true);
+            $resolved['mock_subject_time_overrides'] = $this->normalizeMockSubjectTimeProfiles((array) ($resolved['mock_subject_time_overrides'] ?? []), false);
 
             return $resolved;
         }
@@ -488,5 +501,29 @@ class PlatformSettingsService
         $resolved['msg91_template_ids'] = $templateIds;
 
         return $resolved;
+    }
+
+    protected function normalizeMockSubjectTimeProfiles(array $profiles, bool $allowReservedKeys): array
+    {
+        $normalized = [];
+
+        foreach ($profiles as $subjectKey => $row) {
+            $key = mb_strtolower(trim((string) $subjectKey), 'UTF-8');
+            if ($key === '') {
+                continue;
+            }
+
+            if (! $allowReservedKeys && in_array($key, ['general'], true)) {
+                continue;
+            }
+
+            $normalized[$key] = [
+                'easy' => max(1, (int) data_get($row, 'easy', 15)),
+                'medium' => max(1, (int) data_get($row, 'medium', 20)),
+                'hard' => max(1, (int) data_get($row, 'hard', 25)),
+            ];
+        }
+
+        return $normalized;
     }
 }

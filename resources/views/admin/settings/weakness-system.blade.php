@@ -1,9 +1,10 @@
 <x-layouts.admin title="Weakness Review" eyebrow="Logic Audit" heading="Weakness system review" subheading="Track manual parameters, temporary fallbacks, and implementation choices that still need product-level validation.">
     <div class="grid gap-6 lg:grid-cols-4">
-        <div class="admin-chip-tile admin-card"><strong>{{ $stats['topics_total'] }}</strong><span class="muted">Total topics</span></div>
-        <div class="admin-chip-tile admin-card"><strong>{{ $stats['topics_using_default_ideal'] }}</strong><span class="muted">Topics still at default ideal {{ $defaultIdeal }}</span></div>
+        <div class="admin-chip-tile admin-card"><strong>{{ $stats['masters_total'] }}</strong><span class="muted">Total master topics</span></div>
+        <div class="admin-chip-tile admin-card"><strong>{{ $stats['categories_total'] }}</strong><span class="muted">Total category topics</span></div>
+        <div class="admin-chip-tile admin-card"><strong>{{ $stats['categories_under_target'] }}</strong><span class="muted">Categories with {{ $defaultIdeal }} or fewer active questions</span></div>
         <div class="admin-chip-tile admin-card"><strong>{{ $stats['questions_missing_expected_time'] }}</strong><span class="muted">Questions using expected-time fallback</span></div>
-        <div class="admin-chip-tile admin-card"><strong>{{ $stats['sectional_mocks_missing_generated_type'] }}</strong><span class="muted">Sectional mocks missing generated_type</span></div>
+        <div class="admin-chip-tile admin-card"><strong>{{ $stats['sectional_mocks_missing_scope'] }}</strong><span class="muted">Sectional mocks missing primary scope</span></div>
         <div class="admin-chip-tile admin-card"><strong>{{ $stats['coverage_rows_without_last_practice'] }}</strong><span class="muted">Coverage rows with no practice date</span></div>
         <div class="admin-chip-tile admin-card"><strong>{{ $stats['coverage_rows_with_practice_data'] }}</strong><span class="muted">Coverage rows with practice history</span></div>
     </div>
@@ -44,33 +45,35 @@
     <div class="grid gap-6 lg:grid-cols-[1.2fr,0.8fr]" style="margin-top:18px;">
         <section class="admin-card">
             <div class="admin-section-copy">
-                <h3>Topics Needing Manual Density Review</h3>
-                <p class="muted">These topics still use the default ideal question count. Review and tune them from Topic Management.</p>
+                <h3>Categories Needing Coverage Review</h3>
+                <p class="muted">These live taxonomy categories have thin active question coverage. Review and expand them from question management.</p>
             </div>
             <div class="admin-table-wrap" style="margin-top:18px;">
                 <table class="admin-table">
                     <thead>
                         <tr>
-                            <th>Topic</th>
+                            <th>Category</th>
+                            <th>Master Topic</th>
                             <th>Subject</th>
                             <th>Exam</th>
-                            <th>Ideal Count</th>
+                            <th>Active Questions</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @forelse ($topicsUsingDefaultIdeal as $topic)
+                        @forelse ($categoriesNeedingCoverageReview as $category)
                             <tr>
-                                <td>{{ $topic->name }}</td>
-                                <td>{{ $topic->subject?->name ?? 'N/A' }}</td>
-                                <td>{{ $topic->subject?->exam?->name ?? 'N/A' }}</td>
-                                <td>{{ $topic->ideal_question_count }}</td>
+                                <td>{{ $category->name }}</td>
+                                <td>{{ $category->masterTopic?->name ?? 'N/A' }}</td>
+                                <td>{{ $category->masterTopic?->subject?->name ?? 'N/A' }}</td>
+                                <td>{{ $category->masterTopic?->subject?->exam?->name ?? 'N/A' }}</td>
+                                <td>{{ $category->active_questions_count }}</td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="4">
+                                <td colspan="5">
                                     <div class="admin-empty">
-                                        <strong>No topics are using the default ideal count.</strong>
-                                        <span class="muted">Manual density calibration is in better shape now.</span>
+                                        <strong>No live categories are under the current review threshold.</strong>
+                                        <span class="muted">Question coverage looks healthier right now.</span>
                                     </div>
                                 </td>
                             </tr>

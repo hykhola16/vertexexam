@@ -146,7 +146,7 @@ class CoachRecommendationService
         return [
             'enabled' => false,
             'version' => '2.0.0',
-            'source' => 'taxonomy_v2',
+            'source' => 'taxonomy',
             'reason_code' => 'coach_disabled',
             'headline' => null,
             'summary' => null,
@@ -197,7 +197,7 @@ class CoachRecommendationService
         return [
             'enabled' => true,
             'version' => '2.0.0',
-            'source' => 'taxonomy_v2',
+            'source' => 'taxonomy',
             'reason_code' => $reasonCode,
             'headline' => $headline,
             'summary' => $summary,

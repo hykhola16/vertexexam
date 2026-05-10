@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Models\UserActivityLog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -53,6 +54,17 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        if ($request->user()) {
+            UserActivityLog::query()->create([
+                'user_id' => $request->user()->id,
+                'action' => 'logout',
+                'payload' => [
+                    'ip' => $request->ip(),
+                    'user_agent' => (string) $request->userAgent(),
+                ],
+            ]);
+        }
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();
@@ -81,6 +93,21 @@ class AuthenticatedSessionController extends Controller
                 'email' => 'This account does not have admin access.',
             ]);
         }
+
+        $request->user()?->forceFill([
+            'last_seen_at' => now(),
+        ])->saveQuietly();
+
+        UserActivityLog::query()->create([
+            'user_id' => $request->user()->id,
+            'action' => 'login',
+            'payload' => [
+                'ip' => $request->ip(),
+                'user_agent' => (string) $request->userAgent(),
+                'identifier_type' => str_contains((string) $request->input('email'), '@') ? 'email' : 'phone',
+                'portal' => $requireAdmin ? 'admin' : 'student',
+            ],
+        ]);
 
         return redirect()->intended($fallbackRoute);
     }

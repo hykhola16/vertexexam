@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\Exam;
 use App\Models\SystemSetting;
+use App\Models\TaxonomyExam;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -26,11 +26,10 @@ class StudentProfileUpdateTest extends TestCase
 
         $this->configureMetaWhatsapp();
 
-        $exam = Exam::query()->create([
+        $exam = TaxonomyExam::query()->create([
             'name' => 'Profile Update Exam',
             'slug' => 'profile-update-exam',
-            'code' => 'PUX',
-            'status' => 'active',
+            'is_active' => true,
         ]);
 
         $user = User::factory()->create([
@@ -38,7 +37,6 @@ class StudentProfileUpdateTest extends TestCase
             'status' => 'active',
             'name' => 'Old Name',
             'preferred_language' => 'english',
-            'selected_exam_id' => $exam->id,
         ]);
 
         Sanctum::actingAs($user);
@@ -66,6 +64,50 @@ class StudentProfileUpdateTest extends TestCase
             'status' => 'pending',
             'requested_phone' => '9999999999',
         ]);
+    }
+
+    public function test_student_profile_multipart_update_saves_directly_when_phone_is_unchanged(): void
+    {
+        $exam = TaxonomyExam::query()->create([
+            'name' => 'Direct Save Exam',
+            'slug' => 'direct-save-exam',
+            'is_active' => true,
+        ]);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'name' => 'Old Name',
+            'phone' => '9999999999',
+            'state' => 'Haryana',
+            'district' => 'Hisar',
+            'preferred_language' => 'english',
+        ]);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->post('/api/student/profile', [
+            '_method' => 'PUT',
+            'name' => 'Saved Name',
+            'phone' => '9999999999',
+            'state' => 'Rajasthan',
+            'district' => 'Ajmer',
+            'preferred_language' => 'english',
+            'selected_exam_id' => (string) $exam->id,
+        ]);
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('status', 'saved')
+            ->assertJsonPath('user.name', 'Saved Name');
+
+        $user->refresh();
+
+        $this->assertSame('Saved Name', $user->name);
+        $this->assertSame('9999999999', $user->phone);
+        $this->assertSame('Rajasthan', $user->state);
+        $this->assertSame('Ajmer', $user->district);
+        $this->assertDatabaseCount('profile_update_verifications', 0);
     }
 
     protected function configureMetaWhatsapp(): void

@@ -27,6 +27,8 @@ class ViniSmokeCommand extends Command
             'ipl kon jitega',
             'meri weakness btao',
             'm score kaise badhau',
+            'daily plan bnao',
+            'revision kaise karu',
             'latest current affairs btao',
             'nayi latest movie ka naam btao',
             'pulser ka engine kitne cc ka hota h',
@@ -41,7 +43,15 @@ class ViniSmokeCommand extends Command
 
         foreach ($queries as $query) {
             $classification = $classifierService->classify($query, []);
-            $basis = $this->estimateAnswerBasis($classification['intent'] ?? 'OFF_TOPIC', $classification['needs_grounding'] ?? false, $query, $knowledgeSearchService, $user, $searchReachable);
+            $basis = $this->estimateAnswerBasis(
+                $classification['intent'] ?? 'OFF_TOPIC',
+                $classification['internal_intent'] ?? ($classification['intent'] ?? 'OFF_TOPIC'),
+                $classification['needs_grounding'] ?? false,
+                $query,
+                $knowledgeSearchService,
+                $user,
+                $searchReachable
+            );
             $confidence = $classification['confidence'] ?? 'low';
             $creditsWouldUse = in_array($basis, ['grounded_search', 'gemini_general'], true) ? 1 : 0;
 
@@ -81,11 +91,14 @@ class ViniSmokeCommand extends Command
         return User::query()->first();
     }
 
-    protected function estimateAnswerBasis(string $intent, bool $needsGrounding, string $query, ViniKnowledgeSearchService $knowledgeSearchService, ?User $user, bool $searchReachable): string
+    protected function estimateAnswerBasis(string $intent, string $internalIntent, bool $needsGrounding, string $query, ViniKnowledgeSearchService $knowledgeSearchService, ?User $user, bool $searchReachable): string
     {
+        if ($internalIntent === 'PERSONALIZED_STUDY') {
+            return 'app_intelligence';
+        }
+
         return match ($intent) {
             'APP_FEATURE' => 'app_faq',
-            'PERSONALIZED_STUDY' => 'personalized',
             'OFF_TOPIC' => 'rule',
             'CURRENT_AFFAIRS' => 'grounded_search',
             'EXAM_SUBJECT' => $this->estimateSubjectBasis($query, $needsGrounding, $knowledgeSearchService, $user, $searchReachable),

@@ -81,7 +81,7 @@ class User extends Authenticatable
 
     public function exam(): BelongsTo
     {
-        return $this->belongsTo(Exam::class, 'selected_exam_id');
+        return $this->belongsTo(TaxonomyExam::class, 'selected_exam_id');
     }
 
     public function practiceSessions(): HasMany
@@ -147,6 +147,31 @@ class User extends Authenticatable
     public function paymentTransactions(): HasMany
     {
         return $this->hasMany(PaymentTransaction::class);
+    }
+
+    public function viniLogs(): HasMany
+    {
+        return $this->hasMany(ViniLog::class);
+    }
+
+    public function activityLogs(): HasMany
+    {
+        return $this->hasMany(UserActivityLog::class);
+    }
+
+    public function adminStudentActionLogs(): HasMany
+    {
+        return $this->hasMany(AdminStudentActionLog::class, 'student_id');
+    }
+
+    public function adminStudentNotes(): HasMany
+    {
+        return $this->hasMany(AdminStudentNote::class, 'student_id');
+    }
+
+    public function adminImpersonationLogs(): HasMany
+    {
+        return $this->hasMany(AdminImpersonationLog::class, 'student_id');
     }
 
     public function purchaseTransactions(): HasMany

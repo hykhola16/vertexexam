@@ -9,7 +9,7 @@
                     <select class="admin-input" name="exam_id">
                         <option value="">Combo or Global</option>
                         @foreach ($exams as $exam)
-                            <option value="{{ $exam->id }}">{{ $exam->name }}</option>
+                            <option value="{{ $exam->id }}" @selected((string) old('exam_id') === (string) $exam->id)>{{ $exam->name }}@if (! $exam->is_active) (Inactive) @endif</option>
                         @endforeach
                     </select>
                 </div>
@@ -87,7 +87,7 @@
                     @foreach ($plans as $plan)
                         <div class="rounded-[28px] border border-white/8 bg-white/5 p-4">
                             <p class="text-sm font-semibold text-white">{{ $plan->name }}</p>
-                            <p class="mt-1 text-xs text-slate-400">{{ $plan->exam?->name ?? 'Combo / Global' }}</p>
+                            <p class="mt-1 text-xs text-slate-400">{{ $plan->resolved_exam_name ?? 'Combo / Global' }}</p>
                             <p class="mt-4 text-3xl font-semibold text-white">Rs {{ $plan->discount_price ?? $plan->price }}</p>
                             <p class="mt-1 text-sm text-slate-300">{{ $plan->durationLabel() }}</p>
                             <p class="mt-1 text-xs uppercase tracking-[0.2em] text-slate-400">{{ $plan->billingCycleLabel() }}</p>

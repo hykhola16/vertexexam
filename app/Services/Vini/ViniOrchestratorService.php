@@ -7,6 +7,7 @@ use App\Models\ViniFaqCache;
 use App\Models\ViniReviewQueue;
 use App\Services\AnalyticsService;
 use App\Services\CoachRecommendationService;
+use App\Services\ExamCatalogBridgeService;
 use App\Services\PlatformSettingsService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -29,6 +30,7 @@ class ViniOrchestratorService
         protected PlatformSettingsService $platformSettingsService,
         protected AnalyticsService $analyticsService,
         protected CoachRecommendationService $coachRecommendationService,
+        protected ExamCatalogBridgeService $examCatalogBridge,
     ) {
     }
 
@@ -59,9 +61,10 @@ class ViniOrchestratorService
         $safeMessage = $this->safetyService->redactPII($message);
         $userContext = $this->buildUserContext($user);
         $classification = $this->classifierService->classify($safeMessage, $userContext);
+        $routingIntent = $this->resolveRoutingIntent($classification);
         $subquestions = $this->queryDecomposerService->decompose($safeMessage);
 
-        $response = match ($classification['intent']) {
+        $response = match ($routingIntent) {
             'APP_FEATURE' => $this->handleAppFeature($safeMessage),
             'PERSONALIZED_STUDY' => $this->handlePersonalized($safeMessage, $user, $userContext),
             'OFF_TOPIC' => $this->handleOffTopic(),
@@ -110,7 +113,8 @@ class ViniOrchestratorService
     public function shouldQueue(string $message, User $user, ?string $sessionId = null): bool
     {
         $classification = $this->classifierService->classify($message, $this->buildUserContext($user));
-        if (in_array($classification['intent'], ['APP_FEATURE', 'PERSONALIZED_STUDY', 'OFF_TOPIC'], true)) {
+        $routingIntent = $this->resolveRoutingIntent($classification);
+        if (in_array($routingIntent, ['APP_FEATURE', 'PERSONALIZED_STUDY', 'OFF_TOPIC'], true)) {
             return false;
         }
 
@@ -156,7 +160,7 @@ class ViniOrchestratorService
             $payload['message'],
             $payload['type'] ?? 'final',
             0,
-            'personalized',
+            'app_intelligence',
             $payload['meta']['confidence'] ?? 'medium',
             false
         ), [
@@ -413,7 +417,7 @@ PROMPT
 
         if ($allowOnlyClarification && $type !== 'clarification') {
             return $this->baseResponse(
-                'Abhi aapke sawaal ka jawab dene ke liye credits nahi hain. Premium plan upgrade karein.',
+                'Abhi aapke paas AI coins nahi hain. Premium plan upgrade karein ya coins add kijiye.',
                 'clarification',
                 0,
                 'rule',
@@ -527,8 +531,8 @@ PROMPT
         }
 
         return $this->baseResponse(
-            'Abhi aapke sawaal ka jawab dene ke liye credits nahi hain. Premium plan upgrade karein.',
-            'clarification',
+            'Apke paas AI coins nahi hain aur free clarification bhi use ho chuki hai.',
+            'error',
             0,
             'rule',
             'medium',
@@ -540,25 +544,28 @@ PROMPT
     {
         $limitKey = sprintf('vini:daily_calls:%d:%s', $user->id, now()->toDateString());
         $limit = (int) $this->platformSettingsService->get('vini.daily_api_limit', config('vini.limits.daily_api_limit', 5));
-        $count = (int) Cache::get($limitKey, 0);
+        $lockKey = sprintf('vini:daily_calls:lock:%d:%s', $user->id, now()->toDateString());
 
-        if ($count >= $limit) {
-            return ['allowed' => false, 'allow_only_clarification' => false, 'reason' => 'limit'];
-        }
+        return Cache::lock($lockKey, 3)->block(1, function () use ($limitKey, $limit, $user) {
+            $count = $this->counterValue($limitKey);
+            if ($count >= $limit) {
+                return ['allowed' => false, 'allow_only_clarification' => false, 'reason' => 'limit'];
+            }
 
-        if ($this->creditService->hasEnough($user, (int) config('vini.credits.cost_per_gemini_call', 1))) {
-            Cache::put($limitKey, $count + 1, now()->endOfDay());
+            if ($this->creditService->hasEnough($user, (int) config('vini.credits.cost_per_gemini_call', 1))) {
+                $this->incrementCounterUntilEndOfDay($limitKey);
 
-            return ['allowed' => true, 'allow_only_clarification' => false, 'reason' => 'ok'];
-        }
+                return ['allowed' => true, 'allow_only_clarification' => false, 'reason' => 'ok'];
+            }
 
-        if ($this->hasFreeClarificationRemaining($user)) {
-            Cache::put($limitKey, $count + 1, now()->endOfDay());
+            if ($this->hasFreeClarificationRemaining($user)) {
+                $this->incrementCounterUntilEndOfDay($limitKey);
 
-            return ['allowed' => true, 'allow_only_clarification' => true, 'reason' => 'clarification_only'];
-        }
+                return ['allowed' => true, 'allow_only_clarification' => true, 'reason' => 'clarification_only'];
+            }
 
-        return ['allowed' => false, 'allow_only_clarification' => false, 'reason' => 'credits'];
+            return ['allowed' => false, 'allow_only_clarification' => false, 'reason' => 'credits'];
+        });
     }
 
     protected function hasFreeClarificationRemaining(User $user): bool
@@ -572,7 +579,7 @@ PROMPT
     protected function incrementFreeClarificationCounter(User $user): void
     {
         $key = sprintf('clarif_free:%d:%s', $user->id, now()->toDateString());
-        Cache::put($key, ((int) Cache::get($key, 0)) + 1, now()->endOfDay());
+        $this->incrementCounterUntilEndOfDay($key);
     }
 
     protected function registerClarificationStep(User $user, string $message, string $type): array
@@ -602,21 +609,24 @@ PROMPT
         try {
             $overview = $this->analyticsService->overview($user);
             $coach = $this->coachRecommendationService->build($user);
+            $examName = $this->examCatalogBridge->resolveDisplayName($user->selected_exam_id);
 
             return array_merge([
                 'exam_id' => $user->selected_exam_id,
-                'exam_name' => $user->exam?->name,
-                'target_exam' => $user->exam?->name,
+                'exam_name' => $examName,
+                'target_exam' => $examName,
                 'weak_subjects' => collect($this->analyticsService->subjectPerformance($user))->sortBy('accuracy')->take(3)->pluck('name')->values()->all(),
                 'recent_topics' => array_values(array_filter([$coach['target_topic_name'] ?? null])),
                 'language_preference' => $user->preferred_language,
                 'overview' => $overview,
             ], $scope);
         } catch (\Throwable) {
+            $examName = $this->examCatalogBridge->resolveDisplayName($user->selected_exam_id);
+
             return array_merge([
                 'exam_id' => $user->selected_exam_id,
-                'exam_name' => $user->exam?->name,
-                'target_exam' => $user->exam?->name,
+                'exam_name' => $examName,
+                'target_exam' => $examName,
                 'weak_subjects' => [],
                 'recent_topics' => [],
                 'language_preference' => $user->preferred_language,
@@ -825,5 +835,22 @@ PROMPT
             'classifier_miss' => false,
             'free_clarification_used' => false,
         ];
+    }
+
+    protected function resolveRoutingIntent(array $classification): string
+    {
+        return (string) ($classification['internal_intent'] ?? $classification['intent'] ?? 'OFF_TOPIC');
+    }
+
+    protected function counterValue(string $key): int
+    {
+        return (int) Cache::get($key, 0);
+    }
+
+    protected function incrementCounterUntilEndOfDay(string $key): void
+    {
+        Cache::add($key, 0, now()->endOfDay());
+        Cache::increment($key);
+        Cache::put($key, (int) Cache::get($key, 0), now()->endOfDay());
     }
 }

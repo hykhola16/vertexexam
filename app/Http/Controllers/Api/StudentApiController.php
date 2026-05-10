@@ -3,9 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Exam;
 use App\Models\Subscription;
-use App\Models\TaxonomyExam;
 use App\Services\Payments\GooglePlayBillingService;
 use App\Services\AccountDeletionService;
 use App\Services\Payments\CoinWalletService;
@@ -108,7 +106,10 @@ class StudentApiController extends Controller
         ]);
     }
 
-    public function updateProfile(Request $request, ProfileUpdateVerificationService $profileUpdateVerificationService): JsonResponse
+    public function updateProfile(
+        Request $request,
+        ProfileUpdateVerificationService $profileUpdateVerificationService
+    ): JsonResponse
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -123,25 +124,23 @@ class StudentApiController extends Controller
             'avatar' => ['nullable', 'file', 'max:12288'],
         ]);
 
-        if (array_key_exists('selected_exam_id', $data) && $data['selected_exam_id']) {
-            $selectedExamId = $data['selected_exam_id'];
-            $taxonomyExam = TaxonomyExam::query()->find($selectedExamId);
-            if ($taxonomyExam) {
-                $legacyExam = Exam::query()
-                    ->where('slug', $taxonomyExam->slug)
-                    ->orWhere('name', $taxonomyExam->name)
-                    ->first();
-
-                $data['selected_exam_id'] = $legacyExam?->id
-                    ?: Exam::query()->find($selectedExamId)?->id;
-            } else {
-                $data['selected_exam_id'] = Exam::query()->find($selectedExamId)?->id;
-            }
-        }
-
         if (filled($data['email'] ?? null) && strcasecmp((string) $data['email'], (string) $request->user()->email) !== 0) {
             throw ValidationException::withMessages([
                 'email' => 'Email address is locked. Contact support to change it.',
+            ]);
+        }
+
+        if (! $profileUpdateVerificationService->requiresOtp($request->user(), $data)) {
+            $user = $profileUpdateVerificationService->applyDirectUpdate(
+                $request->user(),
+                $data,
+                $request->file('avatar')
+            );
+
+            return response()->json([
+                'status' => 'saved',
+                'message' => 'Profile updated successfully.',
+                'user' => $user,
             ]);
         }
 
@@ -168,9 +167,9 @@ class StudentApiController extends Controller
             'verification_token' => ['required', 'string'],
         ]);
 
-        $pendingVerification = $profileUpdateVerificationService->pendingForUser($request->user());
+        $pendingVerification = $profileUpdateVerificationService->pendingForUserToken($request->user(), $verification['verification_token']);
 
-        if (! $pendingVerification || $pendingVerification->public_token !== $verification['verification_token']) {
+        if (! $pendingVerification) {
             throw ValidationException::withMessages([
                 'verification_token' => 'This profile update session is no longer active. Start again.',
             ]);
@@ -195,11 +194,19 @@ class StudentApiController extends Controller
             'otp' => ['required', 'digits:6'],
         ]);
 
-        $pendingVerification = $profileUpdateVerificationService->pendingForUser($request->user());
+        $pendingVerification = $profileUpdateVerificationService->forUserToken($request->user(), $data['verification_token']);
 
-        if (! $pendingVerification || $pendingVerification->public_token !== $data['verification_token']) {
+        if (! $pendingVerification) {
             throw ValidationException::withMessages([
                 'verification_token' => 'This profile update session is no longer active. Start again.',
+            ]);
+        }
+
+        if ($pendingVerification->status === 'verified') {
+            return response()->json([
+                'status' => 'verified',
+                'message' => 'Profile updated successfully.',
+                'user' => $request->user()->fresh(),
             ]);
         }
 

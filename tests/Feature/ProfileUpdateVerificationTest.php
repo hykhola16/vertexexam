@@ -109,6 +109,40 @@ class ProfileUpdateVerificationTest extends TestCase
         ]);
     }
 
+    public function test_mobile_api_saves_profile_directly_when_mobile_number_is_unchanged(): void
+    {
+        $user = User::factory()->create([
+            'role' => 'student',
+            'phone' => '9999999999',
+            'state' => 'Haryana',
+            'district' => 'Hisar',
+        ]);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->putJson('/api/student/profile', [
+            'name' => 'Direct Mobile Save',
+            'email' => $user->email,
+            'phone' => '9999999999',
+            'state' => 'Rajasthan',
+            'district' => 'Ajmer',
+            'preferred_language' => 'english',
+        ]);
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('status', 'saved')
+            ->assertJsonPath('user.name', 'Direct Mobile Save');
+
+        $user->refresh();
+
+        $this->assertSame('Direct Mobile Save', $user->name);
+        $this->assertSame('9999999999', $user->phone);
+        $this->assertSame('Rajasthan', $user->state);
+        $this->assertSame('Ajmer', $user->district);
+        $this->assertDatabaseCount('profile_update_verifications', 0);
+    }
+
     public function test_mobile_api_resends_profile_update_otp_for_pending_request(): void
     {
         Http::fake([
@@ -154,6 +188,120 @@ class ProfileUpdateVerificationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('status', 'otp_sent')
             ->assertJsonPath('verification.channel', 'whatsapp');
+    }
+
+    public function test_mobile_api_can_verify_using_matching_token_even_if_newer_pending_row_exists(): void
+    {
+        Http::fake([
+            'https://graph.facebook.com/*' => Http::response([
+                'messages' => [
+                    ['id' => 'wamid.MOBILEOTP4'],
+                ],
+            ], 200),
+        ]);
+
+        $this->configureMetaWhatsapp();
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'phone' => '9999999999',
+        ]);
+
+        $older = ProfileUpdateVerification::query()->create([
+            'user_id' => $user->id,
+            'public_token' => 'profile-token-older',
+            'status' => 'pending',
+            'requested_from' => 'student_app',
+            'requested_phone' => '9876543210',
+            'requested_phone_country_code' => '+91',
+            'requested_normalized_phone' => '919876543210',
+            'pending_payload' => [
+                'name' => 'Token Matched User',
+                'phone' => '9876543210',
+                'phone_country_code' => '+91',
+                'normalized_phone' => '919876543210',
+                'preferred_language' => 'english',
+            ],
+            'otp_hash' => Hash::make('123456'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ]);
+
+        ProfileUpdateVerification::query()->create([
+            'user_id' => $user->id,
+            'public_token' => 'profile-token-newer',
+            'status' => 'pending',
+            'requested_from' => 'student_app',
+            'requested_phone' => '9123456789',
+            'requested_phone_country_code' => '+91',
+            'requested_normalized_phone' => '919123456789',
+            'pending_payload' => [
+                'name' => 'Newer Pending User',
+                'phone' => '9123456789',
+                'phone_country_code' => '+91',
+                'normalized_phone' => '919123456789',
+                'preferred_language' => 'english',
+            ],
+            'otp_hash' => Hash::make('654321'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ]);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->postJson('/api/student/profile/verify', [
+            'verification_token' => $older->public_token,
+            'otp' => '123456',
+        ]);
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('status', 'verified')
+            ->assertJsonPath('user.name', 'Token Matched User');
+
+        $user->refresh();
+
+        $this->assertSame('Token Matched User', $user->name);
+        $this->assertDatabaseHas('profile_update_verifications', [
+            'id' => $older->id,
+            'status' => 'verified',
+        ]);
+    }
+
+    public function test_mobile_api_treats_repeat_verify_request_for_same_token_as_success(): void
+    {
+        $user = User::factory()->create([
+            'role' => 'student',
+            'name' => 'Repeat Verify User',
+        ]);
+
+        $verification = ProfileUpdateVerification::query()->create([
+            'user_id' => $user->id,
+            'public_token' => 'profile-token-repeat-ok',
+            'status' => 'verified',
+            'requested_from' => 'student_app',
+            'requested_phone' => '9876543210',
+            'requested_phone_country_code' => '+91',
+            'requested_normalized_phone' => '919876543210',
+            'pending_payload' => [
+                'name' => 'Repeat Verify User',
+                'phone' => '9876543210',
+                'phone_country_code' => '+91',
+                'normalized_phone' => '919876543210',
+                'preferred_language' => 'english',
+            ],
+            'verified_at' => now(),
+        ]);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->postJson('/api/student/profile/verify', [
+            'verification_token' => $verification->public_token,
+            'otp' => '123456',
+        ]);
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('status', 'verified')
+            ->assertJsonPath('user.name', 'Repeat Verify User');
     }
 
     protected function configureMetaWhatsapp(): void

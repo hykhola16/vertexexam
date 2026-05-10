@@ -6,7 +6,11 @@ use App\Models\User;
 use App\Services\AnalyticsService;
 use App\Services\CoachRecommendationService;
 use App\Services\CoverageGapService;
+use App\Services\DailyPlanService;
 use App\Services\RevisionService;
+use App\Services\RevisionEngineService;
+use App\Services\StudentExamScopeService;
+use App\Services\WeaknessRecoveryService;
 
 class ViniPersonalizedStudyService
 {
@@ -15,6 +19,10 @@ class ViniPersonalizedStudyService
         protected CoachRecommendationService $coachRecommendationService,
         protected CoverageGapService $coverageGapService,
         protected RevisionService $revisionService,
+        protected StudentExamScopeService $studentExamScopeService,
+        protected DailyPlanService $dailyPlanService,
+        protected WeaknessRecoveryService $weaknessRecoveryService,
+        protected RevisionEngineService $revisionEngineService,
     ) {
     }
 
@@ -100,19 +108,12 @@ class ViniPersonalizedStudyService
 
     protected function resolveExamScope(User $user, array $userContext): array
     {
-        $service = $this->resolveOptionalService(\App\Services\StudentExamScopeService::class);
-        if ($service) {
-            foreach (['forUser', 'getScope', 'scopeForUser', 'resolve'] as $method) {
-                if (method_exists($service, $method)) {
-                    try {
-                        $result = $service->{$method}($user);
-                        if (is_array($result)) {
-                            return $result + $userContext;
-                        }
-                    } catch (\Throwable) {
-                    }
-                }
+        try {
+            $result = $this->studentExamScopeService->forUser($user);
+            if (is_array($result)) {
+                return $result + $userContext;
             }
+        } catch (\Throwable) {
         }
 
         return $userContext;
@@ -138,24 +139,17 @@ class ViniPersonalizedStudyService
 
     protected function resolveWeaknessPlan(User $user, ?array $weakest): string
     {
-        $service = $this->resolveOptionalService(\App\Services\WeaknessRecoveryService::class);
-        if ($service) {
-            foreach (['forUser', 'buildPlan', 'getPlan', 'recommend'] as $method) {
-                if (method_exists($service, $method)) {
-                    try {
-                        $result = $service->{$method}($user);
-                        if (is_array($result)) {
-                            $headline = $result['headline'] ?? ($result['subject'] ?? null);
-                            $summary = $result['summary'] ?? ($result['message'] ?? null);
+        try {
+            $result = $this->weaknessRecoveryService->forUser($user);
+            if (is_array($result)) {
+                $headline = $result['headline'] ?? ($result['subject'] ?? null);
+                $summary = $result['summary'] ?? ($result['message'] ?? null);
 
-                            if ($headline || $summary) {
-                                return trim(($headline ? "Aapki abhi sabse weak area {$headline} lag rahi hai.\n" : '').($summary ?? 'Short recovery practice rakhiye.'));
-                            }
-                        }
-                    } catch (\Throwable) {
-                    }
+                if ($headline || $summary) {
+                    return trim(($headline ? "Aapki abhi sabse weak area {$headline} lag rahi hai.\n" : '').($summary ?? 'Short recovery practice rakhiye.'));
                 }
             }
+        } catch (\Throwable) {
         }
 
         if (! $weakest) {
@@ -172,23 +166,16 @@ class ViniPersonalizedStudyService
 
     protected function resolveDailyPlan(User $user): array
     {
-        $service = $this->resolveOptionalService(\App\Services\DailyPlanService::class);
-        if ($service) {
-            foreach (['forUser', 'build', 'getPlan', 'todayPlan'] as $method) {
-                if (method_exists($service, $method)) {
-                    try {
-                        $result = $service->{$method}($user);
-                        if (is_array($result)) {
-                            return [
-                                'headline' => $result['headline'] ?? ($result['title'] ?? 'Focused recovery practice'),
-                                'summary' => $result['summary'] ?? ($result['message'] ?? 'Weakness-based guided practice'),
-                                'estimated_minutes' => (int) ($result['estimated_minutes'] ?? ($result['duration_minutes'] ?? 15)),
-                            ];
-                        }
-                    } catch (\Throwable) {
-                    }
-                }
+        try {
+            $result = $this->dailyPlanService->forUser($user);
+            if (is_array($result)) {
+                return [
+                    'headline' => $result['headline'] ?? ($result['title'] ?? 'Focused recovery practice'),
+                    'summary' => $result['summary'] ?? ($result['message'] ?? 'Weakness-based guided practice'),
+                    'estimated_minutes' => (int) ($result['estimated_minutes'] ?? ($result['duration_minutes'] ?? 15)),
+                ];
             }
+        } catch (\Throwable) {
         }
 
         try {
@@ -210,19 +197,12 @@ class ViniPersonalizedStudyService
 
     protected function resolveRevisionQueue(User $user): array
     {
-        $engineService = $this->resolveOptionalService(\App\Services\RevisionEngineService::class);
-        if ($engineService) {
-            foreach (['queue', 'forUser', 'buildQueue', 'getQueue'] as $method) {
-                if (method_exists($engineService, $method)) {
-                    try {
-                        $result = $engineService->{$method}($user);
-                        if (is_iterable($result)) {
-                            return collect($result)->map(fn ($item) => (array) $item)->values()->all();
-                        }
-                    } catch (\Throwable) {
-                    }
-                }
+        try {
+            $result = $this->revisionEngineService->queue($user);
+            if (is_iterable($result)) {
+                return collect($result)->map(fn ($item) => (array) $item)->values()->all();
             }
+        } catch (\Throwable) {
         }
 
         try {
@@ -280,7 +260,7 @@ class ViniPersonalizedStudyService
             'credits_used' => 0,
             'meta' => [
                 'confidence' => $confidence,
-                'answer_basis' => 'personalized',
+                'answer_basis' => 'app_intelligence',
                 'sources' => [],
                 'needs_review' => false,
                 'grounding_used' => false,

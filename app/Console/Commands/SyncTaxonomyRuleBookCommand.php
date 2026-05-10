@@ -12,7 +12,7 @@ class SyncTaxonomyRuleBookCommand extends Command
         {--exam=hssc-group-d : Target taxonomy exam slug}
         {--prune : Delete stale subjects, master topics, and category topics under the target exam}';
 
-    protected $description = 'Sync the taxonomy-v2 workspace from the HSSC Group D category rule book';
+    protected $description = 'Sync the taxonomy workspace from the HSSC Group D category rule book';
 
     public function handle(TaxonomyRuleBookSyncService $service): int
     {

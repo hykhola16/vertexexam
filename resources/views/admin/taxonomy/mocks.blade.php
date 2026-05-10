@@ -9,6 +9,7 @@
             'mark_per_question' => old('mark_per_question'),
             'negative_mark_enabled' => old('negative_mark_enabled'),
             'negative_mark' => old('negative_mark'),
+            'unselected_penalty' => old('unselected_penalty'),
             'order_mode' => old('order_mode', 'random'),
             'comment' => old('comment'),
             'builder_state' => json_decode(old('builder_state'), true),
@@ -17,10 +18,10 @@
 @endphp
 
 <x-layouts.admin
-    title="{{ $editingMock ? 'Edit Taxonomy V2 Mock' : 'Taxonomy V2 Mock Builder' }}"
-    eyebrow="Parallel Workspace"
-    heading="{{ $editingMock ? 'Edit V2 Mock' : 'V2 Mock Builder' }}"
-    subheading="Standalone V2 mock workflow that uses only the taxonomy question bank and stays separate from the live app."
+    title="{{ $editingMock ? 'Edit Taxonomy Mock' : 'Taxonomy Mock Builder' }}"
+    eyebrow="Assessment System"
+    heading="{{ $editingMock ? 'Edit Mock' : 'Mock Builder' }}"
+    subheading="Build and update the live taxonomy mock workflow using the current taxonomy question bank."
 >
     @if ($errors->any())
         <div class="mb-6 rounded-2xl border border-red-400/25 bg-red-500/10 px-4 py-3 text-sm text-red-100">
@@ -36,7 +37,7 @@
     <form
         method="POST"
         action="{{ $editingMock ? route('admin.taxonomy.mocks.update', $editingMock) : route('admin.taxonomy.mocks.store') }}"
-        id="v2-mock-form"
+        id="taxonomy-mock-form"
         class="grid gap-6 xl:grid-cols-[1.3fr,0.7fr]"
     >
         @csrf
@@ -50,11 +51,11 @@
             <div class="admin-card border border-amber-400/25 bg-amber-500/10">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                        <p class="text-xs uppercase tracking-[0.2em] text-amber-200">Safe V2 Zone</p>
-                        <p class="mt-2 text-sm text-amber-50">Yeh builder sirf taxonomy-v2 mocks ke liye hai. Live mock manager, student attempts, aur current delivery engine ko yeh page touch nahi karta.</p>
+                        <p class="text-xs uppercase tracking-[0.2em] text-amber-200">Live Taxonomy Flow</p>
+                        <p class="mt-2 text-sm text-amber-50">Yeh builder live taxonomy mocks ke liye hai. Student attempts aur current delivery engine isi workflow ke saath aligned rehte hain.</p>
                     </div>
                     <div class="flex flex-wrap gap-3">
-                        <a href="{{ route('admin.taxonomy.mocks.registry') }}" class="secondary-cta">Open V2 Mock List</a>
+                        <a href="{{ route('admin.taxonomy.mocks.registry') }}" class="secondary-cta">Open Mock List</a>
                         @if ($editingMock)
                             <a href="{{ route('admin.taxonomy.mocks.show', $editingMock) }}" class="secondary-cta">Preview Saved Mock</a>
                         @endif
@@ -73,7 +74,7 @@
                     </div>
                 </div>
 
-                <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+                <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-6">
                     <label class="block text-sm text-slate-200">
                         <span>Exam</span>
                         <select id="mock-exam" name="taxonomy_exam_id" class="admin-input mt-2 w-full">
@@ -108,9 +109,14 @@
                         <span>Total Time (minutes)</span>
                         <input id="mock-duration" name="duration_minutes" class="admin-input mt-2 w-full" type="number" min="1" placeholder="e.g. 90">
                     </label>
+
+                    <label class="block text-sm text-slate-200">
+                        <span>Options Per Question</span>
+                        <input class="admin-input mt-2 w-full cursor-not-allowed opacity-80" type="text" value="5 (Option E = Not Attempted)" readonly>
+                    </label>
                 </div>
 
-                <div class="mt-4 grid gap-4 lg:grid-cols-[0.8fr,0.8fr,1fr]">
+                <div class="mt-4 grid gap-4 lg:grid-cols-4">
                     <label class="block text-sm text-slate-200">
                         <span>Marks Per Question</span>
                         <input id="mock-mark-per-question" name="mark_per_question" class="admin-input mt-2 w-full" type="number" min="0.01" step="0.01" placeholder="e.g. 1">
@@ -128,6 +134,11 @@
                         <span>Deduct Per Wrong Question</span>
                         <input id="negative-mark-input" name="negative_mark" class="admin-input mt-2 w-full" type="number" min="0" step="0.01" placeholder="e.g. 0.25">
                     </label>
+
+                    <label class="block text-sm text-slate-200">
+                        <span>Deduct Per Blank Question</span>
+                        <input id="unselected-penalty-input" name="unselected_penalty" class="admin-input mt-2 w-full" type="number" min="0" step="0.01" placeholder="e.g. 1">
+                    </label>
                 </div>
 
                 <div class="mt-4 grid gap-4 lg:grid-cols-[1fr,1fr]">
@@ -143,7 +154,7 @@
                         </div>
                         <div class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
                             <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Reminder</p>
-                            <p class="mt-2 text-sm text-slate-200">Final save par actual questions taxonomy-v2 bank se pull honge. Subject totals ko exact mock total tak pahunchna zaroori hai.</p>
+                            <p class="mt-2 text-sm text-slate-200">Final save par actual questions live taxonomy bank se pull honge. Subject totals ko exact mock total tak pahunchna zaroori hai.</p>
                         </div>
                         <div id="scoring-rule-box" class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
                             <p class="text-xs uppercase tracking-[0.18em] text-slate-400">Scoring Rule</p>
@@ -191,7 +202,7 @@
                 </div>
 
                 <div id="builder-empty-state" class="mt-5 rounded-2xl border border-dashed border-white/15 px-5 py-8 text-center text-sm text-slate-300">
-                    Pehle exam aur mock type set karo, phir subject cards add karke V2 mock build start karo.
+                    Pehle exam aur mock type set karo, phir subject cards add karke live taxonomy mock build start karo.
                 </div>
 
                 <div id="subject-lanes" class="mt-5 space-y-5"></div>
@@ -205,7 +216,7 @@
                     </div>
                     <div class="flex flex-wrap gap-3">
                         <button id="open-preview" type="button" class="secondary-cta">Refresh Final Preview</button>
-                        <button type="submit" class="primary-cta">{{ $editingMock ? 'Update V2 Mock' : 'Create V2 Mock' }}</button>
+                        <button type="submit" class="primary-cta">{{ $editingMock ? 'Update Mock' : 'Create Mock' }}</button>
                     </div>
                 </div>
 
@@ -269,6 +280,7 @@
                     <li>6. Selected master topics optional hain; remaining subject count unselected master pools se random aayega.</li>
                     <li>7. Selected categories optional hain; remaining master count unselected category pools se random aayega.</li>
                     <li>8. Mathematics subject me category level hidden rahega.</li>
+                    <li>9. Har mock question me fixed 5 options rahenge. Option E always Not Attempted rahega.</li>
                 </ul>
             </section>
         </aside>
@@ -403,7 +415,7 @@
         const orderModes = @json($orderModes);
         const initialMockState = @json($hydrationState);
 
-        const form = document.getElementById('v2-mock-form');
+        const form = document.getElementById('taxonomy-mock-form');
         const builderStateInput = document.getElementById('builder-state-input');
         const examSelect = document.getElementById('mock-exam');
         const mockTypeSelect = document.getElementById('mock-type');
@@ -413,6 +425,7 @@
         const mockMarkPerQuestionInput = document.getElementById('mock-mark-per-question');
         const negativeMarkEnabledInput = document.getElementById('negative-mark-enabled');
         const negativeMarkInput = document.getElementById('negative-mark-input');
+        const unselectedPenaltyInput = document.getElementById('unselected-penalty-input');
         const mockCommentInput = document.getElementById('mock-comment');
         const addSubjectLaneButton = document.getElementById('add-subject-lane');
         const subjectLanes = document.getElementById('subject-lanes');
@@ -439,7 +452,10 @@
             const parsed = Number.parseFloat(negativeMarkInput.value || '0');
             return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
         };
-        const isHsscGroupDExam = () => currentExam()?.slug === 'hssc-group-d';
+        const currentUnselectedPenalty = () => {
+            const parsed = Number.parseFloat(unselectedPenaltyInput.value || '0');
+            return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+        };
         const getSubjectLanes = () => [...subjectLanes.querySelectorAll('[data-subject-lane]')];
         const getMasterCards = (lane) => [...lane.querySelectorAll('[data-master-card]')];
         const getCategoryRows = (masterCard) => [...masterCard.querySelectorAll('[data-category-row]')];
@@ -506,17 +522,6 @@
         };
 
         const syncScoringControls = () => {
-            if (isHsscGroupDExam()) {
-                mockMarkPerQuestionInput.value = '1';
-                mockMarkPerQuestionInput.readOnly = true;
-                negativeMarkEnabledInput.checked = false;
-                negativeMarkEnabledInput.disabled = true;
-                negativeMarkInput.value = '0';
-                negativeMarkInput.disabled = true;
-                setMessageState(scoringRuleBox, 'success', 'HSSC Group D fixed rule active hai: correct answer par 1 mark milega, wrong selected answer par koi negative marking nahi hogi, aur har unanswered question par 1 mark deduct hoga.');
-                return;
-            }
-
             mockMarkPerQuestionInput.readOnly = false;
             negativeMarkEnabledInput.disabled = false;
             negativeMarkInput.disabled = !negativeMarkEnabledInput.checked;
@@ -524,8 +529,8 @@
                 scoringRuleBox,
                 'success',
                 negativeMarkEnabledInput.checked
-                    ? `Each correct answer par ${currentMarkPerQuestion() || 0} marks aur har wrong answer par ${currentNegativeMark() || 0} marks deduct honge.`
-                    : `Each correct answer par ${currentMarkPerQuestion() || 0} marks milenge. Wrong answer par abhi koi negative marking nahi hai.`
+                    ? `Each correct answer par ${currentMarkPerQuestion() || 0} marks milenge, har wrong answer par ${currentNegativeMark() || 0} marks deduct honge, Option E par 0 marks rahenge, aur blank question par ${currentUnselectedPenalty() || 0} marks deduct honge.`
+                    : `Each correct answer par ${currentMarkPerQuestion() || 0} marks milenge. Wrong answer par koi negative marking nahi hai, Option E par 0 marks rahenge, aur blank question par ${currentUnselectedPenalty() || 0} marks deduct honge.`
             );
         };
 
@@ -865,7 +870,7 @@
                 <p><span class="text-slate-400">Type:</span> ${mockTypes.find((item) => item.value === currentMockType())?.label || 'Not set'}</p>
                 <p><span class="text-slate-400">Questions:</span> ${currentMockTotal()}</p>
                 <p><span class="text-slate-400">Time:</span> ${mockDurationInput.value || 0} minutes</p>
-                <p><span class="text-slate-400">Marks:</span> ${currentMarkPerQuestion() || 0} / question${negativeMarkEnabledInput.checked ? ` | -${currentNegativeMark() || 0} wrong` : ''}${isHsscGroupDExam() ? ' | -1 unanswered' : ''}</p>
+                <p><span class="text-slate-400">Marks:</span> ${currentMarkPerQuestion() || 0} / question${negativeMarkEnabledInput.checked ? ` | -${currentNegativeMark() || 0} wrong` : ' | no wrong negative'} | Option E = 0 | -${currentUnselectedPenalty() || 0} blank</p>
             `;
 
             document.querySelector('[data-preview-order]').innerHTML = currentOrderMode() === 'subject_ordered'
@@ -917,9 +922,7 @@
                 : 'Exam aur mock type abhi pending hain.';
 
             const orderLabel = orderModes.find((item) => item.value === currentOrderMode())?.label || 'Random Shuffle';
-            const scoringLabel = isHsscGroupDExam()
-                ? '1 mark/Q | no wrong negative | -1 unanswered'
-                : `${currentMarkPerQuestion() || 0} mark/Q${negativeMarkEnabledInput.checked ? ` | -${currentNegativeMark() || 0} wrong` : ' | no negative'}`;
+            const scoringLabel = `${currentMarkPerQuestion() || 0} mark/Q${negativeMarkEnabledInput.checked ? ` | -${currentNegativeMark() || 0} wrong` : ' | no wrong negative'} | Option E 0 | -${currentUnselectedPenalty() || 0} blank`;
             document.querySelector('[data-summary-meta]').textContent = `${currentMockTotal()} questions | ${mockDurationInput.value || 0} minutes | ${orderLabel} | ${scoringLabel}`;
             document.querySelector('[data-summary-comment]').textContent = mockCommentInput.value.trim() || 'No comment added.';
             syncScoringControls();
@@ -1077,6 +1080,7 @@
             mockMarkPerQuestionInput.value = persisted.mark_per_question || '';
             negativeMarkEnabledInput.checked = Boolean(Number(persisted.negative_mark_enabled ?? 0) || persisted.negative_mark_enabled === true);
             negativeMarkInput.value = persisted.negative_mark || '';
+            unselectedPenaltyInput.value = persisted.unselected_penalty || '';
             mockCommentInput.value = persisted.comment || '';
             document.querySelector(`input[name="order_mode"][value="${persisted.order_mode || 'random'}"]`)?.click();
 
@@ -1119,7 +1123,7 @@
             }
             updateSummary();
         });
-        [mockNameInput, mockTotalQuestionsInput, mockDurationInput, mockMarkPerQuestionInput, negativeMarkInput, mockCommentInput].forEach((input) => input.addEventListener('input', updateSummary));
+        [mockNameInput, mockTotalQuestionsInput, mockDurationInput, mockMarkPerQuestionInput, negativeMarkInput, unselectedPenaltyInput, mockCommentInput].forEach((input) => input.addEventListener('input', updateSummary));
         negativeMarkEnabledInput.addEventListener('change', updateSummary);
         document.querySelectorAll('input[name="order_mode"]').forEach((input) => input.addEventListener('change', updateSummary));
         addSubjectLaneButton.addEventListener('click', () => buildSubjectLane());

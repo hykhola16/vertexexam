@@ -42,7 +42,9 @@ class ViniGeminiService
         ];
 
         if ($grounding) {
-            $payload['tools'] = [['google_search' => new \stdClass()]];
+            $payload['tools'] = $this->groundingTools();
+        } else {
+            $payload['generationConfig']['responseMimeType'] = 'application/json';
         }
 
         $response = $this->request($endpoint, $apiKey, $timeout, $payload, (int) config('vini.gemini.max_retries', 2));
@@ -108,11 +110,11 @@ class ViniGeminiService
 
     protected function extractStructuredResponse(string $rawText): array
     {
-        $fenced = [];
-        if (preg_match('/```json\s*(\{.*?\})\s*```/is', $rawText, $fenced)) {
-            $decoded = json_decode($fenced[1], true);
+        $fencedJson = $this->extractFencedJson($rawText);
+        if ($fencedJson !== null) {
+            $decoded = json_decode($fencedJson, true);
             if (is_array($decoded)) {
-                return [$decoded, false];
+                return [$this->normalizeParsedPayload($decoded), false];
             }
         }
 
@@ -120,7 +122,7 @@ class ViniGeminiService
         if ($json !== null) {
             $decoded = json_decode($json, true);
             if (is_array($decoded)) {
-                return [$decoded, false];
+                return [$this->normalizeParsedPayload($decoded), false];
             }
         }
 
@@ -131,6 +133,18 @@ class ViniGeminiService
             'needs_review' => true,
             'sources' => [],
         ], true];
+    }
+
+    protected function extractFencedJson(string $rawText): ?string
+    {
+        $fenced = [];
+        if (! preg_match('/```json\s*([\s\S]*?)\s*```/i', $rawText, $fenced)) {
+            return null;
+        }
+
+        $candidate = trim((string) ($fenced[1] ?? ''));
+
+        return $candidate !== '' ? $candidate : null;
     }
 
     protected function balancedJsonObject(string $text): ?string
@@ -210,5 +224,41 @@ class ViniGeminiService
                 'published_at' => $source['published_at'] ?? null,
             ];
         })->values()->all();
+    }
+
+    protected function groundingTools(): array
+    {
+        $configured = config('vini.gemini.grounding_tools', ['google_search', 'googleSearch']);
+        $tools = collect(is_array($configured) ? $configured : [$configured])
+            ->map(fn ($tool) => $this->groundingToolPayload($tool))
+            ->filter()
+            ->values()
+            ->all();
+
+        return ! empty($tools) ? $tools : [['google_search' => new \stdClass()]];
+    }
+
+    protected function groundingToolPayload(mixed $tool): ?array
+    {
+        $name = is_string($tool) ? trim($tool) : '';
+
+        return match ($name) {
+            'googleSearch' => ['googleSearch' => new \stdClass()],
+            'google_search', '' => ['google_search' => new \stdClass()],
+            default => null,
+        };
+    }
+
+    protected function normalizeParsedPayload(array $payload): array
+    {
+        array_walk_recursive($payload, function (&$value) {
+            if (! is_string($value)) {
+                return;
+            }
+
+            $value = preg_replace('/(?<!\\\\)\\\\([A-Za-z]+)/', '\\\\$1', $value) ?? $value;
+        });
+
+        return $payload;
     }
 }

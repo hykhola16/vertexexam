@@ -25,6 +25,7 @@
         @vite(['resources/css/app.css', 'resources/js/student-app.jsx'])
     </head>
     <body class="student-body">
-        <div id="student-app"></div>
+        @include('partials.admin-impersonation-banner')
+        <div id="student-app" @if (session('admin_impersonation.active')) class="pt-20" @endif></div>
     </body>
 </html>

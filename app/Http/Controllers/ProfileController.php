@@ -5,8 +5,6 @@ namespace App\Http\Controllers;
 use App\Http\Requests\ProfileUpdateRequest;
 use App\Services\AccountDeletionService;
 use App\Services\ProfileUpdateVerificationService;
-use App\Models\Exam;
-use App\Models\TaxonomyExam;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Redirect;
@@ -29,7 +27,10 @@ class ProfileController extends Controller
     /**
      * Update the user's profile information.
      */
-    public function update(ProfileUpdateRequest $request, ProfileUpdateVerificationService $profileUpdateVerificationService): RedirectResponse
+    public function update(
+        ProfileUpdateRequest $request,
+        ProfileUpdateVerificationService $profileUpdateVerificationService
+    ): RedirectResponse
     {
         $data = $request->validated();
 
@@ -39,20 +40,14 @@ class ProfileController extends Controller
                 ->withInput();
         }
 
-        if (array_key_exists('selected_exam_id', $data) && $data['selected_exam_id']) {
-            $selectedExamId = $data['selected_exam_id'];
-            $taxonomyExam = TaxonomyExam::query()->find($selectedExamId);
-            if ($taxonomyExam) {
-                $legacyExam = Exam::query()
-                    ->where('slug', $taxonomyExam->slug)
-                    ->orWhere('name', $taxonomyExam->name)
-                    ->first();
+        if (! $profileUpdateVerificationService->requiresOtp($request->user(), $data)) {
+            $profileUpdateVerificationService->applyDirectUpdate(
+                $request->user(),
+                $data,
+                $request->file('avatar')
+            );
 
-                $data['selected_exam_id'] = $legacyExam?->id
-                    ?: Exam::query()->find($selectedExamId)?->id;
-            } else {
-                $data['selected_exam_id'] = Exam::query()->find($selectedExamId)?->id;
-            }
+            return Redirect::route('profile.edit')->with('status', 'profile-updated');
         }
 
         $verification = $profileUpdateVerificationService->start(
@@ -78,12 +73,16 @@ class ProfileController extends Controller
             'otp' => ['required', 'digits:6'],
         ]);
 
-        $verification = $profileUpdateVerificationService->pendingForUser($request->user());
+        $verification = $profileUpdateVerificationService->forUserToken($request->user(), $data['verification_token']);
 
-        if (! $verification || $verification->public_token !== $data['verification_token']) {
+        if (! $verification) {
             return Redirect::route('profile.edit')->withErrors([
                 'otp' => 'This profile update session is no longer active. Start again.',
             ]);
+        }
+
+        if ($verification->status === 'verified') {
+            return Redirect::route('profile.edit')->with('status', 'profile-updated');
         }
 
         $profileUpdateVerificationService->verify($verification, $data['otp']);
@@ -97,9 +96,9 @@ class ProfileController extends Controller
             'verification_token' => ['required', 'string'],
         ]);
 
-        $verification = $profileUpdateVerificationService->pendingForUser($request->user());
+        $verification = $profileUpdateVerificationService->pendingForUserToken($request->user(), $data['verification_token']);
 
-        if (! $verification || $verification->public_token !== $data['verification_token']) {
+        if (! $verification) {
             return Redirect::route('profile.edit')->withErrors([
                 'otp' => 'This profile update session is no longer active. Start again.',
             ]);

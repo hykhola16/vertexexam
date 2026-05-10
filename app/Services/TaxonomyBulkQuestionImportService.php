@@ -20,20 +20,29 @@ class TaxonomyBulkQuestionImportService
      */
     public function import(string $jsonPayload, array $options = []): array
     {
-        $decoded = json_decode($jsonPayload, true);
+        $decoded = $this->decodeJsonRows($jsonPayload);
 
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            throw ValidationException::withMessages([
-                'json_payload' => 'The JSON is invalid: '.json_last_error_msg(),
-            ]);
-        }
+        return $this->importRows($decoded, $options);
+    }
 
-        if (! is_array($decoded) || array_is_list($decoded) === false) {
-            throw ValidationException::withMessages([
-                'json_payload' => 'Bulk question import expects a JSON array of question objects.',
-            ]);
-        }
+    /**
+     * @param  array<string, mixed>  $options
+     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null}
+     */
+    public function importCsv(string $csvPayload, array $options = []): array
+    {
+        $decoded = $this->decodeCsvRows($csvPayload);
 
+        return $this->importRows($decoded, $options);
+    }
+
+    /**
+     * @param  array<int, mixed>  $decoded
+     * @param  array<string, mixed>  $options
+     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null}
+     */
+    protected function importRows(array $decoded, array $options = []): array
+    {
         if ($decoded === []) {
             throw ValidationException::withMessages([
                 'json_payload' => 'Add at least one question object before importing.',
@@ -170,6 +179,89 @@ class TaxonomyBulkQuestionImportService
             'question_ids' => $questionIds,
             'mock_id' => $mockId,
         ];
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    protected function decodeJsonRows(string $jsonPayload): array
+    {
+        $decoded = json_decode($jsonPayload, true);
+
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The JSON is invalid: '.json_last_error_msg(),
+            ]);
+        }
+
+        if (! is_array($decoded) || array_is_list($decoded) === false) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'Bulk question import expects a JSON array of question objects.',
+            ]);
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    protected function decodeCsvRows(string $csvPayload): array
+    {
+        $csvPayload = preg_replace('/^\xEF\xBB\xBF/', '', $csvPayload) ?? $csvPayload;
+        $lines = preg_split("/\r\n|\n|\r/", $csvPayload) ?: [];
+        $lines = array_values(array_filter($lines, fn ($line) => trim((string) $line) !== ''));
+
+        if ($lines === []) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The CSV file is empty. Add at least one question row before importing.',
+            ]);
+        }
+
+        $headers = str_getcsv((string) array_shift($lines));
+        $headers = array_map(fn ($header) => trim((string) $header), $headers);
+
+        if ($headers === [] || count(array_filter($headers)) === 0) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The CSV header row is missing or invalid.',
+            ]);
+        }
+
+        $requiredHeaders = ['correct_option', 'category_slug', 'difficulty', 'source', 'is_active'];
+        $missingHeaders = array_values(array_diff($requiredHeaders, $headers));
+
+        if ($missingHeaders !== []) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The CSV is missing required columns: '.implode(', ', $missingHeaders),
+            ]);
+        }
+
+        $rows = [];
+
+        foreach ($lines as $index => $line) {
+            $values = str_getcsv($line);
+
+            if (count($values) > count($headers)) {
+                throw ValidationException::withMessages([
+                    'json_payload' => 'CSV row '.($index + 2).' has more values than the header columns.',
+                ]);
+            }
+
+            $values = array_pad($values, count($headers), null);
+            $row = [];
+
+            foreach ($headers as $columnIndex => $header) {
+                if ($header === '') {
+                    continue;
+                }
+
+                $row[$header] = $values[$columnIndex];
+            }
+
+            $rows[] = $row;
+        }
+
+        return $rows;
     }
 
     protected function normalizeLocalizedFields(array $row): array

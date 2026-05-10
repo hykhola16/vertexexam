@@ -613,7 +613,8 @@ class TaxonomyWorkspaceController extends Controller
     public function bulkQuestionsStore(Request $request, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
         $data = $request->validate([
-            'json_payload' => ['required', 'string'],
+            'json_payload' => ['nullable', 'string', 'required_without:payload_file'],
+            'payload_file' => ['nullable', 'file', 'required_without:json_payload', 'mimes:json,csv,txt'],
             'import_mode' => ['required', Rule::in(['questions_only', 'pyq_with_mock'])],
             'mock_title' => [
                 Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
@@ -651,7 +652,7 @@ class TaxonomyWorkspaceController extends Controller
 
         try {
             $createPyqMock = $data['import_mode'] === 'pyq_with_mock';
-            $result = $service->import($data['json_payload'], [
+            $options = [
                 'create_pyq_mock' => $createPyqMock,
                 'created_by' => $request->user()?->id,
                 'mock_title' => $data['mock_title'] ?? null,
@@ -661,13 +662,25 @@ class TaxonomyWorkspaceController extends Controller
                 'negative_mark' => isset($data['negative_mark']) ? (float) $data['negative_mark'] : null,
                 'unselected_penalty' => isset($data['unselected_penalty']) ? (float) $data['unselected_penalty'] : null,
                 'comment' => $data['comment'] ?? null,
-            ]);
+            ];
+
+            if ($request->hasFile('payload_file')) {
+                $file = $request->file('payload_file');
+                $extension = strtolower((string) $file?->getClientOriginalExtension());
+                $payload = (string) $file?->get();
+
+                $result = in_array($extension, ['csv', 'txt'], true)
+                    ? $service->importCsv($payload, $options)
+                    : $service->import($payload, $options);
+            } else {
+                $result = $service->import((string) ($data['json_payload'] ?? ''), $options);
+            }
         } catch (ValidationException $exception) {
             throw $exception;
         }
 
         $status = sprintf(
-            'Imported %d taxonomy-v2 questions into %d matched categories.',
+            'Imported %d taxonomy questions into %d matched categories.',
             $result['imported'],
             count($result['category_slugs'])
         );
@@ -808,6 +821,7 @@ class TaxonomyWorkspaceController extends Controller
             'mark_per_question' => ['required', 'numeric', 'min:0.01'],
             'negative_mark_enabled' => ['nullable', 'boolean'],
             'negative_mark' => ['nullable', 'numeric', 'min:0'],
+            'unselected_penalty' => ['required', 'numeric', 'min:0'],
             'order_mode' => ['required', Rule::in(['random', 'subject_ordered'])],
             'comment' => ['nullable', 'string'],
             'builder_state' => ['required', 'string'],
@@ -845,7 +859,7 @@ class TaxonomyWorkspaceController extends Controller
                 ['value' => 'topic', 'label' => 'Topic Mock', 'copy' => 'Topic-focused mock me ek hi subject lane aur uske andar sirf ek hi master topic allowed rahega.'],
             ],
             'exams' => $exams,
-            'builderTree' => $this->v2MockBuilderTree($exams),
+            'builderTree' => $this->mockBuilderTree($exams),
             'creationTimestamp' => optional($editingMock?->created_at)->format('d M Y, h:i A') ?: now()->format('d M Y, h:i A'),
             'orderModes' => [
                 [
@@ -870,6 +884,7 @@ class TaxonomyWorkspaceController extends Controller
                     'mark_per_question' => data_get($editingMock->summary_payload, 'mark_per_question', data_get($editingMock->meta, 'mark_per_question', 4)),
                     'negative_mark_enabled' => data_get($editingMock->summary_payload, 'negative_mark_enabled', data_get($editingMock->meta, 'negative_mark_enabled', true)),
                     'negative_mark' => data_get($editingMock->summary_payload, 'negative_mark', data_get($editingMock->meta, 'negative_mark', 1)),
+                    'unselected_penalty' => data_get($editingMock->summary_payload, 'unselected_penalty', data_get($editingMock->meta, 'unselected_penalty', 0)),
                     'order_mode' => $editingMock->order_mode,
                     'comment' => $editingMock->comment,
                     'builder_state' => $editingMock->builder_payload,
@@ -878,7 +893,7 @@ class TaxonomyWorkspaceController extends Controller
         ];
     }
 
-    protected function v2MockBuilderTree(Collection $exams): Collection
+    protected function mockBuilderTree(Collection $exams): Collection
     {
         $questionStats = TaxonomyQuestion::query()
             ->select('taxonomy_category_topic_id')

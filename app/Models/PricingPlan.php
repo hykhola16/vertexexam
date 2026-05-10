@@ -38,7 +38,7 @@ class PricingPlan extends Model
 
     public function exam(): BelongsTo
     {
-        return $this->belongsTo(Exam::class);
+        return $this->belongsTo(TaxonomyExam::class);
     }
 
     public function subscriptions(): HasMany

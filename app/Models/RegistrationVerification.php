@@ -48,6 +48,6 @@ class RegistrationVerification extends Model
 
     public function exam(): BelongsTo
     {
-        return $this->belongsTo(Exam::class, 'selected_exam_id');
+        return $this->belongsTo(TaxonomyExam::class, 'selected_exam_id');
     }
 }

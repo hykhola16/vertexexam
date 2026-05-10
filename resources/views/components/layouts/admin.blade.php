@@ -19,20 +19,16 @@
                 ->count();
             $items = [
                 ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
-                ['route' => 'admin.exams.index', 'active' => 'admin.exams.*|admin.subjects.*', 'label' => 'Legacy Exams (V1)'],
-                ['route' => 'admin.topics.index', 'active' => 'admin.topics.*', 'label' => 'Topics'],
-                ['route' => 'admin.questions.index', 'active' => 'admin.questions.*', 'label' => 'Question Bank'],
-                ['route' => 'admin.taxonomy.dashboard', 'active' => 'admin.taxonomy.*', 'label' => 'Taxonomy V2'],
-                ['route' => 'admin.taxonomy.exams.index', 'active' => 'admin.taxonomy.exams.*', 'label' => 'V2 Exams'],
-                ['route' => 'admin.taxonomy.subjects.index', 'active' => 'admin.taxonomy.subjects.*', 'label' => 'V2 Subjects'],
-                ['route' => 'admin.taxonomy.master-topics.index', 'active' => 'admin.taxonomy.master-topics.*', 'label' => 'V2 Master Topics'],
-                ['route' => 'admin.taxonomy.categories.index', 'active' => 'admin.taxonomy.categories.*', 'label' => 'V2 Category Topics'],
-                ['route' => 'admin.taxonomy.questions.index', 'active' => 'admin.taxonomy.questions.index|admin.taxonomy.questions.store|admin.taxonomy.questions.update|admin.taxonomy.questions.destroy', 'label' => 'V2 Questions'],
-                ['route' => 'admin.taxonomy.questions.bulk.index', 'active' => 'admin.taxonomy.questions.bulk.*', 'label' => 'V2 Bulk Questions'],
-                ['route' => 'admin.taxonomy.mocks.index', 'active' => 'admin.taxonomy.mocks.index|admin.taxonomy.mocks.edit|admin.taxonomy.mocks.store|admin.taxonomy.mocks.update', 'label' => 'V2 Mock Builder'],
-                ['route' => 'admin.taxonomy.mocks.registry', 'active' => 'admin.taxonomy.mocks.registry|admin.taxonomy.mocks.show', 'label' => 'V2 Mock List'],
+                ['route' => 'admin.taxonomy.dashboard', 'active' => 'admin.taxonomy.*', 'label' => 'Content Taxonomy'],
+                ['route' => 'admin.taxonomy.exams.index', 'active' => 'admin.taxonomy.exams.*|admin.exams.*|admin.subjects.*', 'label' => 'Exams'],
+                ['route' => 'admin.taxonomy.subjects.index', 'active' => 'admin.taxonomy.subjects.*', 'label' => 'Subjects'],
+                ['route' => 'admin.taxonomy.master-topics.index', 'active' => 'admin.taxonomy.master-topics.*|admin.topics.*', 'label' => 'Master Topics'],
+                ['route' => 'admin.taxonomy.categories.index', 'active' => 'admin.taxonomy.categories.*', 'label' => 'Category Topics'],
+                ['route' => 'admin.taxonomy.questions.index', 'active' => 'admin.taxonomy.questions.index|admin.taxonomy.questions.store|admin.taxonomy.questions.update|admin.taxonomy.questions.destroy|admin.questions.*', 'label' => 'Questions'],
+                ['route' => 'admin.taxonomy.questions.bulk.index', 'active' => 'admin.taxonomy.questions.bulk.*|admin.question-imports.*', 'label' => 'Bulk Questions'],
+                ['route' => 'admin.taxonomy.mocks.index', 'active' => 'admin.taxonomy.mocks.index|admin.taxonomy.mocks.edit|admin.taxonomy.mocks.store|admin.taxonomy.mocks.update|admin.mocks.*', 'label' => 'Mock Builder'],
+                ['route' => 'admin.taxonomy.mocks.registry', 'active' => 'admin.taxonomy.mocks.registry|admin.taxonomy.mocks.show', 'label' => 'Mock List'],
                 ['route' => 'admin.footer-section.index', 'active' => 'admin.footer-section.*', 'label' => 'Footer Section'],
-                ['route' => 'admin.question-imports.index', 'active' => 'admin.question-imports.*', 'label' => 'Bulk Question Upload'],
                 ['route' => 'admin.students.index', 'active' => 'admin.students.*', 'label' => 'Students'],
                 ['route' => 'admin.account-deletions.index', 'active' => 'admin.account-deletions.*', 'label' => 'Account Deletions', 'badge' => $pendingAccountDeletionCount > 0 ? $pendingAccountDeletionCount : null],
                 ['route' => 'admin.mail.index', 'active' => 'admin.mail.*', 'label' => 'Mail'],
@@ -148,5 +144,256 @@
                 {{ $slot }}
             </main>
         </div>
+        <script>
+            (() => {
+                const selector = 'select.admin-input:not([multiple]):not([size])';
+                const instances = new WeakMap();
+
+                const closeAll = (except = null) => {
+                    document.querySelectorAll('.admin-select--open').forEach((wrapper) => {
+                        if (wrapper !== except) {
+                            wrapper.classList.remove('admin-select--open');
+                            const menu = wrapper.querySelector('.admin-select__menu');
+                            const trigger = wrapper.querySelector('.admin-select__trigger');
+                            if (menu) {
+                                menu.hidden = true;
+                            }
+                            if (trigger) {
+                                trigger.setAttribute('aria-expanded', 'false');
+                            }
+                        }
+                    });
+                };
+
+                const enhanceSelect = (select) => {
+                    if (!(select instanceof HTMLSelectElement) || instances.has(select) || select.dataset.adminSelectIgnore === 'true') {
+                        return;
+                    }
+
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'admin-select';
+
+                    select.className
+                        .split(/\s+/)
+                        .filter((className) => className && className !== 'admin-input')
+                        .forEach((className) => wrapper.classList.add(className));
+
+                    select.parentNode.insertBefore(wrapper, select);
+                    wrapper.appendChild(select);
+                    select.classList.add('admin-select__native');
+                    select.tabIndex = -1;
+
+                    const trigger = document.createElement('button');
+                    trigger.type = 'button';
+                    trigger.className = 'admin-select__trigger';
+                    trigger.setAttribute('aria-haspopup', 'listbox');
+                    trigger.setAttribute('aria-expanded', 'false');
+
+                    const value = document.createElement('span');
+                    value.className = 'admin-select__value';
+
+                    const caret = document.createElement('span');
+                    caret.className = 'admin-select__caret';
+                    caret.innerHTML = '<svg viewBox="0 0 20 20" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7.5 5 5 5-5"></path></svg>';
+
+                    trigger.appendChild(value);
+                    trigger.appendChild(caret);
+
+                    const menu = document.createElement('div');
+                    menu.className = 'admin-select__menu';
+                    menu.hidden = true;
+                    menu.setAttribute('role', 'listbox');
+
+                    wrapper.appendChild(trigger);
+                    wrapper.appendChild(menu);
+
+                    const state = {
+                        select,
+                        wrapper,
+                        trigger,
+                        menu,
+                        value,
+                        optionButtons: [],
+                    };
+
+                    const updateValue = () => {
+                        const current = select.options[select.selectedIndex] ?? null;
+                        const label = current ? current.textContent.trim() : '';
+                        const isPlaceholder = !current || current.value === '';
+                        value.textContent = label || 'Select option';
+                        value.classList.toggle('admin-select__value--placeholder', isPlaceholder);
+                        trigger.disabled = select.disabled;
+                    };
+
+                    const syncSelection = () => {
+                        state.optionButtons.forEach((button) => {
+                            const selected = button.dataset.value === select.value;
+                            button.classList.toggle('admin-select__option--selected', selected);
+                            button.setAttribute('aria-selected', selected ? 'true' : 'false');
+                        });
+                        updateValue();
+                    };
+
+                    const buildOptions = () => {
+                        menu.innerHTML = '';
+                        state.optionButtons = [];
+
+                        Array.from(select.options).forEach((option) => {
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.className = 'admin-select__option';
+                            button.dataset.value = option.value;
+                            button.setAttribute('role', 'option');
+                            button.textContent = option.textContent.trim();
+                            button.disabled = option.disabled;
+
+                            button.addEventListener('click', () => {
+                                select.value = option.value;
+                                select.dispatchEvent(new Event('change', { bubbles: true }));
+                                closeAll();
+                                syncSelection();
+                                trigger.focus();
+                            });
+
+                            button.addEventListener('keydown', (event) => {
+                                if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'].includes(event.key)) {
+                                    return;
+                                }
+
+                                event.preventDefault();
+
+                                const enabled = state.optionButtons.filter((item) => !item.disabled);
+                                const currentIndex = enabled.indexOf(button);
+
+                                if (event.key === 'Escape') {
+                                    closeAll();
+                                    trigger.focus();
+                                    return;
+                                }
+
+                                let next = button;
+                                if (event.key === 'ArrowDown' && currentIndex < enabled.length - 1) {
+                                    next = enabled[currentIndex + 1];
+                                } else if (event.key === 'ArrowUp' && currentIndex > 0) {
+                                    next = enabled[currentIndex - 1];
+                                } else if (event.key === 'Home') {
+                                    next = enabled[0] ?? button;
+                                } else if (event.key === 'End') {
+                                    next = enabled.at(-1) ?? button;
+                                }
+
+                                next.focus();
+                            });
+
+                            menu.appendChild(button);
+                            state.optionButtons.push(button);
+                        });
+
+                        syncSelection();
+                    };
+
+                    const openMenu = () => {
+                        if (trigger.disabled) {
+                            return;
+                        }
+
+                        closeAll(wrapper);
+                        wrapper.classList.add('admin-select--open');
+                        menu.hidden = false;
+                        trigger.setAttribute('aria-expanded', 'true');
+
+                        const selected = state.optionButtons.find((button) => button.dataset.value === select.value && !button.disabled)
+                            ?? state.optionButtons.find((button) => !button.disabled);
+
+                        selected?.focus();
+                    };
+
+                    const toggleMenu = () => {
+                        if (wrapper.classList.contains('admin-select--open')) {
+                            closeAll();
+                        } else {
+                            openMenu();
+                        }
+                    };
+
+                    trigger.addEventListener('click', toggleMenu);
+                    trigger.addEventListener('keydown', (event) => {
+                        if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            openMenu();
+                        }
+                    });
+
+                    select.addEventListener('change', syncSelection);
+
+                    const observer = new MutationObserver(() => {
+                        buildOptions();
+                    });
+
+                    observer.observe(select, {
+                        childList: true,
+                        subtree: true,
+                        attributes: true,
+                    });
+
+                    const form = select.closest('form');
+                    if (form) {
+                        form.addEventListener('reset', () => {
+                            requestAnimationFrame(() => {
+                                syncSelection();
+                            });
+                        });
+                    }
+
+                    if (select.id && window.CSS?.escape) {
+                        document.querySelectorAll(`label[for="${window.CSS.escape(select.id)}"]`).forEach((label) => {
+                            label.addEventListener('click', (event) => {
+                                event.preventDefault();
+                                trigger.focus();
+                            });
+                        });
+                    }
+
+                    instances.set(select, { observer });
+                    buildOptions();
+                };
+
+                const scan = (root = document) => {
+                    root.querySelectorAll(selector).forEach(enhanceSelect);
+                };
+
+                document.addEventListener('click', (event) => {
+                    if (!(event.target instanceof Element) || !event.target.closest('.admin-select')) {
+                        closeAll();
+                    }
+                });
+
+                document.addEventListener('keydown', (event) => {
+                    if (event.key === 'Escape') {
+                        closeAll();
+                    }
+                });
+
+                scan();
+
+                const bodyObserver = new MutationObserver((mutations) => {
+                    mutations.forEach((mutation) => {
+                        mutation.addedNodes.forEach((node) => {
+                            if (node instanceof Element) {
+                                if (node.matches?.(selector)) {
+                                    enhanceSelect(node);
+                                }
+                                scan(node);
+                            }
+                        });
+                    });
+                });
+
+                bodyObserver.observe(document.body, {
+                    childList: true,
+                    subtree: true,
+                });
+            })();
+        </script>
     </body>
 </html>

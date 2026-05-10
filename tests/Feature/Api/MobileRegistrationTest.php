@@ -3,8 +3,8 @@
 namespace Tests\Feature\Api;
 
 use App\Mail\RegistrationOtpMail;
-use App\Models\Exam;
 use App\Models\RegistrationVerification;
+use App\Models\TaxonomyExam;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
@@ -79,13 +79,12 @@ class MobileRegistrationTest extends TestCase
         ]);
     }
 
-    protected function createExam(): Exam
+    protected function createExam(): TaxonomyExam
     {
-        return Exam::query()->create([
+        return TaxonomyExam::query()->create([
             'name' => 'SSC CGL',
             'slug' => 'ssc-cgl',
-            'code' => 'SSC-CGL',
-            'status' => 'active',
+            'is_active' => true,
         ]);
     }
 }

@@ -5,18 +5,14 @@ use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminMailController;
 use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\CommunityController as AdminCommunityController;
-use App\Http\Controllers\Admin\ExamController;
 use App\Http\Controllers\Admin\FooterSectionController;
 use App\Http\Controllers\Admin\PricingController;
-use App\Http\Controllers\Admin\QuestionController;
-use App\Http\Controllers\Admin\QuestionImportController;
 use App\Http\Controllers\Admin\ReferralController;
 use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Admin\SystemAlertSettingController;
 use App\Http\Controllers\Admin\SystemHealthController;
 use App\Http\Controllers\Admin\StudentController;
 use App\Http\Controllers\Admin\TaxonomyWorkspaceController;
-use App\Http\Controllers\Admin\TopicController;
 use App\Http\Controllers\Admin\ViniReviewQueueController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\LegalPageController;
@@ -25,6 +21,7 @@ use App\Http\Controllers\ReferralLandingController;
 use App\Http\Controllers\Student\StudentShellController;
 use App\Http\Controllers\UpgradeAccessController;
 use App\Services\FooterPageService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -58,7 +55,7 @@ Route::get('/admin', function () {
         : redirect()->route('student.app');
 })->name('admin.home');
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'touch-last-seen', 'impersonation.context'])->group(function () {
     Route::get('/dashboard', function () {
         return request()->user()?->isAdmin()
             ? redirect()->route('admin.dashboard')
@@ -76,14 +73,14 @@ Route::middleware('auth')->group(function () {
         ->name('student.app');
 });
 
-Route::prefix('student-api')->middleware(['force-json', 'auth'])->group(function () {
+Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen', 'impersonation.context'])->group(function () {
     Route::get('/bootstrap', [\App\Http\Controllers\Api\StudentApiController::class, 'bootstrap']);
-    Route::put('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'updateProfile']);
-    Route::post('/profile/verify', [\App\Http\Controllers\Api\StudentApiController::class, 'verifyProfileUpdate']);
-    Route::post('/profile/resend', [\App\Http\Controllers\Api\StudentApiController::class, 'resendProfileUpdateOtp'])->middleware('throttle:6,1');
-    Route::delete('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'destroyProfile'])->middleware('throttle:2,1');
-    Route::post('/profile/delete-request/withdraw', [\App\Http\Controllers\Api\StudentApiController::class, 'withdrawDeletionRequest'])->middleware('throttle:6,1');
-    Route::put('/password', [\App\Http\Controllers\Api\StudentApiController::class, 'updatePassword']);
+    Route::put('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'updateProfile'])->middleware('impersonation.protected');
+    Route::post('/profile/verify', [\App\Http\Controllers\Api\StudentApiController::class, 'verifyProfileUpdate'])->middleware('impersonation.protected');
+    Route::post('/profile/resend', [\App\Http\Controllers\Api\StudentApiController::class, 'resendProfileUpdateOtp'])->middleware(['throttle:6,1', 'impersonation.protected']);
+    Route::delete('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'destroyProfile'])->middleware(['throttle:2,1', 'impersonation.protected']);
+    Route::post('/profile/delete-request/withdraw', [\App\Http\Controllers\Api\StudentApiController::class, 'withdrawDeletionRequest'])->middleware(['throttle:6,1', 'impersonation.protected']);
+    Route::put('/password', [\App\Http\Controllers\Api\StudentApiController::class, 'updatePassword'])->middleware('impersonation.protected');
     Route::get('/doubts', [\App\Http\Controllers\Api\CommunityController::class, 'index']);
     Route::post('/doubt', [\App\Http\Controllers\Api\CommunityController::class, 'store']);
     Route::get('/doubt/{doubt}', [\App\Http\Controllers\Api\CommunityController::class, 'show']);
@@ -106,42 +103,42 @@ Route::prefix('student-api')->middleware(['force-json', 'auth'])->group(function
     Route::post('/mock-attempts/{mockAttempt}/resume', [\App\Http\Controllers\Api\MockAttemptController::class, 'resume']);
     Route::post('/mock-attempts/{mockAttempt}/violation', [\App\Http\Controllers\Api\MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [\App\Http\Controllers\Api\MockAttemptController::class, 'submit']);
-    Route::post('/v1/ai/chat', [\App\Http\Controllers\Api\ViniChatController::class, 'chat'])->middleware('throttle:vini-chat');
 });
 
 Route::post('/payments/cashfree/webhook', [BillingController::class, 'cashfreeWebhook'])->name('billing.cashfree.webhook');
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'touch-last-seen', 'impersonation.context'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
-    Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::post('/profile/verify', [ProfileController::class, 'verifyUpdate'])->name('profile.update.verify');
-    Route::post('/profile/resend', [ProfileController::class, 'resendUpdateOtp'])->name('profile.update.resend');
-    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
-    Route::post('/profile/delete-request/withdraw', [ProfileController::class, 'withdrawDeletionRequest'])->name('profile.deletion.withdraw');
+    Route::patch('/profile', [ProfileController::class, 'update'])->middleware('impersonation.protected')->name('profile.update');
+    Route::post('/profile/verify', [ProfileController::class, 'verifyUpdate'])->middleware('impersonation.protected')->name('profile.update.verify');
+    Route::post('/profile/resend', [ProfileController::class, 'resendUpdateOtp'])->middleware('impersonation.protected')->name('profile.update.resend');
+    Route::delete('/profile', [ProfileController::class, 'destroy'])->middleware('impersonation.protected')->name('profile.destroy');
+    Route::post('/profile/delete-request/withdraw', [ProfileController::class, 'withdrawDeletionRequest'])->middleware('impersonation.protected')->name('profile.deletion.withdraw');
+    Route::post('/admin/impersonation/leave', [StudentController::class, 'leaveImpersonation'])->name('admin.impersonation.leave');
 });
 
 Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/dashboard', AdminDashboardController::class)->name('dashboard');
-    Route::get('/exams', [ExamController::class, 'index'])->name('exams.index');
-    Route::post('/exams', [ExamController::class, 'store'])->name('exams.store');
-    Route::put('/exams/{exam}', [ExamController::class, 'update'])->name('exams.update');
-    Route::delete('/exams/{exam}', [ExamController::class, 'destroy'])->name('exams.destroy');
-    Route::post('/exams/{exam}/subjects', [ExamController::class, 'storeSubject'])->name('exams.subjects.store');
-    Route::put('/subjects/{subject}', [ExamController::class, 'updateSubject'])->name('subjects.update');
-    Route::delete('/subjects/{subject}', [ExamController::class, 'destroySubject'])->name('subjects.destroy');
-    Route::get('/topics', [TopicController::class, 'index'])->name('topics.index');
-    Route::post('/topics', [TopicController::class, 'store'])->name('topics.store');
-    Route::post('/topics/bulk', [TopicController::class, 'bulk'])->name('topics.bulk');
-    Route::post('/subjects/{subject}/topics', [TopicController::class, 'storeForSubject'])->name('subjects.topics.store');
-    Route::put('/topics/{topic}', [TopicController::class, 'update'])->name('topics.update');
-    Route::delete('/topics/{topic}', [TopicController::class, 'destroy'])->name('topics.destroy');
+    Route::get('/exams', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.index');
+    Route::post('/exams', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.store');
+    Route::put('/exams/{exam}', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.update');
+    Route::delete('/exams/{exam}', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.destroy');
+    Route::post('/exams/{exam}/subjects', fn () => redirect()->route('admin.taxonomy.subjects.index')->with('status', 'Subjects now live in the content taxonomy workspace.'))->name('exams.subjects.store');
+    Route::put('/subjects/{subject}', fn () => redirect()->route('admin.taxonomy.subjects.index')->with('status', 'Subjects now live in the content taxonomy workspace.'))->name('subjects.update');
+    Route::delete('/subjects/{subject}', fn () => redirect()->route('admin.taxonomy.subjects.index')->with('status', 'Subjects now live in the content taxonomy workspace.'))->name('subjects.destroy');
+    Route::get('/topics', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.index');
+    Route::post('/topics', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.store');
+    Route::post('/topics/bulk', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.bulk');
+    Route::post('/subjects/{subject}/topics', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('subjects.topics.store');
+    Route::put('/topics/{topic}', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.update');
+    Route::delete('/topics/{topic}', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.destroy');
 
-    Route::get('/questions', [QuestionController::class, 'index'])->name('questions.index');
-    Route::post('/questions', [QuestionController::class, 'store'])->name('questions.store');
-    Route::put('/questions/{question}', [QuestionController::class, 'update'])->name('questions.update');
-    Route::delete('/questions/{question}', [QuestionController::class, 'destroy'])->name('questions.destroy');
-    Route::post('/questions/bulk-status', [QuestionController::class, 'bulkStatus'])->name('questions.bulk-status');
-    Route::get('/questions/export', [QuestionController::class, 'export'])->name('questions.export');
+    Route::get('/questions', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.index');
+    Route::post('/questions', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.store');
+    Route::put('/questions/{question}', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.update');
+    Route::delete('/questions/{question}', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.destroy');
+    Route::post('/questions/bulk-status', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.bulk-status');
+    Route::get('/questions/export', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Question exports now live in the content taxonomy workspace.'))->name('questions.export');
     Route::get('/mocks', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.index');
     Route::get('/mocks/create', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.create');
     Route::post('/mocks', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.store');
@@ -149,13 +146,16 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::put('/mocks/{mockTest}', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.update');
     Route::post('/mocks/{mockTest}/duplicate', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.duplicate');
     Route::post('/mocks/{mockTest}/status', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.status');
-    Route::get('/question-imports', [QuestionImportController::class, 'index'])->name('question-imports.index');
-    Route::post('/question-imports/preview', [QuestionImportController::class, 'preview'])->name('question-imports.preview');
-    Route::post('/question-imports/{questionImportBatch}/commit', [QuestionImportController::class, 'commit'])->name('question-imports.commit');
+    Route::get('/question-imports', fn () => redirect()->route('admin.taxonomy.questions.bulk.index')->with('status', 'Bulk question import now lives in the content taxonomy workspace.'))->name('question-imports.index');
+    Route::post('/question-imports/preview', fn () => redirect()->route('admin.taxonomy.questions.bulk.index')->with('status', 'Bulk question import now lives in the content taxonomy workspace.'))->name('question-imports.preview');
+    Route::post('/question-imports/{questionImportBatch}/commit', fn () => redirect()->route('admin.taxonomy.questions.bulk.index')->with('status', 'Bulk question import now lives in the content taxonomy workspace.'))->name('question-imports.commit');
 
     Route::get('/students', [StudentController::class, 'index'])->name('students.index');
     Route::get('/students/{user}', [StudentController::class, 'show'])->name('students.show');
     Route::put('/students/{user}', [StudentController::class, 'update'])->name('students.update');
+    Route::post('/students/{user}/coins', [StudentController::class, 'adjustCoins'])->name('students.coins.adjust');
+    Route::post('/students/{user}/notes', [StudentController::class, 'storeNote'])->name('students.notes.store');
+    Route::post('/students/{user}/impersonate', [StudentController::class, 'impersonate'])->name('students.impersonate');
     Route::get('/account-deletions', [AccountDeletionRequestController::class, 'index'])->name('account-deletions.index');
 
     Route::get('/mail', [AdminMailController::class, 'index'])->name('mail.index');
@@ -180,7 +180,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
     Route::get('/referrals', [ReferralController::class, 'index'])->name('referrals.index');
 
-    Route::prefix('taxonomy-v2')->name('taxonomy.')->group(function () {
+    Route::prefix('taxonomy')->name('taxonomy.')->group(function () {
         Route::get('/', [TaxonomyWorkspaceController::class, 'dashboard'])->name('dashboard');
         Route::get('/mocks', [TaxonomyWorkspaceController::class, 'mocksIndex'])->name('mocks.index');
         Route::post('/mocks', [TaxonomyWorkspaceController::class, 'storeMock'])->name('mocks.store');
@@ -217,9 +217,20 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::post('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsStore'])->name('questions.bulk.store');
     });
 
+    Route::any('/taxonomy-v2/{path?}', function (Request $request, ?string $path = null) {
+        $target = '/admin/taxonomy'.($path ? '/'.$path : '');
+
+        if ($request->getQueryString()) {
+            $target .= '?'.$request->getQueryString();
+        }
+
+        return redirect($target);
+    })->where('path', '.*');
+
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
     Route::put('/settings/branding', [SettingsController::class, 'updateBranding'])->name('settings.branding.update');
     Route::put('/settings/ai', [SettingsController::class, 'updateAi'])->name('settings.ai.update');
+    Route::put('/settings/vini', [SettingsController::class, 'updateVini'])->name('settings.vini.update');
     Route::put('/settings/smtp', [SettingsController::class, 'updateSmtp'])->name('settings.smtp.update');
     Route::post('/settings/smtp/test-mail', [SettingsController::class, 'sendTestMail'])->name('settings.smtp.test-mail');
     Route::put('/settings/whatsapp', [SettingsController::class, 'updateWhatsapp'])->name('settings.whatsapp.update');

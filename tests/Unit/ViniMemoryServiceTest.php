@@ -2,8 +2,7 @@
 
 namespace Tests\Unit;
 
-use App\Models\User;
-use App\Services\Vini\MemoryService;
+use App\Services\Vini\ViniMemoryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -17,38 +16,40 @@ class ViniMemoryServiceTest extends TestCase
 
         config([
             'cache.default' => 'array',
-            'vini.memory.store' => 'array',
-            'vini.memory.max_messages' => 3,
+            'vini.memory.ttl' => 3600,
+            'vini.memory.max_tokens' => 30,
         ]);
     }
 
-    public function test_it_keeps_only_last_three_normalized_messages(): void
+    public function test_it_trims_old_turns_to_stay_within_token_limit(): void
     {
-        $user = User::factory()->create();
-        $service = app(MemoryService::class);
-        $memory = $service->load($user);
+        $service = app(ViniMemoryService::class);
+        $sessionId = 'trim-history-session';
 
-        $messages = [
-            ['raw' => 'Explain ratio', 'normalized' => 'explain ratio', 'tokens' => ['explain', 'ratio']],
-            ['raw' => 'Explain proportion', 'normalized' => 'explain proportion', 'tokens' => ['explain', 'proportion']],
-            ['raw' => 'Explain percentage', 'normalized' => 'explain percentage', 'tokens' => ['explain', 'percentage']],
-            ['raw' => 'Explain profit loss', 'normalized' => 'explain profit loss', 'tokens' => ['explain', 'profit', 'loss']],
-        ];
+        $service->addTurn($sessionId, 'first short message', 'first short reply');
+        $service->addTurn($sessionId, 'second short message', 'second short reply');
+        $service->addTurn($sessionId, str_repeat('thirdword ', 18), 'third reply');
 
-        foreach ($messages as $normalized) {
-            $memory = $service->remember($user, $memory, $normalized, 'exam_related', [
-                'source' => 'kb',
-                'reason_code' => 'knowledge_base_hit',
-                'meta' => ['title' => 'Math Topic'],
-            ], []);
-        }
+        $history = $service->getHistory($sessionId);
 
-        $stored = $service->load($user);
+        $this->assertIsArray($history);
+        $this->assertCount(1, $history);
+        $this->assertStringContainsString('thirdword', $history[0]['user']);
+    }
 
-        $this->assertSame([
-            'explain proportion',
-            'explain percentage',
-            'explain profit loss',
-        ], $stored['messages']);
+    public function test_it_truncates_a_single_oversized_turn(): void
+    {
+        $service = app(ViniMemoryService::class);
+        $sessionId = 'truncate-single-turn-session';
+        $longText = trim(str_repeat('explainthis ', 520));
+
+        $service->addTurn($sessionId, $longText, $longText, ['intent' => 'EXAM_SUBJECT']);
+
+        $history = $service->getHistory($sessionId);
+
+        $this->assertIsArray($history);
+        $this->assertCount(1, $history);
+        $this->assertStringEndsWith('...[truncated]', $history[0]['user']);
+        $this->assertStringEndsWith('...[truncated]', $history[0]['assistant']);
     }
 }

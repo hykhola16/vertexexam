@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Mail\RegistrationOtpMail;
-use App\Models\Exam;
 use App\Models\RegistrationVerification;
 use App\Models\User;
 use App\Services\WhatsApp\PhoneNumberFormatter;
@@ -26,15 +25,13 @@ class RegistrationVerificationService
         protected PhoneNumberFormatter $phoneNumberFormatter,
         protected PlatformSettingsService $platformSettings,
         protected WhatsAppManager $whatsAppManager,
+        protected ExamCatalogBridgeService $examCatalogBridge,
     ) {
     }
 
     public function activeExams()
     {
-        return Exam::query()
-            ->where('status', 'active')
-            ->orderBy('name')
-            ->get(['id', 'name']);
+        return $this->examCatalogBridge->activeExams();
     }
 
     public function start(array $data, ?RegistrationVerification $verification = null): array
@@ -69,7 +66,10 @@ class RegistrationVerificationService
             'phone' => $localPhone,
             'phone_country_code' => $countryCode,
             'normalized_phone' => $normalizedPhone,
-            'selected_exam_id' => $data['selected_exam_id'],
+            'selected_exam_id' => $this->examCatalogBridge->prepareStoredSelectedExamId(
+                $data['selected_exam_id'] ?? null,
+                'registration_verifications'
+            ),
             'referral_code' => $data['referral_code'] ?? null,
             'password_hash' => Hash::make((string) $data['password']),
             'terms_accepted_at' => now(),
@@ -77,6 +77,7 @@ class RegistrationVerificationService
             'status' => 'pending',
             'verified_at' => null,
         ]);
+        $this->setSelectedTaxonomyExamId($verification, $data['selected_exam_id'] ?? null);
         $this->ensureShortToken($verification);
 
         [$channel, $destination] = $this->dispatchOtp($verification);
@@ -145,7 +146,10 @@ class RegistrationVerificationService
                 'email' => $verification->email,
                 'phone' => $verification->phone,
                 'phone_country_code' => $verification->phone_country_code,
-                'selected_exam_id' => $verification->selected_exam_id,
+                'selected_exam_id' => $this->examCatalogBridge->prepareStoredSelectedExamId(
+                    $this->selectedTaxonomyExamId($verification) ?? $verification->selected_exam_id,
+                    'users'
+                ),
                 'referred_by_code' => $verification->referral_code,
                 'password' => $verification->password_hash,
             ]);
@@ -182,10 +186,19 @@ class RegistrationVerificationService
                 'email' => $verification->email,
                 'phone' => $verification->phone,
                 'country_code' => $verification->phone_country_code,
-                'selected_exam_id' => $verification->selected_exam_id,
+                'selected_exam_id' => $this->selectedTaxonomyExamId($verification),
                 'referral_code' => $verification->referral_code,
             ],
         ];
+    }
+
+    public function selectedTaxonomyExamId(RegistrationVerification $verification): ?int
+    {
+        $stored = data_get($verification->meta ?? [], 'selected_taxonomy_exam_id');
+
+        return $stored
+            ? $this->examCatalogBridge->resolveTaxonomyExamId($stored, false)
+            : $this->examCatalogBridge->resolveTaxonomyExamId($verification->selected_exam_id, false);
     }
 
     protected function dispatchOtp(RegistrationVerification $verification): array
@@ -328,5 +341,12 @@ class RegistrationVerificationService
     protected function shortToken(RegistrationVerification $verification): ?string
     {
         return data_get($verification->meta ?? [], 'short_token');
+    }
+
+    protected function setSelectedTaxonomyExamId(RegistrationVerification $verification, int|string|null $selectedExamId): void
+    {
+        $meta = (array) ($verification->meta ?? []);
+        $meta['selected_taxonomy_exam_id'] = $this->examCatalogBridge->resolveTaxonomyExamId($selectedExamId, false);
+        $verification->meta = $meta;
     }
 }

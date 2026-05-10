@@ -24,14 +24,14 @@ class ReadinessServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_it_stays_neutral_when_readiness_evidence_is_missing(): void
+    public function test_it_starts_at_zero_when_readiness_evidence_is_missing(): void
     {
         $user = User::factory()->create();
 
         $payload = app(ReadinessService::class)->calculate($user);
 
-        $this->assertSame(45.0, $payload['score']);
-        $this->assertSame('Developing', $payload['band']);
+        $this->assertSame(0.0, $payload['score']);
+        $this->assertSame('Foundation Mode', $payload['band']);
         $this->assertSame('Insufficient Data', $payload['confidence']);
         $this->assertContains('no_full_mock', $payload['confidence_reasons']);
     }
@@ -41,7 +41,7 @@ class ReadinessServiceTest extends TestCase
         ['legacyExam' => $legacyExam, 'taxonomyExam' => $taxonomyExam, 'questionsBySubject' => $questionsBySubject] = $this->createExamGraph();
 
         $user = User::factory()->create([
-            'selected_exam_id' => $legacyExam->id,
+            'selected_exam_id' => $taxonomyExam->id,
             'created_at' => now()->subDays(35),
         ]);
 
@@ -68,7 +68,7 @@ class ReadinessServiceTest extends TestCase
         ['legacyExam' => $legacyExam, 'taxonomyExam' => $taxonomyExam, 'questionsBySubject' => $questionsBySubject] = $this->createExamGraph();
 
         $user = User::factory()->create([
-            'selected_exam_id' => $legacyExam->id,
+            'selected_exam_id' => $taxonomyExam->id,
             'created_at' => now()->subDays(45),
         ]);
 
@@ -111,16 +111,20 @@ class ReadinessServiceTest extends TestCase
 
     protected function createExamGraph(): array
     {
+        $suffix = substr((string) str()->uuid(), 0, 8);
+        $examSlug = 'hssc-group-d-test-'.$suffix;
+        $examName = 'HSSC Group D Test '.$suffix;
+
         $legacyExam = Exam::query()->create([
-            'name' => 'HSSC Group D Test',
-            'slug' => 'hssc-group-d-test',
+            'name' => $examName,
+            'slug' => $examSlug,
             'code' => 'HSSC-GD-T',
             'status' => 'active',
         ]);
 
         $taxonomyExam = TaxonomyExam::query()->create([
-            'name' => 'HSSC Group D Test',
-            'slug' => 'hssc-group-d-test',
+            'name' => $examName,
+            'slug' => $examSlug,
             'is_active' => true,
         ]);
 

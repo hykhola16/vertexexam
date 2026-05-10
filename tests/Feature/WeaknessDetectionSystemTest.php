@@ -20,6 +20,8 @@ use App\Models\TaxonomyMockQuestion;
 use App\Models\TaxonomyQuestion as TaxonomyQuestionModel;
 use App\Models\TaxonomySubject;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
+use App\Models\TaxonomyUserCategoryProgress;
+use App\Models\TaxonomyUserMasterTopicWeakness;
 use App\Models\Topic;
 use App\Models\User;
 use App\Models\UserTopicGlobalWeakness;
@@ -84,7 +86,7 @@ class WeaknessDetectionSystemTest extends TestCase
         $this->assertSame(37.25, $topicAnalysis['Weakness']);
     }
 
-    public function test_submit_treats_unanswered_v2_question_as_unattempted_and_stores_analysis(): void
+    public function test_submit_treats_unanswered_taxonomy_questions_as_unattempted_and_stores_analysis(): void
     {
         [$user, $mock, $category] = $this->createTaxonomyBaseFixture();
 
@@ -126,6 +128,40 @@ class WeaknessDetectionSystemTest extends TestCase
         $this->assertArrayHasKey('categories', $submitted['analysis']);
         $this->assertArrayHasKey('masters', $submitted['analysis']);
         $this->assertArrayHasKey('ui', $submitted['analysis']);
+        $this->assertSame('Abhi attempt se clear picture nahi bani', data_get($submitted, 'analysis.ui.headline'));
+    }
+
+    public function test_taxonomy_result_hero_uses_strong_mock_headline_for_clean_high_accuracy_attempts(): void
+    {
+        [$user, $mock, $category] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
+
+        $questions = collect(range(1, 5))->map(fn () => $this->createTaxonomyQuestion($mock, $category, 'easy'));
+
+        $attempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'user_id' => $user->id,
+            'status' => 'in_progress',
+            'started_at' => now()->subMinutes(25),
+        ]);
+
+        foreach ($questions as $index => $question) {
+            TaxonomyMockAttemptAnswerModel::query()->create([
+                'taxonomy_mock_attempt_id' => $attempt->id,
+                'taxonomy_question_id' => $question->id,
+                'selected_option_key' => 'A',
+                'is_correct' => true,
+                'time_spent_seconds' => 30,
+                'position' => $index + 1,
+            ]);
+        }
+
+        $submitted = app(MockService::class)->submit($attempt->fresh());
+
+        $this->assertSame('submitted', $submitted['status']);
+        $this->assertSame(5, $submitted['correct_count']);
+        $this->assertSame(0, $submitted['wrong_count']);
+        $this->assertSame(0, $submitted['skipped_count']);
+        $this->assertSame('Bahut badhiya attempt tha', data_get($submitted, 'analysis.ui.headline'));
     }
 
     public function test_sectional_topic_mock_persists_category_performance_and_global_rows(): void
@@ -135,7 +171,7 @@ class WeaknessDetectionSystemTest extends TestCase
         $secondMaster = TaxonomyMasterTopic::query()->create([
             'taxonomy_subject_id' => $subject->id,
             'name' => 'Percentage',
-            'slug' => 'percentage-v2',
+            'slug' => 'percentage-taxonomy',
             'sort_order' => 2,
             'is_active' => true,
         ]);
@@ -143,7 +179,7 @@ class WeaknessDetectionSystemTest extends TestCase
         $secondCategory = TaxonomyCategoryTopic::query()->create([
             'taxonomy_master_topic_id' => $secondMaster->id,
             'name' => 'Basic Percentage',
-            'slug' => 'basic-percentage-v2',
+            'slug' => 'basic-percentage-taxonomy',
             'sort_order' => 1,
             'is_active' => true,
         ]);
@@ -202,7 +238,7 @@ class WeaknessDetectionSystemTest extends TestCase
         $this->assertTrue($globalRows->has($secondCategory->id));
     }
 
-    public function test_full_v2_mock_is_treated_as_full_for_global_context(): void
+    public function test_full_taxonomy_mock_is_treated_as_full_for_global_context(): void
     {
         [$user, $mock, $category] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
 
@@ -212,7 +248,7 @@ class WeaknessDetectionSystemTest extends TestCase
             'taxonomy_mock_id' => $mock->id,
             'user_id' => $user->id,
             'status' => 'in_progress',
-            'started_at' => now()->subMinutes(5),
+            'started_at' => now()->subMinutes(15),
         ]);
 
         TaxonomyMockAttemptAnswerModel::query()->create([
@@ -234,7 +270,7 @@ class WeaknessDetectionSystemTest extends TestCase
         ]);
     }
 
-    public function test_repeated_v2_attempts_refresh_category_performance_and_global_weakness(): void
+    public function test_repeated_taxonomy_attempts_refresh_category_performance_and_global_weakness(): void
     {
         [$user, $mock, $category] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
 
@@ -276,7 +312,7 @@ class WeaknessDetectionSystemTest extends TestCase
             'taxonomy_mock_id' => $mock->id,
             'user_id' => $user->id,
             'status' => 'in_progress',
-            'started_at' => now()->subMinutes(8),
+            'started_at' => now()->subMinutes(12),
         ]);
 
         TaxonomyMockAttemptAnswerModel::query()->create([
@@ -313,47 +349,17 @@ class WeaknessDetectionSystemTest extends TestCase
 
     public function test_coverage_gap_matches_the_spec_formula_example(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
 
-        foreach (range(1, 5) as $index) {
-            $higherTopic = Topic::create([
-                'subject_id' => $topic->subject_id,
-                'name' => 'Higher Weakness '.$index,
-                'slug' => 'higher-weakness-'.$index,
-            ]);
-
-            UserTopicGlobalWeakness::create([
-                'user_id' => $user->id,
-                'topic_id' => $higherTopic->id,
-                'global_weakness' => 80 + $index,
-                'normalized_weakness' => 80 + $index,
-                'evidence' => 0.5,
-                'recency' => 0.5,
-                'final_rank' => 40 + $index,
-                'last_practice_date' => now()->subDays(2),
-                'total_questions_practiced' => 10,
-                'total_questions_seen' => 10,
-                'observation_count' => 1,
-            ]);
+        foreach (range(1, 4) as $index) {
+            $this->createTaxonomyQuestion($mock, $category, 'medium');
         }
 
-        UserTopicGlobalWeakness::create([
-            'user_id' => $user->id,
-            'topic_id' => $topic->id,
-            'global_weakness' => 60,
-            'normalized_weakness' => 60,
-            'evidence' => 0.5,
-            'recency' => 0.5,
-            'final_rank' => 30,
-            'last_practice_date' => now()->subDays(14),
-            'total_questions_practiced' => 20,
-            'total_questions_seen' => 20,
-            'observation_count' => 2,
-        ]);
+        $this->seedTaxonomyCoverageRow($user, $category, 60, 30, 20, 20, now()->subDays(14));
+        $this->seedTaxonomyMasterWeakness($user, $master, 60);
 
         $coverage = app(CoverageGapService::class)->getCoverageGap($user);
-        $target = collect($coverage['ranked_topics'])->firstWhere('topic_id', $topic->id);
+        $target = collect($coverage['ranked_topics'])->firstWhere('topic_id', $category->id);
 
         $this->assertNotNull($target);
         $this->assertSame(14, $target['days_since']);
@@ -364,56 +370,33 @@ class WeaknessDetectionSystemTest extends TestCase
 
     public function test_coverage_gap_builds_a_twenty_question_pack_from_top_five_topics(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
 
-        $topics = collect([$topic]);
+        $categories = collect([['category' => $category, 'master' => $master]]);
         foreach (range(1, 4) as $index) {
-            $topics->push(Topic::create([
-                'subject_id' => $topic->subject_id,
-                'name' => 'Coverage Topic '.$index,
-                'slug' => 'coverage-topic-'.$index,
-            ]));
+            [$extraMaster, $extraCategory] = $this->createAdditionalTaxonomyCategory($subject, 'Coverage Topic '.$index);
+            $categories->push(['category' => $extraCategory, 'master' => $extraMaster]);
         }
 
-        $topics->values()->each(function (Topic $topicItem, int $index) use ($user) {
-            UserTopicGlobalWeakness::create([
-                'user_id' => $user->id,
-                'topic_id' => $topicItem->id,
-                'global_weakness' => 70 - ($index * 3),
-                'normalized_weakness' => 70 - ($index * 3),
-                'evidence' => 0.5,
-                'recency' => 0.5,
-                'final_rank' => 35 - $index,
-                'last_practice_date' => now()->subDays(12 + $index),
-                'total_questions_practiced' => 8 + $index,
-                'total_questions_seen' => 8 + $index,
-                'observation_count' => 1,
-            ]);
-
+        $categories->values()->each(function (array $item, int $index) use ($user, $mock) {
             foreach (range(1, 4) as $questionIndex) {
-                $question = Question::create([
-                    'exam_id' => $topicItem->subject->exam_id,
-                    'subject_id' => $topicItem->subject_id,
-                    'topic_id' => $topicItem->id,
-                    'question_type' => 'mcq',
-                    'difficulty' => 'medium',
-                    'language' => 'english',
-                    'question_text' => 'Coverage question '.$topicItem->id.'-'.$questionIndex,
-                    'is_active' => true,
-                ]);
-
-                QuestionOption::create([
-                    'question_id' => $question->id,
-                    'option_key' => 'A',
-                    'option_text' => 'Correct option',
-                    'is_correct' => true,
-                ]);
+                $this->createTaxonomyQuestion($mock, $item['category'], 'medium');
             }
+
+            $this->seedTaxonomyCoverageRow(
+                $user,
+                $item['category'],
+                70 - ($index * 3),
+                35 - $index,
+                8 + $index,
+                8 + $index,
+                now()->subDays(12 + $index)
+            );
+            $this->seedTaxonomyMasterWeakness($user, $item['master'], 70 - $index);
         });
 
-        $coverage = app(CoverageGapService::class)->getCoverageGap($user, $topic->subject_id);
-        $payload = app(CoverageGapService::class)->buildPracticePayload($user, $coverage, $topic->subject_id);
+        $coverage = app(CoverageGapService::class)->getCoverageGap($user, $subject->id);
+        $payload = app(CoverageGapService::class)->buildPracticePayload($user, $coverage, $subject->id);
 
         $this->assertNotNull($payload);
         $this->assertSame(20, $payload['question_count']);
@@ -423,79 +406,36 @@ class WeaknessDetectionSystemTest extends TestCase
 
     public function test_discovery_lane_prioritizes_never_practiced_topics_separately(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
+        [$practicedMaster, $practicedCategory] = $this->createAdditionalTaxonomyCategory($subject, 'Already Practiced');
 
-        $practicedTopic = Topic::create([
-            'subject_id' => $topic->subject_id,
-            'name' => 'Already Practiced',
-            'slug' => 'already-practiced',
-        ]);
-
-        $freshTopics = collect([$topic]);
-        foreach (range(1, 4) as $index) {
-            $freshTopics->push(Topic::create([
-                'subject_id' => $topic->subject_id,
-                'name' => 'Fresh Topic '.$index,
-                'slug' => 'fresh-topic-'.$index,
-            ]));
+        foreach (range(1, 4) as $questionIndex) {
+            $this->createTaxonomyQuestion($mock, $practicedCategory, 'medium');
         }
 
-        UserTopicGlobalWeakness::create([
-            'user_id' => $user->id,
-            'topic_id' => $practicedTopic->id,
-            'global_weakness' => 65,
-            'normalized_weakness' => 65,
-            'evidence' => 0.5,
-            'recency' => 0.5,
-            'final_rank' => 35,
-            'last_practice_date' => now()->subDays(3),
-            'total_questions_practiced' => 12,
-            'total_questions_seen' => 12,
-            'observation_count' => 1,
-        ]);
+        $this->seedTaxonomyCoverageRow($user, $practicedCategory, 65, 35, 12, 12, now()->subDays(3));
+        $this->seedTaxonomyMasterWeakness($user, $practicedMaster, 65);
 
-        $freshTopics->each(function (Topic $topicItem, int $index) use ($user) {
-            UserTopicGlobalWeakness::create([
-                'user_id' => $user->id,
-                'topic_id' => $topicItem->id,
-                'global_weakness' => 55 + $index,
-                'normalized_weakness' => 55 + $index,
-                'evidence' => 0.0,
-                'recency' => 0.0,
-                'final_rank' => 20,
-                'last_practice_date' => null,
-                'total_questions_practiced' => 0,
-                'total_questions_seen' => 0,
-                'observation_count' => 0,
-            ]);
+        $freshCategories = collect([['category' => $category, 'master' => $master]]);
+        foreach (range(1, 4) as $index) {
+            [$freshMaster, $freshCategory] = $this->createAdditionalTaxonomyCategory($subject, 'Fresh Topic '.$index);
+            $freshCategories->push(['category' => $freshCategory, 'master' => $freshMaster]);
+        }
 
+        $freshCategories->each(function (array $item, int $index) use ($mock, $user) {
             foreach (range(1, 4) as $questionIndex) {
-                $question = Question::create([
-                    'exam_id' => $topicItem->subject->exam_id,
-                    'subject_id' => $topicItem->subject_id,
-                    'topic_id' => $topicItem->id,
-                    'question_type' => 'mcq',
-                    'difficulty' => 'medium',
-                    'language' => 'english',
-                    'question_text' => 'Discovery question '.$topicItem->id.'-'.$questionIndex,
-                    'is_active' => true,
-                ]);
-
-                QuestionOption::create([
-                    'question_id' => $question->id,
-                    'option_key' => 'A',
-                    'option_text' => 'Correct option',
-                    'is_correct' => true,
-                ]);
+                $this->createTaxonomyQuestion($mock, $item['category'], 'medium');
             }
+
+            $this->seedTaxonomyCoverageRow($user, $item['category'], 55 + $index, 20, 0, 0, null);
+            $this->seedTaxonomyMasterWeakness($user, $item['master'], 55 + $index);
         });
 
-        $discovery = app(CoverageGapService::class)->getDiscoveryLane($user, $topic->subject_id);
-        $payload = app(CoverageGapService::class)->buildDiscoveryPayload($user, $discovery, $topic->subject_id);
+        $discovery = app(CoverageGapService::class)->getDiscoveryLane($user, $subject->id);
+        $payload = app(CoverageGapService::class)->buildDiscoveryPayload($user, $discovery, $subject->id);
 
         $this->assertNotEmpty($discovery['ranked_topics']);
-        $this->assertNull(collect($discovery['ranked_topics'])->firstWhere('topic_id', $practicedTopic->id));
+        $this->assertNull(collect($discovery['ranked_topics'])->firstWhere('topic_id', $practicedCategory->id));
         $this->assertNotNull($payload);
         $this->assertSame(20, $payload['question_count']);
         $this->assertCount(20, $payload['question_ids']);
@@ -504,92 +444,40 @@ class WeaknessDetectionSystemTest extends TestCase
 
     public function test_coverage_gap_excludes_lightly_practiced_topics_from_revision(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
-
-        UserTopicGlobalWeakness::create([
-            'user_id' => $user->id,
-            'topic_id' => $topic->id,
-            'global_weakness' => 62,
-            'normalized_weakness' => 62,
-            'evidence' => 0.2,
-            'recency' => 0.2,
-            'final_rank' => 18,
-            'last_practice_date' => now()->subDays(20),
-            'total_questions_practiced' => 1,
-            'total_questions_seen' => 1,
-            'observation_count' => 1,
-        ]);
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
 
         foreach (range(1, 3) as $questionIndex) {
-            $question = Question::create([
-                'exam_id' => $topic->subject->exam_id,
-                'subject_id' => $topic->subject_id,
-                'topic_id' => $topic->id,
-                'question_type' => 'mcq',
-                'difficulty' => 'medium',
-                'language' => 'english',
-                'question_text' => 'Lightly practiced topic question '.$questionIndex,
-                'is_active' => true,
-            ]);
-
-            QuestionOption::create([
-                'question_id' => $question->id,
-                'option_key' => 'A',
-                'option_text' => 'Correct option',
-                'is_correct' => true,
-            ]);
+            $this->createTaxonomyQuestion($mock, $category, 'medium');
         }
+
+        $this->seedTaxonomyCoverageRow($user, $category, 62, 18, 1, 1, now()->subDays(20));
+        $this->seedTaxonomyMasterWeakness($user, $master, 62);
 
         $coverage = app(CoverageGapService::class)->getCoverageGap($user);
         $discovery = app(CoverageGapService::class)->getDiscoveryLane($user);
 
-        $this->assertNull(collect($coverage['ranked_topics'])->firstWhere('topic_id', $topic->id));
-        $this->assertNotNull(collect($discovery['ranked_topics'])->firstWhere('topic_id', $topic->id));
+        $this->assertNull(collect($coverage['ranked_topics'])->firstWhere('topic_id', $category->id));
+        $this->assertNotNull(collect($discovery['ranked_topics'])->firstWhere('topic_id', $category->id));
     }
 
     public function test_coverage_gap_grace_days_reduce_recent_revision_priority(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
+        [$olderMaster, $olderCategory] = $this->createAdditionalTaxonomyCategory($subject, 'Older Revision Topic');
 
-        $olderTopic = Topic::create([
-            'subject_id' => $topic->subject_id,
-            'name' => 'Older Revision Topic',
-            'slug' => 'older-revision-topic',
-        ]);
+        foreach (range(1, 4) as $questionIndex) {
+            $this->createTaxonomyQuestion($mock, $category, 'medium');
+            $this->createTaxonomyQuestion($mock, $olderCategory, 'medium');
+        }
 
-        UserTopicGlobalWeakness::create([
-            'user_id' => $user->id,
-            'topic_id' => $topic->id,
-            'global_weakness' => 60,
-            'normalized_weakness' => 60,
-            'evidence' => 0.4,
-            'recency' => 0.4,
-            'final_rank' => 20,
-            'last_practice_date' => now()->subDays(2),
-            'total_questions_practiced' => 4,
-            'total_questions_seen' => 4,
-            'observation_count' => 1,
-        ]);
-
-        UserTopicGlobalWeakness::create([
-            'user_id' => $user->id,
-            'topic_id' => $olderTopic->id,
-            'global_weakness' => 58,
-            'normalized_weakness' => 58,
-            'evidence' => 0.4,
-            'recency' => 0.4,
-            'final_rank' => 20,
-            'last_practice_date' => now()->subDays(6),
-            'total_questions_practiced' => 4,
-            'total_questions_seen' => 4,
-            'observation_count' => 1,
-        ]);
+        $this->seedTaxonomyCoverageRow($user, $category, 60, 20, 4, 4, now()->subDay());
+        $this->seedTaxonomyCoverageRow($user, $olderCategory, 58, 20, 4, 4, now()->subDays(6));
+        $this->seedTaxonomyMasterWeakness($user, $master, 60);
+        $this->seedTaxonomyMasterWeakness($user, $olderMaster, 58);
 
         $coverage = app(CoverageGapService::class)->getCoverageGap($user);
-        $recent = collect($coverage['ranked_topics'])->firstWhere('topic_id', $topic->id);
-        $older = collect($coverage['ranked_topics'])->firstWhere('topic_id', $olderTopic->id);
+        $recent = collect($coverage['ranked_topics'])->firstWhere('topic_id', $category->id);
+        $older = collect($coverage['ranked_topics'])->firstWhere('topic_id', $olderCategory->id);
 
         $this->assertNull($recent);
         $this->assertNotNull($older);
@@ -597,117 +485,290 @@ class WeaknessDetectionSystemTest extends TestCase
 
     public function test_mentor_recommendation_uses_global_weakest_topic_with_four_questions(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
+        [$otherMaster, $otherCategory] = $this->createAdditionalTaxonomyCategory($subject, 'Other Topic');
 
-        $otherTopic = Topic::create([
-            'subject_id' => $topic->subject_id,
-            'name' => 'Other Topic',
-            'slug' => 'other-topic',
-        ]);
-
-        foreach ([$topic, $otherTopic] as $index => $topicItem) {
-            UserTopicGlobalWeakness::create([
-                'user_id' => $user->id,
-                'topic_id' => $topicItem->id,
-                'global_weakness' => $index === 0 ? 70 : 40,
-                'normalized_weakness' => $index === 0 ? 70 : 40,
-                'evidence' => 0.6,
-                'recency' => 0.6,
-                'final_rank' => $index === 0 ? 44 : 21,
-                'last_practice_date' => now()->subDays(8),
-                'total_questions_practiced' => 8,
-                'total_questions_seen' => 8,
-                'observation_count' => 1,
-            ]);
-
-            foreach (range(1, 4) as $questionIndex) {
-                $question = Question::create([
-                    'exam_id' => $topicItem->subject->exam_id,
-                    'subject_id' => $topicItem->subject_id,
-                    'topic_id' => $topicItem->id,
-                    'question_type' => 'mcq',
-                    'difficulty' => 'medium',
-                    'language' => 'english',
-                    'question_text' => 'Mentor weakest question '.$topicItem->id.'-'.$questionIndex,
-                    'is_active' => true,
-                ]);
-
-                QuestionOption::create([
-                    'question_id' => $question->id,
-                    'option_key' => 'A',
-                    'option_text' => 'Correct option',
-                    'is_correct' => true,
-                ]);
-            }
+        foreach (range(1, 4) as $questionIndex) {
+            $this->createTaxonomyQuestion($mock, $category, 'medium');
+            $this->createTaxonomyQuestion($mock, $otherCategory, 'medium');
         }
+
+        $this->seedTaxonomyCoverageRow($user, $category, 70, 44, 8, 10, now()->subDays(8));
+        $this->seedTaxonomyCoverageRow($user, $otherCategory, 40, 21, 8, 10, now()->subDays(8));
+        $this->seedTaxonomyMasterWeakness($user, $master, 70);
+        $this->seedTaxonomyMasterWeakness($user, $otherMaster, 40);
 
         $recommendation = app(MentorPracticeService::class)->weakestTopicRecommendation($user);
 
-        $this->assertSame($topic->id, $recommendation['topic']->topic_id);
+        $this->assertSame($master->id, $recommendation['topic']->taxonomy_master_topic_id);
         $this->assertNotNull($recommendation['payload']);
         $this->assertSame(4, $recommendation['payload']['question_count']);
         $this->assertCount(4, $recommendation['payload']['question_ids']);
-        $this->assertSame($topic->id, $recommendation['payload']['topic_id']);
+        $this->assertSame($master->id, $recommendation['payload']['topic_id']);
     }
 
     public function test_full_improvement_set_uses_four_coverage_and_six_weak_topic_slots(): void
     {
-        [$user, , $topic] = $this->createBaseFixture();
-        $user->update(['selected_exam_id' => $topic->subject->exam_id]);
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
+        $user->update([
+            'plan_type' => 'premium',
+            'premium_ends_at' => now()->addDays(10),
+        ]);
 
-        $topics = collect([$topic]);
+        $categories = collect([['category' => $category, 'master' => $master]]);
         foreach (range(1, 9) as $index) {
-            $topics->push(Topic::create([
-                'subject_id' => $topic->subject_id,
-                'name' => 'Mentor Mix '.$index,
-                'slug' => 'mentor-mix-'.$index,
-            ]));
+            [$extraMaster, $extraCategory] = $this->createAdditionalTaxonomyCategory($subject, 'Mentor Mix '.$index);
+            $categories->push(['category' => $extraCategory, 'master' => $extraMaster]);
         }
 
-        $topics->values()->each(function (Topic $topicItem, int $index) use ($user) {
-            UserTopicGlobalWeakness::create([
-                'user_id' => $user->id,
-                'topic_id' => $topicItem->id,
-                'global_weakness' => 80 - $index,
-                'normalized_weakness' => 80 - $index,
-                'evidence' => 0.5,
-                'recency' => 0.5,
-                'final_rank' => 50 - $index,
-                'last_practice_date' => now()->subDays(12 + $index),
-                'total_questions_practiced' => 8,
-                'total_questions_seen' => 8,
-                'observation_count' => 1,
-            ]);
-
+        $categories->values()->each(function (array $item, int $index) use ($mock, $user) {
             foreach (range(1, 3) as $questionIndex) {
-                $question = Question::create([
-                    'exam_id' => $topicItem->subject->exam_id,
-                    'subject_id' => $topicItem->subject_id,
-                    'topic_id' => $topicItem->id,
-                    'question_type' => 'mcq',
-                    'difficulty' => 'medium',
-                    'language' => 'english',
-                    'question_text' => 'Mentor mix question '.$topicItem->id.'-'.$questionIndex,
-                    'is_active' => true,
-                ]);
-
-                QuestionOption::create([
-                    'question_id' => $question->id,
-                    'option_key' => 'A',
-                    'option_text' => 'Correct option',
-                    'is_correct' => true,
-                ]);
+                $this->createTaxonomyQuestion($mock, $item['category'], 'medium');
             }
+
+            $this->seedTaxonomyCoverageRow(
+                $user,
+                $item['category'],
+                80 - $index,
+                50 - $index,
+                8,
+                10,
+                now()->subDays(12 + $index)
+            );
+            $this->seedTaxonomyMasterWeakness($user, $item['master'], 80 - $index);
         });
 
-        $improvement = app(MentorPracticeService::class)->fullImprovementSet($user, $topic->subject_id);
+        $improvement = app(MentorPracticeService::class)->fullImprovementSet($user, $subject->id);
 
         $this->assertNotNull($improvement['payload']);
-        $this->assertSame(10, $improvement['payload']['question_count']);
-        $this->assertCount(10, $improvement['payload']['question_ids']);
+        $this->assertSame(12, $improvement['payload']['question_count']);
+        $this->assertCount(12, $improvement['payload']['question_ids']);
         $this->assertCount(4, $improvement['coverage_topics']);
-        $this->assertCount(6, $improvement['weak_topics']);
+        $this->assertCount(4, $improvement['weak_topics']);
+    }
+
+    public function test_taxonomy_analysis_computes_strong_index_for_stable_high_accuracy_master_topics(): void
+    {
+        [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
+        [$weakMaster, $weakCategory] = $this->createAdditionalTaxonomyCategory($subject, 'Weak Topic');
+
+        $strongQuestions = collect([
+            $this->createTaxonomyQuestion($mock, $category, 'medium'),
+            $this->createTaxonomyQuestion($mock, $category, 'medium'),
+            $this->createTaxonomyQuestion($mock, $category, 'hard'),
+        ]);
+
+        $weakQuestions = collect([
+            $this->createTaxonomyQuestion($mock, $weakCategory, 'easy'),
+            $this->createTaxonomyQuestion($mock, $weakCategory, 'easy'),
+            $this->createTaxonomyQuestion($mock, $weakCategory, 'medium'),
+        ]);
+
+        $attempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'user_id' => $user->id,
+            'status' => 'in_progress',
+            'started_at' => now()->subMinutes(18),
+        ]);
+
+        foreach ($strongQuestions as $index => $question) {
+            TaxonomyMockAttemptAnswerModel::query()->create([
+                'taxonomy_mock_attempt_id' => $attempt->id,
+                'taxonomy_question_id' => $question->id,
+                'selected_option_key' => 'A',
+                'is_correct' => true,
+                'time_spent_seconds' => 65 + $index,
+                'position' => $index + 1,
+            ]);
+        }
+
+        foreach ($weakQuestions as $index => $question) {
+            TaxonomyMockAttemptAnswerModel::query()->create([
+                'taxonomy_mock_attempt_id' => $attempt->id,
+                'taxonomy_question_id' => $question->id,
+                'selected_option_key' => 'B',
+                'is_correct' => false,
+                'time_spent_seconds' => 14 + $index,
+                'position' => $strongQuestions->count() + $index + 1,
+            ]);
+        }
+
+        $submitted = app(MockService::class)->submit($attempt->fresh());
+        $masters = collect($submitted['analysis']['masters']);
+        $strongMaster = $masters->firstWhere('master_topic_id', $master->id);
+        $weakMasterRow = $masters->firstWhere('master_topic_id', $weakMaster->id);
+
+        $this->assertNotNull($strongMaster);
+        $this->assertNotNull($weakMasterRow);
+        $this->assertGreaterThan(0, (float) ($strongMaster['strong_index'] ?? 0));
+        $this->assertSame([], $strongMaster['strong_reasons'] ?? []);
+        $this->assertGreaterThan(0, (float) ($strongMaster['emerging_strong_index'] ?? 0));
+        $this->assertSame(0.0, (float) ($weakMasterRow['strong_index'] ?? 0));
+
+        $persistedStrong = TaxonomyUserMasterTopicWeakness::query()
+            ->where('user_id', $user->id)
+            ->where('taxonomy_master_topic_id', $master->id)
+            ->first();
+
+        $persistedWeak = TaxonomyUserMasterTopicWeakness::query()
+            ->where('user_id', $user->id)
+            ->where('taxonomy_master_topic_id', $weakMaster->id)
+            ->first();
+
+        $this->assertNotNull($persistedStrong);
+        $this->assertNotNull($persistedWeak);
+        $this->assertGreaterThan(0, (float) data_get($persistedStrong?->meta, 'strong_index', 0));
+        $this->assertSame(0.0, (float) data_get($persistedWeak?->meta, 'strong_index', 0));
+    }
+
+    public function test_taxonomy_strong_index_stays_zero_when_topic_evidence_is_too_low(): void
+    {
+        [$user, $mock, $category] = $this->createTaxonomyBaseFixture(['mock_type' => 'subject']);
+
+        $question = $this->createTaxonomyQuestion($mock, $category, 'medium');
+
+        $attempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'user_id' => $user->id,
+            'status' => 'in_progress',
+            'started_at' => now()->subMinutes(8),
+        ]);
+
+        TaxonomyMockAttemptAnswerModel::query()->create([
+            'taxonomy_mock_attempt_id' => $attempt->id,
+            'taxonomy_question_id' => $question->id,
+            'selected_option_key' => 'A',
+            'is_correct' => true,
+            'time_spent_seconds' => 72,
+            'position' => 1,
+        ]);
+
+        $submitted = app(MockService::class)->submit($attempt->fresh());
+        $master = collect($submitted['analysis']['masters'])->first();
+
+        $this->assertNotNull($master);
+        $this->assertSame(0.0, (float) ($master['strong_index'] ?? 0));
+        $this->assertContains('low_question_volume', $master['strong_reasons'] ?? []);
+        $this->assertSame([], data_get($submitted, 'analysis.ui.strong_topics', []));
+    }
+
+    public function test_taxonomy_analysis_falls_back_to_emerging_strength_when_confirmed_topics_are_unavailable(): void
+    {
+        [$user, $mock, $category] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
+
+        $questions = collect([
+            $this->createTaxonomyQuestion($mock, $category, 'medium'),
+            $this->createTaxonomyQuestion($mock, $category, 'medium'),
+            $this->createTaxonomyQuestion($mock, $category, 'hard'),
+        ]);
+
+        $attempt = TaxonomyMockAttemptModel::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'user_id' => $user->id,
+            'status' => 'in_progress',
+            'started_at' => now()->subMinutes(16),
+        ]);
+
+        foreach ($questions as $index => $question) {
+            TaxonomyMockAttemptAnswerModel::query()->create([
+                'taxonomy_mock_attempt_id' => $attempt->id,
+                'taxonomy_question_id' => $question->id,
+                'selected_option_key' => $index < 2 ? 'A' : null,
+                'is_correct' => $index < 2,
+                'time_spent_seconds' => 70 + $index,
+                'position' => $index + 1,
+            ]);
+        }
+
+        $submitted = app(MockService::class)->submit($attempt->fresh());
+        $master = collect($submitted['analysis']['masters'])->first();
+
+        $this->assertNotNull($master);
+        $this->assertSame(0.0, (float) ($master['strong_index'] ?? 0));
+        $this->assertGreaterThan(0, (float) ($master['emerging_strong_index'] ?? 0));
+        $this->assertContains('high_skip_ratio', $master['strong_reasons'] ?? []);
+        $this->assertSame('emerging', data_get($submitted, 'analysis.ui.strong_topics.0.strength_tier'));
+    }
+
+    protected function createAdditionalTaxonomyCategory(TaxonomySubject $subject, string $name): array
+    {
+        $slug = Str::slug($name).'-'.Str::lower(Str::random(6));
+
+        $master = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => $name,
+            'slug' => $slug,
+            'sort_order' => TaxonomyMasterTopic::query()->where('taxonomy_subject_id', $subject->id)->count() + 1,
+            'is_active' => true,
+        ]);
+
+        $category = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $master->id,
+            'name' => $name.' Category',
+            'slug' => $slug.'-category',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        return [$master, $category];
+    }
+
+    protected function seedTaxonomyCoverageRow(
+        User $user,
+        TaxonomyCategoryTopic $category,
+        float $weakness,
+        float $finalRank,
+        int $practiced,
+        int $seen,
+        ?\Illuminate\Support\Carbon $lastPracticeDate
+    ): void {
+        TaxonomyUserCategoryProgress::query()->updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'taxonomy_category_topic_id' => $category->id,
+            ],
+            [
+                'mock_questions_practiced' => $practiced,
+                'practice_questions_practiced' => 0,
+                'total_questions_practiced' => $practiced,
+                'last_practice_date' => $lastPracticeDate,
+            ]
+        );
+
+        TaxonomyUserCategoryGlobalWeakness::query()->updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'taxonomy_category_topic_id' => $category->id,
+            ],
+            [
+                'global_weakness' => $weakness,
+                'normalized_weakness' => $weakness,
+                'evidence' => 0.5,
+                'recency' => 0.5,
+                'final_rank' => $finalRank,
+                'total_questions_seen' => $seen,
+                'observation_count' => $seen > 0 ? 1 : 0,
+                'meta' => [],
+            ]
+        );
+    }
+
+    protected function seedTaxonomyMasterWeakness(User $user, TaxonomyMasterTopic $master, float $weaknessIndex): void
+    {
+        TaxonomyUserMasterTopicWeakness::query()->updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'taxonomy_master_topic_id' => $master->id,
+            ],
+            [
+                'taxonomy_subject_id' => $master->taxonomy_subject_id,
+                'weakness_index' => $weaknessIndex,
+                'touched_categories_count' => 1,
+                'total_categories_count' => 1,
+                'coverage_ratio' => 1.0,
+                'meta' => [],
+            ]
+        );
     }
 
     protected function createBaseFixture(): array
@@ -808,14 +869,14 @@ class WeaknessDetectionSystemTest extends TestCase
         $subject = TaxonomySubject::query()->create([
             'taxonomy_exam_id' => $exam->id,
             'name' => 'Mathematics',
-            'slug' => 'mathematics-v2',
+            'slug' => 'mathematics-taxonomy',
             'is_active' => true,
         ]);
 
         $master = TaxonomyMasterTopic::query()->create([
             'taxonomy_subject_id' => $subject->id,
             'name' => 'Profit and Loss',
-            'slug' => 'profit-and-loss-v2',
+            'slug' => 'profit-and-loss-taxonomy',
             'sort_order' => 1,
             'is_active' => true,
         ]);
@@ -823,15 +884,15 @@ class WeaknessDetectionSystemTest extends TestCase
         $category = TaxonomyCategoryTopic::query()->create([
             'taxonomy_master_topic_id' => $master->id,
             'name' => 'Basic Profit and Loss',
-            'slug' => 'basic-profit-loss-v2',
+            'slug' => 'basic-profit-loss-taxonomy',
             'sort_order' => 1,
             'is_active' => true,
         ]);
 
         $mock = TaxonomyMockModel::query()->create([
             'taxonomy_exam_id' => $exam->id,
-            'name' => $mockOverrides['name'] ?? 'V2 Mock',
-            'slug' => ($mockOverrides['slug'] ?? 'v2-mock').'-'.Str::uuid(),
+            'name' => $mockOverrides['name'] ?? 'Taxonomy Mock',
+            'slug' => ($mockOverrides['slug'] ?? 'taxonomy-mock').'-'.Str::uuid(),
             'mock_type' => $mockOverrides['mock_type'] ?? 'full',
             'total_questions' => 0,
             'duration_minutes' => 30,

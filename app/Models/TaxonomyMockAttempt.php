@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Mocks\MockExamRules;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,6 +30,7 @@ class TaxonomyMockAttempt extends Model
         'total_paused_seconds',
         'violation_count',
         'analysis',
+        'insight_tracking',
     ];
 
     protected $appends = [
@@ -48,6 +50,7 @@ class TaxonomyMockAttempt extends Model
             'paused_at' => 'datetime',
             'submitted_at' => 'datetime',
             'analysis' => 'array',
+            'insight_tracking' => 'array',
         ];
     }
 
@@ -101,13 +104,13 @@ class TaxonomyMockAttempt extends Model
             'title' => $this->mockTest?->name,
             'exam' => $this->mockTest?->exam?->name,
             'question_count' => (int) ($this->mockTest?->total_questions ?? $this->answers()->count()),
-            'options_per_question' => 4,
+            'options_per_question' => (int) ($meta['options_per_question'] ?? MockExamRules::OPTIONS_PER_QUESTION),
             'duration_minutes' => (int) ($this->mockTest?->duration_minutes ?? 0),
-            'mark_per_question' => (float) ($meta['mark_per_question'] ?? 4),
-            'negative_mark' => (float) ($meta['negative_mark'] ?? 1),
-            'negative_mark_enabled' => (bool) ($meta['negative_mark_enabled'] ?? true),
-            'unselected_penalty' => (float) ($meta['unselected_penalty'] ?? 0),
-            'scoring_rule' => (string) ($meta['scoring_rule'] ?? 'standard'),
+            'mark_per_question' => (float) ($meta['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION),
+            'negative_mark' => (float) ($meta['negative_mark'] ?? MockExamRules::NEGATIVE_MARK),
+            'negative_mark_enabled' => (bool) ($meta['negative_mark_enabled'] ?? MockExamRules::NEGATIVE_MARK_ENABLED),
+            'unselected_penalty' => (float) ($meta['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY),
+            'scoring_rule' => (string) ($meta['scoring_rule'] ?? MockExamRules::SCORING_RULE),
         ];
     }
 

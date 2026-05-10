@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Exam;
 use App\Models\ReadinessSnapshot;
 use App\Models\TaxonomyExam;
 use App\Models\TaxonomyMasterTopic;
@@ -18,9 +17,14 @@ use Illuminate\Support\Facades\DB;
 
 class ReadinessService
 {
+    public function __construct(
+        protected ExamCatalogBridgeService $examCatalogBridge,
+    ) {
+    }
+
     protected const UR_BENCHMARK = 75.0;
 
-    protected const NEUTRAL_BASELINE = 45.0;
+    protected const NEUTRAL_BASELINE = 0.0;
 
     protected const MAX_READINESS = 97.0;
 
@@ -50,7 +54,13 @@ class ReadinessService
             ($revisionSnapshot['score'] * 0.11) +
             ($coverageComposite * 0.10);
 
-        $evidenceScore = ($mockCount * 2.0) + min(2.0, $totalPracticeQuestions / 200);
+        $evidenceScore =
+            ($mockCount * 6.0) +
+            min(4.0, $totalPracticeQuestions / 100) +
+            min(2.0, $recentAccuracySnapshot['attempts'] / 50) +
+            min(1.5, $revisionSnapshot['attempts'] / 10) +
+            min(1.5, $coverageSnapshot['covered_topics'] / 3);
+
         $shrinkWeight = $evidenceScore / ($evidenceScore + self::SHRINK_FACTOR);
         $adjustedReadiness = self::NEUTRAL_BASELINE + (($rawReadiness - self::NEUTRAL_BASELINE) * $shrinkWeight);
         $readiness = round($this->clamp($adjustedReadiness, 0, self::MAX_READINESS), 1);
@@ -126,10 +136,16 @@ class ReadinessService
             ],
         ];
 
+        $storedExamId = $this->examCatalogBridge->prepareStoredSelectedExamId(
+            $selectedTaxonomyExamId,
+            'readiness_snapshots',
+            'exam_id'
+        );
+
         ReadinessSnapshot::updateOrCreate(
             [
                 'user_id' => $user->id,
-                'exam_id' => $user->selected_exam_id,
+                'exam_id' => $storedExamId,
             ],
             [
                 'readiness_score' => $readiness,
@@ -628,30 +644,8 @@ class ReadinessService
             return TaxonomyExam::query()->where('is_active', true)->value('id');
         }
 
-        $legacyExam = Exam::query()->find((int) $user->selected_exam_id);
-        if ($legacyExam) {
-            $slugMatch = TaxonomyExam::query()
-                ->where('is_active', true)
-                ->where('slug', $legacyExam->slug)
-                ->value('id');
-            if ($slugMatch) {
-                return (int) $slugMatch;
-            }
-
-            $nameMatch = TaxonomyExam::query()
-                ->where('is_active', true)
-                ->get(['id', 'name'])
-                ->first(fn (TaxonomyExam $exam) => strcasecmp(trim($exam->name), trim((string) $legacyExam->name)) === 0);
-            if ($nameMatch) {
-                return (int) $nameMatch->id;
-            }
-        }
-
-        $taxonomyExam = TaxonomyExam::query()
-            ->where('is_active', true)
-            ->find((int) $user->selected_exam_id);
-
-        return $taxonomyExam?->id ?: TaxonomyExam::query()->where('is_active', true)->value('id');
+        return $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id)
+            ?: TaxonomyExam::query()->where('is_active', true)->value('id');
     }
 
     protected function readinessBand(float $score): string

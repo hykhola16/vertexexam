@@ -214,8 +214,8 @@ export async function registerMockViolation(mockAttemptId) {
     return data;
 }
 
-export async function submitMock(mockAttemptId) {
-    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/submit`);
+export async function submitMock(mockAttemptId, payload = {}) {
+    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/submit`, payload);
     return data;
 }
 

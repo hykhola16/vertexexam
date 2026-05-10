@@ -18,7 +18,7 @@ class GenerateViniTestQueries extends Command
             ['query' => 'pital ki nagri kise kahte hn', 'intent' => 'EXAM_SUBJECT', 'grounding' => false, 'language' => 'hinglish', 'tags' => ['sample']],
             ['query' => 'Haryana me panipat ladayi kab huyi thi', 'intent' => 'EXAM_SUBJECT', 'grounding' => false, 'language' => 'hinglish', 'tags' => ['sample']],
             ['query' => 'ipl kon jitega', 'intent' => 'OFF_TOPIC', 'grounding' => false, 'language' => 'hinglish', 'tags' => ['sample']],
-            ['query' => 'meri weakness btao', 'intent' => 'PERSONALIZED_STUDY', 'grounding' => false, 'language' => 'hinglish', 'tags' => ['sample']],
+            ['query' => 'meri weakness btao', 'intent' => 'EXAM_SUBJECT', 'grounding' => false, 'language' => 'hinglish', 'tags' => ['sample', 'personalized']],
             ['query' => 'latest current affairs btao', 'intent' => 'CURRENT_AFFAIRS', 'grounding' => true, 'language' => 'hinglish', 'tags' => ['sample']],
             ['query' => 'mock test kaise dena hai', 'intent' => 'APP_FEATURE', 'grounding' => false, 'language' => 'hinglish', 'tags' => ['sample']],
         ];
@@ -35,12 +35,13 @@ class GenerateViniTestQueries extends Command
         while ($rows->count() < 500) {
             foreach ($templates as $intent => $queries) {
                 foreach ($queries as $query) {
+                    $expectedIntent = $intent === 'PERSONALIZED_STUDY' ? 'EXAM_SUBJECT' : $intent;
                     $rows->push([
                         'query' => $query,
-                        'intent' => $intent,
+                        'intent' => $expectedIntent,
                         'grounding' => $intent === 'CURRENT_AFFAIRS',
                         'language' => 'hinglish',
-                        'tags' => ['generated'],
+                        'tags' => $intent === 'PERSONALIZED_STUDY' ? ['generated', 'personalized'] : ['generated'],
                     ]);
 
                     if ($rows->count() >= 500) {

@@ -36,6 +36,7 @@ class ViniResponseReady implements ShouldBroadcastNow
     {
         return [
             'type' => 'vini_response',
+            'user_id' => $this->userId,
             'request_id' => $this->requestId,
             'session_id' => $this->sessionId,
             'data' => $this->data,

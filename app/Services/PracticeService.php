@@ -28,6 +28,10 @@ class PracticeService
             ->map(fn ($id) => (int) $id)
             ->filter()
             ->values();
+        $masterTopicIds = collect($payload['taxonomy_master_topic_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->values();
 
         $query = TaxonomyQuestion::query()
             ->with('categoryTopic.masterTopic.subject')
@@ -43,6 +47,8 @@ class PracticeService
 
         if (! empty($payload['topic_id'])) {
             $query->whereHas('categoryTopic', fn ($builder) => $builder->where('taxonomy_master_topic_id', (int) $payload['topic_id']));
+        } elseif ($masterTopicIds->isNotEmpty()) {
+            $query->whereHas('categoryTopic', fn ($builder) => $builder->whereIn('taxonomy_master_topic_id', $masterTopicIds->all()));
         }
 
         $difficulty = $guard['difficulty'] ?? ($payload['difficulty'] ?? null);
@@ -64,6 +70,36 @@ class PracticeService
         $questions = $questionIds->isEmpty()
             ? $query->inRandomOrder()->limit($guard['count'])->get()
             : $query->get();
+
+        if (
+            $questions->isEmpty()
+            && $questionIds->isNotEmpty()
+            && (($payload['mode'] ?? null) === 'mentor_weak_topic')
+            && (! empty($payload['topic_id']) || $masterTopicIds->isNotEmpty())
+        ) {
+            $fallbackQuery = TaxonomyQuestion::query()
+                ->with('categoryTopic.masterTopic.subject')
+                ->where('is_active', true);
+
+            if (! empty($payload['subject_id'])) {
+                $fallbackQuery->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', (int) $payload['subject_id']));
+            }
+
+            if (! empty($payload['topic_id'])) {
+                $fallbackQuery->whereHas('categoryTopic', fn ($builder) => $builder->where('taxonomy_master_topic_id', (int) $payload['topic_id']));
+            } elseif ($masterTopicIds->isNotEmpty()) {
+                $fallbackQuery->whereHas('categoryTopic', fn ($builder) => $builder->whereIn('taxonomy_master_topic_id', $masterTopicIds->all()));
+            }
+
+            if ($difficulty) {
+                $fallbackQuery->where('difficulty', $difficulty);
+            }
+
+            $questions = $fallbackQuery
+                ->inRandomOrder()
+                ->limit($guard['count'])
+                ->get();
+        }
 
         if ($questionIds->isNotEmpty()) {
             $orderMap = array_flip($questionIds->all());

@@ -101,13 +101,14 @@ class TaxonomyMockBuilderService
             (string) $input['order_mode']
         );
         $scoring = $this->resolveScoringConfig($exam, $input);
+        $resolvedDurationMinutes = max(1, (int) $input['duration_minutes']);
 
         return [
             'exam' => $exam,
             'name' => trim((string) $input['name']),
             'mock_type' => (string) $input['mock_type'],
             'total_questions' => (int) $input['total_questions'],
-            'duration_minutes' => (int) $input['duration_minutes'],
+            'duration_minutes' => $resolvedDurationMinutes,
             'order_mode' => (string) $input['order_mode'],
             'comment' => filled($input['comment'] ?? null) ? trim((string) $input['comment']) : null,
             'builder_payload' => [
@@ -115,7 +116,7 @@ class TaxonomyMockBuilderService
                 'exam_name' => $exam->name,
                 'mock_type' => (string) $input['mock_type'],
                 'total_questions' => (int) $input['total_questions'],
-                'duration_minutes' => (int) $input['duration_minutes'],
+                'duration_minutes' => $resolvedDurationMinutes,
                 'order_mode' => (string) $input['order_mode'],
                 'mark_per_question' => $scoring['mark_per_question'],
                 'negative_mark_enabled' => $scoring['negative_mark_enabled'],
@@ -153,25 +154,17 @@ class TaxonomyMockBuilderService
 
     protected function resolveScoringConfig(TaxonomyExam $exam, array $input): array
     {
-        if ((string) $exam->slug === 'hssc-group-d') {
-            return [
-                'mark_per_question' => 1.0,
-                'negative_mark_enabled' => false,
-                'negative_mark' => 0.0,
-                'unselected_penalty' => 1.0,
-                'scoring_rule' => 'hssc_group_d_fixed',
-            ];
-        }
-
         $markPerQuestion = max(0.01, (float) ($input['mark_per_question'] ?? 1));
         $negativeMarkEnabled = filter_var($input['negative_mark_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $negativeMark = $negativeMarkEnabled ? max(0.0, (float) ($input['negative_mark'] ?? 0)) : 0.0;
+        $unselectedPenalty = max(0.0, (float) ($input['unselected_penalty'] ?? 0));
 
         return [
             'mark_per_question' => $markPerQuestion,
             'negative_mark_enabled' => $negativeMarkEnabled,
-            'negative_mark' => $negativeMarkEnabled ? max(0.0, (float) ($input['negative_mark'] ?? 0)) : 0.0,
-            'unselected_penalty' => 0.0,
-            'scoring_rule' => 'standard',
+            'negative_mark' => $negativeMark,
+            'unselected_penalty' => $unselectedPenalty,
+            'scoring_rule' => 'custom_mock_builder',
         ];
     }
 
@@ -720,7 +713,7 @@ class TaxonomyMockBuilderService
 
     protected function uniqueSlug(string $name, ?int $ignoreId = null): string
     {
-        $base = Str::slug($name) ?: 'v2-mock';
+        $base = Str::slug($name) ?: 'taxonomy-mock';
         $slug = $base;
         $counter = 2;
 

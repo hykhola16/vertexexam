@@ -24,7 +24,11 @@ class ViniChatController extends Controller
         $requestId = (string) Str::uuid();
         $delivery = $data['delivery'] ?? 'auto';
 
-        if ($delivery === 'sync' || ! $orchestratorService->shouldQueue($data['message'], $user, $sessionId)) {
+        if (
+            $delivery === 'sync'
+            || $this->shouldForceSyncDelivery($delivery)
+            || ! $orchestratorService->shouldQueue($data['message'], $user, $sessionId)
+        ) {
             $response = $orchestratorService->handleWithRequestId($data['message'], $user, $sessionId, $requestId);
 
             return response()->json($response, $response['success'] ? 200 : 422, [
@@ -51,5 +55,14 @@ class ViniChatController extends Controller
         ], 202, [
             'Connection' => 'keep-alive',
         ]);
+    }
+
+    protected function shouldForceSyncDelivery(string $delivery): bool
+    {
+        if ($delivery !== 'auto') {
+            return false;
+        }
+
+        return app()->environment('local') && config('queue.default') !== 'sync';
     }
 }

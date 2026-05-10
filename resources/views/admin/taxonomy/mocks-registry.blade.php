@@ -1,12 +1,12 @@
-<x-layouts.admin title="Taxonomy V2 Mock List" eyebrow="Parallel Workspace" heading="V2 Mock List" subheading="Separate V2 mocks built only from the taxonomy question bank. This list is isolated from the live mock manager.">
+<x-layouts.admin title="Taxonomy Mock List" eyebrow="Assessment System" heading="Mock List" subheading="Review the live taxonomy mock library built from the current question bank and used by the student mock center.">
     <div class="space-y-6">
         <div class="admin-card border border-amber-400/25 bg-amber-500/10">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <p class="text-xs uppercase tracking-[0.2em] text-amber-200">Separate V2 Layer</p>
-                    <p class="mt-2 text-sm text-amber-50">Yeh page sirf V2 mocks ke liye hai. Live mock manager aur student delivery flow ko abhi touch nahi kiya gaya hai.</p>
+                    <p class="text-xs uppercase tracking-[0.2em] text-amber-200">Live Taxonomy Layer</p>
+                    <p class="mt-2 text-sm text-amber-50">Yeh page live taxonomy mocks ke liye hai jo current admin workflow aur student delivery flow ke saath aligned hain.</p>
                 </div>
-                <a href="{{ route('admin.taxonomy.mocks.index') }}" class="secondary-cta">Create V2 Mock</a>
+                <a href="{{ route('admin.taxonomy.mocks.index') }}" class="secondary-cta">Create Mock</a>
             </div>
         </div>
 
@@ -36,17 +36,17 @@
         <section class="admin-card">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <p class="text-sm font-semibold text-white">Created V2 Mocks</p>
-                    <p class="mt-1 text-sm text-slate-300">Showing {{ $mocks->firstItem() ?? 0 }}-{{ $mocks->lastItem() ?? 0 }} of {{ $mocks->total() }} saved V2 mocks.</p>
+                    <p class="text-sm font-semibold text-white">Created Mocks</p>
+                    <p class="mt-1 text-sm text-slate-300">Showing {{ $mocks->firstItem() ?? 0 }}-{{ $mocks->lastItem() ?? 0 }} of {{ $mocks->total() }} saved taxonomy mocks.</p>
                 </div>
                 <div class="rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3 text-sm text-slate-300">
-                    Only taxonomy-v2 question bank data is used here.
+                    Only live taxonomy question bank data is used here.
                 </div>
             </div>
 
             @if ($mocks->isEmpty())
                 <div class="mt-5 rounded-2xl border border-dashed border-white/15 px-5 py-8 text-center text-sm text-slate-300">
-                    Abhi tak koi V2 mock save nahi hua. Pehla mock builder se create karo.
+                    Abhi tak koi taxonomy mock save nahi hua. Pehla mock builder se create karo.
                 </div>
             @else
                 <div class="mt-5 grid gap-4 lg:grid-cols-2">

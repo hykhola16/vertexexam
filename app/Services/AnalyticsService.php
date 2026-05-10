@@ -4,10 +4,12 @@ namespace App\Services;
 
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyMockAttemptAnswer;
+use App\Models\TaxonomyExam;
 use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyPracticeSession;
 use App\Models\TaxonomyPracticeSessionQuestion;
 use App\Models\TaxonomyRevisionItem;
+use App\Models\UserActivityLog;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
@@ -20,18 +22,37 @@ class AnalyticsService
 
     protected const SUBJECT_READINESS_SHRINK = 4.0;
 
+    public function __construct(
+        protected ExamCatalogBridgeService $examCatalogBridge,
+    ) {
+    }
+
     public function overview(User $user): array
     {
+        $taxonomyExamId = $this->resolveSelectedTaxonomyExamId($user);
+
         $practiceAnswers = TaxonomyPracticeSessionQuestion::query()
-            ->whereHas('session', fn ($query) => $query->where('user_id', $user->id))
+            ->whereHas('session', function ($query) use ($user, $taxonomyExamId) {
+                $query->where('user_id', $user->id);
+
+                if ($taxonomyExamId) {
+                    $query->where('taxonomy_exam_id', $taxonomyExamId);
+                }
+            })
             ->whereNotNull('is_correct')
             ->get();
 
         $mockAnswers = TaxonomyMockAttemptAnswer::query()
-            ->whereHas('attempt', fn ($query) => $query
-                ->where('user_id', $user->id)
-                ->where('status', 'submitted')
-                ->whereNotNull('submitted_at'))
+            ->whereHas('attempt', function ($query) use ($user, $taxonomyExamId) {
+                $query
+                    ->where('user_id', $user->id)
+                    ->where('status', 'submitted')
+                    ->whereNotNull('submitted_at');
+
+                if ($taxonomyExamId) {
+                    $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId));
+                }
+            })
             ->whereNotNull('is_correct')
             ->get();
 
@@ -39,18 +60,28 @@ class AnalyticsService
         $attempted = $allAnswers->count();
         $mockAttempted = $mockAnswers->count();
         $mockCorrect = $mockAnswers->where('is_correct', true)->count();
-        $studySeconds = (int) TaxonomyPracticeSession::query()->where('user_id', $user->id)->sum('time_spent_seconds')
-            + (int) TaxonomyMockAttempt::query()->where('user_id', $user->id)->sum('time_spent_seconds');
-        $recentAccuracy = $this->calculateRecentAccuracy($user);
-        $recentMockAverage = $this->calculateRecentMockAverage($user);
-        $performanceTrend = $this->calculatePerformanceTrend($user);
+        $studySeconds = (int) TaxonomyPracticeSession::query()
+                ->where('user_id', $user->id)
+                ->when($taxonomyExamId, fn ($query) => $query->where('taxonomy_exam_id', $taxonomyExamId))
+                ->sum('time_spent_seconds')
+            + (int) TaxonomyMockAttempt::query()
+                ->where('user_id', $user->id)
+                ->when($taxonomyExamId, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId)))
+                ->sum('time_spent_seconds');
+        $recentAccuracy = $this->calculateRecentAccuracy($user, $taxonomyExamId);
+        $recentMockAverage = $this->calculateRecentMockAverage($user, $taxonomyExamId);
+        $performanceTrend = $this->calculatePerformanceTrend($user, $taxonomyExamId);
 
         return [
             'attempted' => $attempted,
             'accuracy' => $mockAttempted > 0 ? round(($mockCorrect / $mockAttempted) * 100, 1) : 0,
             'study_hours' => round($studySeconds / 3600, 1),
-            'streak' => $this->calculateStreak($user),
-            'mock_average' => round((float) TaxonomyMockAttempt::query()->where('user_id', $user->id)->where('status', 'submitted')->avg('accuracy'), 1),
+            'streak' => $this->calculateStreak($user, $taxonomyExamId),
+            'mock_average' => round((float) TaxonomyMockAttempt::query()
+                ->where('user_id', $user->id)
+                ->where('status', 'submitted')
+                ->when($taxonomyExamId, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId)))
+                ->avg('accuracy'), 1),
             'recent_accuracy' => $recentAccuracy['score'],
             'recent_accuracy_attempts' => $recentAccuracy['attempts'],
             'recent_mock_average' => $recentMockAverage['score'],
@@ -61,8 +92,9 @@ class AnalyticsService
 
     public function subjectPerformance(User $user): array
     {
-        $qualifiedPracticeSessions = $this->qualifiedPracticeSessions($user);
-        $submittedMockAttempts = $this->submittedMockAttempts($user);
+        $taxonomyExamId = $this->resolveSelectedTaxonomyExamId($user);
+        $qualifiedPracticeSessions = $this->qualifiedPracticeSessions($user, $taxonomyExamId);
+        $submittedMockAttempts = $this->submittedMockAttempts($user, $taxonomyExamId);
         $practiceRows = $this->subjectPracticeRows($qualifiedPracticeSessions);
         $mockRows = $this->subjectMockRows($submittedMockAttempts);
         $practiceEvents = $this->subjectPracticeEvents($qualifiedPracticeSessions);
@@ -130,20 +162,34 @@ class AnalyticsService
 
     public function trends(User $user): array
     {
-        $days = collect(range(6, 0))->map(function (int $offset) use ($user) {
+        $taxonomyExamId = $this->resolveSelectedTaxonomyExamId($user);
+
+        $days = collect(range(6, 0))->map(function (int $offset) use ($user, $taxonomyExamId) {
             $date = Carbon::today()->subDays($offset);
 
             $practiceAnswers = TaxonomyPracticeSessionQuestion::query()
-                ->whereHas('session', fn ($query) => $query
-                    ->where('user_id', $user->id)
-                    ->whereDate('created_at', $date))
+                ->whereHas('session', function ($query) use ($user, $taxonomyExamId, $date) {
+                    $query
+                        ->where('user_id', $user->id)
+                        ->whereDate('created_at', $date);
+
+                    if ($taxonomyExamId) {
+                        $query->where('taxonomy_exam_id', $taxonomyExamId);
+                    }
+                })
                 ->whereNotNull('is_correct')
                 ->get();
 
             $mockAnswers = TaxonomyMockAttemptAnswer::query()
-                ->whereHas('attempt', fn ($query) => $query
-                    ->where('user_id', $user->id)
-                    ->whereDate('created_at', $date))
+                ->whereHas('attempt', function ($query) use ($user, $taxonomyExamId, $date) {
+                    $query
+                        ->where('user_id', $user->id)
+                        ->whereDate('created_at', $date);
+
+                    if ($taxonomyExamId) {
+                        $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId));
+                    }
+                })
                 ->whereNotNull('is_correct')
                 ->get();
 
@@ -168,8 +214,12 @@ class AnalyticsService
 
     public function milestones(User $user): array
     {
+        $taxonomyExamId = $this->resolveSelectedTaxonomyExamId($user);
         $overview = $this->overview($user);
-        $mocks = TaxonomyMockAttempt::query()->where('user_id', $user->id)->count();
+        $mocks = TaxonomyMockAttempt::query()
+            ->where('user_id', $user->id)
+            ->when($taxonomyExamId, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId)))
+            ->count();
         $subjects = collect($this->subjectPerformance($user));
 
         return collect([
@@ -180,30 +230,31 @@ class AnalyticsService
         ])->toArray();
     }
 
-    protected function calculateStreak(User $user): int
+    protected function calculateStreak(User $user, ?int $taxonomyExamId = null): int
     {
-        $practiceDays = collect(
-            TaxonomyPracticeSession::query()
-                ->where('user_id', $user->id)
-                ->selectRaw('DATE(created_at) as study_day')
-                ->groupBy('study_day')
-                ->pluck('study_day')
-        );
-
-        $mockDays = collect(
-            TaxonomyMockAttempt::query()
-                ->where('user_id', $user->id)
-                ->selectRaw('DATE(created_at) as study_day')
-                ->groupBy('study_day')
-                ->pluck('study_day')
-        );
-
-        $days = $practiceDays
-            ->concat($mockDays)
+        $days = UserActivityLog::query()
+            ->where('user_id', $user->id)
+            ->whereIn('action', ['daily_seen', 'login'])
+            ->orderByDesc('created_at')
+            ->get(['created_at'])
+            ->pluck('created_at')
             ->filter()
             ->map(fn ($date) => Carbon::parse($date)->toDateString())
-            ->unique()
             ->values();
+
+        if ($user->last_seen_at) {
+            $days->push($user->last_seen_at->toDateString());
+        }
+
+        if ($days->isEmpty() && $user->created_at && Carbon::parse($user->created_at)->isToday()) {
+            $days->push(Carbon::parse($user->created_at)->toDateString());
+        }
+
+        $days = $days->unique()->values();
+
+        if ($days->isEmpty()) {
+            return 0;
+        }
 
         $streak = 0;
         $cursor = Carbon::today();
@@ -263,7 +314,7 @@ class AnalyticsService
         return (int) round(max(25, min(98, $score)));
     }
 
-    protected function calculateRecentAccuracy(User $user, int $days = 30, int $limit = 200): array
+    protected function calculateRecentAccuracy(User $user, ?int $taxonomyExamId = null, int $days = 30, int $limit = 200): array
     {
         $windowStart = Carbon::now()->subDays($days);
         $recentMocks = TaxonomyMockAttempt::query()
@@ -271,6 +322,7 @@ class AnalyticsService
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
             ->where('submitted_at', '>=', $windowStart)
+            ->when($taxonomyExamId, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId)))
             ->latest('submitted_at')
             ->take($limit)
             ->get(['accuracy']);
@@ -281,12 +333,13 @@ class AnalyticsService
         ];
     }
 
-    protected function calculateRecentMockAverage(User $user, int $limit = 3): array
+    protected function calculateRecentMockAverage(User $user, ?int $taxonomyExamId = null, int $limit = 3): array
     {
         $recentMocks = TaxonomyMockAttempt::query()
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
+            ->when($taxonomyExamId, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId)))
             ->latest('submitted_at')
             ->take($limit)
             ->get(['accuracy']);
@@ -297,12 +350,13 @@ class AnalyticsService
         ];
     }
 
-    protected function calculatePerformanceTrend(User $user): array
+    protected function calculatePerformanceTrend(User $user, ?int $taxonomyExamId = null): array
     {
         $submittedMocks = TaxonomyMockAttempt::query()
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
+            ->when($taxonomyExamId, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId)))
             ->latest('submitted_at')
             ->take(6)
             ->get(['score', 'accuracy', 'submitted_at']);
@@ -320,8 +374,8 @@ class AnalyticsService
 
         $currentStart = Carbon::today()->subDays(6)->startOfDay();
         $previousStart = Carbon::today()->subDays(13)->startOfDay();
-        $currentWindow = $this->windowAccuracy($user, $currentStart, Carbon::tomorrow()->startOfDay());
-        $previousWindow = $this->windowAccuracy($user, $previousStart, $currentStart);
+        $currentWindow = $this->windowAccuracy($user, $currentStart, Carbon::tomorrow()->startOfDay(), $taxonomyExamId);
+        $previousWindow = $this->windowAccuracy($user, $previousStart, $currentStart, $taxonomyExamId);
 
         if (($currentWindow['attempts'] + $previousWindow['attempts']) < 10) {
             return [
@@ -348,10 +402,16 @@ class AnalyticsService
         ];
     }
 
-    protected function recentAnswerRows(User $user, Carbon $windowStart, int $limit): Collection
+    protected function recentAnswerRows(User $user, Carbon $windowStart, int $limit, ?int $taxonomyExamId = null): Collection
     {
         $practiceRows = TaxonomyPracticeSessionQuestion::query()
-            ->whereHas('session', fn ($query) => $query->where('user_id', $user->id))
+            ->whereHas('session', function ($query) use ($user, $taxonomyExamId) {
+                $query->where('user_id', $user->id);
+
+                if ($taxonomyExamId) {
+                    $query->where('taxonomy_exam_id', $taxonomyExamId);
+                }
+            })
             ->whereNotNull('is_correct')
             ->where('created_at', '>=', $windowStart)
             ->get(['is_correct', 'created_at'])
@@ -361,7 +421,13 @@ class AnalyticsService
             ]);
 
         $mockRows = TaxonomyMockAttemptAnswer::query()
-            ->whereHas('attempt', fn ($query) => $query->where('user_id', $user->id))
+            ->whereHas('attempt', function ($query) use ($user, $taxonomyExamId) {
+                $query->where('user_id', $user->id);
+
+                if ($taxonomyExamId) {
+                    $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId));
+                }
+            })
             ->whereNotNull('is_correct')
             ->where('created_at', '>=', $windowStart)
             ->get(['is_correct', 'created_at'])
@@ -378,17 +444,29 @@ class AnalyticsService
             ->values();
     }
 
-    protected function windowAccuracy(User $user, Carbon $start, Carbon $end): array
+    protected function windowAccuracy(User $user, Carbon $start, Carbon $end, ?int $taxonomyExamId = null): array
     {
         $practiceRows = TaxonomyPracticeSessionQuestion::query()
-            ->whereHas('session', fn ($query) => $query->where('user_id', $user->id))
+            ->whereHas('session', function ($query) use ($user, $taxonomyExamId) {
+                $query->where('user_id', $user->id);
+
+                if ($taxonomyExamId) {
+                    $query->where('taxonomy_exam_id', $taxonomyExamId);
+                }
+            })
             ->whereNotNull('is_correct')
             ->where('created_at', '>=', $start)
             ->where('created_at', '<', $end)
             ->get(['is_correct']);
 
         $mockRows = TaxonomyMockAttemptAnswer::query()
-            ->whereHas('attempt', fn ($query) => $query->where('user_id', $user->id))
+            ->whereHas('attempt', function ($query) use ($user, $taxonomyExamId) {
+                $query->where('user_id', $user->id);
+
+                if ($taxonomyExamId) {
+                    $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId));
+                }
+            })
             ->whereNotNull('is_correct')
             ->where('created_at', '>=', $start)
             ->where('created_at', '<', $end)
@@ -424,13 +502,14 @@ class AnalyticsService
         ];
     }
 
-    protected function qualifiedPracticeSessions(User $user): Collection
+    protected function qualifiedPracticeSessions(User $user, ?int $taxonomyExamId = null): Collection
     {
         return TaxonomyPracticeSession::query()
             ->with(['sessionQuestions.question.categoryTopic.masterTopic.subject'])
             ->where('user_id', $user->id)
             ->where('status', 'completed')
             ->where('answered_count', '>=', 5)
+            ->when($taxonomyExamId, fn ($query) => $query->where('taxonomy_exam_id', $taxonomyExamId))
             ->get([
                 'id',
                 'taxonomy_exam_id',
@@ -443,13 +522,14 @@ class AnalyticsService
             ]);
     }
 
-    protected function submittedMockAttempts(User $user): Collection
+    protected function submittedMockAttempts(User $user, ?int $taxonomyExamId = null): Collection
     {
         return TaxonomyMockAttempt::query()
             ->with(['answers.question.categoryTopic.masterTopic.subject'])
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
+            ->when($taxonomyExamId, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $taxonomyExamId)))
             ->get([
                 'id',
                 'taxonomy_mock_id',
@@ -458,6 +538,16 @@ class AnalyticsService
                 'updated_at',
                 'created_at',
             ]);
+    }
+
+    protected function resolveSelectedTaxonomyExamId(User $user): ?int
+    {
+        if (! $user->selected_exam_id) {
+            return TaxonomyExam::query()->where('is_active', true)->value('id');
+        }
+
+        return $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id)
+            ?: TaxonomyExam::query()->where('is_active', true)->value('id');
     }
 
     protected function subjectPracticeRows(Collection $sessions): Collection

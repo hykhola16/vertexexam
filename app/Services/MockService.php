@@ -6,6 +6,8 @@ use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyMockAttemptAnswer;
 use App\Models\User;
+use App\Support\Mocks\MockExamRules;
+use App\Support\Mocks\MockSubmitLock;
 use Illuminate\Validation\ValidationException;
 
 class MockService
@@ -66,6 +68,9 @@ class MockService
         if ($attempt->status === 'submitted' && ! $this->hasWeaknessAnalysis($attempt)) {
             $this->refreshSubmittedAttempt($attempt->fresh());
             $attempt = $attempt->fresh();
+        } elseif ($attempt->status === 'submitted' && $this->shouldRefreshDynamicResultAnalysis($attempt)) {
+            $this->refreshSubmittedAttemptAnalysis($attempt->fresh(), false);
+            $attempt = $attempt->fresh();
         }
 
         if (
@@ -81,7 +86,7 @@ class MockService
         }
 
         if (in_array($attempt->status, ['in_progress', 'paused'], true) && $attempt->time_remaining_seconds <= 0) {
-            return $this->submit($attempt);
+            return $this->submit($attempt, true);
         }
 
         return $this->serializeAttempt($attempt->fresh());
@@ -134,7 +139,15 @@ class MockService
             'was_revisited' => (bool) ($payload['was_revisited'] ?? false) || (bool) $answer->was_revisited || $hadPreviousInteraction,
         ]);
 
-        if ($selectedOptionKey !== null) {
+        $this->syncInsightTracking(
+            $attempt,
+            $answer->fresh(),
+            $selectedOptionKey,
+            (bool) ($payload['mark_for_review'] ?? false),
+            $this->resolveInsightElapsedSeconds($attempt, $payload)
+        );
+
+        if ($selectedOptionKey !== null && $selectedOptionKey !== MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
             app(TaxonomyRevisionService::class)->syncFromAnswer($attempt->user()->firstOrFail(), $question, $selectedOptionKey === $correctOptionKey, 'mock_error');
         }
         app(TaxonomyRevisionService::class)->toggleBookmark($attempt->user()->firstOrFail(), $question, (bool) ($payload['bookmark'] ?? false));
@@ -215,11 +228,27 @@ class MockService
         $this->syncPublishedResultStandings($attempt);
     }
 
-    public function submit(TaxonomyMockAttempt $attempt): array
+    public function submit(TaxonomyMockAttempt $attempt, bool $force = false): array
     {
         $attempt = $attempt->fresh();
         if ($attempt->status === 'submitted') {
             return $this->load($attempt);
+        }
+
+        $submitLock = MockSubmitLock::buildPayload(
+            $attempt->mockTest?->mock_type,
+            $attempt->elapsed_seconds,
+            $attempt->time_remaining_seconds,
+        );
+
+        if (! $force && $submitLock['required'] && ! $submitLock['can_submit_now']) {
+            throw ValidationException::withMessages([
+                'attempt' => sprintf(
+                    '%s Try again in %s.',
+                    $submitLock['rule_text'],
+                    $this->formatClock((int) $submitLock['remaining_seconds'])
+                ),
+            ]);
         }
 
         $compiled = $this->compileSubmittedAttempt($attempt);
@@ -245,6 +274,11 @@ class MockService
 
     protected function refreshSubmittedAttempt(TaxonomyMockAttempt $attempt): void
     {
+        $this->refreshSubmittedAttemptAnalysis($attempt, true);
+    }
+
+    protected function refreshSubmittedAttemptAnalysis(TaxonomyMockAttempt $attempt, bool $syncArtifacts = true): void
+    {
         $compiled = $this->compileSubmittedAttempt($attempt);
 
         $attempt->update([
@@ -257,7 +291,9 @@ class MockService
         ]);
 
         $freshAttempt = $attempt->fresh(['mockTest', 'user']);
-        $this->syncWeaknessArtifacts($freshAttempt, $compiled['analysis']);
+        if ($syncArtifacts) {
+            $this->syncWeaknessArtifacts($freshAttempt, $compiled['analysis']);
+        }
         $this->syncPublishedResultStandings($freshAttempt);
     }
 
@@ -265,18 +301,30 @@ class MockService
     {
         $attempt->loadMissing('answers.question.categoryTopic.masterTopic.subject', 'mockTest.exam');
         $answers = $attempt->answers;
-        $correct = $answers->where('is_correct', true)->whereNotNull('selected_option_key')->count();
-        $wrong = $answers->where('is_correct', false)->whereNotNull('selected_option_key')->count();
-        $skipped = $answers->whereNull('selected_option_key')->count();
-        $total = max(1, $answers->count());
+        $correct = $answers
+            ->filter(fn (TaxonomyMockAttemptAnswer $answer) => $answer->selected_option_key !== null
+                && $answer->selected_option_key !== MockExamRules::NOT_ATTEMPTED_OPTION_KEY
+                && $answer->is_correct === true)
+            ->count();
+        $wrong = $answers
+            ->filter(fn (TaxonomyMockAttemptAnswer $answer) => $answer->selected_option_key !== null
+                && $answer->selected_option_key !== MockExamRules::NOT_ATTEMPTED_OPTION_KEY
+                && $answer->is_correct === false)
+            ->count();
+        $blank = $answers->whereNull('selected_option_key')->count();
+        $skipped = $answers
+            ->filter(fn (TaxonomyMockAttemptAnswer $answer) => $answer->selected_option_key === null
+                || $answer->selected_option_key === MockExamRules::NOT_ATTEMPTED_OPTION_KEY)
+            ->count();
+        $attempted = $correct + $wrong;
         $meta = $attempt->mockTest?->meta ?? [];
-        $markPerQuestion = (float) ($meta['mark_per_question'] ?? 4);
-        $negativeMark = (float) ($meta['negative_mark'] ?? 1);
-        $unselectedPenalty = (float) ($meta['unselected_penalty'] ?? 0);
+        $markPerQuestion = (float) ($meta['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION);
+        $negativeMark = (float) ($meta['negative_mark'] ?? MockExamRules::NEGATIVE_MARK);
+        $unselectedPenalty = (float) ($meta['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY);
 
         return [
-            'score' => $this->compileScore($attempt, $correct, $wrong, $skipped, $markPerQuestion, $negativeMark, $unselectedPenalty),
-            'accuracy' => round(($correct / $total) * 100, 1),
+            'score' => $this->compileScore($attempt, $correct, $wrong, $skipped, $blank, $markPerQuestion, $negativeMark, $unselectedPenalty),
+            'accuracy' => $attempted > 0 ? round(($correct / $attempted) * 100) : 0,
             'correct_count' => $correct,
             'wrong_count' => $wrong,
             'skipped_count' => $skipped,
@@ -284,20 +332,90 @@ class MockService
         ];
     }
 
+    protected function resolveInsightElapsedSeconds(TaxonomyMockAttempt $attempt, array $payload): int
+    {
+        $elapsedSeconds = array_key_exists('elapsed_seconds', $payload)
+            ? (int) ($payload['elapsed_seconds'] ?? 0)
+            : (int) $attempt->elapsed_seconds;
+        $durationSeconds = max(0, (int) $attempt->duration_seconds);
+
+        if ($durationSeconds <= 0) {
+            return max(0, $elapsedSeconds);
+        }
+
+        return max(0, min($durationSeconds, $elapsedSeconds));
+    }
+
+    protected function syncInsightTracking(
+        TaxonomyMockAttempt $attempt,
+        TaxonomyMockAttemptAnswer $answer,
+        ?string $selectedOptionKey,
+        bool $markedForReview,
+        int $elapsedSeconds
+    ): void {
+        $tracking = is_array($attempt->insight_tracking) ? $attempt->insight_tracking : [];
+        $answerEntries = is_array($tracking['answers'] ?? null) ? $tracking['answers'] : [];
+        $answerKey = (string) $answer->id;
+        $entry = is_array($answerEntries[$answerKey] ?? null) ? $answerEntries[$answerKey] : [];
+        $events = collect($entry['events'] ?? [])
+            ->filter(fn ($event) => is_array($event))
+            ->values()
+            ->all();
+
+        $event = [
+            'elapsed' => max(0, $elapsedSeconds),
+            'selected_option_key' => $selectedOptionKey,
+            'has_selection' => $selectedOptionKey !== null,
+            'marked_for_review' => $markedForReview,
+            'time_spent_seconds' => max(0, (int) $answer->time_spent_seconds),
+        ];
+
+        $lastEvent = ! empty($events) ? $events[array_key_last($events)] : null;
+        $hasMeaningfulChange = ! is_array($lastEvent)
+            || (int) ($lastEvent['elapsed'] ?? -1) !== (int) $event['elapsed']
+            || (string) ($lastEvent['selected_option_key'] ?? '') !== (string) ($event['selected_option_key'] ?? '')
+            || (bool) ($lastEvent['marked_for_review'] ?? false) !== $event['marked_for_review']
+            || (int) ($lastEvent['time_spent_seconds'] ?? -1) !== (int) $event['time_spent_seconds'];
+
+        if ($hasMeaningfulChange) {
+            $events[] = $event;
+        }
+
+        $entry['answer_id'] = (int) $answer->id;
+        $entry['position'] = (int) ($answer->position ?? 0);
+        $entry['first_saved_elapsed'] = isset($entry['first_saved_elapsed'])
+            ? min((int) $entry['first_saved_elapsed'], $elapsedSeconds)
+            : $elapsedSeconds;
+        $entry['last_saved_elapsed'] = max((int) ($entry['last_saved_elapsed'] ?? 0), $elapsedSeconds);
+        $entry['first_answered_elapsed'] = $selectedOptionKey !== null
+            ? (isset($entry['first_answered_elapsed'])
+                ? min((int) $entry['first_answered_elapsed'], $elapsedSeconds)
+                : $elapsedSeconds)
+            : ($entry['first_answered_elapsed'] ?? null);
+        $entry['events'] = $events;
+        $answerEntries[$answerKey] = $entry;
+
+        $tracking['answers'] = $answerEntries;
+        $tracking['last_synced_at'] = now()->toIso8601String();
+
+        $attempt->forceFill(['insight_tracking' => $tracking])->saveQuietly();
+    }
+
     protected function compileScore(
         TaxonomyMockAttempt $attempt,
         int $correct,
         int $wrong,
         int $skipped,
+        int $blank,
         float $markPerQuestion,
         float $negativeMark,
         float $unselectedPenalty
     ): int {
-        if ((string) data_get($attempt->mockTest?->meta ?? [], 'scoring_rule', '') === 'hssc_group_d_fixed') {
-            return (int) round($correct - $skipped);
+        if ((string) data_get($attempt->mockTest?->meta ?? [], 'scoring_rule', '') === MockExamRules::SCORING_RULE) {
+            return (int) round(($correct * $markPerQuestion) - ($blank * $unselectedPenalty));
         }
 
-        return (int) round(($correct * $markPerQuestion) - ($wrong * $negativeMark) - ($skipped * $unselectedPenalty));
+        return (int) round(($correct * $markPerQuestion) - ($wrong * $negativeMark) - ($blank * $unselectedPenalty));
     }
 
     protected function hasWeaknessAnalysis(TaxonomyMockAttempt $attempt): bool
@@ -308,6 +426,11 @@ class MockService
             && array_key_exists('categories', $analysis)
             && array_key_exists('masters', $analysis)
             && array_key_exists('ui', $analysis);
+    }
+
+    protected function shouldRefreshDynamicResultAnalysis(TaxonomyMockAttempt $attempt): bool
+    {
+        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'pyq'], true);
     }
 
     protected function syncWeaknessArtifacts(TaxonomyMockAttempt $attempt, array $analysis): void
@@ -463,12 +586,19 @@ class MockService
         $payload = array_merge($attempt->toArray(), [
             'mock_test_id' => $attempt->taxonomy_mock_id,
             'mock_test' => $attempt->mockTest?->toArray(),
+            'accuracy' => $this->resolveAttemptAccuracy($attempt),
+            'submit_lock' => MockSubmitLock::buildPayload(
+                $attempt->mockTest?->mock_type,
+                $attempt->elapsed_seconds,
+                $attempt->time_remaining_seconds,
+            ),
             'attempt_number' => $attemptContext['attempt_number'],
             'attempt_label' => $attemptContext['attempt_label'],
             'attempt_switcher' => $attemptContext['attempt_switcher'],
             'can_reattempt' => $attemptContext['can_reattempt'],
             'attempt_limit' => $attemptContext['attempt_limit'],
             'total_candidates' => data_get($attempt->analysis, 'ui.total_candidates'),
+            'result_practice_payload' => $this->buildResultPracticePayload($attempt),
             'answers' => $attempt->answers
                 ->sortBy('position')
                 ->values()
@@ -508,26 +638,26 @@ class MockService
             ->values();
 
         $actualSubmittedCount = $submittedAttempts->count();
-        $publishedSubmittedWindow = $submittedAttempts->take(2)->values();
+        $publishedSubmittedWindow = $submittedAttempts->values();
         $attemptIndex = $publishedSubmittedWindow->search(fn (TaxonomyMockAttempt $candidate) => (int) $candidate->id === (int) $attempt->id);
         $attemptNumber = $attemptIndex !== false ? $attemptIndex + 1 : null;
-        $attemptLabel = $publishedSubmittedWindow->count() > 1 && $attemptNumber !== null
+        $attemptLabel = $attemptNumber !== null
             ? 'Attempt '.$attemptNumber
             : null;
-        $switcherItems = collect([0, 1])->map(function (int $slot) use ($publishedSubmittedWindow, $attempt) {
-            /** @var TaxonomyMockAttempt|null $linkedAttempt */
-            $linkedAttempt = $publishedSubmittedWindow->get($slot);
-
-            return [
-                'attempt_number' => $slot + 1,
-                'label' => 'Attempt '.($slot + 1),
-                'attempt_id' => $linkedAttempt?->id,
-                'active' => $linkedAttempt ? (int) $linkedAttempt->id === (int) $attempt->id : false,
-                'disabled' => $linkedAttempt === null,
-                'submitted_at' => optional($linkedAttempt?->submitted_at)->toIso8601String(),
-                'score_percent' => $linkedAttempt ? $this->resolveAttemptScorePercent($linkedAttempt) : null,
-            ];
-        })->values()->all();
+        $switcherItems = $publishedSubmittedWindow
+            ->values()
+            ->map(function (TaxonomyMockAttempt $linkedAttempt, int $index) use ($attempt) {
+                return [
+                    'attempt_number' => $index + 1,
+                    'label' => 'Attempt '.($index + 1),
+                    'attempt_id' => $linkedAttempt->id,
+                    'active' => (int) $linkedAttempt->id === (int) $attempt->id,
+                    'disabled' => false,
+                    'submitted_at' => optional($linkedAttempt->submitted_at)->toIso8601String(),
+                    'score_percent' => $this->resolveAttemptScorePercent($linkedAttempt),
+                ];
+            })
+            ->all();
 
         return [
             'attempt_number' => $attemptNumber,
@@ -553,7 +683,7 @@ class MockService
             ->get()
             ->values();
 
-        $publishedSubmittedWindow = $submittedAttempts->take(2)->values();
+        $publishedSubmittedWindow = $submittedAttempts->values();
 
         return $publishedSubmittedWindow
             ->mapWithKeys(fn (TaxonomyMockAttempt $linkedAttempt) => [
@@ -562,10 +692,33 @@ class MockService
             ->all();
     }
 
+    protected function buildResultPracticePayload(TaxonomyMockAttempt $attempt): ?array
+    {
+        $weakTopicIds = collect(data_get($attempt->analysis, 'ui.weak_topics', []))
+            ->map(fn ($topic) => (int) ($topic['topic_id'] ?? $topic['master_topic_id'] ?? 0))
+            ->filter()
+            ->unique()
+            ->take(3)
+            ->values();
+
+        if ($weakTopicIds->isEmpty()) {
+            return null;
+        }
+
+        return [
+            'exam_id' => $attempt->mockTest?->taxonomy_exam_id,
+            'mode' => 'mock_result_weak_topics',
+            'question_count' => 10,
+            'taxonomy_master_topic_ids' => $weakTopicIds->all(),
+            'topic_id' => $weakTopicIds->first(),
+        ];
+    }
+
     protected function resolveAttemptScorePercent(TaxonomyMockAttempt $attempt): ?float
     {
-        if ($attempt->accuracy !== null) {
-            return round((float) $attempt->accuracy, 1);
+        $accuracy = $this->resolveAttemptAccuracy($attempt);
+        if ($accuracy !== null) {
+            return $accuracy;
         }
 
         $instructionSnapshot = $attempt->instruction_snapshot;
@@ -585,5 +738,28 @@ class MockService
         }
 
         return null;
+    }
+
+    protected function resolveAttemptAccuracy(TaxonomyMockAttempt $attempt): ?float
+    {
+        $attempted = (int) (($attempt->correct_count ?? 0) + ($attempt->wrong_count ?? 0));
+        if ($attempted > 0) {
+            return round((((int) ($attempt->correct_count ?? 0)) / $attempted) * 100);
+        }
+
+        if ($attempt->accuracy !== null) {
+            return round((float) $attempt->accuracy);
+        }
+
+        return null;
+    }
+
+    protected function formatClock(int $seconds): string
+    {
+        $safeSeconds = max(0, $seconds);
+        $minutes = intdiv($safeSeconds, 60);
+        $remainder = $safeSeconds % 60;
+
+        return sprintf('%02d:%02d', $minutes, $remainder);
     }
 }

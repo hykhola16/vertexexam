@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\TaxonomyQuestion;
+use App\Support\Mocks\MockExamRules;
 
 class TaxonomyQuestionViewService
 {
@@ -81,7 +82,7 @@ class TaxonomyQuestionViewService
         $correctKey = $this->correctOptionKey($question);
         $options = [];
 
-        foreach (['A', 'B', 'C', 'D'] as $optionKey) {
+        foreach (['A', 'B', 'C', 'D', MockExamRules::NOT_ATTEMPTED_OPTION_KEY] as $optionKey) {
             $text = $this->resolveOptionText($payload, $preferredLanguage, $optionKey);
             if ($text === null) {
                 continue;
@@ -134,6 +135,12 @@ class TaxonomyQuestionViewService
 
     protected function resolveOptionText(array $payload, string $preferredLanguage, string $optionKey): ?string
     {
+        if ($optionKey === MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
+            return $preferredLanguage === 'hindi'
+                ? MockExamRules::NOT_ATTEMPTED_TEXT_HI
+                : MockExamRules::NOT_ATTEMPTED_TEXT_EN;
+        }
+
         $suffix = strtolower($optionKey);
         $english = trim((string) ($payload["option_{$suffix}_en"] ?? ''));
         $hindi = trim((string) ($payload["option_{$suffix}_hi"] ?? ''));
@@ -149,6 +156,12 @@ class TaxonomyQuestionViewService
 
     protected function resolveOptionVariant(array $payload, string $optionKey, string $languageSuffix): string
     {
+        if ($optionKey === MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
+            return $languageSuffix === 'hi'
+                ? MockExamRules::NOT_ATTEMPTED_TEXT_HI
+                : MockExamRules::NOT_ATTEMPTED_TEXT_EN;
+        }
+
         $suffix = strtolower($optionKey);
 
         return trim((string) ($payload["option_{$suffix}_{$languageSuffix}"] ?? ''));

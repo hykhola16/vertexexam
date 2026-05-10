@@ -7,6 +7,7 @@ use App\Models\PaymentOrder;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
 use App\Models\Subscription;
+use App\Services\ExamCatalogBridgeService;
 use App\Services\ReferralRewardService;
 use App\Support\PlanType;
 use Carbon\Carbon;
@@ -24,6 +25,7 @@ class UpgradePurchaseService
     public function __construct(
         protected CoinWalletService $coinWalletService,
         protected ReferralRewardService $referralRewardService,
+        protected ExamCatalogBridgeService $examCatalogBridge,
     ) {
     }
 
@@ -224,7 +226,7 @@ class UpgradePurchaseService
         $user->forceFill([
             'plan_type' => PlanType::PREMIUM,
             'premium_ends_at' => $endsAt,
-            'selected_exam_id' => $user->selected_exam_id ?: ($examIds[0] ?? null),
+            'selected_exam_id' => $user->selected_exam_id ?: $this->examCatalogBridge->prepareStoredSelectedExamId($examIds[0] ?? null, 'users'),
         ])->save();
 
         Subscription::query()->create([

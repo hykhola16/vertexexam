@@ -1,4 +1,4 @@
-<x-layouts.admin title="Taxonomy V2" eyebrow="Parallel Workspace" heading="New taxonomy tree" subheading="This workspace is intentionally separate from the live student logic while we build the new exam, subject, master topic, category topic, and question structure.">
+<x-layouts.admin title="Taxonomy Workspace" eyebrow="Content System" heading="Live taxonomy tree" subheading="Manage the live exam, subject, master topic, category topic, and question structure that now powers current admin content workflows.">
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         @foreach ($stats as $label => $value)
             <div class="admin-card">
@@ -10,13 +10,13 @@
 
     <div class="mt-6 grid gap-4 lg:grid-cols-5">
         @foreach ([
-            ['route' => 'admin.taxonomy.exams.index', 'title' => 'Exams', 'copy' => 'Manage the separate exam list for the new hierarchy.'],
+            ['route' => 'admin.taxonomy.exams.index', 'title' => 'Exams', 'copy' => 'Manage the live exam list used across taxonomy content and student flows.'],
             ['route' => 'admin.taxonomy.subjects.index', 'title' => 'Subjects', 'copy' => 'Map each subject under its new exam tree.'],
             ['route' => 'admin.taxonomy.master-topics.index', 'title' => 'Master Topics', 'copy' => 'Define the parent topics for category tracking.'],
             ['route' => 'admin.taxonomy.categories.index', 'title' => 'Category Topics', 'copy' => 'Track category names and slugs without touching live weakness logic yet.'],
             ['route' => 'admin.taxonomy.questions.index', 'title' => 'Questions', 'copy' => 'Prepare the new question bucket for later import flow changes.'],
-            ['route' => 'admin.taxonomy.mocks.index', 'title' => 'V2 Mock Builder', 'copy' => 'Prototype the new mock configuration flow without touching live mock logic.'],
-            ['route' => 'admin.taxonomy.mocks.registry', 'title' => 'V2 Mock List', 'copy' => 'See prototype-only V2 mock blueprints with type-wise filtering.'],
+            ['route' => 'admin.taxonomy.mocks.index', 'title' => 'Mock Builder', 'copy' => 'Build live taxonomy mocks from the current question bank.'],
+            ['route' => 'admin.taxonomy.mocks.registry', 'title' => 'Mock List', 'copy' => 'Review saved live taxonomy mocks with type-wise filtering.'],
         ] as $item)
             <a href="{{ route($item['route']) }}" class="admin-card block transition hover:-translate-y-0.5 hover:bg-white/10">
                 <p class="text-sm font-semibold text-white">{{ $item['title'] }}</p>
@@ -29,7 +29,7 @@
         <div class="flex items-start justify-between gap-4">
             <div>
                 <p class="text-sm font-semibold text-white">HSSC Group D -> Full category table</p>
-                <p class="mt-1 text-sm text-slate-300">All extracted subjects, master topics, category topics, and category slugs now live only inside this separate taxonomy workspace.</p>
+                <p class="mt-1 text-sm text-slate-300">All exams, subjects, master topics, category topics, and taxonomy question mappings now flow through this live content workspace.</p>
             </div>
             <a href="{{ route('admin.taxonomy.categories.index') }}" class="secondary-cta">Open Category Section</a>
         </div>

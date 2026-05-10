@@ -39,6 +39,16 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo/node_modules/e
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
+
+const isNewArchitectureEnabled = typeof global?.nativeFabricUIManager !== 'undefined';
+
+if (
+  Platform.OS === 'android'
+  && !isNewArchitectureEnabled
+  && UIManager.setLayoutAnimationEnabledExperimental
+) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 import {
   GOOGLE_PLAY_CONSUMABLE_IDS,
   GOOGLE_PLAY_PACKAGE_NAME,
@@ -513,13 +523,13 @@ function getHomeMetricState(type, value) {
   }
 
   if (numeric >= 14) {
-    return { tone: 'success', label: 'On a roll', footer: 'Consistency is compounding' };
+    return { tone: 'success', label: 'On a roll', footer: 'You are showing up daily' };
   }
   if (numeric >= 5) {
-    return { tone: 'warning', label: 'Keep it going', footer: 'Daily consistency wins' };
+    return { tone: 'warning', label: 'Keep it going', footer: 'Open the app daily to extend it' };
   }
 
-  return { tone: 'warning', label: 'Start the streak', footer: 'Daily Practice & Improve' };
+  return { tone: 'warning', label: 'Start your streak', footer: 'Login today to begin it' };
 }
 
 function formatStreakValue(value) {
@@ -559,6 +569,54 @@ function clampNumber(value, min = 0, max = 999999) {
     return min;
   }
   return Math.max(min, Math.min(max, Math.round(numeric)));
+}
+
+function getAttemptAccuracyPercent(attempt) {
+  const correctAnswers = toFiniteNumber(attempt?.correct_count ?? attempt?.correct, null);
+  const wrongAnswers = toFiniteNumber(attempt?.wrong_count ?? attempt?.wrong ?? attempt?.incorrect, null);
+  const attemptedAnswers = toFiniteNumber(
+    attempt?.attempted,
+    correctAnswers !== null && wrongAnswers !== null ? correctAnswers + wrongAnswers : null,
+  );
+
+  if (correctAnswers !== null && attemptedAnswers && attemptedAnswers > 0) {
+    return clampPercent((correctAnswers / attemptedAnswers) * 100);
+  }
+
+  const directCandidates = [
+    attempt?.accuracy_percent,
+    attempt?.accuracy,
+    attempt?.percentage,
+    attempt?.result_percentage,
+  ];
+
+  for (const candidate of directCandidates) {
+    const parsed = parseFloat(`${candidate ?? ''}`.replace('%', '').trim());
+    if (Number.isFinite(parsed)) {
+      return clampPercent(parsed);
+    }
+  }
+
+  return 0;
+}
+
+function getAccuracyRingTone(percent) {
+  return clampPercent(percent) >= 60 ? 'success' : 'danger';
+}
+
+function getTopicPerformanceLabel(mockTitle, fallback = 'Topic') {
+  const rawTitle = `${mockTitle || ''}`.trim();
+  if (!rawTitle) {
+    return fallback;
+  }
+
+  const cleanedTitle = rawTitle
+    .replace(/\s*[-–|:]\s*topic\s+mock\s*\d+\s*$/i, '')
+    .replace(/\s+topic\s+mock\s*\d+\s*$/i, '')
+    .replace(/\s+mock\s*\d+\s*$/i, '')
+    .trim();
+
+  return cleanedTitle || rawTitle || fallback;
 }
 
 function getAttemptScore(attempt) {
@@ -2879,12 +2937,15 @@ export default function App() {
     });
   }
 
-  async function submitCurrentMock() {
+  async function submitCurrentMock(options = {}) {
     if (!mockAttempt) return;
     setBusy(true);
     try {
       setMockSubmittedView('result');
-      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/submit`, { method: 'POST' });
+      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/submit`, {
+        method: 'POST',
+        body: JSON.stringify(options || {}),
+      });
       setMockAttempt(data);
       await refreshBootstrap();
     } catch (error) {
@@ -2933,7 +2994,17 @@ export default function App() {
             body: payload,
           });
 
-      setMessage(data?.message || 'OTP sent to your WhatsApp number. Verify it to save changes.');
+      if (data?.status === 'saved') {
+        const refreshed = await refreshBootstrap(tokenRef.current || token, { force: true });
+        setMessage(data?.message || 'Profile updated successfully.');
+
+        return {
+          ...data,
+          bootstrap: refreshed,
+        };
+      }
+
+      setMessage(data?.message || 'OTP sent to your WhatsApp number. Verify it to save phone number changes.');
 
       return data;
     } catch (error) {
@@ -4364,7 +4435,7 @@ function AppBody({
       metricLabel: 'Accuracy',
       value: `${homeAccuracy}%`,
       progress: clampPercentage(homeAccuracy),
-      tone: accuracyState.tone,
+      tone: getAccuracyRingTone(homeAccuracy),
       statusLabel: accuracyState.label,
       footer: accuracyState.footer,
     },
@@ -4381,7 +4452,7 @@ function AppBody({
     {
       key: 'streak',
       icon: 'flame-outline',
-      metricLabel: 'Streak',
+      metricLabel: 'Daily Streak',
       value: formatStreakValue(streakDays),
       progress: clampPercentage((streakDays / 30) * 100),
       tone: streakState.tone,
@@ -5039,6 +5110,7 @@ function AppBody({
       question_count: attempt?.instruction_snapshot?.question_count || attempt?.question_count || attempt?.mock_test?.question_count || 0,
       duration: attempt?.instruction_snapshot?.duration_minutes || attempt?.duration || attempt?.mock_test?.duration_minutes || 0,
       instruction_snapshot: attempt?.instruction_snapshot || {},
+      submit_lock: attempt?.submit_lock || null,
     };
   };
   const handleMockItemAction = (item, action = null) => {
@@ -6592,7 +6664,7 @@ function AppBody({
               <Text style={[styles.copy, themeStyles.copy]}>Readiness band: {readiness.band || 'Building'}</Text>
               <View style={styles.grid}>
                 <Metric label="Circles" value="4" />
-                <Metric label="Streak" value={`${overview.streak || 0}d`} />
+                <Metric label="Daily Streak" value={`${overview.streak || 0}d`} />
                 <Metric label="AI Coins" value={`${referral.coins || 0}`} />
                 <Metric label="Rank Band" value={readiness.band || 'Building'} />
               </View>
@@ -7018,6 +7090,11 @@ function AppBody({
         }}
         onRegisterViolation={() => mockAttempt?.id && registerMockViolation(mockAttempt.id)}
         onSwitchSubmittedAttempt={openSubmittedMockAttempt}
+        onOpenMentor={() => {
+          setMockSubmittedView('result');
+          setMockAttempt(null);
+          setScreen('practice');
+        }}
       />
 
       <GooglePlayBillingModal
@@ -8363,6 +8440,13 @@ function ProfileScreen({
   const [accountDeletionRequest, setAccountDeletionRequest] = useState(bootstrap.user.account_deletion_request || null);
   const [profileUpdateVerification, setProfileUpdateVerification] = useState(bootstrap.user.profile_update_verification || null);
   const [profileOtp, setProfileOtp] = useState('');
+  const profilePhoneChanged = `${profileForm.phone || ''}`.trim() !== `${bootstrap.user.phone || ''}`.trim();
+  const profilePrimaryActionLabel = profileUpdateVerification
+    ? 'Submit Changes'
+    : (profilePhoneChanged ? 'Send OTP' : 'Submit Changes');
+  const profilePrimaryActionBusyLabel = profileUpdateVerification
+    ? 'Submitting...'
+    : (profilePhoneChanged ? 'Sending OTP...' : 'Submitting...');
 
   const isPremium = bootstrap.user.plan_type === 'premium';
   const examOptions = getMobileProfileExamOptions(bootstrap);
@@ -8655,7 +8739,7 @@ function ProfileScreen({
         setAvatarUploadProgress(null);
       }
 
-      const refreshedBootstrap = await onSaveProfile(body, {
+      const response = await onSaveProfile(body, {
         onUploadProgress: (event) => {
           const total = Number(event?.total || 0);
           const loaded = Number(event?.loaded || 0);
@@ -8670,9 +8754,35 @@ function ProfileScreen({
       }
       setAvatarUploadProgress(null);
       setAvatarAsset(null);
-      setProfileUpdateVerification(refreshedBootstrap?.verification || null);
+      const refreshedBootstrap = response?.bootstrap || null;
+      const refreshedUser = refreshedBootstrap?.user || null;
+      const refreshedCatalog = refreshedBootstrap?.catalog || null;
+      const refreshedState = profileStateDistricts[refreshedUser?.state] ? refreshedUser.state : '';
+      const refreshedDistrict = refreshedState && profileStateDistricts[refreshedState]?.includes(refreshedUser?.district || '')
+        ? refreshedUser.district
+        : '';
+
+      if (refreshedUser) {
+        setProfileForm({
+          name: refreshedUser.name || '',
+          phone: refreshedUser.phone || '',
+          state: refreshedState,
+          district: refreshedDistrict,
+          selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
+        });
+        setAvatarPreview(resolveApiAssetUrl(refreshedUser?.avatar_url || ''));
+      }
+
+      setProfileUpdateVerification(response?.verification || null);
       setProfileOtp('');
-      onToast(refreshedBootstrap?.message || 'OTP sent to your WhatsApp number. Verify it to save changes.');
+
+      if (response?.status === 'saved') {
+        setSubScreen('main');
+        onToast(response?.message || 'Profile updated successfully.');
+        return;
+      }
+
+      onToast(response?.message || 'OTP sent to your WhatsApp number. Verify it to save phone number changes.');
     } catch (error) {
       setAvatarUploadProgress(null);
       onToast(error.message || 'Unable to update profile.');
@@ -8695,12 +8805,28 @@ function ProfileScreen({
         verification_token: profileUpdateVerification.verification_token,
         otp: `${profileOtp || ''}`.trim(),
       });
-      const latestAvatarUrl = resolveApiAssetUrl(response?.bootstrap?.user?.avatar_url || '');
+      const refreshedUser = response?.bootstrap?.user || null;
+      const refreshedCatalog = response?.bootstrap?.catalog || null;
+      const refreshedState = profileStateDistricts[refreshedUser?.state] ? refreshedUser.state : '';
+      const refreshedDistrict = refreshedState && profileStateDistricts[refreshedState]?.includes(refreshedUser?.district || '')
+        ? refreshedUser.district
+        : '';
+      const latestAvatarUrl = resolveApiAssetUrl(refreshedUser?.avatar_url || '');
       if (latestAvatarUrl) {
         setAvatarPreview(latestAvatarUrl);
       }
+      if (refreshedUser) {
+        setProfileForm({
+          name: refreshedUser.name || '',
+          phone: refreshedUser.phone || '',
+          state: refreshedState,
+          district: refreshedDistrict,
+          selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
+        });
+      }
       setProfileUpdateVerification(null);
       setProfileOtp('');
+      setSubScreen('main');
       onToast(response?.message || 'Profile updated successfully.');
     } catch (error) {
       onToast(error.message || 'Unable to verify profile OTP.');
@@ -8825,20 +8951,17 @@ function ProfileScreen({
               onOpenChange={(isOpen) => setOpenDropdown(isOpen ? 'exam' : null)}
             />
             <View style={[styles.profileRulesCard, { borderColor: '#FDBA74', backgroundColor: '#FFF7ED' }]}>
-              <Text style={[styles.profileRulesTitle, { color: '#9A3412' }]}>OTP verification required</Text>
-              <Text style={[styles.profileRulesText, { color: '#C2410C' }]}>Any profile change will be saved only after WhatsApp OTP verification.</Text>
+              <Text style={[styles.profileRulesTitle, { color: '#9A3412' }]}>Mobile number verification</Text>
+              <Text style={[styles.profileRulesText, { color: '#C2410C' }]}>Name, avatar, exam, and location save directly. WhatsApp OTP is required only when you change your mobile number.</Text>
             </View>
             {profileUpdateVerification ? (
               <View style={[styles.profileRulesCard, { borderColor: '#FDBA74', backgroundColor: '#FFF7ED' }]}>
                 <Text style={[styles.profileRulesTitle, { color: '#9A3412' }]}>Verify Profile Changes</Text>
                 <Text style={[styles.profileRulesText, { color: '#C2410C' }]}>
-                  OTP sent to {profileUpdateVerification.destination || 'your WhatsApp number'}.
+                  OTP sent to {profileUpdateVerification.destination || 'your WhatsApp number'}. Enter it below, then press Submit Changes to finish saving your mobile number update.
                 </Text>
                 <ProfileField label="OTP" value={profileOtp} onChangeText={setProfileOtp} keyboardType="number-pad" palette={palette} />
                 <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
-                  <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent, flex: 1, marginTop: 0 }, getButtonPressState(pressed)]} disabled={busy} onPress={submitProfileOtp}>
-                    <Text style={styles.profilePrimaryButtonText}>Verify & Save</Text>
-                  </Pressable>
                   <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.panelSoft, flex: 1, marginTop: 0 }, getButtonPressState(pressed)]} disabled={busy} onPress={resendProfileOtp}>
                     <Text style={[styles.profilePrimaryButtonText, { color: palette.textStrong }]}>Resend OTP</Text>
                   </Pressable>
@@ -8848,8 +8971,12 @@ function ProfileScreen({
           </View>
         </View>
 
-        <Pressable style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent }, getButtonPressState(pressed)]} disabled={busy} onPress={submitProfile}>
-          <Text style={styles.profilePrimaryButtonText}>{busy ? 'Sending OTP...' : 'Send OTP'}</Text>
+        <Pressable
+          style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent }, getButtonPressState(pressed)]}
+          disabled={busy}
+          onPress={profileUpdateVerification ? submitProfileOtp : submitProfile}
+        >
+          <Text style={styles.profilePrimaryButtonText}>{busy ? profilePrimaryActionBusyLabel : profilePrimaryActionLabel}</Text>
         </Pressable>
       </View>
     );
@@ -9891,6 +10018,9 @@ function ActionRow({ label, icon, onPress }) {
 function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null }) {
   const { width: screenWidth } = useWindowDimensions();
   const { palette, themeStyles } = useThemeMode();
+  const [subjectHeroIndex, setSubjectHeroIndex] = useState(0);
+  const [subjectHeroPaused, setSubjectHeroPaused] = useState(false);
+  const subjectHeroRef = useRef(null);
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
   const contentPadding = isTablet ? 24 : (isSmallPhone ? 12 : 16);
@@ -9906,8 +10036,32 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
   const improvementMetaLine = improvementMeta?.lane_breakdown_label || 'Why this?';
   const improvementNote = improvementMeta?.description || 'Mix of weak and forgotten topics';
   const improvementCta = improvementMeta?.cta || 'Start Practice';
+  const subjectHeroCards = buildSubjectMentorHeroCardsNative(detail);
+  const subjectHeroWidth = screenWidth - (contentPadding * 2);
+  const subjectHeroSnapInterval = subjectHeroWidth + 8;
   const primaryRotation = `${22 + ((Math.min(readiness, 50) / 50) * 180)}deg`;
   const secondaryRotation = `${202 + ((Math.max(readiness - 50, 0) / 50) * 180)}deg`;
+
+  useEffect(() => {
+    setSubjectHeroIndex(0);
+    setSubjectHeroPaused(false);
+  }, [subjectHeroCards.length, detail?.title]);
+
+  useEffect(() => {
+    if (subjectHeroCards.length <= 1 || subjectHeroPaused) {
+      return undefined;
+    }
+
+    const timer = setInterval(() => {
+      setSubjectHeroIndex((current) => ((current + 1) % subjectHeroCards.length));
+    }, 3400);
+
+    return () => clearInterval(timer);
+  }, [subjectHeroCards.length, subjectHeroPaused]);
+
+  useEffect(() => {
+    subjectHeroRef.current?.scrollTo({ x: subjectHeroIndex * subjectHeroSnapInterval, animated: true });
+  }, [subjectHeroIndex, subjectHeroSnapInterval]);
 
   return (
     <View style={styles.mentorDetailScreen}>
@@ -9919,6 +10073,10 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
         bleed
         bleedInset={contentPadding}
         icon="book-outline"
+        heightOverride={75}
+        innerPaddingVertical={14}
+        innerPaddingHorizontal={16}
+        marginBottomOverride={8}
       />
       <Pressable style={({ pressed }) => [styles.mentorDetailBack, themeStyles.mentorDetailBack, getButtonPressState(pressed)]} onPress={onBack}>
         <Ionicons name="arrow-back-outline" size={16} color={palette.textStrong} />
@@ -9937,8 +10095,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
             </View>
             <View style={styles.mentorInsightCopy}>
               <Text style={[styles.mentorInsightSubject, themeStyles.mentorInsightSubject]}>{detail.title}</Text>
-              <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Built from submitted mocks and completed study activity</Text>
-              <Text style={[styles.mentorInsightMeta, themeStyles.mentorInsightMeta]}>{detail.readinessMeta}</Text>
+              <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Built from submitted mocks, subject coverage, revision and recent study</Text>
             </View>
           </View>
         </View>
@@ -9953,10 +10110,6 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
                   <Text style={[styles.mentorTrendPillText, themeStyles.mentorTrendPillText]}>{detail.trendLabel}</Text>
                   <Ionicons name={trendIconName} size={11} color={palette.accent} />
                 </View>
-              </View>
-              <View style={styles.mentorLineGraph}>
-                <View style={[styles.mentorLineGraphWaveA, themeStyles.mentorLineGraphWave]} />
-                <View style={[styles.mentorLineGraphWaveB, themeStyles.mentorLineGraphWave]} />
               </View>
             </View>
 
@@ -9973,20 +10126,105 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
         </View>
       </View>
 
-      <View style={[styles.mentorDetailHero, themeStyles.mentorDetailHero]}>
-        <View style={[styles.mentorDetailHeroIcon, themeStyles.mentorDetailHeroIcon]}>
-          <Ionicons name="sparkles-outline" size={24} color={palette.accent} />
-        </View>
-        <Text style={[styles.mentorDetailHeroTitle, themeStyles.mentorDetailHeroTitle]}>Recommended Practice</Text>
-        <Text style={[styles.mentorDetailHeroSubtitle, themeStyles.mentorDetailHeroSubtitle]}>Weak topic focus</Text>
-        <Text style={[styles.mentorDetailHeroMeta, themeStyles.mentorDetailHeroMeta]}>{detail.heroMeta}</Text>
-        <Pressable
-          disabled={busy}
-          style={({ pressed }) => [styles.mentorDetailHeroButton, themeStyles.mentorDetailHeroButton, getButtonPressState(pressed)]}
-          onPress={() => detail.hero_payload && onStart(detail.hero_payload)}
+      <View style={styles.mentorCompactHeroShell}>
+        <ScrollView
+          ref={subjectHeroRef}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          snapToInterval={subjectHeroSnapInterval}
+          decelerationRate="fast"
+          onTouchStart={() => setSubjectHeroPaused(true)}
+          onTouchEnd={() => setSubjectHeroPaused(false)}
+          onMomentumScrollEnd={(event) => {
+            const nextIndex = Math.round(event.nativeEvent.contentOffset.x / subjectHeroSnapInterval);
+            setSubjectHeroIndex(nextIndex);
+            setSubjectHeroPaused(false);
+          }}
+          contentContainerStyle={styles.mentorCompactHeroTrack}
         >
-          <Text style={[styles.mentorDetailHeroButtonText, themeStyles.mentorDetailHeroButtonText]}>Start Practice</Text>
-        </Pressable>
+          {subjectHeroCards.map((subjectHero) => (
+            <View
+              key={subjectHero.id}
+              style={[
+                styles.mentorCompactHeroCard,
+                styles.mentorDetailScopedHero,
+                {
+                  width: subjectHeroWidth,
+                  backgroundColor: palette.panel,
+                  borderColor: '#BBF7D0',
+                  shadowColor: palette.textStrong,
+                },
+              ]}
+            >
+              <View style={styles.mentorCompactHeroBody}>
+                <View style={styles.mentorCompactHeroBadgeRow}>
+                  <View style={styles.mentorCompactHeroBadge}>
+                    <Ionicons name="sparkles" size={11} color="#FFFFFF" />
+                    <Text numberOfLines={1} style={styles.mentorCompactHeroBadgeText}>{subjectHero.eyebrow}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.mentorCompactHeroTopRow}>
+                  <View style={styles.mentorCompactHeroLeft}>
+                    <View style={[styles.mentorCompactHeroIconBox, { backgroundColor: '#F3E8FF' }]}>
+                      <Ionicons name="book-outline" size={18} color="#7C3AED" />
+                    </View>
+                    <View style={styles.mentorCompactHeroCopy}>
+                      <Text numberOfLines={1} style={[styles.mentorCompactHeroTitle, { color: palette.textStrong }]}>{subjectHero.title}</Text>
+                      <Text numberOfLines={1} style={[styles.mentorCompactHeroSubtitle, { color: palette.textSoft }]}>{subjectHero.subtitle || subjectHero.title}</Text>
+                      <View style={styles.mentorCompactHeroChipRow}>
+                        <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroWeakChip, { backgroundColor: '#FFE4E6', borderColor: 'transparent' }]}>
+                          <Text numberOfLines={1} style={styles.mentorCompactHeroWeakChipText}>{subjectHero.tag}</Text>
+                        </View>
+                        {subjectHero.questionLabel ? (
+                          <View style={[styles.mentorCompactHeroChip, styles.mentorCompactHeroCountChip, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                            <Text numberOfLines={1} style={[styles.mentorCompactHeroChipText, { color: palette.textSoft }]}>{subjectHero.questionLabel}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    </View>
+                  </View>
+                </View>
+
+                <Text numberOfLines={2} style={[styles.mentorCompactHeroDescription, { color: palette.textSoft }]}>{subjectHero.description}</Text>
+              </View>
+
+              <View style={styles.mentorCompactHeroFooter}>
+                <View style={styles.mentorCompactHeroProgressRow}>
+                  <Text numberOfLines={1} style={[styles.mentorCompactHeroProgressLabel, { color: palette.textSoft }]}>Current Progress</Text>
+                  <View style={[styles.mentorCompactHeroProgressTrack, { backgroundColor: palette.borderStrong }]}>
+                    <View style={[styles.mentorCompactHeroProgressFill, { width: `${subjectHero.progressValue}%` }]} />
+                  </View>
+                  <Text numberOfLines={1} style={styles.mentorCompactHeroProgressValue}>{subjectHero.progressDisplay}</Text>
+                </View>
+
+                <Pressable
+                  disabled={busy || !subjectHero.payload}
+                  style={({ pressed }) => [styles.mentorCompactHeroButton, (busy || !subjectHero.payload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
+                  onPress={() => subjectHero.payload && onStart(subjectHero.payload)}
+                >
+                  <Text numberOfLines={1} style={styles.mentorCompactHeroButtonText}>{subjectHero.cta}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+        {subjectHeroCards.length > 1 ? (
+          <View style={styles.mentorCompactHeroDots}>
+            {subjectHeroCards.map((subjectHero, index) => (
+              <Pressable
+                key={subjectHero.id || `subject-hero-dot-${index}`}
+                style={[
+                  styles.mentorCompactHeroDot,
+                  { backgroundColor: palette.borderStrong },
+                  index === subjectHeroIndex && styles.mentorCompactHeroDotActive,
+                ]}
+                onPress={() => setSubjectHeroIndex(index)}
+              />
+            ))}
+          </View>
+        ) : null}
       </View>
 
       <View style={[styles.mentorDetailActionCard, themeStyles.mentorDetailActionCard, styles.mentorDetailActionCardCoverage]}>
@@ -10440,6 +10678,23 @@ function getMockItemsByType(fullMocks = [], subjectGroups = {}, topicGroups = {}
   };
 }
 
+function itemsByTypeFallback(fullMocks = [], subjectGroups = {}, topicGroups = {}, pyqMocks = []) {
+  return getMockItemsByType(fullMocks, subjectGroups, topicGroups, pyqMocks);
+}
+
+function getDefaultExpandedMockItemIds(fullItems = []) {
+  const attempted = (fullItems || [])
+    .filter((item) => Array.isArray(item?.attempt_cards) && item.attempt_cards.length > 0)
+    .map((item) => `${item?.id || item?.title || ''}`);
+
+  if (attempted.length) {
+    return attempted;
+  }
+
+  const firstCompleted = (fullItems || []).find((item) => getMockStatusKey(item) === 'completed');
+  return firstCompleted ? [`${firstCompleted?.id || firstCompleted?.title || ''}`] : [];
+}
+
 function getMockStatusKey(item) {
   if (item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted') {
     return 'completed';
@@ -10618,21 +10873,41 @@ function MockListSubscreenNative({
 }) {
   const { palette, theme } = useThemeMode();
   const [statusFilter, setStatusFilter] = useState('All');
-  const [expandedCompletedId, setExpandedCompletedId] = useState(null);
-
-  useEffect(() => {
-    setStatusFilter('All');
-    setExpandedCompletedId(null);
-  }, [mockView]);
+  const [subjectLaneFilter, setSubjectLaneFilter] = useState('All');
+  const [topicLaneFilter, setTopicLaneFilter] = useState('All');
+  const [expandedItemIds, setExpandedItemIds] = useState([]);
 
   const itemsByType = useMemo(
     () => getMockItemsByType(fullMocks, subjectGroups, topicGroups, pyqMocks),
     [fullMocks, subjectGroups, topicGroups, pyqMocks]
   );
 
+  const laneItems = itemsByType[mockView] || [];
+
+  useEffect(() => {
+    setStatusFilter('All');
+    setSubjectLaneFilter('All');
+    setTopicLaneFilter('All');
+    setExpandedItemIds(getDefaultExpandedMockItemIds(laneItems));
+  }, [mockView]);
+
+  useEffect(() => {
+    setExpandedItemIds((current) => {
+      const visibleIds = new Set(laneItems.map((item) => `${item?.id || item?.title || ''}`));
+      const next = current.filter((id) => visibleIds.has(id));
+      return next.length ? next : getDefaultExpandedMockItemIds(laneItems);
+    });
+  }, [laneItems]);
+
   const currentItems = useMemo(() => {
     const query = `${mockSearchQuery || ''}`.trim().toLowerCase();
-    const baseItems = (itemsByType[mockView] || []).slice().sort((a, b) => {
+    const activeLaneFilter = mockView === 'subject'
+      ? subjectLaneFilter
+      : (mockView === 'topic' ? topicLaneFilter : 'All');
+    const baseItems = (itemsByType[mockView] || [])
+      .filter((item) => activeLaneFilter === 'All' || `${item?.group_name || item?.subject_name || ''}` === activeLaneFilter)
+      .slice()
+      .sort((a, b) => {
       const left = mockListSortTuple(a);
       const right = mockListSortTuple(b);
       for (let index = 0; index < left.length; index += 1) {
@@ -10645,7 +10920,7 @@ function MockListSubscreenNative({
     return query
       ? baseItems.filter((item) => getMockLibrarySearchText(item, mockView).includes(query))
       : baseItems;
-  }, [itemsByType, mockView, mockSearchQuery]);
+  }, [itemsByType, mockView, mockSearchQuery, subjectLaneFilter, topicLaneFilter]);
 
   const activeCardItem = useMemo(() => {
     if (!['All', 'In Progress', 'Paused'].includes(statusFilter)) {
@@ -10672,7 +10947,7 @@ function MockListSubscreenNative({
       return byStatus;
     }
 
-    return byStatus.filter((item) => `${item?.id || ''}` !== `${activeCardItem?.id || ''}`);
+    return byStatus;
   }, [currentItems, statusFilter, activeCardItem]);
 
   const statusTabs = ['All', 'Ready', 'In Progress', 'Paused', 'Completed'];
@@ -10682,6 +10957,20 @@ function MockListSubscreenNative({
     ['topic', 'Topic'],
     ['pyq', 'PYQ'],
   ];
+  const laneTabs = mockView === 'subject'
+    ? ['All', ...Object.keys(subjectGroups || {})]
+    : (mockView === 'topic' ? ['All', ...Object.keys(topicGroups || {})] : []);
+  const activeLaneFilter = mockView === 'subject' ? subjectLaneFilter : topicLaneFilter;
+  const handleLaneFilterPress = (tab) => {
+    if (mockView === 'subject') {
+      setSubjectLaneFilter(tab);
+      return;
+    }
+
+    if (mockView === 'topic') {
+      setTopicLaneFilter(tab);
+    }
+  };
 
   return (
     <View style={styles.mockListScreen}>
@@ -10735,6 +11024,32 @@ function MockListSubscreenNative({
         })}
       </ScrollView>
 
+      {laneTabs.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.mockListFilterRow}
+          style={styles.mockListSecondaryFilterScroller}
+        >
+          {laneTabs.map((tab) => {
+            const active = activeLaneFilter === tab;
+            return (
+              <Pressable
+                key={`${mockView}-${tab}`}
+                style={({ pressed }) => [
+                  styles.mockListFilterChip,
+                  active && styles.mockListFilterChipActive,
+                  getButtonPressState(pressed),
+                ]}
+                onPress={() => handleLaneFilterPress(tab)}
+              >
+                <Text style={[styles.mockListFilterChipText, active && styles.mockListFilterChipTextActive]}>{tab}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
       <View style={styles.mockListSectionHeader}>
         <Text style={[styles.mockListSectionTitle, { color: palette.textStrong }]}>Available Tests</Text>
         <Text style={styles.mockListSectionCount}>{`${filteredItems.length} tests`}</Text>
@@ -10746,8 +11061,14 @@ function MockListSubscreenNative({
             key={`${item?.id || item?.title}-${getMockStatusKey(item)}`}
             item={item}
             fallbackView={mockView}
-            isExpanded={expandedCompletedId === item?.id}
-            onToggleExpand={() => setExpandedCompletedId((current) => (current === item?.id ? null : item?.id))}
+            isExpanded={expandedItemIds.includes(`${item?.id || item?.title || ''}`)}
+            onToggleExpand={() => {
+              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+              setExpandedItemIds((current) => {
+                const key = `${item?.id || item?.title || ''}`;
+                return current.includes(key) ? current.filter((value) => value !== key) : [...current, key];
+              });
+            }}
             onPressItem={(target, action = null) => onPressItem(target, action)}
           />
         )) : (
@@ -10830,14 +11151,37 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
   const iconSpec = getMockTypeIconSpec(item, fallbackView);
   const metaText = getMockRowMeta(item, fallbackView);
   const isCompleted = status.key === 'completed';
+  const showAttemptCards = Array.isArray(item?.attempt_cards) && item.attempt_cards.length > 0;
   const completedStats = getMockCompletedStats(item);
   const performance = getMockPerformanceBadge(completedStats.percentage);
+  const arrowRotate = useRef(new Animated.Value(isExpanded ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.timing(arrowRotate, {
+      toValue: isExpanded ? 1 : 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [arrowRotate, isExpanded]);
+
+  const arrowRotation = arrowRotate.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '90deg'],
+  });
 
   return (
     <View style={[styles.mockListItemCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
       <Pressable
         style={({ pressed }) => [styles.mockListItemTopRow, getCardPressState(pressed)]}
-        onPress={() => onPressItem(item, isCompleted ? 'result' : null)}
+        onPress={() => {
+          if (showAttemptCards || isCompleted) {
+            onToggleExpand();
+            return;
+          }
+
+          onPressItem(item, isCompleted ? 'result' : null);
+        }}
       >
         <View style={styles.mockListItemLeft}>
           <View style={[styles.mockListItemIconWrap, { backgroundColor: iconSpec.bg }]}>
@@ -10852,7 +11196,7 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
           <View style={[styles.mockListItemStatusBadge, { backgroundColor: status.bg }]}>
             <Text style={[styles.mockListItemStatusText, { color: status.text }]}>{status.label}</Text>
           </View>
-          {isCompleted ? (
+          {showAttemptCards || isCompleted ? (
             <Pressable
               hitSlop={10}
               style={({ pressed }) => [styles.mockListItemArrowButton, getButtonPressState(pressed)]}
@@ -10861,15 +11205,17 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
                 onToggleExpand();
               }}
             >
-              <Ionicons name={isExpanded ? 'chevron-up-outline' : 'chevron-down-outline'} size={16} color="#64748B" />
+              <Animated.View style={{ transform: [{ rotate: arrowRotation }] }}>
+                <Ionicons name="chevron-forward-outline" size={16} color="#64748B" />
+              </Animated.View>
             </Pressable>
-          ) : (
-            <Ionicons name="chevron-forward-outline" size={16} color="#9CA3AF" />
-          )}
+          ) : <Ionicons name="chevron-forward-outline" size={16} color="#9CA3AF" />}
         </View>
       </Pressable>
 
-      {isCompleted && isExpanded ? (
+      {showAttemptCards && isExpanded ? (
+        <FullMockAttemptCardsNative attempts={item.attempt_cards} onPressItem={onPressItem} />
+      ) : isCompleted && isExpanded ? (
         <View style={styles.mockListCompletedStatsCard}>
           <MockCompletedStatColumn icon="trophy-outline" iconColor="#F59E0B" label="Rank" value={completedStats.rank ? `${formatCompactNumber(completedStats.rank)}/${formatCompactNumber(completedStats.totalCandidates || completedStats.rank)}` : '--'} subvalue="Attempt rank" />
           <MockCompletedStatColumn icon="stats-chart-outline" iconColor="#2563EB" label="Score" value={completedStats.totalMarks > 0 ? `${formatCompactNumber(completedStats.score)} / ${formatCompactNumber(completedStats.totalMarks)}` : formatCompactNumber(completedStats.score)} subvalue={`${Math.round(completedStats.percentage)}%`} />
@@ -10882,6 +11228,89 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
         </View>
       ) : null}
     </View>
+  );
+});
+
+const FullMockAttemptCardsNative = React.memo(function FullMockAttemptCardsNative({
+  attempts,
+  onPressItem,
+}) {
+  return (
+    <View style={{ paddingHorizontal: 14, paddingBottom: 14, paddingTop: 4, gap: 8 }}>
+      {(attempts || []).map((attempt) => (
+        <FullMockAttemptCardNative key={`${attempt?.id || attempt?.attempt_number}`} attempt={attempt} onPressItem={onPressItem} />
+      ))}
+    </View>
+  );
+});
+
+const FullMockAttemptCardNative = React.memo(function FullMockAttemptCardNative({
+  attempt,
+  onPressItem,
+}) {
+  const { palette } = useThemeMode();
+  const isResume = attempt?.status === 'resume' || attempt?.action_type === 'resume_mock';
+  const progress = getMockActiveItemProgress(attempt);
+  const completedStats = getMockCompletedStats(attempt);
+  const performance = getMockPerformanceBadge(completedStats.percentage);
+
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        {
+          marginTop: 0,
+          minHeight: 76,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: palette.borderStrong,
+          backgroundColor: palette.panel,
+          overflow: 'hidden',
+        },
+        getCardPressState(pressed),
+      ]}
+      onPress={() => onPressItem(attempt, isResume ? null : 'result')}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingTop: 7 }}>
+        <Text style={{ fontSize: 10, lineHeight: 12, fontWeight: '700', color: '#64748B', textTransform: 'uppercase', letterSpacing: 0.8 }}>
+          {attempt?.attempt_label || 'Attempt'}
+        </Text>
+        <View style={[styles.mockListPerformanceBadge, { minHeight: 18, paddingHorizontal: 8, marginTop: 0, backgroundColor: isResume ? '#DBEAFE' : '#DCFCE7' }]}>
+          <Text style={[styles.mockListPerformanceBadgeText, { fontSize: 9, color: isResume ? '#2563EB' : '#16A34A' }]}>
+            {isResume ? 'Resume' : 'Completed'}
+          </Text>
+        </View>
+      </View>
+      <View style={{ marginTop: 4, flexDirection: 'row', alignItems: 'stretch', borderTopWidth: 0, paddingBottom: 4 }}>
+        <View style={styles.mockListCompletedStatColumn}>
+          <Text style={styles.mockListCompletedStatValue}>
+            {isResume
+              ? (attempt?.last_question_index ? `Q ${attempt.last_question_index}` : '--')
+              : (completedStats.rank ? `${formatCompactNumber(completedStats.rank)}/${formatCompactNumber(completedStats.totalCandidates || completedStats.rank)}` : '--')}
+          </Text>
+          <Text style={styles.mockListCompletedStatSubvalue}>{isResume ? 'Continue' : 'Rank'}</Text>
+        </View>
+        <View style={[styles.mockListCompletedStatColumn, { borderLeftWidth: 1, borderLeftColor: '#E5E7EB' }]}>
+          <Text style={styles.mockListCompletedStatValue}>
+            {isResume
+              ? `${progress.percent}%`
+              : (completedStats.totalMarks > 0 ? `${formatCompactNumber(completedStats.score)} / ${formatCompactNumber(completedStats.totalMarks)}` : formatCompactNumber(completedStats.score))}
+          </Text>
+          <Text style={styles.mockListCompletedStatSubvalue}>{isResume ? 'Progress' : 'Score'}</Text>
+        </View>
+        <View style={[styles.mockListCompletedStatColumn, { borderLeftWidth: 1, borderLeftColor: '#E5E7EB' }]}>
+          {isResume ? (
+            <View style={[styles.mockListPerformanceBadge, { backgroundColor: 'transparent', paddingHorizontal: 0 }]}>
+              <Text style={[styles.mockListPerformanceBadgeText, { color: '#2563EB' }]}>Resume</Text>
+            </View>
+          ) : (
+            <View style={[styles.mockListPerformanceBadge, { backgroundColor: 'transparent', paddingHorizontal: 0 }]}>
+              <Text style={[styles.mockListPerformanceBadgeText, { color: performance.text }]}>{performance.label}</Text>
+            </View>
+          )}
+          <Text style={styles.mockListCompletedStatSubvalue}>{isResume ? 'Action' : 'Performance'}</Text>
+        </View>
+      </View>
+    </Pressable>
   );
 });
 
@@ -10984,6 +11413,195 @@ function buildMentorDisplaySubjectCards(cards = []) {
   const used = new Set(ordered.map((card) => card?.subject_id ? `id:${card.subject_id}` : `title:${`${card?.title || ''}`.trim().toLowerCase()}`));
   const remaining = deduped.filter((card) => !used.has(card?.subject_id ? `id:${card.subject_id}` : `title:${`${card?.title || ''}`.trim().toLowerCase()}`));
   return [...ordered, ...remaining];
+}
+
+function buildSubjectMentorHeroConfigNative(detail = {}) {
+  const improvementMeta = detail?.improvement_payload?.smart_practice || {};
+  const subjectName = `${detail?.title || 'Recommended Practice'}`.trim() || 'Recommended Practice';
+  const focusTopic = `${detail?.hero_payload?.mentor?.master_topic_name || detail?.topic_name || ''}`.trim();
+  const readiness = Math.max(0, Math.min(Number(detail?.readiness || 0), 100));
+  const heroQuestionCount = getMentorQuestionCount(detail?.hero_payload, detail?.heroMeta, 0);
+  const improvementQuestionCount = getMentorQuestionCount(detail?.improvement_payload, detail?.fullMeta || improvementMeta?.display_meta, 0);
+  const discoveryQuestionCount = getMentorQuestionCount(detail?.discovery_payload, detail?.discovery_meta, 0);
+  const coverageQuestionCount = getMentorQuestionCount(detail?.coverage_payload, detail?.coverage_meta, 0);
+
+  const candidates = [
+    detail?.hero_payload ? {
+      key: 'weak_focus',
+      payload: detail.hero_payload,
+      title: subjectName,
+      subtitle: focusTopic || 'Weak topic focus',
+      tag: 'Weak topic focus',
+      questionLabel: heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : `${detail?.heroMeta || ''}`.trim(),
+      description: `This is the strongest next practice step inside ${subjectName} right now.`,
+      cta: 'Start Practice',
+    } : null,
+    detail?.improvement_payload ? {
+      key: 'improvement_mix',
+      payload: detail.improvement_payload,
+      title: subjectName,
+      subtitle: improvementMeta?.variant ? 'Smart Practice Set' : 'Improvement mix',
+      tag: 'Improvement mix',
+      questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : `${detail?.fullMeta || improvementMeta?.display_meta || ''}`.trim(),
+      description: `${improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.'}`.trim(),
+      cta: `${improvementMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice',
+    } : null,
+    detail?.discovery_payload ? {
+      key: 'new_coverage',
+      payload: detail.discovery_payload,
+      title: subjectName,
+      subtitle: `${detail?.discovery_label || 'New coverage'}`.trim(),
+      tag: 'New coverage',
+      questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : `${detail?.discovery_meta || ''}`.trim(),
+      description: `${detail?.discoverySystem || 'Start with the topics you have not covered enough yet.'}`.trim(),
+      cta: 'Start New Topics',
+    } : null,
+    detail?.coverage_payload ? {
+      key: 'coverage_gap',
+      payload: detail.coverage_payload,
+      title: subjectName,
+      subtitle: `${detail?.coverage_label || 'Coverage gap'}`.trim(),
+      tag: 'Coverage gap',
+      questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : `${detail?.coverage_meta || ''}`.trim(),
+      description: `${detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.'}`.trim(),
+      cta: 'Review Gaps',
+    } : null,
+  ].filter(Boolean);
+
+  const selected = candidates[0] || {
+    key: 'subject_recovery',
+    payload: null,
+    title: subjectName,
+    subtitle: focusTopic || 'Focused practice',
+    tag: 'Next best step',
+    questionLabel: '',
+    description: `Keep building ${subjectName} with the next guided practice set.`,
+    cta: 'Start Practice',
+  };
+
+  return {
+    eyebrow: 'AI Recommended',
+    title: selected.title,
+    subtitle: selected.subtitle,
+    tag: selected.tag,
+    questionLabel: `${selected.questionLabel || ''}`.trim(),
+    description: selected.description,
+    progressValue: readiness,
+    progressDisplay: `${readiness}%`,
+    progressCaption: [detail?.trendLabel, detail?.studyTime].filter(Boolean).join(' • ') || 'Keep improving in this subject',
+    trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
+    studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
+    cta: selected.cta,
+    payload: selected.payload,
+  };
+}
+
+function buildSubjectMentorHeroCardsNative(detail = {}) {
+  const resolvedSubjectName = `${detail?.title || 'Recommended Practice'}`.trim() || 'Recommended Practice';
+  const rawCards = Array.isArray(detail?.hero_cards) && detail.hero_cards.length
+    ? detail.hero_cards
+    : [{
+      id: 'subject-hero-fallback',
+      eyebrow: 'AI Recommended',
+      subject: resolvedSubjectName,
+      subject_name: resolvedSubjectName,
+      topic: `${detail?.topic_name || 'Focused practice'}`.trim(),
+      topic_name: `${detail?.topic_name || 'Focused practice'}`.trim(),
+      tag: 'Next Best Step',
+      meta: `${detail?.heroMeta || 'Not enough data yet'}`.trim(),
+      progress: detail?.hero_progress ?? detail?.readiness ?? 0,
+      progress_display: `${detail?.hero_progress_display || `${Math.max(0, Math.min(100, Number(detail?.hero_progress ?? detail?.readiness ?? 0)))}%`}`.trim(),
+      progress_caption: `${detail?.hero_progress_caption || 'Not enough data'}`.trim(),
+      reason: 'Take a guided practice burst to build your first mentor signal.',
+      payload: detail?.hero_payload || null,
+    }];
+
+  return rawCards.map((card, index) => {
+    const cardTopic = `${card?.payload?.mentor?.master_topic_name || card?.topic || card?.topic_name || detail?.topic_name || 'Focused practice'}`.trim();
+    const cardSubject = `${card?.subject || card?.subject_name || card?.title || resolvedSubjectName}`.trim() || resolvedSubjectName;
+    const cardQuestionCount = getMentorQuestionCount(card?.payload, card?.meta, 0);
+    const cardProgress = Math.max(0, Math.min(100, Number(card?.progress ?? detail?.hero_progress ?? detail?.readiness ?? 0)));
+
+    return {
+      id: card?.id || `subject-hero-${index}`,
+      eyebrow: `${card?.eyebrow || (index === 0 ? 'AI Recommended' : 'Next Weak Area')}`.trim(),
+      title: cardSubject,
+      subtitle: cardTopic,
+      tag: `${card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area'}`.trim(),
+      questionLabel: cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : '',
+      description: `${card?.reason || 'Target your weak area with guided practice.'}`.trim(),
+      progressValue: cardProgress,
+      progressDisplay: `${card?.progress_display || `${cardProgress}%`}`.trim(),
+      progressCaption: `${card?.progress_caption || 'Start your recovery'}`.trim(),
+      cta: 'Start Practice',
+      payload: card?.payload || null,
+    };
+  });
+
+  const primary = buildSubjectMentorHeroConfigNative(detail);
+  const improvementMeta = detail?.improvement_payload?.smart_practice || {};
+  const subjectName = `${detail?.title || 'Recommended Practice'}`.trim() || 'Recommended Practice';
+  const discoveryQuestionCount = getMentorQuestionCount(detail?.discovery_payload, detail?.discovery_meta, 0);
+  const coverageQuestionCount = getMentorQuestionCount(detail?.coverage_payload, detail?.coverage_meta, 0);
+  const improvementQuestionCount = getMentorQuestionCount(detail?.improvement_payload, detail?.fullMeta || improvementMeta?.display_meta, 0);
+
+  const cards = [
+    {
+      id: 'weak_focus',
+      eyebrow: 'AI Recommended',
+      ...primary,
+    },
+    detail?.improvement_payload ? {
+      id: 'improvement_mix',
+      eyebrow: 'Recovery Mix',
+      title: subjectName,
+      subtitle: improvementMeta?.variant ? 'Smart Practice Set' : 'Improvement mix',
+      tag: 'Improvement mix',
+      questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : `${detail?.fullMeta || improvementMeta?.display_meta || ''}`.trim(),
+      description: `${improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.'}`.trim(),
+      progressValue: primary.progressValue,
+      progressDisplay: primary.progressDisplay,
+      progressCaption: primary.progressCaption,
+      trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
+      studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
+      cta: `${improvementMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice',
+      payload: detail.improvement_payload,
+    } : null,
+    detail?.discovery_payload ? {
+      id: 'new_coverage',
+      eyebrow: 'Coverage Boost',
+      title: subjectName,
+      subtitle: `${detail?.discovery_label || 'New coverage'}`.trim(),
+      tag: 'New coverage',
+      questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : `${detail?.discovery_meta || ''}`.trim(),
+      description: `${detail?.discoverySystem || 'Start with the topics you have not covered enough yet.'}`.trim(),
+      progressValue: primary.progressValue,
+      progressDisplay: primary.progressDisplay,
+      progressCaption: primary.progressCaption,
+      trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
+      studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
+      cta: 'Start New Topics',
+      payload: detail.discovery_payload,
+    } : null,
+    detail?.coverage_payload ? {
+      id: 'coverage_gap',
+      eyebrow: 'Gap Review',
+      title: subjectName,
+      subtitle: `${detail?.coverage_label || 'Coverage gap'}`.trim(),
+      tag: 'Coverage gap',
+      questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : `${detail?.coverage_meta || ''}`.trim(),
+      description: `${detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.'}`.trim(),
+      progressValue: primary.progressValue,
+      progressDisplay: primary.progressDisplay,
+      progressCaption: primary.progressCaption,
+      trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
+      studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
+      cta: 'Review Gaps',
+      payload: detail.coverage_payload,
+    } : null,
+  ].filter(Boolean);
+
+  return cards.length ? cards : [{ id: 'fallback', eyebrow: 'AI Recommended', ...primary }];
 }
 
 function getMentorSubjectVisual(title = '') {
@@ -12228,7 +12846,7 @@ function getAiExplainToneNative(palette) {
 
 function buildMockResultSummaryNative(attempt) {
   const safeScore = Number(attempt?.score ?? 0);
-  const safeAccuracy = Number(attempt?.accuracy ?? 0);
+  const safeAccuracy = getAttemptAccuracyPercent(attempt);
   const correct = Number(attempt?.correct_count ?? 0);
   const incorrect = Number(attempt?.wrong_count ?? 0);
   const unattempted = Number(attempt?.skipped_count ?? 0);
@@ -12237,6 +12855,7 @@ function buildMockResultSummaryNative(attempt) {
   const marksPerQuestion = Number(attempt?.instruction_snapshot?.mark_per_question || attempt?.mock_test?.meta?.mark_per_question || 1);
   const totalMarks = Math.max(questionCount * marksPerQuestion, questionCount || safeScore || 1);
   const analysisUi = attempt?.analysis?.ui || {};
+  const mockType = `${attempt?.mock_test?.mock_type || ''}`.trim().toLowerCase();
   const cutoff = analysisUi.cutoff || {};
   const weakTopics = (analysisUi.weak_topics || []).map((topic, index) => ({
     topic_id: topic.topic_id ?? topic.master_topic_id ?? index + 1,
@@ -12244,13 +12863,20 @@ function buildMockResultSummaryNative(attempt) {
     subject_name: topic.subject_name ?? '',
     weakness: topic.weakness ?? null,
   }));
+  const strongTopics = (analysisUi.strong_topics || []).map((topic, index) => ({
+    topic_id: topic.topic_id ?? topic.master_topic_id ?? index + 1,
+    topic_name: topic.topic_name ?? topic.name ?? 'Strong topic',
+    subject_name: topic.subject_name ?? '',
+    strongIndex: topic.strong_index ?? null,
+    accuracy: topic.accuracy ?? null,
+  }));
   const nextSteps = (analysisUi.next_steps || []).map((step, index) => ({
     id: step.id ?? step.topic_id ?? index + 1,
     title: step.title ?? '',
     text: step.text ?? step.subtitle ?? step.title ?? 'Recommended next step',
   }));
   const askAiLines = analysisUi.ask_ai_lines || [];
-  const sections = (analysisUi.subject_sections || []).map((section) => ({
+  const rawSections = (analysisUi.subject_sections || []).map((section) => ({
     name: section.subject_name,
     score: Number(section.score ?? section.correct ?? 0),
     correct: Number(section.correct || 0),
@@ -12258,6 +12884,16 @@ function buildMockResultSummaryNative(attempt) {
     unattempted: Number(section.unattempted || 0),
     total: Math.max(1, Number(section.total || 0)),
   }));
+  const sections = mockType === 'topic'
+    ? [{
+      name: getTopicPerformanceLabel(attempt?.mock_test?.title || attempt?.mock_test?.name, rawSections[0]?.name || 'Topic'),
+      score: Number(correct || 0),
+      correct: Number(correct || 0),
+      wrong: Number(incorrect || 0),
+      unattempted: Number(unattempted || 0),
+      total: Math.max(1, Number((attempted || 0) + (unattempted || 0))),
+    }]
+    : rawSections;
   const insightIcons = {
     easy_mistake: 'warning-outline',
     time_issue: 'time-outline',
@@ -12268,6 +12904,12 @@ function buildMockResultSummaryNative(attempt) {
     icon: insightIcons[insight.type] || 'ellipse-outline',
     text: insight.text,
   }));
+  const smartInsights = (analysisUi.smart_insights || []).map((section, sectionIndex) => ({
+    key: section.key ?? `smart-${sectionIndex + 1}`,
+    title: section.title ?? 'Smart Insight',
+    items: Array.isArray(section.items) ? section.items : [],
+    lines: (section.lines || []).filter((line) => `${line || ''}`.trim().length > 0),
+  })).filter((section) => section.lines.length > 0);
   const cutoffAvailable = Boolean(cutoff.available);
   const cutoffMin = cutoff.range_min ?? cutoff.cutoff ?? null;
   const cutoffMax = cutoff.range_max ?? cutoff.cutoff ?? null;
@@ -12298,15 +12940,18 @@ function buildMockResultSummaryNative(attempt) {
   const totalCandidates = toFiniteNumber(attempt?.total_candidates ?? attempt?.analysis?.ui?.total_candidates, null);
 
   return {
-    headline: analysisUi.headline || 'You need improvement',
+    headline: analysisUi.headline || 'Paper overall theek raha',
     scoreText: `${safeScore} / ${totalMarks}`,
     rankText: publishedRank !== null ? `${clampNumber(publishedRank)}/${totalCandidates !== null ? clampNumber(totalCandidates, 1) : '--'}` : 'Not published',
     percentileText: publishedPercentile !== null ? `${clampPercent(publishedPercentile)}%` : 'Not published',
     accuracyText: `${safeAccuracy}%`,
+    accuracyPercent: safeAccuracy,
     attempted,
     correct,
     incorrect,
     unattempted,
+    mockType,
+    performanceTitle: mockType === 'topic' ? 'Topic Performance' : 'Subject Performance',
     cutoffRangeText,
     belowText,
     clearText,
@@ -12316,16 +12961,159 @@ function buildMockResultSummaryNative(attempt) {
     cutoffEndPercent,
     sections,
     weakTopics,
+    strongTopics,
     insights: insights.length > 0
       ? insights
       : askAiLines.slice(0, 3).map((line, index) => ({
         icon: ['warning-outline', 'time-outline', 'flash-outline'][index] || 'ellipse-outline',
         text: line,
       })),
+    smartInsights,
+    smartInsightsEligible: ['full', 'pyq'].includes(mockType),
     nextSteps,
     askAiLines,
     performanceLabel,
   };
+}
+
+function formatSmartInsightDuration(seconds) {
+  const safeSeconds = Math.max(0, clampNumber(seconds || 0, 0));
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const remainderSeconds = safeSeconds % 60;
+
+  if (hours > 0) {
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+
+  if (minutes > 0) {
+    return remainderSeconds > 0 && minutes < 5 ? `${minutes}m ${remainderSeconds}s` : `${minutes}m`;
+  }
+
+  return `${remainderSeconds}s`;
+}
+
+function getSmartInsightStatusTone(status) {
+  const normalized = `${status || ''}`.trim().toLowerCase();
+  if (normalized === 'super fast' || normalized === 'fast') {
+    return 'fast';
+  }
+
+  if (normalized === 'late' || normalized === 'very late') {
+    return 'late';
+  }
+
+  return 'balanced';
+}
+
+function formatOrdinalRankLabel(rank) {
+  const safeRank = clampNumber(rank || 0, 0);
+  if (safeRank <= 0) {
+    return '--';
+  }
+
+  const mod100 = safeRank % 100;
+  if (mod100 >= 11 && mod100 <= 13) {
+    return `${safeRank}th`;
+  }
+
+  switch (safeRank % 10) {
+    case 1:
+      return `${safeRank}st`;
+    case 2:
+      return `${safeRank}nd`;
+    case 3:
+      return `${safeRank}rd`;
+    default:
+      return `${safeRank}th`;
+  }
+}
+
+function formatSmartInsightSections(smartInsights) {
+  return (Array.isArray(smartInsights) ? smartInsights : []).map((section) => {
+    const items = Array.isArray(section?.items) ? section.items : [];
+    const lines = Array.isArray(section?.lines) ? section.lines.filter((line) => `${line || ''}`.trim().length > 0) : [];
+    let entries = [];
+
+    switch (section?.key) {
+      case 'pace_timeline':
+        entries = items.map((item, index) => ({
+          key: `${section.key}-${item?.checkpoint || index}`,
+          type: 'pace',
+          label: item?.label || `Checkpoint ${index + 1}`,
+          status: `${item?.status || 'on time'}`,
+          statusTone: getSmartInsightStatusTone(item?.status),
+          primaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Pending' : 'Covered',
+          primaryValue: `${clampNumber(item?.actual_pending_questions ?? item?.actual_questions ?? 0, 0)}`,
+          primaryMeta: `Ideal ${clampNumber(item?.expected_pending_questions ?? item?.expected_questions ?? 0, 0)}`,
+          secondaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Time left' : 'Time used',
+          secondaryValue: formatSmartInsightDuration(item?.actual_time_seconds || 0),
+          secondaryMeta: `Expected ${formatSmartInsightDuration(item?.expected_time_seconds || 0)}`,
+        }));
+        break;
+      case 'subject_percentiles':
+        entries = items.map((item, index) => ({
+          key: `${section.key}-${item?.subject_id || index}`,
+          type: 'subject',
+          subjectName: item?.subject_name || 'Subject',
+          displayText: item?.display_mode === 'percentile'
+            ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
+            : `Currently ${formatOrdinalRankLabel(item?.rank || 0)}`,
+          supportText: `${clampNumber(item?.cohort_size || 0, 0)} attempts in same mock`,
+        }));
+        break;
+      case 'marked_questions':
+        entries = items.map((item, index) => ({
+          key: `${section.key}-${index}`,
+          type: 'marked',
+          markedCount: clampNumber(item?.marked_count || 0, 0),
+          correctCount: clampNumber(item?.correct_count || 0, 0),
+          wrongCount: clampNumber(item?.wrong_count || 0, 0),
+          followUp: item?.follow_up || '',
+        }));
+        break;
+      case 'hard_question_time':
+        entries = items.map((item, index) => ({
+          key: `${section.key}-${index}`,
+          type: 'hard',
+          questionLabels: Array.isArray(item?.question_labels) ? item.question_labels : [],
+          correctCount: clampNumber(item?.correct_count || 0, 0),
+          wrongCount: clampNumber(item?.wrong_count || 0, 0),
+        }));
+        break;
+      case 'easy_question_loss':
+        entries = items.map((item, index) => ({
+          key: `${section.key}-${index}`,
+          type: 'easy',
+          questionLabels: Array.isArray(item?.question_labels) ? item.question_labels : [],
+          topics: Array.isArray(item?.topics) ? item.topics : [],
+        }));
+        break;
+      default:
+        entries = lines.map((line, index) => ({
+          key: `${section?.key || 'smart'}-line-${index}`,
+          type: 'line',
+          text: line,
+        }));
+        break;
+    }
+
+    return {
+      key: section?.key || 'smart',
+      title: section?.title || 'Smart Insight',
+      entries: entries.filter((entry) => {
+        if (entry.type === 'hard') {
+          return entry.questionLabels.length > 0;
+        }
+
+        if (entry.type === 'easy') {
+          return entry.questionLabels.length > 0 || entry.topics.length > 0;
+        }
+
+        return true;
+      }),
+    };
+  }).filter((section) => section.entries.length > 0);
 }
 
 function getMockResultPerformanceMeta(scorePercent) {
@@ -12425,6 +13213,31 @@ function getMockResultActionCards(summary) {
   ];
 }
 
+function collectWeakTopicIdsNative(weakTopics) {
+  return Array.from(new Set((Array.isArray(weakTopics) ? weakTopics : [])
+    .map((topic) => Number(topic?.topic_id || topic?.master_topic_id || 0))
+    .filter((id) => Number.isInteger(id) && id > 0)));
+}
+
+function buildMockResultPracticePayloadNative(attempt, summary) {
+  if (attempt?.result_practice_payload) {
+    return attempt.result_practice_payload;
+  }
+
+  const weakTopicIds = collectWeakTopicIdsNative(summary?.weakTopics);
+  if (!weakTopicIds.length) {
+    return null;
+  }
+
+  return {
+    exam_id: attempt?.mock_test?.taxonomy_exam_id ?? attempt?.mock_test?.exam_id ?? null,
+    mode: 'mock_result_weak_topics',
+    question_count: 10,
+    taxonomy_master_topic_ids: weakTopicIds,
+    topic_id: weakTopicIds[0] || null,
+  };
+}
+
 function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose, onStart }) {
   const [agreed, setAgreed] = useState(false);
 
@@ -12433,6 +13246,15 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   }, [visible]);
 
   const instructions = mock?.instruction_snapshot || {};
+  const instructionLines = [
+    `This test contains ${instructions.question_count || mock?.question_count || 0} questions.`,
+    `Each question has ${instructions.options_per_question || 5} options. The last option is Not Attempted.`,
+    `You have ${instructions.duration_minutes || mock?.duration || 0} minutes to complete this test.`,
+    `Each correct answer carries ${instructions.mark_per_question || 1} mark.`,
+    'Selecting a wrong option or selecting Not Attempted gives 0 marks.',
+    `Leaving a question completely blank deducts ${instructions.unselected_penalty || 1} mark.`,
+    ...(mock?.submit_lock?.required ? [mock.submit_lock.rule_text] : []),
+  ];
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -12458,13 +13280,7 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
                 </Pressable>
               </View>
 
-              {[
-                `This test contains ${instructions.question_count || mock?.question_count || 0} questions.`,
-                `Each question can show up to ${instructions.options_per_question || 5} options.`,
-                `You have ${instructions.duration_minutes || mock?.duration || 0} minutes to complete this test.`,
-                `Each correct answer carries ${instructions.mark_per_question || 4} marks.`,
-                `Every wrong answer deducts ${instructions.negative_mark || 1} marks.`,
-              ].map((line) => (
+              {instructionLines.map((line) => (
                 <View key={line} style={{ flexDirection: 'row', gap: 12, padding: 14, borderRadius: 18, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.border }}>
                   <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt }}>
                     <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '700' }}>i</Text>
@@ -12498,7 +13314,7 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   );
 }
 
-function MockExamModalNative({ visible, attempt, busy, submittedView = 'result', palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt }) {
+function MockExamModalNative({ visible, attempt, busy, submittedView = 'result', palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = screenWidth >= 768;
@@ -12531,9 +13347,13 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
   const [resultAiOpen, setResultAiOpen] = useState(false);
   const [resultAiThinking, setResultAiThinking] = useState(false);
   const [resultAiTypedText, setResultAiTypedText] = useState('');
+  const [smartInsightsOpen, setSmartInsightsOpen] = useState(false);
+  const [smartInsightsVisibleCount, setSmartInsightsVisibleCount] = useState(0);
+  const [smartInsightsAnimating, setSmartInsightsAnimating] = useState(false);
   const [showAllResultSections, setShowAllResultSections] = useState(false);
   const aiTypingTimerRef = useRef(null);
   const resultAiTimerRef = useRef(null);
+  const smartInsightsTimerRef = useRef(null);
   const reviewScrollRef = useRef(null);
   const reviewStripRef = useRef(null);
   const reviewStripViewportWidthRef = useRef(0);
@@ -12543,24 +13363,42 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
 
   useEffect(() => {
     if (!visible || !attempt) return;
-    const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
-    setCurrentAnswerId((current) => current && attempt.answers?.some((item) => item.id === current) ? current : (firstPending?.id || attempt.answers?.[0]?.id || null));
-    setDraftSelections(Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
-    setDraftSwitchCounts(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Number(item.option_switch_count || 0)])));
-    setDraftAnswerChanged(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.final_answer_changed)])));
-    setDraftRevisited(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.was_revisited)])));
+    const answers = attempt.answers || [];
+    const firstPending = answers.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
+
+    setCurrentAnswerId((current) => current && answers.some((item) => item.id === current) ? current : (firstPending?.id || answers?.[0]?.id || null));
+    setDraftSelections(Object.fromEntries(answers.map((item) => [item.id, item.selected_option_id ?? null])));
+    setDraftSwitchCounts(Object.fromEntries(answers.map((item) => [item.id, Number(item.option_switch_count || 0)])));
+    setDraftAnswerChanged(Object.fromEntries(answers.map((item) => [item.id, Boolean(item.final_answer_changed)])));
+    setDraftRevisited(Object.fromEntries(answers.map((item) => [item.id, Boolean(item.was_revisited)])));
     setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
     violationCountRef.current = Number(attempt.violation_count || 0);
+    setSummaryOpen(false);
+    setSummaryReason('');
+    setWarningText('');
     setSubmittedTab(submittedView || 'result');
-    setReviewAnswerId((current) => current && attempt.answers?.some((item) => item.id === current) ? current : (attempt.answers?.[0]?.id || null));
+    setReviewAnswerId((current) => current && answers.some((item) => item.id === current) ? current : (answers?.[0]?.id || null));
     setAiThinking(false);
     setAiTypedText('');
     setResultAiOpen(false);
     setResultAiThinking(false);
     setResultAiTypedText('');
+    if (smartInsightsTimerRef.current) {
+      clearInterval(smartInsightsTimerRef.current);
+      smartInsightsTimerRef.current = null;
+    }
+    setSmartInsightsOpen(false);
+    setSmartInsightsVisibleCount(0);
+    setSmartInsightsAnimating(false);
     setShowAllResultSections(false);
     visitedAnswerIdsRef.current = new Set();
-  }, [attempt, visible, submittedView]);
+  }, [attempt?.id, visible, submittedView]);
+
+  useEffect(() => {
+    if (!visible || !attempt) return;
+    setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
+    violationCountRef.current = Number(attempt.violation_count || 0);
+  }, [attempt?.id, attempt?.time_remaining_seconds, attempt?.violation_count, visible]);
 
   useEffect(() => {
     if (!visible || !currentAnswerId) return;
@@ -12611,7 +13449,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
       if ((previousState === 'active') && (nextState === 'inactive' || nextState === 'background')) {
         if (violationCountRef.current >= 1) {
           setSummaryReason('Repeated app switching detected. Your test has been submitted automatically.');
-          await onSubmit();
+          await onSubmit({ force: true });
           return;
         }
         hiddenAtRef.current = Date.now();
@@ -12624,7 +13462,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
 
         if (secondsAway >= 60) {
           setSummaryReason('You were away for more than one minute. Your test has been submitted automatically.');
-          await onSubmit();
+          await onSubmit({ force: true });
           return;
         }
 
@@ -12702,6 +13540,73 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
     reviewStripRef.current?.scrollTo({ x: targetOffset, animated: true });
   }, [attempt, reviewAnswerId]);
 
+  const resultSummary = attempt ? buildMockResultSummaryNative(attempt) : {
+    smartInsights: [],
+    smartInsightsEligible: false,
+  };
+  const smartInsightSections = useMemo(
+    () => formatSmartInsightSections(resultSummary.smartInsights || []),
+    [resultSummary],
+  );
+  const totalSmartInsightEntries = useMemo(
+    () => smartInsightSections.reduce((total, section) => total + section.entries.length, 0),
+    [smartInsightSections],
+  );
+
+  useEffect(() => {
+    if (smartInsightsTimerRef.current) {
+      clearInterval(smartInsightsTimerRef.current);
+      smartInsightsTimerRef.current = null;
+    }
+
+    if (!smartInsightsOpen || !visible || !attempt) {
+      setSmartInsightsVisibleCount(0);
+      setSmartInsightsAnimating(false);
+      return undefined;
+    }
+
+    if (totalSmartInsightEntries <= 0) {
+      setSmartInsightsVisibleCount(0);
+      setSmartInsightsAnimating(false);
+      return undefined;
+    }
+
+    setSmartInsightsVisibleCount(0);
+    setSmartInsightsAnimating(true);
+
+    smartInsightsTimerRef.current = setInterval(() => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      setSmartInsightsVisibleCount((current) => {
+        const next = current + 1;
+
+        if (next >= totalSmartInsightEntries) {
+          if (smartInsightsTimerRef.current) {
+            clearInterval(smartInsightsTimerRef.current);
+            smartInsightsTimerRef.current = null;
+          }
+          setSmartInsightsAnimating(false);
+          return totalSmartInsightEntries;
+        }
+
+        return next;
+      });
+    }, 180);
+
+    return () => {
+      if (smartInsightsTimerRef.current) {
+        clearInterval(smartInsightsTimerRef.current);
+        smartInsightsTimerRef.current = null;
+      }
+    };
+  }, [smartInsightsOpen, totalSmartInsightEntries, attempt?.id, visible, attempt]);
+
+  useEffect(() => () => {
+    if (smartInsightsTimerRef.current) {
+      clearInterval(smartInsightsTimerRef.current);
+      smartInsightsTimerRef.current = null;
+    }
+  }, []);
+
   if (!visible || !attempt) return null;
 
   const current = attempt.answers?.find((item) => item.id === currentAnswerId) || attempt.answers?.[0];
@@ -12712,6 +13617,17 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
   const questionSeconds = current ? (Number(current.time_spent_seconds || 0) + Math.floor((Date.now() - questionEnteredAtRef.current) / 1000)) : 0;
   const timerColor = remainingSeconds <= 60 ? '#ef4444' : '#22c55e';
   const requiresAllAnswers = Boolean(attempt?.mock_test?.meta?.force_all_answered || attempt?.mock_test?.meta?.diagnostic);
+  const submitLock = attempt?.submit_lock || {};
+  const liveElapsedSeconds = Math.max(
+    Number(attempt?.elapsed_seconds || 0),
+    Math.max(0, Number(attempt?.duration_seconds || 0) - remainingSeconds),
+  );
+  const submitUnlockRemaining = submitLock?.required
+    ? Math.max(0, Number(submitLock.minimum_seconds || 0) - liveElapsedSeconds)
+    : 0;
+  const submitLocked = Boolean(submitLock?.required) && remainingSeconds > 0 && submitUnlockRemaining > 0;
+  const submitBlocked = busy || (requiresAllAnswers && summary.unattempted > 0) || submitLocked;
+  const submitButtonLabel = submitLocked ? `Submit in ${formatMockClockNative(submitUnlockRemaining)}` : 'Submit Test';
 
   const getProjectedUnattemptedCount = (currentSelectionOverride = undefined) => {
     return (attempt.answers || []).filter((answer) => {
@@ -12735,6 +13651,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
       selected_option_id: selectedOptionId,
       mark_for_review: markForReview,
       time_spent_seconds: questionSeconds,
+      elapsed_seconds: liveElapsedSeconds,
       option_switch_count: optionSwitchCount,
       final_answer_changed: finalAnswerChanged,
       was_revisited: wasRevisited,
@@ -12880,10 +13797,185 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
       return;
     }
 
-    onPause?.();
+    setWarningText('Use Pause to leave this test.');
   };
 
   const submittedAttemptSwitcher = Array.isArray(attempt?.attempt_switcher) ? attempt.attempt_switcher : [];
+  const resultMockType = `${resultSummary.mockType || attempt?.mock_test?.mock_type || ''}`.trim().toLowerCase();
+  const showSmartInsightsLayout = ['full', 'pyq'].includes(resultMockType);
+  const showWeakStrongOnlyLayout = resultMockType === 'subject';
+  const showTopicMinimalLayout = resultMockType === 'topic';
+  const openWeakPractice = () => {
+    if (onOpenMentor) {
+      onOpenMentor();
+      return;
+    }
+
+    onClose?.();
+  };
+  const toggleSmartInsights = () => {
+    if (totalSmartInsightEntries <= 0) return;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setSmartInsightsOpen((current) => !current);
+  };
+  const renderSmartInsightEntry = (entry) => {
+    const sharedCardStyle = {
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 9,
+      backgroundColor: '#FFFFFF',
+      borderWidth: 1,
+      borderColor: '#E9D5FF',
+      gap: 7,
+    };
+    const statusStyle = entry.statusTone === 'fast'
+      ? { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0', color: '#15803D' }
+      : entry.statusTone === 'late'
+        ? { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', color: '#B45309' }
+        : { backgroundColor: '#DBEAFE', borderColor: '#BFDBFE', color: '#1D4ED8' };
+
+    if (entry.type === 'pace') {
+      return (
+        <View key={entry.key} style={sharedCardStyle}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>{entry.label}</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>{entry.primaryLabel} vs ideal pace</Text>
+            </View>
+            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', borderWidth: 1, ...statusStyle }}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: statusStyle.color }}>{entry.status}</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {[
+              { label: entry.primaryLabel, value: entry.primaryValue, meta: entry.primaryMeta },
+              { label: entry.secondaryLabel, value: entry.secondaryValue, meta: entry.secondaryMeta },
+            ].map((metric) => (
+              <View key={`${entry.key}-${metric.label}`} style={{ flex: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 7, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                <Text style={{ fontSize: 10, color: '#64748B' }}>{metric.label}</Text>
+                <Text style={{ marginTop: 3, fontSize: 14, fontWeight: '800', color: '#111827' }}>{metric.value}</Text>
+                <Text style={{ marginTop: 2, fontSize: 10, color: '#64748B' }}>{metric.meta}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      );
+    }
+
+    if (entry.type === 'subject') {
+      return (
+        <View key={entry.key} style={[sharedCardStyle, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>{entry.subjectName}</Text>
+            <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>{entry.supportText}</Text>
+          </View>
+          <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
+            <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.displayText}</Text>
+          </View>
+        </View>
+      );
+    }
+
+    if (entry.type === 'marked') {
+      return (
+        <View key={entry.key} style={sharedCardStyle}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>Marked conversion</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>Review-marked questions ka outcome</Text>
+            </View>
+            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.markedCount} marked</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {[
+              ['Marked', entry.markedCount],
+              ['Correct', entry.correctCount],
+              ['Wrong', entry.wrongCount],
+            ].map(([label, value]) => (
+              <View key={`${entry.key}-${label}`} style={{ flex: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 7, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                <Text style={{ fontSize: 10, color: '#64748B' }}>{label}</Text>
+                <Text style={{ marginTop: 3, fontSize: 14, fontWeight: '800', color: '#111827' }}>{value}</Text>
+              </View>
+            ))}
+          </View>
+          <Text style={{ fontSize: 11, lineHeight: 16, color: '#475569' }}>{entry.followUp}</Text>
+        </View>
+      );
+    }
+
+    if (entry.type === 'hard') {
+      return (
+        <View key={entry.key} style={sharedCardStyle}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>Hard questions with extra time</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>Expected time se zyada delay wale hard questions</Text>
+            </View>
+            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.questionLabels.length} questions</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {entry.questionLabels.map((label) => (
+              <View key={`${entry.key}-${label}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE' }}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: '#6D28D9' }}>{label}</Text>
+              </View>
+            ))}
+          </View>
+          <Text style={{ fontSize: 11, lineHeight: 16, color: '#475569' }}>
+            {entry.correctCount > 0 && entry.wrongCount === 0
+              ? 'Extra time worthwhile raha, kyunki ye sab hard questions sahi convert hue.'
+              : entry.correctCount > 0
+                ? `Extra time partial worth tha: ${entry.correctCount} sahi aur ${entry.wrongCount} galat hue.`
+                : 'Extra time worthwhile nahi raha, kyunki hard questions sahi convert nahi hue.'}
+          </Text>
+        </View>
+      );
+    }
+
+    if (entry.type === 'easy') {
+      return (
+        <View key={entry.key} style={sharedCardStyle}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>Easy scoring questions lost</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>In questions ko miss karna direct score loss tha</Text>
+            </View>
+            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.questionLabels.length} mistakes</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {entry.questionLabels.map((label) => (
+              <View key={`${entry.key}-${label}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: '#DC2626' }}>{label}</Text>
+              </View>
+            ))}
+          </View>
+          {entry.topics.length ? (
+            <>
+              <Text style={{ fontSize: 10.5, color: '#64748B' }}>Topic signal</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {entry.topics.map((topic) => (
+                  <View key={`${entry.key}-${topic}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: '#334155' }}>{topic}</Text>
+                  </View>
+                ))}
+              </View>
+            </>
+          ) : null}
+        </View>
+      );
+    }
+
+    return (
+      <View key={entry.key} style={sharedCardStyle}>
+        <Text style={{ fontSize: 11, lineHeight: 16, color: '#475569' }}>{entry.text}</Text>
+      </View>
+    );
+  };
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={handleRequestClose}>
@@ -12895,6 +13987,9 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: palette.textSoft, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.4 }}>Explanation Review</Text>
                   <Text style={{ color: palette.textStrong, fontSize: 22, fontWeight: '800', marginTop: 3 }}>Question {reviewIndex + 1} of {attempt.answers.length}</Text>
+                  <Text style={{ color: palette.textSoft, fontSize: 11.5, fontWeight: '600', marginTop: 4 }}>
+                    {[attempt?.attempt_label || null, `Time Spent ${formatMockClockNative(reviewCurrent?.time_spent_seconds || 0)}`].filter(Boolean).join(' • ')}
+                  </Text>
                 </View>
                 <Pressable style={({ pressed }) => [{ paddingHorizontal: 14, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('result')}>
                   <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
@@ -13007,24 +14102,10 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
           ) : (
             <View style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
               {(() => {
-                const resultSummary = buildMockResultSummaryNative(attempt);
                 const performanceMeta = getMockResultPerformanceMeta(resultSummary.scorePercent);
                 const visibleSections = showAllResultSections ? resultSummary.sections : resultSummary.sections.slice(0, 7);
                 const visibleWeakTopics = resultSummary.weakTopics.slice(0, 3);
-                const visibleInsights = resultSummary.insights.slice(0, 3);
-                const actionCards = getMockResultActionCards(resultSummary);
-                const heroSubtitle = resultSummary.askAiLines?.[0] || resultSummary.belowText || '--';
-                const handleMiniAction = (action) => {
-                  if (action === 'retry') {
-                    onReattempt?.();
-                    return;
-                  }
-
-                  if (action === 'solutions' || action === 'practice') {
-                    setSubmittedTab('explanation');
-                  }
-                };
-
+                const visibleStrongTopics = resultSummary.strongTopics.slice(0, 3);
                 return (
                   <>
                     <LinearGradient colors={['#172554', '#4C1D95']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 14, borderBottomLeftRadius: 22, borderBottomRightRadius: 22 }}>
@@ -13040,17 +14121,18 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                     </LinearGradient>
 
                     {submittedAttemptSwitcher.length ? (
-                      <View style={{ paddingHorizontal: 12, paddingTop: 8, flexDirection: 'row', gap: 8 }}>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, gap: 8 }}>
                         {submittedAttemptSwitcher.map((switchItem) => (
                           <Pressable
                             key={`attempt-switch-${switchItem.label}`}
                             style={({ pressed }) => [
                               {
-                                flex: 1,
+                                minWidth: 112,
                                 height: 38,
                                 borderRadius: 14,
                                 alignItems: 'center',
                                 justifyContent: 'center',
+                                paddingHorizontal: 14,
                                 backgroundColor: switchItem.active ? '#E0E7FF' : '#FFFFFF',
                                 borderWidth: 1,
                                 borderColor: switchItem.active ? '#6366F1' : '#E5E7EB',
@@ -13066,30 +14148,29 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                             </Text>
                           </Pressable>
                         ))}
-                      </View>
+                      </ScrollView>
                     ) : null}
 
                     <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 96 + insets.bottom, gap: 8 }} showsVerticalScrollIndicator={false}>
                       <LinearGradient colors={performanceMeta.heroGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ minHeight: 128, borderRadius: 18, padding: 12, borderWidth: 1, borderColor: performanceMeta.heroBorder }}>
                         <View style={{ minHeight: 82, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                           <View style={{ width: 76, alignItems: 'center', justifyContent: 'center' }}>
-                            <HomePremiumProgressRing progress={resultSummary.scorePercent} tone={performanceMeta.ringTone} valueText={resultSummary.accuracyText} size={76} valueFontSize={20} strokeWidth={7} />
+                            <HomePremiumProgressRing progress={resultSummary.accuracyPercent} tone={getAccuracyRingTone(resultSummary.accuracyPercent)} valueText={resultSummary.accuracyText} size={76} valueFontSize={20} strokeWidth={7} />
                             <Text style={{ marginTop: 2, fontSize: 10, fontWeight: '600', color: '#475569' }}>Accuracy</Text>
                           </View>
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                               <Ionicons name={performanceMeta.icon} size={15} color={performanceMeta.iconColor} />
-                              <Text numberOfLines={1} style={{ flex: 1, fontSize: 14.5, lineHeight: 18, fontWeight: '800', color: '#111827' }}>{resultSummary.headline || '--'}</Text>
+                              <Text style={{ flex: 1, fontSize: 14.5, lineHeight: 18, fontWeight: '800', color: '#111827' }}>{resultSummary.headline || '--'}</Text>
                             </View>
-                            <Text numberOfLines={1} style={{ marginTop: 4, fontSize: 11, lineHeight: 14, color: '#64748B' }}>{heroSubtitle}</Text>
                             <Text style={{ marginTop: 8, fontSize: 24, fontWeight: '800', color: '#111827' }}>{resultSummary.scoreText}</Text>
                             <Text style={{ marginTop: 2, fontSize: 10, fontWeight: '600', color: '#64748B' }}>Score</Text>
                           </View>
-                          <View style={{ width: 58, height: 58, alignItems: 'center', justifyContent: 'center' }}>
+                          <View style={{ width: 48, height: 60, alignItems: 'center', justifyContent: 'flex-end', paddingTop: 12 }}>
                             {normalizedMentorTargetSvg ? (
-                              <SvgXml xml={normalizedMentorTargetSvg} width={58} height={58} />
+                              <SvgXml xml={normalizedMentorTargetSvg} width={46} height={46} />
                             ) : (
-                              <Ionicons name="analytics-outline" size={44} color={performanceMeta.iconColor} />
+                              <Ionicons name="analytics-outline" size={36} color={performanceMeta.iconColor} />
                             )}
                           </View>
                         </View>
@@ -13129,13 +14210,13 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
 
                       <View style={{ minHeight: 170, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
                         <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                          <Text style={{ fontSize: 15.5, fontWeight: '800', color: '#111827' }}>Subject Performance</Text>
+                          <Text style={{ fontSize: 15.5, fontWeight: '800', color: '#111827' }}>{resultSummary.performanceTitle || 'Subject Performance'}</Text>
                           {resultSummary.sections.length > 7 ? (
                             <Pressable style={({ pressed }) => [getButtonPressState(pressed)]} onPress={() => setShowAllResultSections((current) => !current)}>
                               <Text style={{ fontSize: 13, fontWeight: '700', color: '#2563EB' }}>{showAllResultSections ? 'Show Less' : 'View All'}</Text>
                             </Pressable>
                           ) : (
-                            <Text style={{ fontSize: 13, fontWeight: '700', color: '#2563EB' }}>{resultSummary.sections.length} subjects</Text>
+                            <Text style={{ fontSize: 13, fontWeight: '700', color: '#2563EB' }}>{resultSummary.sections.length} {resultSummary.mockType === 'topic' ? 'topic' : 'subjects'}</Text>
                           )}
                         </View>
                         {visibleSections.length > 0 ? visibleSections.map((section, index) => {
@@ -13169,98 +14250,161 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                         )}
                       </View>
 
-                      <View style={{ minHeight: 150, flexDirection: 'row', gap: 8 }}>
-                        <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
-                          <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Ionicons name="warning-outline" size={15} color="#DC2626" />
-                            <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Weak Topics</Text>
-                          </View>
-                          <View style={{ marginTop: 8, gap: 6 }}>
-                            {visibleWeakTopics.length > 0 ? visibleWeakTopics.map((topic) => (
-                              <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}>
-                                <View style={{ flex: 1, minWidth: 0 }}>
-                                  <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
-                                  <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
-                                </View>
-                                <Ionicons name="close-outline" size={12} color="#DC2626" />
+                      {showSmartInsightsLayout ? (
+                        <>
+                          <View style={{ minHeight: 150, flexDirection: 'row', gap: 8 }}>
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                              <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <Ionicons name="warning-outline" size={15} color="#DC2626" />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Weak Topics</Text>
                               </View>
-                            )) : (
-                              <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                                <Text style={{ fontSize: 12.5, color: '#64748B' }}>--</Text>
+                              <View style={{ marginTop: 8, gap: 6 }}>
+                                {visibleWeakTopics.length > 0 ? visibleWeakTopics.map((topic) => (
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}>
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                    </View>
+                                    <Ionicons name="close-outline" size={12} color="#DC2626" />
+                                  </View>
+                                )) : (
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                    <Text style={{ fontSize: 12.5, color: '#64748B' }}>--</Text>
+                                  </View>
+                                )}
                               </View>
-                            )}
-                          </View>
-                          <Pressable style={({ pressed }) => [{ marginTop: 8, height: 22, alignItems: 'center', justifyContent: 'center' }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('explanation')}>
-                            <Text style={{ fontSize: 10, fontWeight: '700', color: '#DC2626' }}>Practice Weak Areas</Text>
-                          </Pressable>
-                        </View>
-
-                        <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
-                          <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                              <Ionicons name="sparkles-outline" size={15} color="#7C3AED" />
-                              <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>AI Insights</Text>
+                              <Pressable style={({ pressed }) => [{ marginTop: 8, height: 22, alignItems: 'center', justifyContent: 'center' }, getButtonPressState(pressed)]} onPress={openWeakPractice}>
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: '#DC2626' }}>Practice Weak Areas</Text>
+                              </Pressable>
                             </View>
-                            <Pressable style={({ pressed }) => [{ height: 22, paddingHorizontal: 8, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DBEAFE', opacity: (resultSummary.askAiLines?.length || visibleInsights.length) > 0 ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={(resultSummary.askAiLines?.length || visibleInsights.length) <= 0} onPress={triggerResultAiExplain}>
-                              <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#2563EB' }}>AI se pucho</Text>
-                            </Pressable>
-                          </View>
-                          <View style={{ marginTop: 8, gap: 6 }}>
-                            {visibleInsights.length > 0 ? visibleInsights.map((insight, index) => (
-                              <View key={`${insight.text}-${index}`} style={{ minHeight: 30, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', gap: 6, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A' }}>
-                                <Ionicons name={insight.icon} size={14} color="#D97706" style={{ marginTop: 1 }} />
-                                <Text numberOfLines={2} style={{ flex: 1, fontSize: 11.5, lineHeight: 14, color: '#4B5563' }}>{insight.text}</Text>
-                              </View>
-                            )) : (
-                              <View style={{ minHeight: 30, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                                <Text style={{ fontSize: 11.5, color: '#64748B' }}>--</Text>
-                              </View>
-                            )}
-                          </View>
-                          <Pressable style={({ pressed }) => [{ marginTop: 8, height: 22, alignItems: 'center', justifyContent: 'center', opacity: (resultSummary.askAiLines?.length || visibleInsights.length) > 0 ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={(resultSummary.askAiLines?.length || visibleInsights.length) <= 0} onPress={triggerResultAiExplain}>
-                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#2563EB' }}>View Detailed Insights</Text>
-                          </Pressable>
-                        </View>
-                      </View>
 
-                      {resultAiOpen ? (
-                        <View style={{ borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DBEAFE' }}>
-                          {resultAiThinking ? (
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                              <ActivityIndicator size="small" color="#2563EB" />
-                              <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#475569' }}>AI thinking...</Text>
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                              <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <Ionicons name="trophy-outline" size={15} color="#16A34A" />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Strong Topics</Text>
+                              </View>
+                              <View style={{ marginTop: 8, gap: 6 }}>
+                                {visibleStrongTopics.length > 0 ? visibleStrongTopics.map((topic) => (
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#BBF7D0' }}>
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                    </View>
+                                    <Ionicons name="checkmark-outline" size={12} color="#16A34A" />
+                                  </View>
+                                )) : (
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                    <Text style={{ fontSize: 11.5, color: '#64748B', textAlign: 'center' }}>Strong topics will show after stable evidence.</Text>
+                                  </View>
+                                )}
+                              </View>
                             </View>
-                          ) : (
-                            <Text style={{ fontSize: 12.5, lineHeight: 17, color: '#334155' }}>{resultAiTypedText || '--'}</Text>
-                          )}
-                        </View>
-                      ) : null}
+                          </View>
 
-                      <View style={{ minHeight: 74, borderRadius: 18, padding: 10, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#DBEAFE' }}>
-                        <View style={{ height: 18, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                          <Ionicons name="navigate-outline" size={14} color="#2563EB" />
-                          <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#111827' }}>Recommended Next Actions</Text>
-                        </View>
-                        <View style={{ flexDirection: 'row', gap: 8 }}>
-                          {actionCards.map((card) => (
-                            <Pressable key={card.key} style={({ pressed }) => [{ flex: 1, minHeight: 42, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 7, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DBEAFE', justifyContent: 'center' }, getCardPressState(pressed)]} onPress={() => handleMiniAction(card.cta)}>
+                          <View style={{ borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                            <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: card.iconBg }}>
-                                  <Ionicons name={card.icon} size={14} color={card.iconColor} />
-                                </View>
-                                <View style={{ flex: 1, minWidth: 0 }}>
-                                  <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '700', color: '#111827' }}>{card.title}</Text>
-                                  <Text numberOfLines={2} style={{ marginTop: 1, fontSize: 10, lineHeight: 12, color: '#64748B' }}>{card.subtitle}</Text>
-                                </View>
-                                <Ionicons name="chevron-forward" size={12} color="#94A3B8" />
+                                <Ionicons name="sparkles-outline" size={15} color="#7C3AED" />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Smart Insights</Text>
                               </View>
-                            </Pressable>
-                          ))}
-                        </View>
-                      </View>
+                              <Pressable style={({ pressed }) => [{ height: 22, paddingHorizontal: 8, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DBEAFE', opacity: totalSmartInsightEntries > 0 ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={totalSmartInsightEntries <= 0} onPress={toggleSmartInsights}>
+                                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#2563EB' }}>{smartInsightsOpen ? 'Hide' : 'Smart Insights'}</Text>
+                              </Pressable>
+                            </View>
+                            {smartInsightsOpen ? (
+                              <View style={{ marginTop: 8, gap: 6 }}>
+                                {smartInsightsAnimating ? (
+                                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#7C3AED' }}>Preparing your attempt analysis...</Text>
+                                ) : null}
+                                {(() => {
+                                  let revealCursor = 0;
+
+                                  return smartInsightSections.map((section) => {
+                                    const start = revealCursor;
+                                    const end = start + section.entries.length;
+                                    revealCursor = end;
+                                    const visibleCount = Math.max(0, Math.min(section.entries.length, smartInsightsVisibleCount - start));
+
+                                    if (visibleCount <= 0) {
+                                      return null;
+                                    }
+
+                                    return (
+                                      <View key={section.key} style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 9, backgroundColor: '#FCF7FF', borderWidth: 1, borderColor: '#E9D5FF', gap: 8 }}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                          <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '800', color: '#111827' }}>{section.title}</Text>
+                                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#7C3AED' }}>{visibleCount}/{section.entries.length} ready</Text>
+                                        </View>
+                                        <View style={{ gap: 8 }}>
+                                          {section.entries.slice(0, visibleCount).map((entry) => renderSmartInsightEntry(entry))}
+                                        </View>
+                                      </View>
+                                    );
+                                  });
+                                })()}
+                              </View>
+                            ) : (
+                              <View style={{ minHeight: 30, marginTop: 8, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                <Text style={{ fontSize: 11.5, color: '#64748B' }}>Tap Smart Insights to build your attempt analysis.</Text>
+                              </View>
+                            )}
+                          </View>
+                        </>
+                      ) : showWeakStrongOnlyLayout ? (
+                        <>
+                          <View style={{ minHeight: 150, flexDirection: 'row', gap: 8 }}>
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                              <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <Ionicons name="warning-outline" size={15} color="#DC2626" />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Weak Topics</Text>
+                              </View>
+                              <View style={{ marginTop: 8, gap: 6 }}>
+                                {visibleWeakTopics.length > 0 ? visibleWeakTopics.map((topic) => (
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}>
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                    </View>
+                                    <Ionicons name="close-outline" size={12} color="#DC2626" />
+                                  </View>
+                                )) : (
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                    <Text style={{ fontSize: 12.5, color: '#64748B' }}>--</Text>
+                                  </View>
+                                )}
+                              </View>
+                              <Pressable style={({ pressed }) => [{ marginTop: 8, height: 22, alignItems: 'center', justifyContent: 'center' }, getButtonPressState(pressed)]} onPress={openWeakPractice}>
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: '#DC2626' }}>Practice Weak Areas</Text>
+                              </Pressable>
+                            </View>
+
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                              <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <Ionicons name="trophy-outline" size={15} color="#16A34A" />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Strong Topics</Text>
+                              </View>
+                              <View style={{ marginTop: 8, gap: 6 }}>
+                                {visibleStrongTopics.length > 0 ? visibleStrongTopics.map((topic) => (
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#BBF7D0' }}>
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                    </View>
+                                    <Ionicons name="checkmark-outline" size={12} color="#16A34A" />
+                                  </View>
+                                )) : (
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                    <Text style={{ fontSize: 11.5, color: '#64748B', textAlign: 'center' }}>Strong topics will show after stable evidence.</Text>
+                                  </View>
+                                )}
+                              </View>
+                            </View>
+                          </View>
+                        </>
+                      ) : showTopicMinimalLayout ? null : null}
 
                       <View style={{ minHeight: 116 }}>
-                        <Pressable style={({ pressed }) => [{ height: 42, borderRadius: 12, overflow: 'hidden' }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('explanation')}>
+                        <Pressable style={({ pressed }) => [{ height: 42, borderRadius: 12, overflow: 'hidden' }, getButtonPressState(pressed)]} onPress={openWeakPractice}>
                           <LinearGradient colors={['#2563EB', '#1D4ED8']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                             <Ionicons name="play-circle-outline" size={15} color="#FFFFFF" />
                             <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' }}>Practice Weak Areas</Text>
@@ -13297,6 +14441,11 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                 {requiresAllAnswers && summary.unattempted > 0 ? (
                   <Text style={{ marginTop: 10, fontSize: 14, fontWeight: '700', color: '#ef4444' }}>Answer all remaining questions to submit this diagnostic mock.</Text>
                 ) : null}
+                {submitLock?.required ? (
+                  <Text style={{ marginTop: 10, fontSize: 14, fontWeight: '700', color: submitLocked ? '#d97706' : '#16a34a' }}>
+                    {submitLocked ? `Manual submit unlocks in ${formatMockClockNative(submitUnlockRemaining)}.` : submitLock.rule_text}
+                  </Text>
+                ) : null}
               </View>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between' }}>
                 {[
@@ -13324,8 +14473,8 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                 <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: summaryReason.startsWith('Time is over') || summaryReason.includes('submitted automatically') ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={summaryReason.startsWith('Time is over') || summaryReason.includes('submitted automatically')} onPress={() => setSummaryOpen(false)}>
                   <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '700' }}>Back</Text>
                 </Pressable>
-                <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent, opacity: requiresAllAnswers && summary.unattempted > 0 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={requiresAllAnswers && summary.unattempted > 0} onPress={onSubmit}>
-                  <Text style={{ color: palette.inverse, fontSize: 15, fontWeight: '700' }}>Submit Test</Text>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent, opacity: submitBlocked ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={submitBlocked} onPress={() => onSubmit()}>
+                  <Text style={{ color: palette.inverse, fontSize: 15, fontWeight: '700' }}>{submitButtonLabel}</Text>
                 </Pressable>
               </View>
             </View>
@@ -16413,14 +17562,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   mentorDetailScreen: {
-    gap: 18,
+    gap: 12,
   },
   mentorDetailBack: {
     alignSelf: 'flex-start',
-    minHeight: 36,
+    minHeight: 34,
     borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -16646,6 +17796,27 @@ const styles = StyleSheet.create({
   mentorDetailHeroButtonText: {
     fontSize: 13,
     fontWeight: '800',
+  },
+  mentorDetailScopedHero: {
+    minHeight: 0,
+  },
+  mentorDetailHeroStatsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  mentorDetailHeroStatChip: {
+    minHeight: 28,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentorDetailHeroStatChipText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   mentorDetailActionCard: {
     borderRadius: 22,
@@ -20447,6 +21618,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingRight: 4,
+  },
+  mockListSecondaryFilterScroller: {
+    marginTop: -4,
   },
   mockListFilterChip: {
     height: 36,

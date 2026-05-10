@@ -9,6 +9,7 @@ use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomySubject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Tests\TestCase;
 
 class TaxonomyBulkQuestionImportTest extends TestCase
@@ -139,6 +140,42 @@ class TaxonomyBulkQuestionImportTest extends TestCase
         $response
             ->assertRedirect(route('admin.taxonomy.questions.bulk.index'))
             ->assertSessionHasErrors('json_payload');
+    }
+
+    public function test_bulk_import_accepts_csv_upload_using_same_schema_columns(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        $category = $this->createCategory();
+
+        $csv = implode("\n", [
+            'question_uid,question_text_en,question_text_hi,option_a_en,option_b_en,option_c_en,option_d_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,correct_option,explanation_en,explanation_hi,category_slug,difficulty,source,tag,is_active',
+            'CSV-001,"CSV sample question","","Option A","Option B","Option C","Option D","","","","",a,"","","'.$category->slug.'",easy,"CSV Unit Test",bulk,yes',
+        ]);
+
+        $file = UploadedFile::fake()->createWithContent('taxonomy-questions.csv', $csv);
+
+        $response = $this
+            ->actingAs($admin)
+            ->from(route('admin.taxonomy.questions.bulk.index'))
+            ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
+                'payload_file' => $file,
+            ]);
+
+        $response
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('admin.taxonomy.questions.bulk.index'));
+
+        $question = TaxonomyQuestion::query()->sole();
+
+        $this->assertSame('CSV-001', $question->question_uid);
+        $this->assertSame('CSV sample question', $question->question_text);
+        $this->assertSame('english', $question->language);
+        $this->assertSame('A', $question->payload['correct_option']);
+        $this->assertTrue($question->is_active);
     }
 
     protected function createCategory(): TaxonomyCategoryTopic

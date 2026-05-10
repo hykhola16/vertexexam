@@ -474,7 +474,7 @@ class GooglePlayBillingService
             $user->forceFill([
                 'plan_type' => PlanType::PREMIUM,
                 'premium_ends_at' => $resolvedPremiumEndsAt,
-                'selected_exam_id' => $user->selected_exam_id ?: ($subscription->exam_ids[0] ?? null),
+                'selected_exam_id' => $user->selected_exam_id ?: app(\App\Services\ExamCatalogBridgeService::class)->prepareStoredSelectedExamId($subscription->exam_ids[0] ?? null, 'users'),
             ])->save();
 
             $this->referralRewardService->markPremiumConversion($user->id);

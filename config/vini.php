@@ -49,7 +49,7 @@ return [
     ],
 
     'search' => [
-        'threshold' => (float) env('VINI_SEARCH_THRESHOLD', 0.5),
+        'threshold' => (float) env('VINI_SEARCH_THRESHOLD', 0.7),
         'max_results' => (int) env('VINI_SEARCH_MAX_RESULTS', 5),
         'context_token_limit' => (int) env('VINI_SEARCH_CONTEXT_TOKEN_LIMIT', 1500),
         'cache_ttl_seconds' => (int) env('VINI_SEARCH_CACHE_TTL', 86400),
@@ -144,6 +144,7 @@ return [
         'api_key' => env('GEMINI_API_KEY'),
         'endpoint' => env('GEMINI_API_ENDPOINT', 'https://generativelanguage.googleapis.com/v1beta/models'),
         'model' => env('VINI_GEMINI_MODEL', env('GEMINI_MODEL', 'gemini-2.5-flash')),
+        'grounding_tools' => ['google_search', 'googleSearch'],
         'timeout' => (int) env('VINI_GEMINI_TIMEOUT', 15),
         'temperature' => (float) env('VINI_GEMINI_TEMPERATURE', 0.3),
         'max_output_tokens' => (int) env('VINI_GEMINI_MAX_OUTPUT_TOKENS', 640),

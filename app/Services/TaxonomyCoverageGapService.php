@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomySubject;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
 use App\Models\TaxonomyUserCategoryProgress;
 use App\Models\TaxonomyUserMasterTopicWeakness;
@@ -210,7 +211,7 @@ class TaxonomyCoverageGapService
         }
 
         return [
-            'exam_id' => 1,
+            'exam_id' => $this->resolveExamId($user, $subjectId, $top->first()),
             'subject_id' => $subjectId,
             'topic_id' => null,
             'mode' => 'coverage_gap',
@@ -247,7 +248,7 @@ class TaxonomyCoverageGapService
         }
 
         return [
-            'exam_id' => 1,
+            'exam_id' => $this->resolveExamId($user, $subjectId, $top->first()),
             'subject_id' => $subjectId,
             'topic_id' => null,
             'mode' => 'discovery',
@@ -544,5 +545,19 @@ class TaxonomyCoverageGapService
             ->orderBy('name')
             ->get()
             ->values();
+    }
+
+    protected function resolveExamId(User $user, ?int $subjectId = null, ?array $row = null): int
+    {
+        $resolvedSubjectId = $subjectId ?: (int) ($row['subject_id'] ?? 0);
+        $subjectExamId = $resolvedSubjectId > 0
+            ? (int) (TaxonomySubject::query()->whereKey($resolvedSubjectId)->value('taxonomy_exam_id') ?? 0)
+            : 0;
+
+        if ($subjectExamId > 0) {
+            return $subjectExamId;
+        }
+
+        return (int) (app(ExamCatalogBridgeService::class)->resolveTaxonomyExamId($user->selected_exam_id) ?? 1);
     }
 }

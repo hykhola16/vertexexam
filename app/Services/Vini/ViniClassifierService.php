@@ -18,7 +18,12 @@ class ViniClassifierService
         }
 
         if ($this->matchesPersonalizedStudy($text, $matchedRules)) {
-            return $this->build('PERSONALIZED_STUDY', false, 'high', 'matched_personalized_study', $matchedRules);
+            return $this->build('EXAM_SUBJECT', false, 'high', 'matched_personalized_study', $matchedRules, 'PERSONALIZED_STUDY');
+        }
+
+        $dynamicExamRules = [];
+        if ($this->matchesDynamicExamSubject($text, $userContext, $dynamicExamRules)) {
+            return $this->build('EXAM_SUBJECT', true, 'medium', 'matched_dynamic_exam_subject', $dynamicExamRules);
         }
 
         if ($this->matchesCurrentAffairs($text, $matchedRules)) {
@@ -82,6 +87,8 @@ class ViniClassifierService
         $examEscalation = [
             'question galat', 'doubt', 'samjhao', 'solve karo', 'reasoning ka', 'math ka',
             'mock question', 'question samjhao', 'mock test me reasoning', 'mock test ka ye question',
+            'study plan', 'daily plan', 'revision plan', 'daily target', 'score kaise', 'weak subject',
+            'meri weakness', 'revision kaise', 'kya padhna',
         ];
 
         foreach ($examEscalation as $phrase) {
@@ -122,6 +129,9 @@ class ViniClassifierService
             'study plan', 'aaj ka plan', 'today plan', 'performance', 'revision kaise', 'mock test ke according',
             'next 7 days', 'focus karna', 'improve karu', 'improvement plan', 'rank improve', 'plan batao',
             'mock analysis', 'galti kaha ho rhi', 'galti kahan ho rahi', 'mock ke baad kya karu',
+            'weak subject batao', 'score kaise badhau', 'score kaise badhega', 'daily plan', 'daily target',
+            'study plan bnao', 'study plan banao', 'revision plan', 'revision plan batao', 'revision kaise karu',
+            'mera score kaise badhega', 'm score kaise badhau', 'daily plan bnao', 'daily target batao',
         ];
 
         foreach ($keywords as $keyword) {
@@ -244,6 +254,68 @@ class ViniClassifierService
         return false;
     }
 
+    protected function matchesDynamicExamSubject(string $text, array $userContext, array &$matchedRules): bool
+    {
+        $dynamicKeywords = [
+            'pattern', 'syllabus', 'date', 'notification', 'cutoff', 'cut off', 'cut-off',
+            'latest update', 'exam date', 'form date', 'last date', 'admit card', 'answer key',
+            'vacancy', 'recruitment', 'official',
+        ];
+
+        $hasDynamicKeyword = false;
+        foreach ($dynamicKeywords as $keyword) {
+            if (str_contains($text, $keyword)) {
+                $matchedRules[] = 'dynamic_exam:'.$keyword;
+                $hasDynamicKeyword = true;
+            }
+        }
+
+        if (! $hasDynamicKeyword) {
+            return false;
+        }
+
+        if ($this->hasExamScopeSignal($text, $userContext)) {
+            $matchedRules[] = 'dynamic_exam:context_scope';
+
+            return true;
+        }
+
+        $subjectRules = [];
+        $needsGrounding = false;
+
+        if ($this->matchesExamSubject($text, $subjectRules, $needsGrounding)) {
+            $matchedRules = array_merge($matchedRules, $subjectRules);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function hasExamScopeSignal(string $text, array $userContext): bool
+    {
+        foreach (['hssc', 'ssc', 'railway', 'group d', 'group c', 'cet', 'exam', 'paper', 'recruitment'] as $keyword) {
+            if (str_contains($text, $keyword)) {
+                return true;
+            }
+        }
+
+        $contextParts = array_filter([
+            (string) ($userContext['exam_name'] ?? ''),
+            (string) ($userContext['target_exam'] ?? ''),
+            ...array_map('strval', (array) ($userContext['recent_topics'] ?? [])),
+        ]);
+
+        foreach ($contextParts as $part) {
+            $normalized = $this->normalize($part);
+            if ($normalized !== '' && str_contains($text, $normalized)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     protected function isStrongOffTopicContext(string $text): bool
     {
         $offTopicAnchors = [
@@ -262,10 +334,11 @@ class ViniClassifierService
         return false;
     }
 
-    protected function build(string $intent, bool $needsGrounding, string $confidence, string $reason, array $matchedRules): array
+    protected function build(string $intent, bool $needsGrounding, string $confidence, string $reason, array $matchedRules, ?string $internalIntent = null): array
     {
         return [
             'intent' => $intent,
+            'internal_intent' => $internalIntent ?: $intent,
             'needs_grounding' => $needsGrounding,
             'confidence' => $confidence,
             'reason' => $reason,

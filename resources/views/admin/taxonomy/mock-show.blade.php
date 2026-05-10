@@ -1,10 +1,10 @@
-<x-layouts.admin title="Taxonomy V2 Mock Preview" eyebrow="Parallel Workspace" heading="{{ $mock->name }}" subheading="Saved V2 mock preview with pulled questions from the taxonomy question bank only.">
+<x-layouts.admin title="Taxonomy Mock Preview" eyebrow="Assessment System" heading="{{ $mock->name }}" subheading="Preview a saved live taxonomy mock with pulled questions from the current taxonomy question bank.">
     <div class="space-y-6">
         <div class="admin-card border border-amber-400/25 bg-amber-500/10">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <p class="text-xs uppercase tracking-[0.2em] text-amber-200">Separate V2 Layer</p>
-                    <p class="mt-2 text-sm text-amber-50">Yeh preview sirf V2 mock data dikhata hai. Live mock engine aur student-facing flow ko abhi touch nahi kiya gaya hai.</p>
+                    <p class="text-xs uppercase tracking-[0.2em] text-amber-200">Live Taxonomy Layer</p>
+                    <p class="mt-2 text-sm text-amber-50">Yeh preview current taxonomy mock data dikhata hai jo admin mock workflow aur student delivery ke saath aligned hai.</p>
                 </div>
                 <div class="flex flex-wrap gap-3">
                     @if ($mock->mock_type !== 'pyq')

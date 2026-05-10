@@ -162,6 +162,33 @@ class PlatformSettingsTest extends TestCase
         $this->assertSame('ssl', data_get($record->value, 'imap_encryption'));
     }
 
+    public function test_admin_can_save_vini_mock_insight_timing_settings(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+        ]);
+
+        $response = $this->actingAs($admin)->put(route('admin.settings.vini.update'), [
+            'subject_percentile_min_sample' => 50,
+            'mock_subject_time_overrides' => [
+                'mathematics' => ['easy' => 45, 'medium' => 65, 'hard' => 90],
+                'science' => ['easy' => 15, 'medium' => 20, 'hard' => 25],
+            ],
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status', 'Vini mock insight timing saved.');
+
+        $record = SystemSetting::query()
+            ->where('key', 'platform_settings.vini')
+            ->first();
+
+        $this->assertNotNull($record);
+        $this->assertSame(50, data_get($record->value, 'subject_percentile_min_sample'));
+        $this->assertSame(45, data_get($record->value, 'mock_subject_time_overrides.mathematics.easy'));
+        $this->assertSame(25, data_get($record->value, 'mock_subject_time_overrides.science.hard'));
+    }
+
     public function test_smtp_certificate_mismatch_returns_a_friendly_validation_error(): void
     {
         $admin = User::factory()->create([

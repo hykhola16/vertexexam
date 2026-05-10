@@ -48,6 +48,7 @@ class EvaluateViniAccuracy extends Command
         foreach ($queries as $query) {
             $result = $classifierService->classify($query->query, []);
             $intent = $result['intent'] ?? null;
+            $internalIntent = $result['internal_intent'] ?? $intent;
             $grounding = (bool) ($result['needs_grounding'] ?? false);
 
             if ($intent === $query->expected_intent) {
@@ -58,9 +59,9 @@ class EvaluateViniAccuracy extends Command
                 $groundingCorrect++;
             }
 
-            if ($query->expected_intent === 'PERSONALIZED_STUDY') {
+            if (in_array('personalized', (array) ($query->tags ?? []), true)) {
                 $personalizedTotal++;
-                if ($intent === 'PERSONALIZED_STUDY') {
+                if ($internalIntent === 'PERSONALIZED_STUDY' && $intent === 'EXAM_SUBJECT') {
                     $personalizedCorrect++;
                 }
             }

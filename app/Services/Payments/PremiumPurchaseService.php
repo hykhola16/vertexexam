@@ -4,6 +4,7 @@ namespace App\Services\Payments;
 
 use App\Models\PaymentOrder;
 use App\Models\Subscription;
+use App\Services\ExamCatalogBridgeService;
 use App\Services\ReferralRewardService;
 use App\Services\WhatsApp\WhatsAppManager;
 use App\Support\PlanType;
@@ -15,6 +16,7 @@ class PremiumPurchaseService
     public function __construct(
         protected WhatsAppManager $whatsAppManager,
         protected ReferralRewardService $referralRewardService,
+        protected ExamCatalogBridgeService $examCatalogBridge,
     ) {
     }
 
@@ -151,7 +153,7 @@ class PremiumPurchaseService
         $user->forceFill([
             'plan_type' => PlanType::PREMIUM,
             'premium_ends_at' => $endsAt,
-            'selected_exam_id' => $user->selected_exam_id ?: ($examIds[0] ?? null),
+            'selected_exam_id' => $user->selected_exam_id ?: $this->examCatalogBridge->prepareStoredSelectedExamId($examIds[0] ?? null, 'users'),
         ])->save();
 
         Subscription::query()->create([

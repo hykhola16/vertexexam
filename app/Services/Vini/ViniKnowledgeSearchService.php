@@ -2,10 +2,8 @@
 
 namespace App\Services\Vini;
 
-use App\Models\Question;
 use App\Models\TaxonomyQuestion;
 use App\Models\User;
-use App\Services\Vini\KnowledgeBaseService as LegacyKnowledgeBaseService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 
@@ -27,7 +25,7 @@ class ViniKnowledgeSearchService
     public function __construct(
         protected ViniEntityExtractorService $entityExtractor,
         protected ViniCacheService $cacheService,
-        protected LegacyKnowledgeBaseService $legacyKnowledgeBaseService,
+        protected \App\Services\PlatformSettingsService $platformSettingsService,
     ) {
     }
 
@@ -41,7 +39,7 @@ class ViniKnowledgeSearchService
         }
 
         $entityData = $this->entityExtractor->extract($query);
-        $threshold = (float) config('vini.search.threshold', 0.5);
+        $threshold = $this->searchThreshold();
         $attempts = $this->buildSearchAttempts($query, $entityData);
 
         $results = $this->performSearchPass($attempts, $user, $options, true);
@@ -50,64 +48,28 @@ class ViniKnowledgeSearchService
         }
 
         $results = $this->finalizeResults($results);
-        $accepted = $results->filter(fn (array $row) => (bool) ($row['accepted'] ?? false))->values();
+        $accepted = $results
+            ->filter(fn (array $row) => (bool) ($row['accepted'] ?? false))
+            ->filter(fn (array $row) => (float) ($row['score'] ?? 0) >= $threshold)
+            ->values();
         $top = $accepted->first();
+        $bestScore = (float) (($results->sortByDesc('score')->first()['score'] ?? 0.0));
 
         if (! $top) {
-            $legacy = $this->legacyKnowledgeBaseService->search(
-                $user ?? new User(),
-                [
-                    'normalized' => $normalized,
-                    'tokens' => $this->extractImportantTokens($entityData['normalized_query'] ?? $normalized)->all(),
-                ],
-                'exam_related'
-            );
-
-            if ($legacy) {
-                $response = [
-                    'found' => true,
-                    'context' => htmlspecialchars((string) ($legacy['answer'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-                    'sources' => [[
-                        'title' => $legacy['title'] ?? 'Legacy Vini knowledge',
-                        'url' => null,
-                        'domain' => 'local_question_bank',
-                        'model' => 'LegacyKnowledgeBase',
-                        'id' => $legacy['entry_id'] ?? null,
-                        'score' => 0.85,
-                    ]],
-                    'score' => 0.85,
-                    'confidence' => 'medium',
-                    'needs_review' => false,
-                    'engine' => 'legacy_kb',
-                    'direct_answer' => $legacy['answer'] ?? null,
-                    'cache_hit' => false,
-                    'debug' => [
-                        'attempted_queries' => $attempts->pluck('query')->values()->all(),
-                        'best_score' => 0.85,
-                        'matched_tokens' => [],
-                        'accepted_reason' => 'legacy_fallback',
-                    ],
-                ];
-
-                $this->cacheService->put($cacheKey, $response, (int) config('vini.search.cache_ttl_seconds', 86400));
-
-                return $response;
-            }
-
             return [
                 'found' => false,
                 'context' => '',
                 'sources' => [],
-                'score' => 0.0,
+                'score' => $bestScore,
                 'confidence' => 'low',
                 'needs_review' => true,
                 'engine' => $this->detectEngine(),
                 'cache_hit' => false,
                 'debug' => [
                     'attempted_queries' => $attempts->pluck('query')->values()->all(),
-                    'best_score' => 0.0,
+                    'best_score' => $bestScore,
                     'matched_tokens' => [],
-                    'accepted_reason' => 'no_result',
+                    'accepted_reason' => $bestScore > 0 ? 'below_threshold' : 'no_result',
                 ],
             ];
         }
@@ -171,13 +133,10 @@ class ViniKnowledgeSearchService
 
     protected function stripWeakStopwords(string $query): string
     {
-        $weakStopwords = [
-            'ka', 'ki', 'ke', 'ko', 'me', 'mein', 'hai', 'h', 'hn',
-            'kya', 'kise', 'kaun', 'kon', 'btao', 'batao', 'bata',
-        ];
+        $stopwords = $this->searchStopwords();
 
         return collect(preg_split('/\s+/u', $query) ?: [])
-            ->filter(fn (string $token) => $token !== '' && ! in_array($token, $weakStopwords, true))
+            ->filter(fn (string $token) => $token !== '' && ! in_array($token, $stopwords, true))
             ->implode(' ');
     }
 
@@ -260,23 +219,19 @@ class ViniKnowledgeSearchService
 
     protected function searchModels(string $query, ?User $user, array $options, bool $applyExamFilter = true, string $attemptLabel = 'original'): Collection
     {
-        if (! method_exists(Question::class, 'search') && ! method_exists(TaxonomyQuestion::class, 'search')) {
+        if (! method_exists(TaxonomyQuestion::class, 'search')) {
             return collect();
         }
 
         $max = (int) ($options['max_results'] ?? config('vini.search.max_results', 5));
         $examId = $applyExamFilter ? $user?->selected_exam_id : null;
-        $rawResults = collect()
-            ->merge($this->runScoutRawSearch(Question::class, $query, $max, $examId, $attemptLabel))
-            ->merge($this->runScoutRawSearch(TaxonomyQuestion::class, $query, $max, $examId, $attemptLabel));
+        $rawResults = $this->runScoutRawSearch(TaxonomyQuestion::class, $query, $max, $examId, $attemptLabel);
 
         if ($rawResults->isNotEmpty()) {
             return $rawResults;
         }
 
-        return collect()
-            ->merge($this->runScoutSearch(Question::class, $query, $max, $examId, $attemptLabel))
-            ->merge($this->runScoutSearch(TaxonomyQuestion::class, $query, $max, $examId, $attemptLabel));
+        return $this->runScoutSearch(TaxonomyQuestion::class, $query, $max, $examId, $attemptLabel);
     }
 
     protected function runScoutRawSearch(string $modelClass, string $query, int $max, ?int $examId = null, string $attemptLabel = 'original'): Collection
@@ -361,14 +316,6 @@ class ViniKnowledgeSearchService
 
     protected function loadScoutModelsByIds(string $modelClass, Collection $ids): Collection
     {
-        if ($modelClass === Question::class) {
-            return Question::query()
-                ->with(['exam:id,name', 'subject:id,name', 'topic:id,name'])
-                ->whereKey($ids->all())
-                ->get()
-                ->keyBy(fn (Question $question) => (string) $question->getKey());
-        }
-
         if ($modelClass === TaxonomyQuestion::class) {
             return TaxonomyQuestion::query()
                 ->with(['categoryTopic.masterTopic.subject.exam'])
@@ -389,15 +336,9 @@ class ViniKnowledgeSearchService
         $explanation = trim((string) ($model->explanation ?? $payload['explanation'] ?? $payload['explanation_en'] ?? ''));
         $explanationHi = trim((string) ($payload['explanation_hi'] ?? ''));
         $answerHint = trim((string) ($payload['answer'] ?? $payload['correct_answer'] ?? $payload['correct_option'] ?? ''));
-        $subject = $model instanceof Question
-            ? (string) ($model->subject?->name ?? '')
-            : (string) ($model->categoryTopic?->masterTopic?->subject?->name ?? '');
-        $topic = $model instanceof Question
-            ? (string) ($model->topic?->name ?? '')
-            : (string) ($model->categoryTopic?->masterTopic?->name ?? '');
-        $exam = $model instanceof Question
-            ? (string) ($model->exam?->name ?? '')
-            : (string) ($model->categoryTopic?->masterTopic?->subject?->exam?->name ?? '');
+        $subject = (string) ($model->categoryTopic?->masterTopic?->subject?->name ?? '');
+        $topic = (string) ($model->categoryTopic?->masterTopic?->name ?? '');
+        $exam = (string) ($model->categoryTopic?->masterTopic?->subject?->exam?->name ?? '');
         $categorySlug = (string) ($payload['category_slug'] ?? '');
         $options = $this->collectOptions($payload);
 
@@ -487,7 +428,7 @@ class ViniKnowledgeSearchService
 
     protected function evaluateAcceptance(string $query, string $searchDocument, ?array $hit = null): array
     {
-        $threshold = (float) config('vini.search.threshold', 0.5);
+        $threshold = $this->searchThreshold();
         $queryTokens = $this->extractImportantTokens($query);
         $matchedTokens = $queryTokens->filter(fn (string $token) => str_contains($searchDocument, $token))->values();
         $strongEntityMatches = $matchedTokens->filter(fn (string $token) => in_array($token, $this->strongEntityTokens, true))->values();
@@ -553,14 +494,11 @@ class ViniKnowledgeSearchService
     protected function extractImportantTokens(string $query): Collection
     {
         $tokens = preg_split('/\s+/u', mb_strtolower(trim($query), 'UTF-8')) ?: [];
-        $weakStopwords = [
-            'ka', 'ki', 'ke', 'ko', 'me', 'mein', 'hai', 'h', 'hn',
-            'kya', 'kise', 'kaun', 'kon', 'btao', 'batao', 'bata',
-        ];
+        $stopwords = $this->searchStopwords();
 
         return collect($tokens)
             ->map(fn (string $token) => trim($token))
-            ->filter(fn (string $token) => $token !== '' && ! in_array($token, $weakStopwords, true))
+            ->filter(fn (string $token) => $token !== '' && ! in_array($token, $stopwords, true))
             ->values();
     }
 
@@ -663,5 +601,20 @@ class ViniKnowledgeSearchService
         $driver = (string) config('scout.driver', '');
 
         return in_array($driver, ['meilisearch', 'typesense'], true) ? $driver : 'unknown';
+    }
+
+    protected function searchThreshold(): float
+    {
+        return (float) $this->platformSettingsService->get('vini.search_threshold', config('vini.search.threshold', 0.7));
+    }
+
+    protected function searchStopwords(): array
+    {
+        return collect(config('vini_stopwords', []))
+            ->map(fn ($item) => mb_strtolower(trim((string) $item), 'UTF-8'))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
     }
 }

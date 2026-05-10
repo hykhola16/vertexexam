@@ -1,8 +1,36 @@
-<x-layouts.admin title="Taxonomy V2 Exams" eyebrow="Parallel Workspace" heading="New Exams" subheading="Create and maintain the separate exam list for the new hierarchy. These V2 exams feed taxonomy subjects, V2 questions, V2 mocks, PYQ mocks, and the student mock page flow.">
-    <div class="grid gap-6 xl:grid-cols-[1.15fr,0.85fr]">
+<x-layouts.admin title="Taxonomy Exams" eyebrow="Content System" heading="Exams" subheading="Create and maintain the live exam list that feeds taxonomy subjects, questions, mocks, PYQ imports, and the student mock flow.">
+    @php
+        $showExamForm = $editingExam || $errors->any();
+    @endphp
+
+    <div class="space-y-6">
+        <section class="admin-card">
+            <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div class="max-w-2xl">
+                    <p class="text-sm font-semibold text-white">Exam table</p>
+                    <p class="mt-1 text-sm text-slate-300">Independent exam records for the live taxonomy tree. Open the form only when you want to add a new exam or edit an existing one.</p>
+                </div>
+                <div class="flex flex-wrap gap-3">
+                    <button
+                        type="button"
+                        class="secondary-cta"
+                        data-toggle-target="exam-form-panel"
+                        data-toggle-label-open="{{ $editingExam ? 'Hide Exam Form' : 'Create Exam' }}"
+                        data-toggle-label-closed="{{ $editingExam ? 'Hide Exam Form' : 'Create Exam' }}"
+                        aria-expanded="{{ $showExamForm ? 'true' : 'false' }}"
+                    >
+                        {{ $editingExam ? 'Hide Exam Form' : 'Create Exam' }}
+                    </button>
+                    @if ($editingExam)
+                        <a href="{{ route('admin.taxonomy.exams.index') }}" class="primary-cta">Close Edit</a>
+                    @endif
+                </div>
+            </div>
+        </section>
+
         <section class="admin-card">
             <div class="mb-5 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
-                Only exams created on this V2 page should be used for new taxonomy subjects, bulk imports, mock builder, and PYQ auto-mock imports. Legacy V1 exams do not power the V2 mock pipeline.
+                Only exams maintained here should be used for taxonomy subjects, bulk imports, mock builder, and PYQ auto-mock imports across the live admin content pipeline.
             </div>
 
             <div class="flex items-start justify-between gap-4">
@@ -54,9 +82,25 @@
             </div>
         </section>
 
-        <section class="admin-card">
-            <p class="text-sm font-semibold text-white">{{ $editingExam ? 'Edit exam' : 'Create exam' }}</p>
-            <form method="POST" action="{{ $editingExam ? route('admin.taxonomy.exams.update', $editingExam) : route('admin.taxonomy.exams.store') }}" class="mt-5 space-y-4">
+        <section id="exam-form-panel" class="admin-card" @if (! $showExamForm) hidden @endif>
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                    <p class="text-sm font-semibold text-white">{{ $editingExam ? 'Edit exam' : 'Create exam' }}</p>
+                    <p class="mt-1 text-sm text-slate-300">{{ $editingExam ? 'Update the selected exam record without leaving the table.' : 'Create a new exam only when you need it. This keeps the list workspace clean and focused.' }}</p>
+                </div>
+                <button
+                    type="button"
+                    class="secondary-cta"
+                    data-toggle-target="exam-form-panel"
+                    data-toggle-label-open="{{ $editingExam ? 'Hide Exam Form' : 'Hide Create Form' }}"
+                    data-toggle-label-closed="{{ $editingExam ? 'Hide Exam Form' : 'Create Exam' }}"
+                    aria-expanded="{{ $showExamForm ? 'true' : 'false' }}"
+                >
+                    {{ $editingExam ? 'Hide Exam Form' : 'Hide Create Form' }}
+                </button>
+            </div>
+
+            <form method="POST" action="{{ $editingExam ? route('admin.taxonomy.exams.update', $editingExam) : route('admin.taxonomy.exams.store') }}" class="mt-5 grid gap-4 xl:grid-cols-[1fr,1fr]">
                 @csrf
                 @if ($editingExam)
                     @method('PUT')
@@ -77,18 +121,50 @@
                     <textarea class="admin-input mt-2 w-full" name="description" rows="4">{{ old('description', $editingExam?->description) }}</textarea>
                 </label>
 
-                <label class="inline-flex items-center gap-3 text-sm text-slate-200">
-                    <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $editingExam?->is_active ?? true))>
-                    <span>Active in the new tree</span>
-                </label>
+                <div class="xl:col-span-2 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                    <label class="inline-flex items-center gap-3 text-sm text-slate-200">
+                        <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $editingExam?->is_active ?? true))>
+                        <span>Active in the live tree</span>
+                    </label>
 
-                <div class="flex flex-wrap gap-3">
-                    <button type="submit" class="primary-cta">{{ $editingExam ? 'Update Exam' : 'Create Exam' }}</button>
-                    @if ($editingExam)
-                        <a href="{{ route('admin.taxonomy.exams.index') }}" class="secondary-cta">Clear</a>
-                    @endif
+                    <div class="flex flex-wrap gap-3">
+                        <button type="submit" class="primary-cta">{{ $editingExam ? 'Update Exam' : 'Create Exam' }}</button>
+                        @if ($editingExam)
+                            <a href="{{ route('admin.taxonomy.exams.index') }}" class="secondary-cta">Clear</a>
+                        @endif
+                    </div>
                 </div>
             </form>
         </section>
     </div>
+
+    <script>
+        (() => {
+            document.querySelectorAll('[data-toggle-target]').forEach((button) => {
+                button.addEventListener('click', () => {
+                    const targetId = button.getAttribute('data-toggle-target');
+                    const panel = targetId ? document.getElementById(targetId) : null;
+                    if (!panel) {
+                        return;
+                    }
+
+                    const isHidden = panel.hasAttribute('hidden');
+                    if (isHidden) {
+                        panel.removeAttribute('hidden');
+                        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    } else {
+                        panel.setAttribute('hidden', 'hidden');
+                    }
+
+                    const nextExpanded = isHidden ? 'true' : 'false';
+                    document.querySelectorAll(`[data-toggle-target="${targetId}"]`).forEach((toggle) => {
+                        toggle.setAttribute('aria-expanded', nextExpanded);
+                        const openLabel = toggle.getAttribute('data-toggle-label-open');
+                        const closedLabel = toggle.getAttribute('data-toggle-label-closed');
+                        toggle.textContent = isHidden ? (openLabel || 'Hide Form') : (closedLabel || 'Open Form');
+                    });
+                });
+            });
+        })();
+    </script>
 </x-layouts.admin>

@@ -1,12 +1,12 @@
-<x-layouts.admin title="Taxonomy V2 Bulk Questions" eyebrow="Parallel Workspace" heading="V2 Bulk Question Entry" subheading="Import bilingual questions into the separate taxonomy tree only. Existing live mock, mentor, and student logic stays untouched for now.">
+<x-layouts.admin title="Taxonomy Bulk Questions" eyebrow="Content System" heading="Bulk Question Entry" subheading="Import bilingual questions directly into the live taxonomy tree used by the current admin, mock, and student experience.">
     <div class="grid gap-6 xl:grid-cols-[0.95fr,1.05fr]">
         <section class="admin-card">
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <p class="text-sm font-semibold text-white">JSON scheme</p>
-                    <p class="mt-1 text-sm text-slate-300">Use this array-of-objects structure. You can leave optional language fields as <code>""</code> or omit them, but every <code>category_slug</code> must already exist in Taxonomy V2.</p>
+                    <p class="mt-1 text-sm text-slate-300">Use this array-of-objects structure. You can leave optional language fields as <code>""</code> or omit them, but every <code>category_slug</code> must already exist in the live taxonomy catalog.</p>
                 </div>
-                <a href="{{ route('admin.taxonomy.categories.index') }}" class="secondary-cta">Open V2 Categories</a>
+                <a href="{{ route('admin.taxonomy.categories.index') }}" class="secondary-cta">Open Categories</a>
             </div>
 
             <pre class="mt-5 overflow-x-auto rounded-3xl border border-white/10 bg-slate-950/70 p-4 text-xs leading-6 text-slate-200"><code>{{ $schemaTemplate }}</code></pre>
@@ -26,8 +26,8 @@
         </section>
 
         <section class="admin-card">
-            <p class="text-sm font-semibold text-white">Bulk question JSON</p>
-            <p class="mt-1 text-sm text-slate-300">This importer resolves each entry through <code>category_slug</code> and validates only the JSON format and required types. If even one slug is missing, the whole batch is rejected and nothing is imported.</p>
+            <p class="text-sm font-semibold text-white">Bulk question import</p>
+            <p class="mt-1 text-sm text-slate-300">You can paste the existing JSON array here, or upload a <code>.json</code> / <code>.csv</code> file. CSV must use the same field names as the JSON object keys, and every <code>category_slug</code> must already exist in the live taxonomy catalog.</p>
 
             @if ($errors->any())
                 <div class="mt-4 rounded-2xl border border-rose-400/25 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
@@ -40,7 +40,7 @@
                 </div>
             @endif
 
-            <form method="POST" action="{{ route('admin.taxonomy.questions.bulk.store') }}" class="mt-5 space-y-4">
+            <form method="POST" action="{{ route('admin.taxonomy.questions.bulk.store') }}" enctype="multipart/form-data" class="mt-5 space-y-4">
                 @csrf
 
                 <div class="grid gap-4 md:grid-cols-2">
@@ -55,7 +55,7 @@
                             >
                             <span class="font-semibold text-white">Questions Only</span>
                         </span>
-                        <span class="mt-2 block text-sm text-slate-300">JSON sirf taxonomy-v2 question bank me import hoga. Koi mock create nahi hoga.</span>
+                        <span class="mt-2 block text-sm text-slate-300">JSON sirf live taxonomy question bank me import hoga. Koi mock create nahi hoga.</span>
                     </label>
 
                     <label class="rounded-2xl border border-orange-400/25 bg-orange-500/10 p-4 text-sm text-slate-100">
@@ -150,14 +150,23 @@
                     </label>
                 </div>
 
-                <label class="block text-sm text-slate-200">
-                    <span>JSON payload</span>
-                    <textarea class="admin-input mt-2 min-h-[420px] w-full font-mono text-xs" name="json_payload" spellcheck="false" required>{{ old('json_payload', $schemaTemplate) }}</textarea>
-                </label>
+                <div class="grid gap-4 2xl:grid-cols-[0.9fr,1.1fr]">
+                    <label class="block min-w-0 text-sm text-slate-200">
+                        <span>Upload CSV or JSON File</span>
+                        <input class="admin-input mt-2 block w-full min-w-0 max-w-full overflow-hidden file:mr-4 file:rounded-2xl file:border-0 file:bg-orange-500 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-orange-400" style="min-width:0;max-width:100%;" type="file" name="payload_file" accept=".csv,.json,.txt,application/json,text/csv">
+                        <span class="mt-2 block break-all text-xs leading-6 text-slate-400">CSV header example: <code>question_uid,question_text_en,option_a_en,option_b_en,option_c_en,option_d_en,correct_option,category_slug,difficulty,source,tag,is_active</code></span>
+                    </label>
+
+                    <label class="block min-w-0 text-sm text-slate-200">
+                        <span>JSON payload</span>
+                        <textarea class="admin-input mt-2 block min-h-[420px] w-full min-w-0 max-w-full font-mono text-xs" style="min-width:0;max-width:100%;" name="json_payload" spellcheck="false">{{ old('json_payload', '') }}</textarea>
+                        <span class="mt-2 block text-xs text-slate-400">Either paste JSON here, or upload a file above. If both are provided, uploaded file will be used.</span>
+                    </label>
+                </div>
 
                 <div class="flex flex-wrap gap-3">
-                    <button type="submit" class="primary-cta">Import Into V2 Questions</button>
-                    <a href="{{ route('admin.taxonomy.questions.index') }}" class="secondary-cta">Open V2 Question List</a>
+                    <button type="submit" class="primary-cta">Import Into Questions</button>
+                    <a href="{{ route('admin.taxonomy.questions.index') }}" class="secondary-cta">Open Question List</a>
                 </div>
             </form>
         </section>
@@ -166,10 +175,10 @@
     <section class="admin-card mt-6">
         <div class="flex items-start justify-between gap-4">
             <div>
-                <p class="text-sm font-semibold text-white">Recent V2 question entries</p>
-                <p class="mt-1 text-sm text-slate-300">Latest questions stored through the separate taxonomy-v2 question table.</p>
+                <p class="text-sm font-semibold text-white">Recent question entries</p>
+                <p class="mt-1 text-sm text-slate-300">Latest questions stored through the live taxonomy question table.</p>
             </div>
-            <a href="{{ route('admin.taxonomy.questions.index') }}" class="secondary-cta">Manage All V2 Questions</a>
+            <a href="{{ route('admin.taxonomy.questions.index') }}" class="secondary-cta">Manage All Questions</a>
         </div>
 
         <div class="mt-5 overflow-x-auto">
@@ -194,7 +203,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" class="px-4 py-6 text-center text-slate-300">No V2 bulk questions imported yet.</td>
+                            <td colspan="5" class="px-4 py-6 text-center text-slate-300">No bulk questions imported yet.</td>
                         </tr>
                     @endforelse
                 </tbody>

@@ -3,26 +3,33 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\Exam;
 use App\Models\PricingPlan;
+use App\Services\ExamCatalogBridgeService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 class PricingController extends Controller
 {
-    public function index(): View
+    public function index(ExamCatalogBridgeService $examCatalogBridge): View
     {
+        $plans = PricingPlan::query()->with('exam')->latest()->get();
+        $plans->transform(function (PricingPlan $plan) use ($examCatalogBridge) {
+            $plan->resolved_exam_name = $examCatalogBridge->resolveDisplayName($plan->exam_id);
+
+            return $plan;
+        });
+
         return view('admin.pricing.index', [
-            'plans' => PricingPlan::query()->with('exam')->latest()->get(),
-            'exams' => Exam::all(),
+            'plans' => $plans,
+            'exams' => $examCatalogBridge->allExams(),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'exam_id' => ['nullable', 'exists:exams,id'],
+            'exam_id' => ['nullable', 'exists:taxonomy_exams,id'],
             'name' => ['required', 'string'],
             'slug' => ['required', 'string', 'unique:pricing_plans,slug'],
             'plan_type' => ['required', 'string'],

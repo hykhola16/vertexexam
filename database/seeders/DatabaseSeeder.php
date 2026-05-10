@@ -41,51 +41,53 @@ class DatabaseSeeder extends Seeder
     {
         mt_srand(20260419);
 
-        Schema::disableForeignKeyConstraints();
-        foreach ([
-            'recommendation_snapshots',
-            'readiness_snapshots',
-            'system_health_snapshots',
-            'system_alerts',
-            'system_alert_settings',
-            'community_upvotes',
-            'doubt_replies',
-            'doubts',
-            'app_notifications',
-            'admin_notification_deliveries',
-            'admin_notification_campaigns',
-            'admin_mail_messages',
-            'admin_mail_threads',
-            'referral_rewards',
-            'referrals',
-            'bookmarks',
-            'revision_items',
-            'mock_attempt_answers',
-            'mock_attempts',
-            'mock_test_questions',
-            'practice_session_questions',
-            'practice_sessions',
-            'subscriptions',
-            'wallet_transactions',
-            'question_reports',
-            'user_activity_logs',
-            'mock_tests',
-            'question_options',
-            'pricing_plans',
-            'plan_access_rules',
-            'questions',
-            'topics',
-            'subjects',
-            'marketing_assets',
-            'system_settings',
-            'exams',
-            'users',
-        ] as $table) {
-            DB::table($table)->truncate();
+        if ($this->shouldResetExistingData()) {
+            Schema::disableForeignKeyConstraints();
+            foreach ([
+                'recommendation_snapshots',
+                'readiness_snapshots',
+                'system_health_snapshots',
+                'system_alerts',
+                'system_alert_settings',
+                'community_upvotes',
+                'doubt_replies',
+                'doubts',
+                'app_notifications',
+                'admin_notification_deliveries',
+                'admin_notification_campaigns',
+                'admin_mail_messages',
+                'admin_mail_threads',
+                'referral_rewards',
+                'referrals',
+                'bookmarks',
+                'revision_items',
+                'mock_attempt_answers',
+                'mock_attempts',
+                'mock_test_questions',
+                'practice_session_questions',
+                'practice_sessions',
+                'subscriptions',
+                'wallet_transactions',
+                'question_reports',
+                'user_activity_logs',
+                'mock_tests',
+                'question_options',
+                'pricing_plans',
+                'plan_access_rules',
+                'questions',
+                'topics',
+                'subjects',
+                'marketing_assets',
+                'system_settings',
+                'exams',
+                'users',
+            ] as $table) {
+                DB::table($table)->truncate();
+            }
+            Schema::enableForeignKeyConstraints();
         }
-        Schema::enableForeignKeyConstraints();
 
-        PlanAccessRule::insert([
+        PlanAccessRule::upsert([
             [
                 'plan_type' => 'trial',
                 'daily_mock_limit' => 1,
@@ -125,9 +127,19 @@ class DatabaseSeeder extends Seeder
                 'created_at' => now(),
                 'updated_at' => now(),
             ],
+        ], ['plan_type'], [
+            'daily_mock_limit',
+            'weekly_mock_limit',
+            'daily_random_practice_limit',
+            'daily_subject_practice_limit',
+            'hard_only',
+            'ai_enabled',
+            'allowed_modes',
+            'ui_copy',
+            'updated_at',
         ]);
 
-        $admin = User::create([
+        User::query()->updateOrCreate(['email' => 'admin@vertexexam.ai'], [
             'name' => 'Vertex Admin',
             'email' => 'admin@vertexexam.ai',
             'phone' => '9999999000',
@@ -146,7 +158,48 @@ class DatabaseSeeder extends Seeder
             'email_verified_at' => now(),
         ]);
 
-        SystemSetting::insert([
+        $defaultSelectedExamId = \App\Models\TaxonomyExam::query()->value('id');
+        $storedSelectedExamId = $defaultSelectedExamId
+            ? app(\App\Services\ExamCatalogBridgeService::class)->prepareStoredSelectedExamId($defaultSelectedExamId, 'users')
+            : null;
+
+        $this->seedDemoStudent([
+            'name' => 'Premium Demo',
+            'email' => 'premium@vertexexam.ai',
+            'phone' => '9999999001',
+            'selected_exam_id' => $storedSelectedExamId,
+            'plan_type' => 'premium',
+            'trial_started_at' => now()->subDays(10),
+            'trial_ends_at' => now()->subDays(8),
+            'premium_ends_at' => now()->addMonth(),
+            'referral_code' => 'PREMVTX1',
+        ]);
+
+        $this->seedDemoStudent([
+            'name' => 'Trial Demo',
+            'email' => 'trial@vertexexam.ai',
+            'phone' => '9999999002',
+            'selected_exam_id' => $storedSelectedExamId,
+            'plan_type' => 'trial',
+            'trial_started_at' => now()->subDay(),
+            'trial_ends_at' => now()->addDay(),
+            'premium_ends_at' => null,
+            'referral_code' => 'TRIALVTX',
+        ]);
+
+        $this->seedDemoStudent([
+            'name' => 'Free Demo',
+            'email' => 'free@vertexexam.ai',
+            'phone' => '9999999003',
+            'selected_exam_id' => $storedSelectedExamId,
+            'plan_type' => 'free',
+            'trial_started_at' => now()->subDays(5),
+            'trial_ends_at' => now()->subDays(3),
+            'premium_ends_at' => null,
+            'referral_code' => 'FREEVTX1',
+        ]);
+
+        SystemSetting::upsert([
             [
                 'group' => 'ai',
                 'key' => 'ai.daily_budget',
@@ -168,7 +221,16 @@ class DatabaseSeeder extends Seeder
                 'created_at' => now(),
                 'updated_at' => now(),
             ],
-        ]);
+        ], ['group', 'key'], ['value', 'updated_at']);
+    }
+
+    protected function shouldResetExistingData(): bool
+    {
+        if (app()->environment('testing')) {
+            return true;
+        }
+
+        return filter_var((string) env('DB_SEED_DESTRUCTIVE', false), FILTER_VALIDATE_BOOL);
     }
 
     protected function seedPracticeData(User $user, Exam $exam, array $subjects, int $sets, float $accuracyRate): void
@@ -451,5 +513,26 @@ class DatabaseSeeder extends Seeder
                 'hint' => 'Choose the option that sounds dependable under time pressure.',
             ],
         ];
+    }
+
+    protected function seedDemoStudent(array $attributes): User
+    {
+        return User::query()->updateOrCreate(['email' => $attributes['email']], [
+            'name' => $attributes['name'],
+            'email' => $attributes['email'],
+            'phone' => $attributes['phone'],
+            'phone_country_code' => '+91',
+            'state' => 'Haryana',
+            'district' => 'Hisar',
+            'password' => Hash::make('password'),
+            'status' => 'active',
+            'selected_exam_id' => $attributes['selected_exam_id'] ?? null,
+            'plan_type' => $attributes['plan_type'],
+            'trial_started_at' => $attributes['trial_started_at'] ?? null,
+            'trial_ends_at' => $attributes['trial_ends_at'] ?? null,
+            'premium_ends_at' => $attributes['premium_ends_at'] ?? null,
+            'referral_code' => $attributes['referral_code'],
+            'email_verified_at' => now(),
+        ]);
     }
 }

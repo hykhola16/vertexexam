@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\AccountDeletionRequest;
+use App\Models\ProfileUpdateVerification;
 use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -62,6 +64,37 @@ class ProfileTest extends TestCase
         ]);
     }
 
+    public function test_profile_update_without_mobile_number_change_saves_directly_without_otp(): void
+    {
+        $user = User::factory()->create([
+            'phone' => '9999999999',
+            'state' => 'Haryana',
+            'district' => 'Hisar',
+        ]);
+
+        $response = $this
+            ->actingAs($user)
+            ->patch('/profile', [
+                'name' => 'Direct Save User',
+                'email' => $user->email,
+                'phone' => '9999999999',
+                'state' => 'Rajasthan',
+                'district' => 'Ajmer',
+            ]);
+
+        $response
+            ->assertSessionHasNoErrors()
+            ->assertRedirect('/profile');
+
+        $user->refresh();
+
+        $this->assertSame('Direct Save User', $user->name);
+        $this->assertSame('9999999999', $user->phone);
+        $this->assertSame('Rajasthan', $user->state);
+        $this->assertSame('Ajmer', $user->district);
+        $this->assertDatabaseCount('profile_update_verifications', 0);
+    }
+
     public function test_profile_changes_are_applied_after_correct_otp_verification(): void
     {
         Http::fake([
@@ -110,6 +143,106 @@ class ProfileTest extends TestCase
             'id' => $verification->id,
             'status' => 'verified',
         ]);
+    }
+
+    public function test_profile_verify_uses_matching_pending_token_even_if_newer_pending_row_exists(): void
+    {
+        $user = User::factory()->create([
+            'phone' => '9999999999',
+        ]);
+
+        $older = ProfileUpdateVerification::query()->create([
+            'user_id' => $user->id,
+            'public_token' => 'profile-web-token-older',
+            'status' => 'pending',
+            'requested_from' => 'website',
+            'requested_phone' => '9876543210',
+            'requested_phone_country_code' => '+91',
+            'requested_normalized_phone' => '919876543210',
+            'pending_payload' => [
+                'name' => 'Website Token User',
+                'phone' => '9876543210',
+                'phone_country_code' => '+91',
+                'normalized_phone' => '919876543210',
+                'preferred_language' => 'english',
+            ],
+            'otp_hash' => Hash::make('123456'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ]);
+
+        ProfileUpdateVerification::query()->create([
+            'user_id' => $user->id,
+            'public_token' => 'profile-web-token-newer',
+            'status' => 'pending',
+            'requested_from' => 'website',
+            'requested_phone' => '9123456789',
+            'requested_phone_country_code' => '+91',
+            'requested_normalized_phone' => '919123456789',
+            'pending_payload' => [
+                'name' => 'Another Pending Website User',
+                'phone' => '9123456789',
+                'phone_country_code' => '+91',
+                'normalized_phone' => '919123456789',
+                'preferred_language' => 'english',
+            ],
+            'otp_hash' => Hash::make('654321'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ]);
+
+        $response = $this
+            ->actingAs($user)
+            ->post('/profile/verify', [
+                'verification_token' => $older->public_token,
+                'otp' => '123456',
+            ]);
+
+        $response
+            ->assertSessionHasNoErrors()
+            ->assertRedirect('/profile');
+
+        $user->refresh();
+
+        $this->assertSame('Website Token User', $user->name);
+        $this->assertDatabaseHas('profile_update_verifications', [
+            'id' => $older->id,
+            'status' => 'verified',
+        ]);
+    }
+
+    public function test_profile_repeat_verify_request_for_same_token_redirects_as_success(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Repeat Website Verify User',
+        ]);
+
+        $verification = ProfileUpdateVerification::query()->create([
+            'user_id' => $user->id,
+            'public_token' => 'profile-web-token-repeat-ok',
+            'status' => 'verified',
+            'requested_from' => 'website',
+            'requested_phone' => '9876543210',
+            'requested_phone_country_code' => '+91',
+            'requested_normalized_phone' => '919876543210',
+            'pending_payload' => [
+                'name' => 'Repeat Website Verify User',
+                'phone' => '9876543210',
+                'phone_country_code' => '+91',
+                'normalized_phone' => '919876543210',
+                'preferred_language' => 'english',
+            ],
+            'verified_at' => now(),
+        ]);
+
+        $response = $this
+            ->actingAs($user)
+            ->post('/profile/verify', [
+                'verification_token' => $verification->public_token,
+                'otp' => '123456',
+            ]);
+
+        $response
+            ->assertSessionHasNoErrors()
+            ->assertRedirect('/profile');
     }
 
     public function test_user_can_schedule_their_account_for_deletion(): void

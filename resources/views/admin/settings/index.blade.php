@@ -6,7 +6,9 @@
         $whatsapp = $settingsSections['whatsapp'];
         $payments = $settingsSections['payments'];
         $onesignal = $settingsSections['onesignal'];
+        $vini = $settingsSections['vini'];
         $whatsappDiagnostics = $whatsappDiagnostics ?? null;
+        $viniSubjectTimeRows = $viniSubjectTimeRows ?? [];
     @endphp
 
     <section class="admin-card">
@@ -22,6 +24,7 @@
             @foreach ([
                 ['id' => 'branding', 'label' => 'Website & App Branding'],
                 ['id' => 'ai-provider', 'label' => 'AI API Key & Model'],
+                ['id' => 'vini-insights', 'label' => 'Vini Mock Insights'],
                 ['id' => 'smtp', 'label' => 'SMTP Mail'],
                 ['id' => 'whatsapp', 'label' => 'WhatsApp Meta / MSG91'],
                 ['id' => 'cashfree', 'label' => 'Cashfree'],
@@ -286,6 +289,75 @@
             </div>
 
             <button class="primary-cta">Save AI Settings</button>
+        </form>
+    </section>
+
+    <section id="vini-insights" class="admin-card" style="margin-top:18px;">
+        <div class="admin-section-head">
+            <div class="admin-section-copy">
+                <h3>Vini Mock Insights</h3>
+                <p class="muted">Configure subject-wise expected timing for smart mock insights. Mathematics and Logical Reasoning can stay heavier, while all other subjects can remain lighter unless you want to override them.</p>
+            </div>
+        </div>
+
+        <form method="POST" action="{{ route('admin.settings.vini.update') }}" class="space-y-5" style="margin-top:18px;">
+            @csrf
+            @method('PUT')
+
+            <div class="grid gap-4 md:grid-cols-2">
+                <label class="admin-filter-field">
+                    <span>Percentile Mode Minimum Sample</span>
+                    <input class="admin-input" type="number" min="1" max="5000" name="subject_percentile_min_sample" value="{{ old('subject_percentile_min_sample', $vini['subject_percentile_min_sample'] ?? 50) }}">
+                    <small class="mt-2 block text-xs text-slate-400">Below this attempt count, subject standing will show rank like 1st / 2nd instead of top %.</small>
+                </label>
+            </div>
+
+            <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">
+                <div class="admin-section-copy">
+                    <h4>Subject Expected Time Profiles</h4>
+                    <p class="muted">Values are in seconds per question and are used for pace timeline plus hard-question timing inside Smart Insights.</p>
+                </div>
+
+                <div class="mt-4 overflow-x-auto">
+                    <table class="min-w-full text-sm">
+                        <thead>
+                            <tr class="text-left text-slate-300">
+                                <th class="pb-3 pr-4 font-semibold">Subject</th>
+                                <th class="pb-3 pr-4 font-semibold">Family</th>
+                                <th class="pb-3 pr-4 font-semibold">Easy</th>
+                                <th class="pb-3 pr-4 font-semibold">Medium</th>
+                                <th class="pb-3 font-semibold">Hard</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-white/5">
+                            @forelse ($viniSubjectTimeRows as $row)
+                                <tr>
+                                    <td class="py-3 pr-4">
+                                        <div class="font-semibold text-white">{{ $row['name'] }}</div>
+                                        <div class="text-xs text-slate-400">{{ $row['slug'] }}</div>
+                                    </td>
+                                    <td class="py-3 pr-4 text-slate-300">{{ $row['family'] }}</td>
+                                    <td class="py-3 pr-4">
+                                        <input class="admin-input" type="number" min="1" max="600" name="mock_subject_time_overrides[{{ $row['slug'] }}][easy]" value="{{ old("mock_subject_time_overrides.{$row['slug']}.easy", $row['easy']) }}">
+                                    </td>
+                                    <td class="py-3 pr-4">
+                                        <input class="admin-input" type="number" min="1" max="600" name="mock_subject_time_overrides[{{ $row['slug'] }}][medium]" value="{{ old("mock_subject_time_overrides.{$row['slug']}.medium", $row['medium']) }}">
+                                    </td>
+                                    <td class="py-3">
+                                        <input class="admin-input" type="number" min="1" max="600" name="mock_subject_time_overrides[{{ $row['slug'] }}][hard]" value="{{ old("mock_subject_time_overrides.{$row['slug']}.hard", $row['hard']) }}">
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr>
+                                    <td colspan="5" class="py-4 text-slate-400">No active taxonomy subjects found yet.</td>
+                                </tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <button class="primary-cta">Save Vini Insight Settings</button>
         </form>
     </section>
 
@@ -792,33 +864,83 @@
     <section id="plan-rules" class="admin-card" style="margin-top:18px;">
         <div class="admin-section-copy">
             <h3>Plan Rules</h3>
-            <p class="muted">Existing access rules remain here so product controls and integration controls stay in one Settings area.</p>
+            <p class="muted">Control what each plan can access. These limits decide mock availability, question practice capacity, difficulty restrictions, and whether AI features stay enabled for that plan.</p>
+        </div>
+
+        <div class="mt-5 rounded-[24px] border border-white/8 bg-white/5 p-4 text-sm text-slate-300">
+            <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <div>
+                    <p class="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Daily Mock Limit</p>
+                    <p class="mt-1">How many mocks a student can start in one day.</p>
+                </div>
+                <div>
+                    <p class="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Weekly Mock Limit</p>
+                    <p class="mt-1">Weekly cap across all mock starts for that plan.</p>
+                </div>
+                <div>
+                    <p class="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Random Practice Limit</p>
+                    <p class="mt-1">Daily question allowance for mixed or random practice.</p>
+                </div>
+                <div>
+                    <p class="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Subject Practice Limit</p>
+                    <p class="mt-1">Daily question allowance for subject-focused practice.</p>
+                </div>
+            </div>
+            <p class="mt-4 text-xs text-slate-400">Tip: set any numeric limit to <strong class="text-slate-200">0</strong> to fully disable that access for the selected plan.</p>
         </div>
 
         <div class="grid gap-6 lg:grid-cols-2" style="margin-top:18px;">
             @foreach ($planRules as $rule)
+                @php
+                    $planPurpose = [
+                        'trial' => 'Use this block to control the short-term trial experience after OTP activation.',
+                        'free' => 'Use this block to control limits for users who have not unlocked any paid plan.',
+                        'premium' => 'Use this block to control the full paid experience for premium students.',
+                    ][$rule->plan_type] ?? 'Use this block to control access rules for this plan.';
+                @endphp
                 <section class="rounded-[24px] border border-white/8 bg-white/5 p-5">
                     <div class="mb-4 flex items-center justify-between">
-                        <p class="text-lg font-semibold text-white">{{ ucfirst($rule->plan_type) }} Rule</p>
+                        <div>
+                            <p class="text-lg font-semibold text-white">{{ ucfirst($rule->plan_type) }} Rule</p>
+                            <p class="mt-1 text-sm text-slate-400">{{ $planPurpose }}</p>
+                        </div>
                         <span class="rounded-full bg-white/6 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-slate-200">{{ $rule->plan_type }}</span>
                     </div>
                     <form method="POST" action="{{ route('admin.settings.rules.update', $rule) }}" class="space-y-4">
                         @csrf
                         @method('PUT')
                         <div class="grid grid-cols-2 gap-3">
-                            <input class="admin-input" type="number" name="daily_mock_limit" value="{{ $rule->daily_mock_limit }}">
-                            <input class="admin-input" type="number" name="weekly_mock_limit" value="{{ $rule->weekly_mock_limit }}">
+                            <label class="admin-filter-field">
+                                <span>Daily Mock Limit</span>
+                                <input class="admin-input" type="number" name="daily_mock_limit" value="{{ $rule->daily_mock_limit }}">
+                                <small class="mt-2 block text-xs text-slate-400">Mocks allowed per day for this plan.</small>
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Weekly Mock Limit</span>
+                                <input class="admin-input" type="number" name="weekly_mock_limit" value="{{ $rule->weekly_mock_limit }}">
+                                <small class="mt-2 block text-xs text-slate-400">Total mock attempts allowed in 7 days.</small>
+                            </label>
                         </div>
                         <div class="grid grid-cols-2 gap-3">
-                            <input class="admin-input" type="number" name="daily_random_practice_limit" value="{{ $rule->daily_random_practice_limit }}">
-                            <input class="admin-input" type="number" name="daily_subject_practice_limit" value="{{ $rule->daily_subject_practice_limit }}">
+                            <label class="admin-filter-field">
+                                <span>Daily Random Practice Limit</span>
+                                <input class="admin-input" type="number" name="daily_random_practice_limit" value="{{ $rule->daily_random_practice_limit }}">
+                                <small class="mt-2 block text-xs text-slate-400">Question count allowed in mixed/random practice each day.</small>
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Daily Subject Practice Limit</span>
+                                <input class="admin-input" type="number" name="daily_subject_practice_limit" value="{{ $rule->daily_subject_practice_limit }}">
+                                <small class="mt-2 block text-xs text-slate-400">Question count allowed in subject-wise practice each day.</small>
+                            </label>
                         </div>
                         <div class="grid grid-cols-2 gap-3">
                             <label class="rounded-2xl border border-white/8 bg-white/5 px-4 py-3 text-sm text-slate-200">
                                 <input type="checkbox" name="hard_only" value="1" @checked($rule->hard_only)> Hard Only
+                                <small class="mt-2 block text-xs text-slate-400">Force practice sessions to serve only hard difficulty questions.</small>
                             </label>
                             <label class="rounded-2xl border border-white/8 bg-white/5 px-4 py-3 text-sm text-slate-200">
                                 <input type="checkbox" name="ai_enabled" value="1" @checked($rule->ai_enabled)> AI Enabled
+                                <small class="mt-2 block text-xs text-slate-400">Allow AI mentor, AI guidance, and related assistant features for this plan.</small>
                             </label>
                         </div>
                         <button class="primary-cta w-full justify-center">Update Rule</button>

@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
-use App\Models\MockAttempt;
-use App\Models\Topic;
+use App\Models\TaxonomyMasterTopic;
+use App\Models\TaxonomyMockAttempt;
 use App\Models\User;
 use Illuminate\Support\Collection;
 
@@ -11,56 +11,41 @@ class WeaknessMaintenanceService
 {
     public function rebuildForUser(User $user): array
     {
-        $attempts = MockAttempt::query()
+        $attemptCount = TaxonomyMockAttempt::query()
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
-            ->orderBy('submitted_at')
-            ->orderBy('id')
-            ->get();
-
-        $processed = 0;
-        $topicPerformanceService = app(TopicPerformanceService::class);
-
-        $user->topicPerformances()->delete();
-
-        foreach ($attempts as $attempt) {
-            $analysis = is_array($attempt->analysis) && array_key_exists('topics', $attempt->analysis)
-                ? $attempt->analysis
-                : app(WeaknessDetectionService::class)->analyze(
-                    $attempt->loadMissing('mockTest', 'answers.selectedOption', 'answers.question.topic.subject', 'answers.question.options')
-                );
-
-            if ($analysis !== $attempt->analysis) {
-                $attempt->update(['analysis' => $analysis]);
-            }
-
-            $attempt = $attempt->fresh(['mockTest', 'user']);
-            if ($topicPerformanceService->contributesToLongitudinalAnalysis($attempt)) {
-                $topicPerformanceService->syncForAttempt($attempt, $analysis);
-            }
-            $processed++;
-        }
-
-        $global = app(GlobalWeaknessService::class)->computeForUser($user->fresh());
+            ->count();
+        $global = app(TaxonomyGlobalWeaknessService::class)->computeForUser($user->fresh());
 
         return [
-            'attempts_processed' => $processed,
+            'attempts_processed' => $attemptCount,
             'global_rows' => $global->count(),
         ];
     }
 
     public function allTopicsListForUser(User $user): Collection
     {
-        $query = Topic::query()
+        $taxonomyExamId = app(ExamCatalogBridgeService::class)->resolveTaxonomyExamId($user->selected_exam_id);
+
+        return TaxonomyMasterTopic::query()
             ->with('subject')
-            ->orderBy('subject_id')
-            ->orderBy('display_order')
-            ->orderBy('name');
-
-        if ($user->selected_exam_id) {
-            $query->whereHas('subject', fn ($builder) => $builder->where('exam_id', $user->selected_exam_id));
-        }
-
-        return $query->get(['id', 'subject_id', 'name', 'display_order']);
+            ->when(
+                $taxonomyExamId,
+                fn ($builder) => $builder->whereHas('subject', fn ($query) => $query->where('taxonomy_exam_id', $taxonomyExamId))
+            )
+            ->orderBy('taxonomy_subject_id')
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get()
+            ->map(function (TaxonomyMasterTopic $master) {
+                return (object) [
+                    'id' => $master->id,
+                    'subject_id' => $master->taxonomy_subject_id,
+                    'name' => $master->name,
+                    'display_order' => $master->sort_order,
+                    'subject' => $master->subject,
+                ];
+            })
+            ->values();
     }
 }

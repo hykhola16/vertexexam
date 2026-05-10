@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyPracticeSession;
 use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
 use App\Models\TaxonomyUserMasterTopicWeakness;
 use App\Models\User;
@@ -641,7 +642,7 @@ class TaxonomyMentorPracticeService
             'meta' => $metaLabel,
             'cta' => $cta,
             'payload' => empty($questionIds) ? null : [
-                'exam_id' => 1,
+                'exam_id' => $this->resolveExamId($user, $subjectId),
                 'subject_id' => $subjectId,
                 'topic_id' => null,
                 'mode' => $variant === 'smart_improvement' || $variant === 'keep_sharp'
@@ -1068,7 +1069,7 @@ class TaxonomyMentorPracticeService
         return [
             'master' => $row,
             'payload' => empty($questionIds) ? null : [
-                'exam_id' => 1,
+                'exam_id' => $this->resolveExamId($user, $subjectId ?: $row->taxonomy_subject_id),
                 'subject_id' => $subjectId ?: $row->taxonomy_subject_id,
                 'topic_id' => $row->taxonomy_master_topic_id,
                 'mode' => 'mentor_weak_topic',
@@ -1858,5 +1859,18 @@ class TaxonomyMentorPracticeService
             ),
             default => 'This master topic is your highest-priority weak area based on submitted mock performance.',
         };
+    }
+
+    protected function resolveExamId(User $user, ?int $subjectId = null): int
+    {
+        $subjectExamId = $subjectId
+            ? (int) (TaxonomySubject::query()->whereKey($subjectId)->value('taxonomy_exam_id') ?? 0)
+            : 0;
+
+        if ($subjectExamId > 0) {
+            return $subjectExamId;
+        }
+
+        return (int) (app(ExamCatalogBridgeService::class)->resolveTaxonomyExamId($user->selected_exam_id) ?? 1);
     }
 }

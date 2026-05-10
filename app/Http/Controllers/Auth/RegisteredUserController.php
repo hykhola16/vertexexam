@@ -34,6 +34,7 @@ class RegisteredUserController extends Controller
         return view('auth.register', [
             'exams' => $registrationVerificationService->activeExams(),
             'verification' => $verification,
+            'verificationSelectedExamId' => $verification ? $registrationVerificationService->selectedTaxonomyExamId($verification) : null,
             'prefillReferralCode' => $prefillReferralCode,
         ]);
     }
@@ -50,7 +51,7 @@ class RegisteredUserController extends Controller
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
             'country_code' => ['nullable', 'string', 'max:8'],
             'phone' => ['required', 'string', 'max:25'],
-            'selected_exam_id' => ['required', 'exists:exams,id'],
+            'selected_exam_id' => ['required', 'exists:taxonomy_exams,id'],
             'referral_code' => ['nullable', 'string', 'exists:users,referral_code'],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'accepted_legal' => ['accepted'],

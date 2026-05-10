@@ -33,6 +33,7 @@ class MockAttemptController extends Controller
             'mark_for_review' => ['nullable', 'boolean'],
             'bookmark' => ['nullable', 'boolean'],
             'time_spent_seconds' => ['nullable', 'integer', 'min:0'],
+            'elapsed_seconds' => ['nullable', 'integer', 'min:0'],
             'option_switch_count' => ['nullable', 'integer', 'min:0'],
             'final_answer_changed' => ['nullable', 'boolean'],
             'was_revisited' => ['nullable', 'boolean'],
@@ -62,10 +63,14 @@ class MockAttemptController extends Controller
         return response()->json($mockService->registerViolation($mockAttempt));
     }
 
-    public function submit(TaxonomyMockAttempt $mockAttempt, MockService $mockService): JsonResponse
+    public function submit(Request $request, TaxonomyMockAttempt $mockAttempt, MockService $mockService): JsonResponse
     {
-        abort_unless($mockAttempt->user_id === request()->user()->id, 403);
+        abort_unless($mockAttempt->user_id === $request->user()->id, 403);
 
-        return response()->json($mockService->submit($mockAttempt));
+        $payload = $request->validate([
+            'force' => ['nullable', 'boolean'],
+        ]);
+
+        return response()->json($mockService->submit($mockAttempt, (bool) ($payload['force'] ?? false)));
     }
 }

@@ -1119,6 +1119,10 @@ function getAttemptStatusLabel(scorePercent, delta) {
     return { label: 'Stable', tone: 'warning', icon: 'remove-outline' };
 }
 
+function getAccuracyRingColor(percent) {
+    return clampPercent(percent) >= 60 ? '#16A34A' : '#EF4444';
+}
+
 function getBackendAttemptStatusLabel(trendOrLabel, payload = null) {
     const trendPayload = payload || (trendOrLabel && typeof trendOrLabel === 'object' ? trendOrLabel : null);
 
@@ -1473,6 +1477,7 @@ function AppScaffold(props) {
             question_count: attempt?.instruction_snapshot?.question_count || attempt?.question_count || attempt?.mock_test?.question_count || 0,
             duration: attempt?.instruction_snapshot?.duration_minutes || attempt?.duration || attempt?.mock_test?.duration_minutes || 0,
             instruction_snapshot: attempt?.instruction_snapshot || {},
+            submit_lock: attempt?.submit_lock || null,
         };
     };
 
@@ -1630,9 +1635,19 @@ function AppScaffold(props) {
                             onToggleTheme={onToggleTheme}
                             onOpenUpgrade={(notice) => openUpgradePortal(notice)}
                             onSave={async (payload, options = {}) => {
-                                return updateProfile(payload, {
+                                const response = await updateProfile(payload, {
                                     onUploadProgress: options.onProgress,
                                 });
+
+                                if (response?.status === 'saved') {
+                                    const refreshed = await refreshBootstrap(true);
+                                    return {
+                                        ...response,
+                                        bootstrap: refreshed,
+                                    };
+                                }
+
+                                return response;
                             }}
                             onVerifyProfileUpdate={async (payload) => {
                                 await verifyProfileUpdate(payload);
@@ -1729,9 +1744,9 @@ function AppScaffold(props) {
                         setMockAttempt(null);
                     }}
                     onAnswer={onMockAnswer}
-                    onSubmit={() => onAction(async () => {
+                    onSubmit={(options = {}) => onAction(async () => {
                         setMockSubmittedView('result');
-                        setMockAttempt(await submitMock(mockAttempt.id));
+                        setMockAttempt(await submitMock(mockAttempt.id, options));
                     })}
                     onReattempt={() => {
                         if (mockAttempt?.can_reattempt === false) {
@@ -1754,6 +1769,11 @@ function AppScaffold(props) {
                     })}
                     onRegisterViolation={() => onAction(async () => setMockAttempt(await registerMockViolation(mockAttempt.id)))}
                     onSwitchSubmittedAttempt={onOpenSubmittedAttempt}
+                    onOpenMentor={() => onAction(async () => {
+                        setMockSubmittedView('result');
+                        setMockAttempt(null);
+                        navigate('/practice');
+                    })}
                 />
             )}
 
@@ -1883,7 +1903,7 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
                     <div className="home-hero__stats">
                         <div className="home-hero__stat-item">
                             <span className="home-hero__stat-value">{streak}d</span>
-                            <span className="home-hero__stat-label">Streak</span>
+                            <span className="home-hero__stat-label">Daily Streak</span>
                         </div>
                         <div className="home-hero__stat-divider" />
                         <div className="home-hero__stat-item">
@@ -1944,7 +1964,7 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
                     <div className="home-performance-item">
                         <div className="home-performance-item__header">
                             <Flame className="home-performance-item__icon text-orange-500" />
-                            <span className="home-performance-item__label">Streak</span>
+                            <span className="home-performance-item__label">Daily Streak</span>
                         </div>
                         <div className="home-performance-item__metric">{streak}d</div>
                         <div className="home-performance-item__bar">
@@ -2205,7 +2225,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
             label: 'Accuracy',
             value: `${homeAccuracy}%`,
             progress: Math.max(0, Math.min(100, homeAccuracy)),
-            ringColor: '#ef4444',
+            ringColor: getAccuracyRingColor(homeAccuracy),
             status: homeAccuracy >= 70 ? 'Strong performance' : homeAccuracy >= 40 ? 'Improving' : 'Needs practice',
             statusTone: homeAccuracy >= 70 ? 'success' : homeAccuracy >= 40 ? 'warning' : 'danger',
             footer: homeAccuracy >= 70 ? 'Keep building consistency' : homeAccuracy >= 40 ? 'Push accuracy with revision' : "Improve with today's plan",
@@ -2222,13 +2242,13 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         },
         {
             icon: Flame,
-            label: 'Streak',
+            label: 'Daily Streak',
             value: `${streakDays || 0} Day${streakDays === 1 ? '' : 's'}`,
             progress: Math.max(10, Math.min(100, streakDays > 0 ? streakDays * 14 : 12)),
             ringColor: '#f59e0b',
-            status: streakDays > 0 ? 'Streak active' : 'Start the streak',
+            status: streakDays > 0 ? 'Daily streak active' : 'Start your streak',
             statusTone: streakDays >= 7 ? 'success' : 'warning',
-            footer: streakDays > 0 ? 'Daily Practice & Improve' : 'Build momentum with one session',
+            footer: streakDays > 0 ? 'Open the app daily to keep it going' : 'Login today to start it',
         },
     ];
     const renderRingStyle = (progress, ringColor) => ({
@@ -2788,7 +2808,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const mentorQuickStats = [
         { id: 'progress', icon: Target, value: `${heroProgress}%`, label: 'Overall Progress', tone: 'green' },
         { id: 'readiness', icon: TrendingUp, value: `${Math.round(Number(bootstrap.readiness?.score || 0))}%`, label: 'Readiness Score', tone: 'blue' },
-        { id: 'streak', icon: Flame, value: `${Math.max(0, Number(overview.streak || 0))}`, label: 'Day Streak', tone: 'danger' },
+        { id: 'streak', icon: Flame, value: `${Math.max(0, Number(overview.streak || 0))}`, label: 'Daily Streak', tone: 'danger' },
         { id: 'tests', icon: Trophy, value: `${Array.isArray(bootstrap.mock_attempt_history) ? bootstrap.mock_attempt_history.length : 0}`, label: 'Tests Completed', tone: 'warning' },
     ].filter((item) => item.value !== '0' || item.id !== 'tests');
     const mentorData = {
@@ -3536,6 +3556,195 @@ function buildMentorDisplaySubjectCards(cards = []) {
     return [...ordered, ...remaining];
 }
 
+function buildSubjectMentorHeroConfig(detail = {}) {
+    const improvementMeta = detail?.improvement_payload?.smart_practice || {};
+    const subjectName = String(detail?.title || 'Recommended Practice').trim() || 'Recommended Practice';
+    const focusTopic = String(detail?.hero_payload?.mentor?.master_topic_name || detail?.topic_name || '').trim();
+    const baseProgress = Math.max(0, Math.min(100, Number(detail?.readiness || 0)));
+    const progressDisplay = `${baseProgress}%`;
+    const progressCaption = [detail?.trendLabel, detail?.studyTime].filter(Boolean).join(' • ') || 'Keep improving in this subject';
+    const heroQuestionCount = mentorQuestionCount(detail?.hero_payload, detail?.heroMeta, 0);
+    const improvementQuestionCount = mentorQuestionCount(detail?.improvement_payload, detail?.fullMeta || improvementMeta?.display_meta, 0);
+    const discoveryQuestionCount = mentorQuestionCount(detail?.discovery_payload, detail?.discovery_meta, 0);
+    const coverageQuestionCount = mentorQuestionCount(detail?.coverage_payload, detail?.coverage_meta, 0);
+
+    const candidates = [
+        detail?.hero_payload ? {
+            key: 'weak_focus',
+            payload: detail.hero_payload,
+            title: subjectName,
+            subtitle: focusTopic || 'Weak topic focus',
+            tag: 'Weak topic focus',
+            questionLabel: heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : (detail?.heroMeta || ''),
+            description: `This is the strongest next practice step inside ${subjectName} right now.`,
+            cta: 'Start Practice',
+        } : null,
+        detail?.improvement_payload ? {
+            key: 'improvement_mix',
+            payload: detail.improvement_payload,
+            title: subjectName,
+            subtitle: improvementMeta?.variant ? 'Smart Practice Set' : 'Improvement mix',
+            tag: 'Improvement mix',
+            questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : (detail?.fullMeta || improvementMeta?.display_meta || ''),
+            description: String(improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.').trim(),
+            cta: String(improvementMeta?.cta || 'Start Practice').trim() || 'Start Practice',
+        } : null,
+        detail?.discovery_payload ? {
+            key: 'new_coverage',
+            payload: detail.discovery_payload,
+            title: subjectName,
+            subtitle: String(detail?.discovery_label || 'New coverage').trim(),
+            tag: 'New coverage',
+            questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : (detail?.discovery_meta || ''),
+            description: String(detail?.discoverySystem || 'Start with the topics you have not covered enough yet.').trim(),
+            cta: 'Start New Topics',
+        } : null,
+        detail?.coverage_payload ? {
+            key: 'coverage_gap',
+            payload: detail.coverage_payload,
+            title: subjectName,
+            subtitle: String(detail?.coverage_label || 'Coverage gap').trim(),
+            tag: 'Coverage gap',
+            questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : (detail?.coverage_meta || ''),
+            description: String(detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.').trim(),
+            cta: 'Review Gaps',
+        } : null,
+    ].filter(Boolean);
+
+    const selected = candidates[0] || {
+        key: 'subject_recovery',
+        payload: null,
+        title: subjectName,
+        subtitle: focusTopic || 'Focused practice',
+        tag: 'Next best step',
+        questionLabel: '',
+        description: `Keep building ${subjectName} with the next guided practice set.`,
+        cta: 'Start Practice',
+    };
+
+    return {
+        eyebrow: 'AI Recommended',
+        title: selected.title,
+        subtitle: selected.subtitle,
+        tag: selected.tag,
+        questionLabel: String(selected.questionLabel || '').trim(),
+        description: selected.description,
+        progressValue: baseProgress,
+        progressDisplay,
+        progressCaption,
+        cta: selected.cta,
+        payload: selected.payload,
+    };
+}
+
+function buildSubjectMentorHeroCards(detail = {}) {
+    const resolvedSubjectName = String(detail?.title || 'Recommended Practice').trim() || 'Recommended Practice';
+    const rawCards = Array.isArray(detail?.hero_cards) && detail.hero_cards.length
+        ? detail.hero_cards
+        : [{
+            id: 'subject-hero-fallback',
+            eyebrow: 'AI Recommended',
+            subject: resolvedSubjectName,
+            subject_name: resolvedSubjectName,
+            topic: detail?.topic_name || 'Focused practice',
+            topic_name: detail?.topic_name || 'Focused practice',
+            tag: 'Next Best Step',
+            meta: detail?.heroMeta || 'Not enough data yet',
+            progress: detail?.hero_progress ?? detail?.readiness ?? 0,
+            progress_display: detail?.hero_progress_display || `${Math.max(0, Math.min(100, Number(detail?.hero_progress ?? detail?.readiness ?? 0)))}%`,
+            progress_caption: detail?.hero_progress_caption || 'Not enough data',
+            reason: 'Take a guided practice burst to build your first mentor signal.',
+            payload: detail?.hero_payload || null,
+        }];
+
+    return rawCards.map((card, index) => {
+        const cardTopic = card?.payload?.mentor?.master_topic_name || card?.topic || card?.topic_name || detail?.topic_name || 'Focused practice';
+        const cardSubject = card?.subject || card?.subject_name || card?.title || resolvedSubjectName;
+        const cardQuestionCount = mentorQuestionCount(card?.payload, card?.meta, 0);
+        const cardProgress = Math.max(0, Math.min(100, Number(card?.progress ?? detail?.hero_progress ?? detail?.readiness ?? 0)));
+
+        return {
+            id: card?.id || `subject-hero-${index}`,
+            eyebrow: card?.eyebrow || (index === 0 ? 'AI Recommended' : 'Next Weak Area'),
+            title: cardSubject,
+            subtitle: cardTopic,
+            tag: card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area',
+            questionLabel: cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : '',
+            description: card?.reason || 'Target your weak area with guided practice.',
+            progressValue: cardProgress,
+            progressDisplay: card?.progress_display || `${cardProgress}%`,
+            progressCaption: card?.progress_caption || 'Start your recovery',
+            cta: 'Start Practice',
+            payload: card?.payload || null,
+        };
+    });
+
+    const primary = buildSubjectMentorHeroConfig(detail);
+    const improvementMeta = detail?.improvement_payload?.smart_practice || {};
+    const subjectName = String(detail?.title || 'Recommended Practice').trim() || 'Recommended Practice';
+    const discoveryQuestionCount = mentorQuestionCount(detail?.discovery_payload, detail?.discovery_meta, 0);
+    const coverageQuestionCount = mentorQuestionCount(detail?.coverage_payload, detail?.coverage_meta, 0);
+    const improvementQuestionCount = mentorQuestionCount(detail?.improvement_payload, detail?.fullMeta || improvementMeta?.display_meta, 0);
+
+    const cards = [
+        {
+            id: 'weak_focus',
+            eyebrow: 'AI Recommended',
+            ...primary,
+        },
+        detail?.improvement_payload ? {
+            id: 'improvement_mix',
+            eyebrow: 'Recovery Mix',
+            title: subjectName,
+            subtitle: improvementMeta?.variant ? 'Smart Practice Set' : 'Improvement mix',
+            tag: 'Improvement mix',
+            questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : String(detail?.fullMeta || improvementMeta?.display_meta || '').trim(),
+            description: String(improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.').trim(),
+            progressValue: primary.progressValue,
+            progressDisplay: primary.progressDisplay,
+            progressCaption: primary.progressCaption,
+            trendLabel: detail?.trendLabel || 'Building',
+            studyTime: detail?.studyTime || '0 hrs',
+            cta: String(improvementMeta?.cta || 'Start Practice').trim() || 'Start Practice',
+            payload: detail.improvement_payload,
+        } : null,
+        detail?.discovery_payload ? {
+            id: 'new_coverage',
+            eyebrow: 'Coverage Boost',
+            title: subjectName,
+            subtitle: String(detail?.discovery_label || 'New coverage').trim(),
+            tag: 'New coverage',
+            questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : String(detail?.discovery_meta || '').trim(),
+            description: String(detail?.discoverySystem || 'Start with the topics you have not covered enough yet.').trim(),
+            progressValue: primary.progressValue,
+            progressDisplay: primary.progressDisplay,
+            progressCaption: primary.progressCaption,
+            trendLabel: detail?.trendLabel || 'Building',
+            studyTime: detail?.studyTime || '0 hrs',
+            cta: 'Start New Topics',
+            payload: detail.discovery_payload,
+        } : null,
+        detail?.coverage_payload ? {
+            id: 'coverage_gap',
+            eyebrow: 'Gap Review',
+            title: subjectName,
+            subtitle: String(detail?.coverage_label || 'Coverage gap').trim(),
+            tag: 'Coverage gap',
+            questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : String(detail?.coverage_meta || '').trim(),
+            description: String(detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.').trim(),
+            progressValue: primary.progressValue,
+            progressDisplay: primary.progressDisplay,
+            progressCaption: primary.progressCaption,
+            trendLabel: detail?.trendLabel || 'Building',
+            studyTime: detail?.studyTime || '0 hrs',
+            cta: 'Review Gaps',
+            payload: detail.coverage_payload,
+        } : null,
+    ].filter(Boolean);
+
+    return cards.length ? cards : [{ id: 'fallback', eyebrow: 'AI Recommended', ...primary }];
+}
+
 function mentorSubjectVisual(title) {
     const normalized = String(title || '').toLowerCase();
 
@@ -3603,12 +3812,32 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
         : detail.trendDirection === 'flat'
             ? Activity
             : TrendingUp;
+    const subjectHeroCards = buildSubjectMentorHeroCards(detail);
+    const [subjectHeroIndex, setSubjectHeroIndex] = useState(0);
+    const [subjectHeroPaused, setSubjectHeroPaused] = useState(false);
     const improvementMeta = detail.improvement_payload?.smart_practice || {};
     const improvementTitle = improvementMeta?.variant ? 'Smart Practice Set' : 'Full Improvement';
     const improvementDesc = detail.fullMeta || improvementMeta?.display_meta || 'Focused practice on what matters most right now.';
     const improvementMetaLine = improvementMeta?.lane_breakdown_label || 'Why this?';
     const improvementNote = improvementMeta?.description || 'Mix of weak and forgotten topics';
     const improvementCta = improvementMeta?.cta || 'Start Practice';
+
+    useEffect(() => {
+        setSubjectHeroIndex(0);
+        setSubjectHeroPaused(false);
+    }, [subjectHeroCards.length, detail?.title]);
+
+    useEffect(() => {
+        if (subjectHeroCards.length <= 1 || subjectHeroPaused) {
+            return undefined;
+        }
+
+        const timer = window.setInterval(() => {
+            setSubjectHeroIndex((current) => (current + 1) % subjectHeroCards.length);
+        }, 3400);
+
+        return () => window.clearInterval(timer);
+    }, [subjectHeroCards.length, subjectHeroPaused]);
 
     return (
         <div className="subject-mentor">
@@ -3617,6 +3846,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                 subtitle="Improve this subject with AI guidance"
                 icon={BookOpen}
                 branding={branding}
+                className="app-page-banner--subject-detail"
             />
 
             <button type="button" onClick={onBack} className="subject-mentor__back">
@@ -3637,8 +3867,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                         </div>
                         <div className="subject-mentor__insight-copy">
                             <p className="subject-mentor__subject-name">{detail.title}</p>
-                            <p className="subject-mentor__insight-text">Built from submitted mocks and completed study activity</p>
-                            <p className="subject-mentor__insight-meta">{detail.readinessMeta}</p>
+                            <p className="subject-mentor__insight-text">Built from submitted mocks, subject coverage, revision and recent study</p>
                         </div>
                     </div>
                 </article>
@@ -3653,9 +3882,6 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                                     {detail.trendLabel} <TrendIcon className="h-3 w-3 shrink-0" />
                                 </span>
                             </div>
-                            <svg className="subject-mentor__sparkline" viewBox="0 0 80 28" aria-hidden="true">
-                                <path d="M4 18 C14 8, 24 8, 34 18 S54 28, 64 16 S72 4, 76 10" />
-                            </svg>
                         </div>
                         <div className="subject-mentor__micro-card">
                             <div>
@@ -3670,24 +3896,99 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                 </article>
             </div>
 
-            <article className="subject-mentor__hero">
-                <div className="subject-mentor__hero-icon">
-                    <Sparkles className="h-5 w-5" />
-                </div>
-                <div className="subject-mentor__hero-copy">
-                    <h2 className="subject-mentor__hero-title">Recommended Practice</h2>
-                    <p className="subject-mentor__hero-subtitle">Weak topic focus</p>
-                    <p className="subject-mentor__hero-meta">{detail.heroMeta}</p>
-                </div>
-                <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => detail.hero_payload && onStart(detail.hero_payload)}
-                    className="subject-mentor__hero-button"
+            <section className="ve-mentor-hero-shell subject-mentor__hero-shell">
+                <div
+                    className="ve-mentor-hero-viewport"
+                    onMouseEnter={() => setSubjectHeroPaused(true)}
+                    onMouseLeave={() => setSubjectHeroPaused(false)}
+                    onTouchStart={() => setSubjectHeroPaused(true)}
+                    onTouchEnd={() => setSubjectHeroPaused(false)}
                 >
-                    Start Practice
-                </button>
-            </article>
+                    <div
+                        className="ve-mentor-hero-track"
+                        style={{
+                            width: `${subjectHeroCards.length * 100}%`,
+                            transform: `translateX(-${subjectHeroIndex * (100 / subjectHeroCards.length)}%)`,
+                            transition: 'transform 420ms ease',
+                        }}
+                    >
+                        {subjectHeroCards.map((subjectHero, index) => (
+                            <div
+                                key={subjectHero.id || `subject-hero-${index}`}
+                                className="ve-mentor-hero-slide"
+                                style={{ width: `${100 / subjectHeroCards.length}%` }}
+                            >
+                                <section className="ve-mentor-hero subject-mentor__hero-card">
+                                    <div className="ve-mentor-hero__top">
+                                        <div className="ve-mentor-hero__content">
+                                            <div className="ve-mentor-hero__title-row">
+                                                <span className="ve-mentor-hero__icon-box">
+                                                    <BookOpen className="h-5 w-5" />
+                                                </span>
+                                                <div className="ve-mentor-hero__titles">
+                                                    <h2 className="ve-mentor-hero__title">{subjectHero.title}</h2>
+                                                    <p className="ve-mentor-hero__subtitle">{subjectHero.subtitle || subjectHero.title}</p>
+                                                </div>
+                                            </div>
+
+                                            <div className="ve-mentor-hero__meta-row">
+                                                <span className="ve-mentor-hero__pill ve-mentor-hero__pill--weak">{subjectHero.tag}</span>
+                                                {subjectHero.questionLabel ? (
+                                                    <span className="ve-mentor-hero__pill ve-mentor-hero__pill--count">{subjectHero.questionLabel}</span>
+                                                ) : null}
+                                            </div>
+
+                                            <p className="ve-mentor-hero__description">{subjectHero.description}</p>
+                                        </div>
+
+                                        <div className="ve-mentor-hero__side">
+                                            <span className="ve-mentor-hero__ai-badge">
+                                                <Sparkles className="h-3.5 w-3.5" />
+                                                {subjectHero.eyebrow}
+                                            </span>
+                                            <div className="ve-mentor-hero__art">
+                                                <MentorTargetArtWeb tone="green" />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="ve-mentor-hero__progress-head">
+                                        <span className="ve-mentor-hero__progress-label">Current Progress</span>
+                                        <span className="ve-mentor-hero__progress-value">{subjectHero.progressDisplay}</span>
+                                    </div>
+                                    <div className="ve-mentor-hero__progress-track">
+                                        <div className="ve-mentor-hero__progress-fill" style={{ width: `${subjectHero.progressValue}%` }} />
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        disabled={busy || !subjectHero.payload}
+                                        onClick={() => subjectHero.payload && onStart(subjectHero.payload)}
+                                        className="ve-mentor-hero__cta"
+                                    >
+                                        {subjectHero.cta}
+                                        <ArrowRight className="h-4 w-4" />
+                                    </button>
+                                </section>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
+                {subjectHeroCards.length > 1 ? (
+                    <div className="ve-mentor-hero-dots">
+                        {subjectHeroCards.map((subjectHero, index) => (
+                            <button
+                                key={subjectHero.id || `subject-hero-dot-${index}`}
+                                type="button"
+                                className={clsx('ve-mentor-hero-dot', index === subjectHeroIndex && 'is-active')}
+                                onClick={() => setSubjectHeroIndex(index)}
+                                aria-label={`Go to subject recommendation ${index + 1}`}
+                            />
+                        ))}
+                    </div>
+                ) : null}
+            </section>
 
             <article className="subject-mentor__action subject-mentor__action--coverage">
                 <div className="subject-mentor__action-head">
@@ -4128,7 +4429,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
     );
     const filteredFullMocks = useMemo(() => fullMocks.filter(filterBySearch), [fullMocks, query]);
     const filteredMockAttempts = useMemo(() => resolvedMockAttempts.filter(filterBySearch), [resolvedMockAttempts, query]);
-    const visibleMainAttempts = filteredMockAttempts.slice(0, 6);
+    const visibleMainAttempts = filteredMockAttempts;
     const latestSubmittedFullMock = filteredFullMocks.find((item) => item?.action_type === 'submitted_mock')
         || fullMocks.find((item) => item?.action_type === 'submitted_mock')
         || null;
@@ -4600,14 +4901,15 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
 
 function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mockTypeOptions, onSelectLane, onOpenItem, onShowNotice, onReattempt }) {
     const [filterKey, setFilterKey] = useState('all');
-    const [expandedKey, setExpandedKey] = useState(() => items.find((item) => item.statusFilterKey === 'completed')?.uniqueKey || null);
+    const [expandedKeys, setExpandedKeys] = useState(() => getDefaultMockExpandedKeys(items));
     const query = searchTerm.trim().toLowerCase();
 
     useEffect(() => {
-        if (!items.some((item) => item.uniqueKey === expandedKey)) {
-            setExpandedKey(items.find((item) => item.statusFilterKey === 'completed')?.uniqueKey || null);
-        }
-    }, [items, expandedKey]);
+        setExpandedKeys((current) => {
+            const valid = current.filter((key) => items.some((item) => item.uniqueKey === key));
+            return valid.length ? valid : getDefaultMockExpandedKeys(items);
+        });
+    }, [items]);
 
     const filterChips = [
         { key: 'all', label: 'All' },
@@ -4727,7 +5029,9 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                         {filteredItems.length ? (
                             <div className="ve-mock-library__list">
                                 {filteredItems.map((item) => {
-                                    const isExpanded = expandedKey === item.uniqueKey && item.statusFilterKey === 'completed';
+                                    const showAttemptCards = item.typeKey === 'full' && Array.isArray(item.attempt_cards) && item.attempt_cards.length > 0;
+                                    const expandable = showAttemptCards || item.statusFilterKey === 'completed';
+                                    const isExpanded = expandedKeys.includes(item.uniqueKey) && expandable;
                                     const Icon = item.typeKey === 'subject'
                                         ? BookOpen
                                         : item.typeKey === 'topic'
@@ -4742,8 +5046,10 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                                                 type="button"
                                                 className="ve-mock-library__item-row"
                                                 onClick={() => {
-                                                    if (item.statusFilterKey === 'completed') {
-                                                        setExpandedKey((current) => current === item.uniqueKey ? null : item.uniqueKey);
+                                                    if (expandable) {
+                                                        setExpandedKeys((current) => current.includes(item.uniqueKey)
+                                                            ? current.filter((key) => key !== item.uniqueKey)
+                                                            : [...current, item.uniqueKey]);
                                                         return;
                                                     }
 
@@ -4759,38 +5065,47 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                                                 </div>
                                                 <div className="ve-mock-library__item-right">
                                                     <span className={clsx('ve-mock-library__item-status', `is-${item.statusTone}`)}>{item.statusLabel}</span>
-                                                    {item.statusFilterKey === 'completed'
-                                                        ? <ChevronDown className={clsx('h-[18px] w-[18px] transition-transform', isExpanded && 'rotate-180')} />
+                                                    {expandable
+                                                        ? <ChevronDown className={clsx('h-[18px] w-[18px] transition-transform duration-300 ease-out', !isExpanded && '-rotate-90')} />
                                                         : <ChevronRight className="h-[18px] w-[18px]" />}
                                                 </div>
                                             </button>
 
-                                            {isExpanded ? (
-                                                <div className="ve-mock-library__item-stats">
-                                                    <div className="ve-mock-library__item-stat">
-                                                        <Trophy className="h-[15px] w-[15px]" />
-                                                        <strong>{item.rank ? `${item.rank}/${item.total_candidates || item.rank}` : '--'}</strong>
-                                                        <span>Attempt rank</span>
-                                                    </div>
-                                                    <div className="ve-mock-library__item-stat">
-                                                        <Gauge className="h-[15px] w-[15px]" />
-                                                        <strong>{item.scorePercent === null ? '--' : `${item.scorePercent}%`}</strong>
-                                                        <span>Score</span>
-                                                    </div>
-                                                    <div className="ve-mock-library__item-stat">
-                                                        <CheckCircle2 className="h-[15px] w-[15px]" />
-                                                        <strong>{item.marksObtained ?? '--'}</strong>
-                                                        <span>Marks Obtained</span>
-                                                    </div>
-                                                    <div className="ve-mock-library__item-stat">
-                                                        <ClipboardList className="h-[15px] w-[15px]" />
-                                                        <strong>{item.totalMarks ?? '--'}</strong>
-                                                        <span>Total Marks</span>
-                                                    </div>
-                                                    <div className="ve-mock-library__item-stat">
-                                                        <span className={clsx('ve-mock-library__performance', `is-${item.performance.tone}`)}>{item.performance.label}</span>
-                                                        <span>Performance</span>
-                                                    </div>
+                                            {expandable ? (
+                                                <div
+                                                    className={clsx('overflow-hidden transition-[max-height,opacity] duration-300 ease-out', !isExpanded && 'pointer-events-none opacity-0')}
+                                                    style={{ maxHeight: isExpanded ? '420px' : '0px', opacity: isExpanded ? 1 : 0 }}
+                                                >
+                                                    {showAttemptCards ? (
+                                                        <FullMockAttemptCards item={item} onOpenItem={onOpenItem} />
+                                                    ) : (
+                                                        <div className="ve-mock-library__item-stats">
+                                                            <div className="ve-mock-library__item-stat">
+                                                                <Trophy className="h-[15px] w-[15px]" />
+                                                                <strong>{item.rank ? `${item.rank}/${item.total_candidates || item.rank}` : '--'}</strong>
+                                                                <span>Attempt rank</span>
+                                                            </div>
+                                                            <div className="ve-mock-library__item-stat">
+                                                                <Gauge className="h-[15px] w-[15px]" />
+                                                                <strong>{item.scorePercent === null ? '--' : `${item.scorePercent}%`}</strong>
+                                                                <span>Score</span>
+                                                            </div>
+                                                            <div className="ve-mock-library__item-stat">
+                                                                <CheckCircle2 className="h-[15px] w-[15px]" />
+                                                                <strong>{item.marksObtained ?? '--'}</strong>
+                                                                <span>Marks Obtained</span>
+                                                            </div>
+                                                            <div className="ve-mock-library__item-stat">
+                                                                <ClipboardList className="h-[15px] w-[15px]" />
+                                                                <strong>{item.totalMarks ?? '--'}</strong>
+                                                                <span>Total Marks</span>
+                                                            </div>
+                                                            <div className="ve-mock-library__item-stat">
+                                                                <span className={clsx('ve-mock-library__performance', `is-${item.performance.tone}`)}>{item.performance.label}</span>
+                                                                <span>Performance</span>
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             ) : null}
                                         </div>
@@ -4896,6 +5211,73 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                 </aside>
             </div>
         </div>
+    );
+}
+
+function getDefaultMockExpandedKeys(items) {
+    const attemptedFullMockKeys = items
+        .filter((item) => item.typeKey === 'full' && Array.isArray(item.attempt_cards) && item.attempt_cards.length > 0)
+        .map((item) => item.uniqueKey);
+
+    if (attemptedFullMockKeys.length) {
+        return attemptedFullMockKeys;
+    }
+
+    const firstCompleted = items.find((item) => item.statusFilterKey === 'completed');
+    return firstCompleted ? [firstCompleted.uniqueKey] : [];
+}
+
+function FullMockAttemptCards({ item, onOpenItem }) {
+    return (
+        <div className="space-y-2.5 border-t border-[#eef2f7] px-4 pb-4 pt-3">
+            {item.attempt_cards.map((attempt) => (
+                <FullMockAttemptCard key={`${item.uniqueKey}-${attempt.id || attempt.attempt_number}`} attempt={attempt} onOpenItem={onOpenItem} />
+            ))}
+        </div>
+    );
+}
+
+function FullMockAttemptCard({ attempt, onOpenItem }) {
+    const isResume = attempt?.status === 'resume' || attempt?.action_type === 'resume_mock';
+    const progressPercent = clampPercent(attempt?.progress_percent || 0);
+    const completedStats = getMockCompletedStats(attempt);
+    const performance = getPerformance(completedStats.percentage);
+
+    return (
+        <button
+            type="button"
+            onClick={() => onOpenItem(attempt, isResume ? null : 'result')}
+            className="ve-mock-library__attempt-card w-full text-left transition duration-100 hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-sky-500/20 active:scale-[0.98]"
+        >
+            <div className="ve-mock-library__attempt-card-top">
+                <span className="ve-mock-library__attempt-card-label">{attempt.attempt_label || 'Attempt'}</span>
+                <span className={clsx('ve-mock-library__attempt-card-status', isResume ? 'is-resume' : 'is-completed')}>
+                    {isResume ? 'Resume' : 'Completed'}
+                </span>
+            </div>
+            <div className="ve-mock-library__attempt-card-row">
+                <div className="ve-mock-library__attempt-card-cell">
+                    <strong>{isResume ? (attempt.last_question_index ? `Q ${attempt.last_question_index}` : '--') : (completedStats.rank ? `${formatCompactNumber(completedStats.rank)}/${formatCompactNumber(completedStats.totalCandidates || completedStats.rank)}` : '--')}</strong>
+                    <span>{isResume ? 'Continue' : 'Rank'}</span>
+                </div>
+                <div className="ve-mock-library__attempt-card-cell">
+                    <strong>
+                        {isResume
+                            ? `${progressPercent}%`
+                            : (completedStats.totalMarks > 0
+                                ? `${formatCompactNumber(completedStats.score)} / ${formatCompactNumber(completedStats.totalMarks)}`
+                                : formatCompactNumber(completedStats.score))}
+                    </strong>
+                    <span>{isResume ? 'Progress' : 'Score'}</span>
+                </div>
+                <div className="ve-mock-library__attempt-card-cell">
+                    {isResume
+                        ? <span className="ve-mock-library__performance is-good is-plain">Resume</span>
+                        : <span className={clsx('ve-mock-library__performance is-plain', performance.tone === 'excellent' ? 'is-excellent' : performance.tone === 'good' ? 'is-good' : performance.tone === 'average' ? 'is-average' : 'is-poor')}>{performance.label}</span>}
+                    <span>{isResume ? 'Action' : 'Performance'}</span>
+                </div>
+            </div>
+        </button>
     );
 }
 
@@ -5334,7 +5716,13 @@ function MockActionCard({ item, onStart }) {
     const handleStart = (action = null) => onStart(item, action);
     const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
     const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+    const showAttemptCards = Array.isArray(item?.attempt_cards) && item?.attempt_cards.length > 0;
+    const [expanded, setExpanded] = useState(showAttemptCards);
     const reattemptDisabled = Boolean(isCompleted && item?.can_reattempt === false);
+
+    useEffect(() => {
+        setExpanded(showAttemptCards);
+    }, [item?.id, showAttemptCards]);
 
     if (isDead) {
         return (
@@ -5371,20 +5759,48 @@ function MockActionCard({ item, onStart }) {
         <div
             role="button"
             tabIndex={0}
-            onClick={() => handleStart(isCompleted ? 'result' : null)}
+            onClick={() => {
+                if (showAttemptCards) {
+                    setExpanded((current) => !current);
+                    return;
+                }
+
+                handleStart(isCompleted ? 'result' : null);
+            }}
             onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
+                    if (showAttemptCards) {
+                        setExpanded((current) => !current);
+                        return;
+                    }
+
                     handleStart(isCompleted ? 'result' : null);
                 }
             }}
             className="mock-card w-full cursor-pointer rounded-[14px] p-[14px] text-left transition duration-100 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-orange-500/30 active:scale-[0.97] active:opacity-90"
         >
-            <p className="text-[15px] font-semibold text-white">{item.title}</p>
-            <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
+            <div className="flex items-start justify-between gap-3">
+                <div>
+                    <p className="text-[15px] font-semibold text-white">{item.title}</p>
+                    <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
+                </div>
+                {showAttemptCards ? (
+                    <ChevronDown className={clsx('mt-0.5 h-[18px] w-[18px] text-slate-300 transition-transform duration-300 ease-out', !expanded && '-rotate-90')} />
+                ) : null}
+            </div>
             {item.difficulty ? <p className="mt-1 text-sm text-slate-400">{item.difficulty}</p> : null}
             {isPaused ? <div className="mt-2 inline-flex rounded-full border border-sky-300/30 bg-sky-400/12 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-100">Paused • Resume Test</div> : null}
-            {isCompleted ? (
+            {showAttemptCards ? (
+                <div
+                    className={clsx('overflow-hidden transition-[max-height,opacity] duration-300 ease-out', !expanded && 'pointer-events-none opacity-0')}
+                    style={{ maxHeight: expanded ? '320px' : '0px', opacity: expanded ? 1 : 0 }}
+                >
+                    <div className="mt-3 rounded-[12px] bg-white/6 py-2">
+                        <FullMockAttemptCards item={item} onOpenItem={onStart} />
+                    </div>
+                </div>
+            ) : isCompleted ? (
                 <div className="mt-3 space-y-2">
                     <button
                         type="button"
@@ -6568,6 +6984,7 @@ function ProfilePage({
     const [accountDeletionRequest, setAccountDeletionRequest] = useState(bootstrap.user.account_deletion_request || null);
     const [profileUpdateVerification, setProfileUpdateVerification] = useState(bootstrap.user.profile_update_verification || null);
     const [profileOtp, setProfileOtp] = useState('');
+    const [profileOtpBusy, setProfileOtpBusy] = useState(false);
     const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
     const [deleteBusy, setDeleteBusy] = useState(false);
     const [deleteErrors, setDeleteErrors] = useState({});
@@ -6740,6 +7157,14 @@ function ProfilePage({
         return () => window.clearTimeout(timeout);
     }, [notice]);
 
+    const profilePhoneChanged = `${profileForm.phone || ''}`.trim() !== `${bootstrap.user.phone || ''}`.trim();
+    const profilePrimaryActionLabel = profileUpdateVerification
+        ? 'Submit Changes'
+        : (profilePhoneChanged ? 'Send OTP' : 'Submit Changes');
+    const profilePrimaryActionBusyLabel = profileUpdateVerification
+        ? 'Submitting...'
+        : (profilePhoneChanged ? 'Sending OTP...' : 'Submitting...');
+
     const onAvatarSelected = (event) => {
         const file = event.target.files?.[0];
         if (!file) return;
@@ -6786,9 +7211,34 @@ function ProfilePage({
             }
             setAvatarUploadProgress(null);
             setAvatarFile(null);
+            const refreshedBootstrap = response?.bootstrap || null;
+            const refreshedUser = refreshedBootstrap?.user || null;
+            const refreshedCatalog = refreshedBootstrap?.catalog || null;
+            const refreshedInitialState = profileStateDistricts[refreshedUser?.state] ? refreshedUser.state : '';
+            const refreshedInitialDistrict = refreshedInitialState && profileStateDistricts[refreshedInitialState]?.includes(refreshedUser?.district || '')
+                ? refreshedUser.district
+                : '';
+            if (refreshedUser) {
+                setProfileForm({
+                    name: refreshedUser.name || '',
+                    phone: refreshedUser.phone || '',
+                    state: refreshedInitialState,
+                    district: refreshedInitialDistrict,
+                    selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
+                });
+                const latestAvatarUrl = appendClientAssetVersion(refreshedUser?.avatar_url || '', Date.now());
+                if (latestAvatarUrl) {
+                    setAvatarPreview(latestAvatarUrl);
+                }
+            }
             setProfileUpdateVerification(response?.verification || null);
             setProfileOtp('');
-            setNotice(response?.message || 'OTP sent to your WhatsApp number. Verify it to save changes.');
+            if (response?.status === 'saved') {
+                setScreen('main');
+                setNotice(response?.message || 'Profile updated successfully.');
+                return;
+            }
+            setNotice(response?.message || 'OTP sent to your WhatsApp number. Verify it to save phone number changes.');
         } catch (error) {
             setAvatarUploadProgress(null);
             setNotice(error?.response?.data?.message || error?.response?.data?.errors?.name?.[0] || error?.response?.data?.errors?.preferred_language?.[0] || 'Unable to update profile.');
@@ -6801,25 +7251,54 @@ function ProfilePage({
             return;
         }
 
-        if (!`${profileOtp || ''}`.trim()) {
+        const normalizedOtp = `${profileOtp || ''}`.replace(/\D+/g, '').slice(0, 6);
+
+        if (!normalizedOtp) {
             setNotice('Enter the OTP sent to your WhatsApp number.');
             return;
         }
 
         try {
+            setProfileOtpBusy(true);
             const response = await onVerifyProfileUpdate?.({
                 verification_token: profileUpdateVerification.verification_token,
-                otp: `${profileOtp || ''}`.trim(),
+                otp: normalizedOtp,
             });
-            const latestAvatarUrl = appendClientAssetVersion(response?.bootstrap?.user?.avatar_url || '', Date.now());
+            const refreshedBootstrap = response?.bootstrap || null;
+            const refreshedUser = refreshedBootstrap?.user || null;
+            const refreshedCatalog = refreshedBootstrap?.catalog || null;
+            const refreshedInitialState = profileStateDistricts[refreshedUser?.state] ? refreshedUser.state : '';
+            const refreshedInitialDistrict = refreshedInitialState && profileStateDistricts[refreshedInitialState]?.includes(refreshedUser?.district || '')
+                ? refreshedUser.district
+                : '';
+            const latestAvatarUrl = appendClientAssetVersion(refreshedUser?.avatar_url || '', Date.now());
             if (latestAvatarUrl) {
                 setAvatarPreview(latestAvatarUrl);
             }
+            if (refreshedUser) {
+                setProfileForm({
+                    name: refreshedUser.name || '',
+                    phone: refreshedUser.phone || '',
+                    state: refreshedInitialState,
+                    district: refreshedInitialDistrict,
+                    selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
+                });
+            }
+            setAvatarFile(null);
             setProfileUpdateVerification(null);
             setProfileOtp('');
+            setScreen('main');
             setNotice(response?.message || 'Profile updated successfully.');
         } catch (error) {
-            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.otp?.[0] || 'Unable to verify profile OTP.');
+            const actionMessage = getActionErrorMessage(error, 'Unable to verify profile OTP.');
+            setNotice(actionMessage);
+
+            const verificationError = error?.response?.data?.errors?.verification_token?.[0] || '';
+            if (verificationError) {
+                setProfileUpdateVerification(null);
+            }
+        } finally {
+            setProfileOtpBusy(false);
         }
     };
 
@@ -6836,7 +7315,7 @@ function ProfilePage({
             setProfileUpdateVerification(response?.verification || profileUpdateVerification);
             setNotice(response?.message || 'A fresh OTP has been sent to your WhatsApp number.');
         } catch (error) {
-            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.otp?.[0] || 'Unable to resend OTP right now.');
+            setNotice(getActionErrorMessage(error, 'Unable to resend OTP right now.'));
         }
     };
 
@@ -6954,12 +7433,12 @@ function ProfilePage({
                 footer={(
                     <button
                         type="button"
-                        disabled={busy}
-                        onClick={submitProfile}
+                        disabled={busy || profileOtpBusy}
+                        onClick={profileUpdateVerification ? submitProfileOtp : submitProfile}
                         className="w-full rounded-[14px] px-4 py-3 text-sm font-semibold text-white transition duration-150 active:scale-[0.98]"
                         style={{ background: 'var(--accent)' }}
                     >
-                        {busy ? 'Sending OTP...' : 'Send OTP'}
+                        {(busy || profileOtpBusy) ? profilePrimaryActionBusyLabel : profilePrimaryActionLabel}
                     </button>
                 )}
             >
@@ -6996,24 +7475,23 @@ function ProfilePage({
                     />
                     <ProfileSelect label="Target Exam" value={profileForm.selected_exam_id} onChange={(value) => setProfileForm((current) => ({ ...current, selected_exam_id: value }))} options={examOptions} />
                     <p className="rounded-[14px] border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900">
-                        Any profile change will be saved only after WhatsApp OTP verification.
+                        WhatsApp OTP is required only when you change your mobile number.
                     </p>
                     {profileUpdateVerification ? (
                         <div className="space-y-3 rounded-[18px] border border-orange-200 bg-orange-50 p-4">
                             <div>
                                 <h3 className="text-[15px] font-semibold text-orange-900">Verify Profile Changes</h3>
                                 <p className="mt-1 text-sm text-orange-800">
-                                    OTP sent to {profileUpdateVerification.destination || 'your WhatsApp number'}. Enter it below to save your updates.
+                                    OTP sent to {profileUpdateVerification.destination || 'your WhatsApp number'}. Enter it below, then press Submit Changes to finish saving your mobile number update.
                                 </p>
                             </div>
-                            <ProfileInput label="OTP" value={profileOtp} onChange={(event) => setProfileOtp(event.target.value)} inputMode="numeric" maxLength={6} />
-                            <div className="flex flex-wrap gap-3">
-                                <button type="button" className="ve-profile-modal__button is-danger" onClick={submitProfileOtp} disabled={busy}>
-                                    Verify & Save
-                                </button>
-                                <button type="button" className="ve-profile-modal__button is-cancel" onClick={resendProfileOtp} disabled={busy}>
-                                    Resend OTP
-                                </button>
+                            <div className="space-y-3">
+                                <ProfileInput label="OTP" value={profileOtp} onChange={(event) => setProfileOtp(event.target.value)} inputMode="numeric" maxLength={6} />
+                                <div className="flex flex-wrap gap-3">
+                                    <button type="button" className="ve-profile-modal__button is-cancel" onClick={resendProfileOtp} disabled={busy || profileOtpBusy}>
+                                        Resend OTP
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     ) : null}
@@ -7210,23 +7688,6 @@ function ProfilePage({
                             </div>
                         </section>
 
-                        {accountDeletionRequest ? (
-                            <section className="ve-profile-card">
-                                <h3 className="ve-profile-card__title">Deletion Request</h3>
-                                <div className="rounded-[18px] border border-amber-200 bg-amber-50 px-4 py-4 text-sm text-amber-900">
-                                    <p className="font-semibold">Your account will be deleted on {deletionScheduledLabel}.</p>
-                                    <p className="mt-1">Until then, the app will keep working exactly as usual and you can still withdraw this request.</p>
-                                    <button
-                                        type="button"
-                                        onClick={() => setDeleteConfirmVisible(true)}
-                                        className="mt-3 inline-flex rounded-2xl border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 transition duration-100 active:scale-[0.98]"
-                                    >
-                                        Withdraw Delete Request
-                                    </button>
-                                </div>
-                            </section>
-                        ) : null}
-
                         <section className="ve-profile-card">
                             <h3 className="ve-profile-card__title">Account</h3>
                             <button type="button" className="ve-profile-row" onClick={() => setScreen('edit')}>
@@ -7249,7 +7710,7 @@ function ProfilePage({
                                 <span className="ve-profile-row__icon is-orange"><Trash2 className="h-[18px] w-[18px]" /></span>
                                 <span className="ve-profile-row__copy">
                                     <strong>{accountDeletionRequest ? 'Withdraw Delete Request' : 'Delete Account'}</strong>
-                                    <small>{accountDeletionRequest ? `Scheduled for ${deletionScheduledLabel}` : 'Schedule permanent deletion after a 7-day safety window'}</small>
+                                    <small>{accountDeletionRequest ? `Scheduled for ${deletionScheduledLabel}` : 'Open delete request form'}</small>
                                 </span>
                                 <ChevronRight className="ve-profile-row__chevron" />
                             </button>
@@ -7366,6 +7827,26 @@ function ProfilePage({
                                 </div>
                             </section>
                         ) : null}
+
+                        <section className="ve-profile-side-card">
+                            <h3 className="ve-profile-side-card__title">Delete Account</h3>
+                            <p className="ve-profile-side-card__copy">
+                                {accountDeletionRequest
+                                    ? `Deletion scheduled for ${deletionScheduledLabel}. You can still withdraw this request.`
+                                    : 'Start a 7-day delete request if you want to permanently remove this account.'}
+                            </p>
+                            <button
+                                type="button"
+                                className="ve-profile-logout-button"
+                                onClick={() => setDeleteConfirmVisible(true)}
+                                style={accountDeletionRequest
+                                    ? { background: '#fff7ed', color: '#9a3412', borderColor: '#fdba74' }
+                                    : { background: '#fff1f2', color: '#be123c', borderColor: '#fda4af' }}
+                            >
+                                <Trash2 className="h-[18px] w-[18px]" />
+                                <span>{accountDeletionRequest ? 'Withdraw Request' : 'Delete Account'}</span>
+                            </button>
+                        </section>
 
                         <section className="ve-profile-side-card ve-profile-side-card--logout">
                             <h3 className="ve-profile-side-card__title">Logout</h3>
@@ -8540,7 +9021,7 @@ function getAiExplainButtonTone(isLightTheme = false) {
 
 function buildMockResultSummary(attempt) {
     const safeScore = Number(attempt?.score ?? 0);
-    const safeAccuracy = Number(attempt?.accuracy ?? 0);
+    const safeAccuracy = getAccuracyPercentV2(attempt);
     const correct = Number(attempt?.correct_count ?? 0);
     const incorrect = Number(attempt?.wrong_count ?? 0);
     const unattempted = Number(attempt?.skipped_count ?? 0);
@@ -8634,6 +9115,17 @@ function buildMockResultSummary(attempt) {
 }
 
 function getAccuracyPercentV2(result) {
+    const correct = toFiniteNumber(result?.correct ?? result?.correct_count, null);
+    const wrong = toFiniteNumber(result?.wrong ?? result?.wrong_count ?? result?.incorrect, null);
+    const attempted = toFiniteNumber(
+        result?.attempted,
+        correct !== null && wrong !== null ? correct + wrong : null,
+    );
+
+    if (correct !== null && attempted && attempted > 0) {
+        return clampPercent((correct / attempted) * 100);
+    }
+
     const direct = toFiniteNumber(
         result?.accuracy_percent
         ?? result?.accuracy
@@ -8646,14 +9138,22 @@ function getAccuracyPercentV2(result) {
         return clampPercent(direct);
     }
 
-    const correct = toFiniteNumber(result?.correct ?? result?.correct_count, null);
-    const attempted = toFiniteNumber(result?.attempted, null);
+    return 0;
+}
 
-    if (correct !== null && attempted && attempted > 0) {
-        return clampPercent((correct / attempted) * 100);
+function getTopicPerformanceLabel(mockTitle, fallback = 'Topic') {
+    const rawTitle = `${mockTitle || ''}`.trim();
+    if (!rawTitle) {
+        return fallback;
     }
 
-    return 0;
+    const cleanedTitle = rawTitle
+        .replace(/\s*[-–|:]\s*topic\s+mock\s*\d+\s*$/i, '')
+        .replace(/\s+topic\s+mock\s*\d+\s*$/i, '')
+        .replace(/\s+mock\s*\d+\s*$/i, '')
+        .trim();
+
+    return cleanedTitle || rawTitle || fallback;
 }
 
 function getResultScoreV2(result) {
@@ -8781,6 +9281,7 @@ function buildMockResultSummaryV2(attempt) {
     const totalMarks = scorePair.totalValue ?? Math.max(derivedTotalMarks, safeScore, 0);
     const accuracyPercent = getAccuracyPercentV2(attempt);
     const analysisUi = attempt?.analysis?.ui || {};
+    const mockType = `${attempt?.mock_test?.mock_type || ''}`.trim().toLowerCase();
     const cutoff = analysisUi.cutoff || {};
     const weakTopics = (analysisUi.weak_topics || []).map((topic, index) => ({
         topic_id: topic.topic_id ?? topic.master_topic_id ?? index + 1,
@@ -8788,13 +9289,20 @@ function buildMockResultSummaryV2(attempt) {
         subject_name: topic.subject_name ?? topic.subject ?? '',
         weakness: topic.weakness ?? null,
     })).filter((topic) => String(topic.topic_name || '').trim().length > 0);
+    const strongTopics = (analysisUi.strong_topics || []).map((topic, index) => ({
+        topic_id: topic.topic_id ?? topic.master_topic_id ?? index + 1,
+        topic_name: topic.topic_name ?? topic.name ?? 'Strong topic',
+        subject_name: topic.subject_name ?? topic.subject ?? '',
+        strongIndex: topic.strong_index ?? null,
+        accuracy: topic.accuracy ?? null,
+    })).filter((topic) => String(topic.topic_name || '').trim().length > 0);
     const nextSteps = (analysisUi.next_steps || []).map((step, index) => ({
         id: step.id ?? step.topic_id ?? index + 1,
         title: step.title ?? '',
         text: step.text ?? step.subtitle ?? step.title ?? 'Recommended next step',
     }));
     const askAiLines = (analysisUi.ask_ai_lines || []).filter(Boolean);
-    const sections = (analysisUi.subject_sections || []).map((section) => ({
+    const rawSections = (analysisUi.subject_sections || []).map((section) => ({
         name: section.subject_name || section.name || 'Subject',
         score: clampNumber(section.score ?? section.correct ?? 0),
         correct: clampNumber(section.correct || 0),
@@ -8802,6 +9310,16 @@ function buildMockResultSummaryV2(attempt) {
         unattempted: clampNumber(section.unattempted || 0),
         total: clampNumber(section.total || 0),
     })).filter((section) => String(section.name || '').trim().length > 0);
+    const sections = mockType === 'topic'
+        ? [{
+            name: getTopicPerformanceLabel(attempt?.mock_test?.title || attempt?.mock_test?.name, rawSections[0]?.name || 'Topic'),
+            score: clampNumber(correct || 0),
+            correct: clampNumber(correct || 0),
+            wrong: clampNumber(incorrect || 0),
+            unattempted: clampNumber(unattempted || 0),
+            total: clampNumber((attempted || 0) + (unattempted || 0), 0),
+        }]
+        : rawSections;
     const insightIcons = {
         easy_mistake: 'warning',
         time_issue: 'clock',
@@ -8812,6 +9330,12 @@ function buildMockResultSummaryV2(attempt) {
         icon: insightIcons[insight.type] || 'sparkles',
         text: insight.text,
     })).filter((insight) => String(insight.text || '').trim().length > 0);
+    const smartInsights = (analysisUi.smart_insights || []).map((section, sectionIndex) => ({
+        key: section.key ?? `smart-${sectionIndex + 1}`,
+        title: section.title ?? 'Smart Insight',
+        items: Array.isArray(section.items) ? section.items : [],
+        lines: (section.lines || []).filter((line) => String(line || '').trim().length > 0),
+    })).filter((section) => section.lines.length > 0);
     const cutoffAvailable = Boolean(cutoff.available);
     const cutoffMin = toFiniteNumber(cutoff.range_min ?? cutoff.cutoff, null);
     const cutoffMax = toFiniteNumber(cutoff.range_max ?? cutoff.cutoff, null);
@@ -8830,7 +9354,7 @@ function buildMockResultSummaryV2(attempt) {
     const performanceMeta = getMockResultPerformanceMetaV2(scorePercent);
 
     return {
-        headline: analysisUi.headline || (scorePercent >= 80 ? 'Excellent performance' : scorePercent >= 60 ? 'Good control with room to improve' : scorePercent >= 40 ? 'Keep building your exam score' : 'Keep building your exam basics'),
+        headline: analysisUi.headline || 'Paper overall theek raha',
         scoreText: `${scorePair.obtained} / ${scorePair.total}`,
         scoreObtained: scorePair.obtained,
         scoreTotal: scorePair.total,
@@ -8844,8 +9368,11 @@ function buildMockResultSummaryV2(attempt) {
         correct,
         incorrect,
         unattempted,
+        mockType,
+        performanceTitle: mockType === 'topic' ? 'Topic Performance' : 'Subject Performance',
         sections,
         weakTopics,
+        strongTopics,
         belowText,
         clearText,
         insights: insights.length > 0
@@ -8854,6 +9381,8 @@ function buildMockResultSummaryV2(attempt) {
                 icon: ['warning', 'clock', 'flash'][index] || 'sparkles',
                 text: line,
             })),
+        smartInsights,
+        smartInsightsEligible: ['full', 'pyq'].includes(mockType),
         nextSteps,
         askAiLines,
         performanceMeta,
@@ -8866,9 +9395,183 @@ function buildMockResultSummaryV2(attempt) {
     };
 }
 
+function collectWeakTopicIds(weakTopics) {
+    return Array.from(new Set((Array.isArray(weakTopics) ? weakTopics : [])
+        .map((topic) => Number(topic?.topic_id || topic?.master_topic_id || 0))
+        .filter((id) => Number.isInteger(id) && id > 0)));
+}
+
+function buildMockResultPracticePayload(attempt, summary) {
+    if (attempt?.result_practice_payload) {
+        return attempt.result_practice_payload;
+    }
+
+    const weakTopicIds = collectWeakTopicIds(summary?.weakTopics);
+    if (!weakTopicIds.length) {
+        return null;
+    }
+
+    return {
+        exam_id: attempt?.mock_test?.taxonomy_exam_id ?? attempt?.mock_test?.exam_id ?? null,
+        mode: 'mock_result_weak_topics',
+        question_count: 10,
+        taxonomy_master_topic_ids: weakTopicIds,
+        topic_id: weakTopicIds[0] || null,
+    };
+}
+
+function formatSmartInsightDuration(seconds) {
+    const safeSeconds = Math.max(0, clampNumber(seconds || 0, 0));
+    const hours = Math.floor(safeSeconds / 3600);
+    const minutes = Math.floor((safeSeconds % 3600) / 60);
+    const remainderSeconds = safeSeconds % 60;
+
+    if (hours > 0) {
+        return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+    }
+
+    if (minutes > 0) {
+        return remainderSeconds > 0 && minutes < 5 ? `${minutes}m ${remainderSeconds}s` : `${minutes}m`;
+    }
+
+    return `${remainderSeconds}s`;
+}
+
+function getSmartInsightStatusTone(status) {
+    const normalized = String(status || '').trim().toLowerCase();
+    if (normalized === 'super fast' || normalized === 'fast') {
+        return 'fast';
+    }
+
+    if (normalized === 'late' || normalized === 'very late') {
+        return 'late';
+    }
+
+    return 'balanced';
+}
+
+function formatOrdinalRankLabel(rank) {
+    const safeRank = clampNumber(rank || 0, 0);
+    if (safeRank <= 0) {
+        return '--';
+    }
+
+    const mod100 = safeRank % 100;
+    if (mod100 >= 11 && mod100 <= 13) {
+        return `${safeRank}th`;
+    }
+
+    switch (safeRank % 10) {
+        case 1:
+            return `${safeRank}st`;
+        case 2:
+            return `${safeRank}nd`;
+        case 3:
+            return `${safeRank}rd`;
+        default:
+            return `${safeRank}th`;
+    }
+}
+
+function formatSmartInsightSections(smartInsights) {
+    return (Array.isArray(smartInsights) ? smartInsights : []).map((section) => {
+        const items = Array.isArray(section?.items) ? section.items : [];
+        const lines = Array.isArray(section?.lines) ? section.lines.filter((line) => String(line || '').trim().length > 0) : [];
+        let entries = [];
+
+        switch (section?.key) {
+            case 'pace_timeline':
+                entries = items.map((item, index) => ({
+                    key: `${section.key}-${item?.checkpoint || index}`,
+                    type: 'pace',
+                    label: item?.label || `Checkpoint ${index + 1}`,
+                    status: String(item?.status || 'on time'),
+                    statusTone: getSmartInsightStatusTone(item?.status),
+                    primaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Pending' : 'Covered',
+                    primaryValue: `${clampNumber(item?.actual_pending_questions ?? item?.actual_questions ?? 0, 0)}`,
+                    primaryMeta: `Ideal ${clampNumber(item?.expected_pending_questions ?? item?.expected_questions ?? 0, 0)}`,
+                    secondaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Time left' : 'Time used',
+                    secondaryValue: formatSmartInsightDuration(item?.actual_time_seconds || 0),
+                    secondaryMeta: `Expected ${formatSmartInsightDuration(item?.expected_time_seconds || 0)}`,
+                }));
+                break;
+            case 'subject_percentiles':
+                entries = items.map((item, index) => ({
+                    key: `${section.key}-${item?.subject_id || index}`,
+                    type: 'subject',
+                    subjectName: item?.subject_name || 'Subject',
+                    displayText: item?.display_mode === 'percentile'
+                        ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
+                        : `Currently ${formatOrdinalRankLabel(item?.rank || 0)}`,
+                    supportText: `${clampNumber(item?.cohort_size || 0, 0)} attempts in same mock`,
+                }));
+                break;
+            case 'marked_questions':
+                entries = items.map((item, index) => ({
+                    key: `${section.key}-${index}`,
+                    type: 'marked',
+                    markedCount: clampNumber(item?.marked_count || 0, 0),
+                    correctCount: clampNumber(item?.correct_count || 0, 0),
+                    wrongCount: clampNumber(item?.wrong_count || 0, 0),
+                    followUp: item?.follow_up || '',
+                }));
+                break;
+            case 'hard_question_time':
+                entries = items.map((item, index) => ({
+                    key: `${section.key}-${index}`,
+                    type: 'hard',
+                    questionLabels: Array.isArray(item?.question_labels) ? item.question_labels : [],
+                    correctCount: clampNumber(item?.correct_count || 0, 0),
+                    wrongCount: clampNumber(item?.wrong_count || 0, 0),
+                }));
+                break;
+            case 'easy_question_loss':
+                entries = items.map((item, index) => ({
+                    key: `${section.key}-${index}`,
+                    type: 'easy',
+                    questionLabels: Array.isArray(item?.question_labels) ? item.question_labels : [],
+                    topics: Array.isArray(item?.topics) ? item.topics : [],
+                }));
+                break;
+            default:
+                entries = lines.map((line, index) => ({
+                    key: `${section?.key || 'smart'}-line-${index}`,
+                    type: 'line',
+                    text: line,
+                }));
+                break;
+        }
+
+        return {
+            key: section?.key || 'smart',
+            title: section?.title || 'Smart Insight',
+            entries: entries.filter((entry) => {
+                if (entry.type === 'hard') {
+                    return entry.questionLabels.length > 0;
+                }
+
+                if (entry.type === 'easy') {
+                    return entry.questionLabels.length > 0 || entry.topics.length > 0;
+                }
+
+                return true;
+            }),
+        };
+    }).filter((section) => section.entries.length > 0);
+}
+
 function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }) {
     const [agreed, setAgreed] = useState(false);
     const instructions = mock.instruction_snapshot || {};
+    const instructionLines = [
+        `This test contains ${instructions.question_count || mock.question_count || 0} questions.`,
+        `Each question has ${instructions.options_per_question || 5} options. The last option is Not Attempted.`,
+        `You have ${instructions.duration_minutes || mock.duration || 0} minutes to complete this test.`,
+        `Each correct answer carries ${instructions.mark_per_question || 1} mark.`,
+        'Selecting a wrong option or selecting Not Attempted gives 0 marks.',
+        `Leaving a question completely blank deducts ${instructions.unselected_penalty || 1} mark.`,
+        ...(mock?.submit_lock?.required ? [mock.submit_lock.rule_text] : []),
+    ];
 
     return (
         <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-5 backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
@@ -8886,13 +9589,7 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
                     </div>
 
                     <div className="mt-5 space-y-3">
-                        {[
-                            `This test contains ${instructions.question_count || mock.question_count || 0} questions.`,
-                            `Each question can show up to ${instructions.options_per_question || 5} options.`,
-                            `You have ${instructions.duration_minutes || mock.duration || 0} minutes to complete this test.`,
-                            `Each correct answer carries ${instructions.mark_per_question || 4} marks.`,
-                            `Every wrong answer deducts ${instructions.negative_mark || 1} marks.`,
-                        ].map((line) => (
+                        {instructionLines.map((line) => (
                             <div key={line} className="flex items-start gap-3 rounded-2xl border px-4 py-3" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
                                 <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold" style={{ background: 'var(--surface-alt)', borderColor: 'var(--border-strong)', color: 'var(--text-strong)' }}>i</div>
                                 <p className="text-sm leading-6" style={{ color: 'var(--text-main)' }}>{line}</p>
@@ -8921,7 +9618,7 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
     );
 }
 
-function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'light', onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt }) {
+function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'light', onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
     const [currentAnswerId, setCurrentAnswerId] = useState(() => {
         const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
         return firstPending?.id || attempt.answers?.[0]?.id || null;
@@ -8950,33 +9647,52 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const [resultAiOpen, setResultAiOpen] = useState(false);
     const [resultAiThinking, setResultAiThinking] = useState(false);
     const [resultAiTypedText, setResultAiTypedText] = useState('');
+    const [smartInsightsOpen, setSmartInsightsOpen] = useState(false);
+    const [smartInsightsVisibleCount, setSmartInsightsVisibleCount] = useState(0);
+    const [smartInsightsAnimating, setSmartInsightsAnimating] = useState(false);
     const reviewScrollRef = useRef(null);
     const aiTypingTimerRef = useRef(null);
     const resultAiTimerRef = useRef(null);
+    const smartInsightsTimerRef = useRef(null);
     const visitedAnswerIdsRef = useRef(new Set());
     const requiresAllAnswers = Boolean(attempt?.mock_test?.meta?.force_all_answered || attempt?.mock_test?.meta?.diagnostic);
 
     useEffect(() => {
-        setDraftSelections(Object.fromEntries((attempt.answers || []).map((item) => [item.id, item.selected_option_id ?? null])));
-        setDraftSwitchCounts(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Number(item.option_switch_count || 0)])));
-        setDraftAnswerChanged(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.final_answer_changed)])));
-        setDraftRevisited(Object.fromEntries((attempt.answers || []).map((item) => [item.id, Boolean(item.was_revisited)])));
+        const answers = attempt.answers || [];
+        const firstPending = answers.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
+
+        setCurrentAnswerId((current) => current && answers.some((item) => item.id === current) ? current : (firstPending?.id || answers[0]?.id || null));
+        setDraftSelections(Object.fromEntries(answers.map((item) => [item.id, item.selected_option_id ?? null])));
+        setDraftSwitchCounts(Object.fromEntries(answers.map((item) => [item.id, Number(item.option_switch_count || 0)])));
+        setDraftAnswerChanged(Object.fromEntries(answers.map((item) => [item.id, Boolean(item.final_answer_changed)])));
+        setDraftRevisited(Object.fromEntries(answers.map((item) => [item.id, Boolean(item.was_revisited)])));
         setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
         localViolationCountRef.current = Number(attempt.violation_count || 0);
+        setSummaryOpen(false);
+        setSummaryReason('');
+        setWarningText('');
         setSubmittedTab(submittedView || 'result');
         setReviewFilter('all');
-        setReviewAnswerId((current) => current && attempt.answers?.some((item) => item.id === current) ? current : (attempt.answers?.[0]?.id || null));
+        setReviewAnswerId((current) => current && answers.some((item) => item.id === current) ? current : (answers[0]?.id || null));
         setAiThinking(false);
         setAiTypedText('');
         setResultAiOpen(false);
         setResultAiThinking(false);
         setResultAiTypedText('');
-        visitedAnswerIdsRef.current = new Set();
-        if (!attempt.answers?.some((item) => item.id === currentAnswerId)) {
-            const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
-            setCurrentAnswerId(firstPending?.id || attempt.answers?.[0]?.id || null);
+        if (smartInsightsTimerRef.current) {
+            window.clearInterval(smartInsightsTimerRef.current);
+            smartInsightsTimerRef.current = null;
         }
-    }, [attempt, currentAnswerId, submittedView]);
+        setSmartInsightsOpen(false);
+        setSmartInsightsVisibleCount(0);
+        setSmartInsightsAnimating(false);
+        visitedAnswerIdsRef.current = new Set();
+    }, [attempt?.id, submittedView]);
+
+    useEffect(() => {
+        setRemainingSeconds(Math.max(0, attempt.time_remaining_seconds || 0));
+        localViolationCountRef.current = Number(attempt.violation_count || 0);
+    }, [attempt?.id, attempt?.time_remaining_seconds, attempt?.violation_count]);
 
     useEffect(() => () => {
         if (aiTypingTimerRef.current) {
@@ -9096,7 +9812,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             if (document.visibilityState === 'hidden') {
                 if (localViolationCountRef.current >= 1) {
                     setSummaryReason('Repeated tab switching detected. Your test has been submitted automatically.');
-                    await onSubmit();
+                    await onSubmit({ force: true });
                     return;
                 }
                 hiddenAtRef.current = Date.now();
@@ -9107,7 +9823,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             hiddenAtRef.current = null;
             if (secondsAway >= 60) {
                 setSummaryReason('You were away for more than one minute. Your test has been submitted automatically.');
-                await onSubmit();
+                await onSubmit({ force: true });
                 return;
             }
             localViolationCountRef.current += 1;
@@ -9133,6 +9849,17 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
     const isLightTheme = theme === 'light';
     const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
+    const submitLock = attempt?.submit_lock || {};
+    const liveElapsedSeconds = Math.max(
+        Number(attempt?.elapsed_seconds || 0),
+        Math.max(0, Number(attempt?.duration_seconds || 0) - remainingSeconds),
+    );
+    const submitUnlockRemaining = submitLock?.required
+        ? Math.max(0, Number(submitLock.minimum_seconds || 0) - liveElapsedSeconds)
+        : 0;
+    const submitLocked = Boolean(submitLock?.required) && remainingSeconds > 0 && submitUnlockRemaining > 0;
+    const submitBlocked = busy || (requiresAllAnswers && summary.unattempted > 0) || submitLocked;
+    const submitButtonLabel = submitLocked ? `Submit in ${formatExamClock(submitUnlockRemaining)}` : 'Submit Test';
 
     const getProjectedUnattemptedCount = (currentSelectionOverride = undefined) => {
         return (attempt.answers || []).filter((answer) => {
@@ -9157,6 +9884,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             selected_option_id: selectedOptionId,
             mark_for_review: markForReview,
             time_spent_seconds: questionSeconds,
+            elapsed_seconds: liveElapsedSeconds,
             option_switch_count: optionSwitchCount,
             final_answer_changed: finalAnswerChanged,
             was_revisited: wasRevisited,
@@ -9290,11 +10018,221 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     };
 
     const submittedResultSummary = attempt.status === 'submitted' ? buildMockResultSummaryV2(attempt) : null;
+    const smartInsightSections = useMemo(
+        () => formatSmartInsightSections(submittedResultSummary?.smartInsights || []),
+        [submittedResultSummary]
+    );
+    const totalSmartInsightEntries = useMemo(
+        () => smartInsightSections.reduce((total, section) => total + section.entries.length, 0),
+        [smartInsightSections]
+    );
+
+    useEffect(() => {
+        if (smartInsightsTimerRef.current) {
+            window.clearInterval(smartInsightsTimerRef.current);
+            smartInsightsTimerRef.current = null;
+        }
+
+        if (!smartInsightsOpen) {
+            setSmartInsightsVisibleCount(0);
+            setSmartInsightsAnimating(false);
+            return undefined;
+        }
+
+        if (totalSmartInsightEntries <= 0) {
+            setSmartInsightsVisibleCount(0);
+            setSmartInsightsAnimating(false);
+            return undefined;
+        }
+
+        setSmartInsightsVisibleCount(0);
+        setSmartInsightsAnimating(true);
+
+        smartInsightsTimerRef.current = window.setInterval(() => {
+            setSmartInsightsVisibleCount((current) => {
+                const next = current + 1;
+                if (next >= totalSmartInsightEntries) {
+                    if (smartInsightsTimerRef.current) {
+                        window.clearInterval(smartInsightsTimerRef.current);
+                        smartInsightsTimerRef.current = null;
+                    }
+                    setSmartInsightsAnimating(false);
+                    return totalSmartInsightEntries;
+                }
+
+                return next;
+            });
+        }, 180);
+
+        return () => {
+            if (smartInsightsTimerRef.current) {
+                window.clearInterval(smartInsightsTimerRef.current);
+                smartInsightsTimerRef.current = null;
+            }
+        };
+    }, [smartInsightsOpen, totalSmartInsightEntries, attempt?.id]);
+
+    useEffect(() => () => {
+        if (smartInsightsTimerRef.current) {
+            window.clearInterval(smartInsightsTimerRef.current);
+            smartInsightsTimerRef.current = null;
+        }
+    }, []);
     const submittedPerformanceMeta = submittedResultSummary?.performanceMeta || getMockResultPerformanceMetaV2(0);
     const submittedAttemptSwitcher = Array.isArray(attempt?.attempt_switcher) ? attempt.attempt_switcher : [];
+    const resultMockType = `${submittedResultSummary?.mockType || attempt?.mock_test?.mock_type || ''}`.trim().toLowerCase();
+    const showSmartInsightsLayout = ['full', 'pyq'].includes(resultMockType);
+    const showWeakStrongOnlyLayout = resultMockType === 'subject';
+    const showTopicMinimalLayout = resultMockType === 'topic';
+    const openWeakPractice = () => {
+        if (onOpenMentor) {
+            onOpenMentor();
+            return;
+        }
+
+        onClose?.();
+    };
+    const toggleSmartInsights = () => {
+        if (totalSmartInsightEntries <= 0) {
+            return;
+        }
+
+        setSmartInsightsOpen((current) => !current);
+    };
+    const renderSmartInsightEntry = (entry) => {
+        if (entry.type === 'pace') {
+            return (
+                <div key={entry.key} className="ve-mock-result-insight__entry ve-mock-result-insight__entry--pace">
+                    <div className="ve-mock-result-insight__entry-top">
+                        <div>
+                            <strong>{entry.label}</strong>
+                            <small>{entry.primaryLabel} vs ideal pace</small>
+                        </div>
+                        <span className={clsx('ve-mock-result-insight__status', `ve-mock-result-insight__status--${entry.statusTone}`)}>
+                            {entry.status}
+                        </span>
+                    </div>
+                    <div className="ve-mock-result-insight__metric-grid">
+                        <div className="ve-mock-result-insight__metric">
+                            <span>{entry.primaryLabel}</span>
+                            <strong>{entry.primaryValue}</strong>
+                            <small>{entry.primaryMeta}</small>
+                        </div>
+                        <div className="ve-mock-result-insight__metric">
+                            <span>{entry.secondaryLabel}</span>
+                            <strong>{entry.secondaryValue}</strong>
+                            <small>{entry.secondaryMeta}</small>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        if (entry.type === 'subject') {
+            return (
+                <div key={entry.key} className="ve-mock-result-insight__entry ve-mock-result-insight__entry--subject">
+                    <div>
+                        <strong>{entry.subjectName}</strong>
+                        <small>{entry.supportText}</small>
+                    </div>
+                    <span className="ve-mock-result-insight__pill">{entry.displayText}</span>
+                </div>
+            );
+        }
+
+        if (entry.type === 'marked') {
+            return (
+                <div key={entry.key} className="ve-mock-result-insight__entry">
+                    <div className="ve-mock-result-insight__entry-top">
+                        <div>
+                            <strong>Marked conversion</strong>
+                            <small>Review-marked questions ka outcome</small>
+                        </div>
+                        <span className="ve-mock-result-insight__pill">{entry.markedCount} marked</span>
+                    </div>
+                    <div className="ve-mock-result-insight__metric-grid ve-mock-result-insight__metric-grid--triple">
+                        <div className="ve-mock-result-insight__metric">
+                            <span>Marked</span>
+                            <strong>{entry.markedCount}</strong>
+                        </div>
+                        <div className="ve-mock-result-insight__metric">
+                            <span>Correct</span>
+                            <strong>{entry.correctCount}</strong>
+                        </div>
+                        <div className="ve-mock-result-insight__metric">
+                            <span>Wrong</span>
+                            <strong>{entry.wrongCount}</strong>
+                        </div>
+                    </div>
+                    <p className="ve-mock-result-insight__footnote">{entry.followUp}</p>
+                </div>
+            );
+        }
+
+        if (entry.type === 'hard') {
+            return (
+                <div key={entry.key} className="ve-mock-result-insight__entry">
+                    <div className="ve-mock-result-insight__entry-top">
+                        <div>
+                            <strong>Hard questions with extra time</strong>
+                            <small>Expected time se zyada delay wale hard questions</small>
+                        </div>
+                        <span className="ve-mock-result-insight__pill">{entry.questionLabels.length} questions</span>
+                    </div>
+                    <div className="ve-mock-result-insight__chips">
+                        {entry.questionLabels.map((label) => (
+                            <span key={`${entry.key}-${label}`} className="ve-mock-result-insight__chip">{label}</span>
+                        ))}
+                    </div>
+                    <p className="ve-mock-result-insight__footnote">
+                        {entry.correctCount > 0 && entry.wrongCount === 0
+                            ? 'Extra time worthwhile raha, kyunki ye sab hard questions sahi convert hue.'
+                            : entry.correctCount > 0
+                                ? `Extra time partial worth tha: ${entry.correctCount} sahi aur ${entry.wrongCount} galat hue.`
+                                : 'Extra time worthwhile nahi raha, kyunki hard questions sahi convert nahi hue.'}
+                    </p>
+                </div>
+            );
+        }
+
+        if (entry.type === 'easy') {
+            return (
+                <div key={entry.key} className="ve-mock-result-insight__entry">
+                    <div className="ve-mock-result-insight__entry-top">
+                        <div>
+                            <strong>Easy scoring questions lost</strong>
+                            <small>In questions ko miss karna direct score loss tha</small>
+                        </div>
+                        <span className="ve-mock-result-insight__pill">{entry.questionLabels.length} mistakes</span>
+                    </div>
+                    <div className="ve-mock-result-insight__chips">
+                        {entry.questionLabels.map((label) => (
+                            <span key={`${entry.key}-${label}`} className="ve-mock-result-insight__chip ve-mock-result-insight__chip--danger">{label}</span>
+                        ))}
+                    </div>
+                    {entry.topics.length ? (
+                        <>
+                            <small className="ve-mock-result-insight__subtle">Topic signal</small>
+                            <div className="ve-mock-result-insight__chips">
+                                {entry.topics.map((topic) => (
+                                    <span key={`${entry.key}-${topic}`} className="ve-mock-result-insight__chip ve-mock-result-insight__chip--soft">{topic}</span>
+                                ))}
+                            </div>
+                        </>
+                    ) : null}
+                </div>
+            );
+        }
+
+        return (
+            <div key={entry.key} className="ve-mock-result-insight__entry">
+                <p className="ve-mock-result-insight__footnote">{entry.text}</p>
+            </div>
+        );
+    };
     if (attempt.status === 'submitted' && submittedTab === 'explanation' && reviewCurrent) {
         return (
-            <FullscreenPlayer title="Mock Explanation" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
+            <FullscreenPlayer title="Mock Explanation" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={() => setSubmittedTab('result')}>
                 <div className="space-y-4">
                     <div ref={reviewScrollRef} className="max-h-[calc(100vh-14rem)] space-y-4 overflow-y-auto pr-1">
                         <div className="rounded-[28px] border px-4 py-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
@@ -9302,6 +10240,9 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                 <div className="flex-1">
                                     <p className="text-xs uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Explanation Review</p>
                                     <h2 className="mt-1 text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>Question {reviewIndex + 1} of {reviewPool.length}</h2>
+                                    <p className="mt-1 text-xs font-medium" style={{ color: 'var(--text-soft)' }}>
+                                        {[attempt?.attempt_label || null, `Time Spent ${formatExamClock(reviewCurrent?.time_spent_seconds || 0)}`].filter(Boolean).join(' • ')}
+                                    </p>
                                 </div>
                                 <button type="button" onClick={() => setSubmittedTab('result')} className="secondary-cta justify-center">Analyse Result</button>
                             </div>
@@ -9464,23 +10405,25 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
 
                 {submittedAttemptSwitcher.length ? (
                     <div className="px-4 pt-3">
-                        <div className="mx-auto flex max-w-[1120px] gap-2">
-                            {submittedAttemptSwitcher.map((switchItem) => (
-                                <button
-                                    key={`attempt-switch-${switchItem.label}`}
-                                    type="button"
-                                    disabled={switchItem.disabled || switchItem.active || !switchItem.attempt_id}
-                                    onClick={() => onSwitchSubmittedAttempt?.('result', switchItem.attempt_id)}
-                                    className="rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] transition duration-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45"
-                                    style={{
-                                        background: switchItem.active ? 'var(--surface)' : 'var(--panel-strong)',
-                                        borderColor: switchItem.active ? 'var(--border-strong)' : 'var(--border)',
-                                        color: switchItem.active ? 'var(--text-strong)' : 'var(--text-soft)',
-                                    }}
-                                >
-                                    {switchItem.label}
-                                </button>
-                            ))}
+                        <div className="mx-auto max-w-[1120px] overflow-x-auto">
+                            <div className="flex min-w-max gap-2 pb-1">
+                                {submittedAttemptSwitcher.map((switchItem) => (
+                                    <button
+                                        key={`attempt-switch-${switchItem.label}`}
+                                        type="button"
+                                        disabled={switchItem.disabled || switchItem.active || !switchItem.attempt_id}
+                                        onClick={() => onSwitchSubmittedAttempt?.('result', switchItem.attempt_id)}
+                                        className="rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] transition duration-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-45"
+                                        style={{
+                                            background: switchItem.active ? 'var(--surface)' : 'var(--panel-strong)',
+                                            borderColor: switchItem.active ? 'var(--border-strong)' : 'var(--border)',
+                                            color: switchItem.active ? 'var(--text-strong)' : 'var(--text-soft)',
+                                        }}
+                                    >
+                                        {switchItem.label}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                     </div>
                 ) : null}
@@ -9498,7 +10441,8 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                 className="ve-mock-result-ring"
                                 style={{
                                     '--mock-result-progress': `${submittedResultSummary?.accuracyPercent || 0}%`,
-                                    '--mock-result-ring-color': submittedPerformanceMeta.ringColor,
+                                    '--mock-result-progress-deg': `${Math.max(0, Math.min(100, Number(submittedResultSummary?.accuracyPercent || 0))) * 3.6}deg`,
+                                    '--mock-result-ring-color': getAccuracyRingColor(submittedResultSummary?.accuracyPercent || 0),
                                 }}
                             >
                                 <div className="ve-mock-result-ring__inner">
@@ -9512,15 +10456,12 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                     <Target className="h-4 w-4" />
                                     <span>{submittedResultSummary?.headline || '--'}</span>
                                 </div>
-                                <p className="ve-mock-result-hero__subtitle">
-                                    {submittedResultSummary?.askAiLines?.[0] || submittedResultSummary?.belowText || attempt.mock_test?.title || '--'}
-                                </p>
                                 <p className="ve-mock-result-hero__score">{submittedResultSummary?.scoreText || '-- / --'}</p>
                                 <span className="ve-mock-result-hero__score-label">Score</span>
                             </div>
 
                             <div className="ve-mock-result-hero__art" style={{ color: submittedPerformanceMeta.iconColor }}>
-                                <Gauge className="h-14 w-14" />
+                                <Gauge className="h-11 w-11" />
                             </div>
                         </div>
 
@@ -9564,8 +10505,10 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                         <div className="ve-mock-result-main">
                             <section className="ve-mock-result-card ve-mock-result-card--subjects">
                                 <div className="ve-mock-result-card__header">
-                                    <h2>Subject Performance</h2>
-                                    <span className="ve-mock-result-card__count">{(submittedResultSummary?.sections || []).length} subjects</span>
+                                    <h2>{submittedResultSummary?.performanceTitle || 'Subject Performance'}</h2>
+                                    <span className="ve-mock-result-card__count">
+                                        {(submittedResultSummary?.sections || []).length} {(submittedResultSummary?.mockType || '') === 'topic' ? 'topic' : 'subjects'}
+                                    </span>
                                 </div>
 
                                 <div className="ve-mock-result-subjects">
@@ -9603,40 +10546,8 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                 </div>
                             </section>
 
-                            <section className="ve-mock-result-card ve-mock-result-card--actions">
-                                <div className="ve-mock-result-card__header">
-                                    <h2>Recommended Next Actions</h2>
-                                </div>
-                                <div className="ve-mock-result-action-grid">
-                                    {(submittedResultSummary?.actionCards || []).map((card) => (
-                                        <button
-                                            key={card.key}
-                                            type="button"
-                                            className="ve-mock-result-action-card"
-                                            onClick={() => {
-                                                if (card.cta === 'retry') {
-                                                    onReattempt?.();
-                                                    return;
-                                                }
-
-                                                setSubmittedTab('explanation');
-                                            }}
-                                        >
-                                            <span className="ve-mock-result-action-card__icon" style={{ background: card.iconBg, color: card.iconColor }}>
-                                                {card.key === 'practice' ? <Rocket className="h-4 w-4" /> : card.key === 'solutions' ? <ClipboardList className="h-4 w-4" /> : <RefreshCcw className="h-4 w-4" />}
-                                            </span>
-                                            <div className="ve-mock-result-action-card__copy">
-                                                <strong>{card.title}</strong>
-                                                <small>{card.subtitle}</small>
-                                            </div>
-                                            <ChevronRight className="h-3.5 w-3.5 ve-mock-result-action-card__arrow" />
-                                        </button>
-                                    ))}
-                                </div>
-                            </section>
-
                             <section className="ve-mock-result-buttons">
-                                <button type="button" className="ve-mock-result-buttons__primary" onClick={() => setSubmittedTab('explanation')}>
+                                <button type="button" className="ve-mock-result-buttons__primary" onClick={openWeakPractice}>
                                     <span>Practice Weak Areas</span>
                                     <ArrowRight className="h-4 w-4" />
                                 </button>
@@ -9651,73 +10562,143 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                         </div>
 
                         <aside className="ve-mock-result-side">
-                            <section className="ve-mock-result-card ve-mock-result-card--split">
-                                <div className="ve-mock-result-card__header">
-                                    <h2><CircleAlert className="h-4 w-4" /> Weak Topics</h2>
-                                </div>
-                                <div className="ve-mock-result-stack">
-                                    {(submittedResultSummary?.weakTopics || []).slice(0, 3).length ? (submittedResultSummary?.weakTopics || []).slice(0, 3).map((topic) => (
-                                        <div key={topic.topic_id} className="ve-mock-result-topic ve-mock-result-topic--weak">
-                                            <div>
-                                                <strong>{topic.topic_name || '--'}</strong>
-                                                <small>{topic.subject_name || 'Community'}</small>
+                            {showSmartInsightsLayout ? (
+                                <>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+                                        <section className="ve-mock-result-card ve-mock-result-card--split">
+                                            <div className="ve-mock-result-card__header">
+                                                <h2><CircleAlert className="h-4 w-4" /> Weak Topics</h2>
                                             </div>
-                                            <X className="h-3 w-3" />
-                                        </div>
-                                    )) : (
-                                        <div className="ve-mock-result-empty">No weak topics 🎉</div>
-                                    )}
-                                </div>
-                                <button type="button" className="ve-mock-result-card__link ve-mock-result-card__link--danger" onClick={() => setSubmittedTab('explanation')}>
-                                    Practice Weak Areas
-                                </button>
-                            </section>
+                                            <div className="ve-mock-result-stack">
+                                                {(submittedResultSummary?.weakTopics || []).slice(0, 3).length ? (submittedResultSummary?.weakTopics || []).slice(0, 3).map((topic) => (
+                                                    <div key={topic.topic_id} className="ve-mock-result-topic ve-mock-result-topic--weak">
+                                                        <div>
+                                                            <strong>{topic.topic_name || '--'}</strong>
+                                                            <small>{topic.subject_name || 'Community'}</small>
+                                                        </div>
+                                                        <X className="h-3 w-3" />
+                                                    </div>
+                                                )) : (
+                                                    <div className="ve-mock-result-empty">No weak topics 🎉</div>
+                                                )}
+                                            </div>
+                                            <button type="button" className="ve-mock-result-card__link ve-mock-result-card__link--danger" onClick={openWeakPractice}>
+                                                Practice Weak Areas
+                                            </button>
+                                        </section>
 
-                            <section className="ve-mock-result-card ve-mock-result-card--split">
-                                <div className="ve-mock-result-card__header ve-mock-result-card__header--spread">
-                                    <h2><Sparkles className="h-4 w-4" /> AI Insights</h2>
-                                    <button
-                                        type="button"
-                                        className="ve-mock-result-chip"
-                                        onClick={triggerResultAiExplain}
-                                        disabled={!submittedResultSummary?.askAiLines?.length && !submittedResultSummary?.insights?.length}
-                                    >
-                                        AI se pucho
-                                    </button>
-                                </div>
-                                <div className="ve-mock-result-stack">
-                                    {(submittedResultSummary?.insights || []).slice(0, 3).length ? (submittedResultSummary?.insights || []).slice(0, 3).map((insight, index) => (
-                                        <div key={`${insight.text}-${index}`} className="ve-mock-result-topic ve-mock-result-topic--insight">
-                                            <span className="ve-mock-result-topic__icon">
-                                                {insight.icon === 'warning' ? <CircleAlert className="h-3.5 w-3.5" /> : insight.icon === 'clock' ? <Clock3 className="h-3.5 w-3.5" /> : insight.icon === 'flash' ? <Rocket className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-                                            </span>
-                                            <p>{insight.text || '--'}</p>
-                                        </div>
-                                    )) : (
-                                        <div className="ve-mock-result-empty">No insights yet</div>
-                                    )}
-                                </div>
-                                <button
-                                    type="button"
-                                    className="ve-mock-result-card__link"
-                                    onClick={triggerResultAiExplain}
-                                    disabled={!submittedResultSummary?.askAiLines?.length && !submittedResultSummary?.insights?.length}
-                                >
-                                    View Detailed Insights
-                                </button>
-                            </section>
+                                        <section className="ve-mock-result-card ve-mock-result-card--split">
+                                            <div className="ve-mock-result-card__header">
+                                                <h2><Trophy className="h-4 w-4" /> Strong Topics</h2>
+                                            </div>
+                                            <div className="ve-mock-result-stack">
+                                                {(submittedResultSummary?.strongTopics || []).slice(0, 3).length ? (submittedResultSummary?.strongTopics || []).slice(0, 3).map((topic) => (
+                                                    <div key={topic.topic_id} className="ve-mock-result-topic" style={{ alignItems: 'center', background: '#ecfdf5', borderColor: '#bbf7d0', color: '#15803d' }}>
+                                                        <div>
+                                                            <strong>{topic.topic_name || '--'}</strong>
+                                                            <small>{topic.subject_name || 'Community'}</small>
+                                                        </div>
+                                                        <Check className="h-3 w-3" />
+                                                    </div>
+                                                )) : (
+                                                    <div className="ve-mock-result-empty">Strong topics will show after stable evidence.</div>
+                                                )}
+                                            </div>
+                                        </section>
+                                    </div>
 
-                            {resultAiOpen ? (
-                                <section className="ve-mock-result-card ve-mock-result-card--ai">
-                                    {resultAiThinking ? (
-                                        <div className="ve-mock-result-ai__loading">
-                                            <Sparkles className="h-4 w-4 animate-pulse" />
-                                            <span>AI thinking...</span>
+                                    <section className="ve-mock-result-card ve-mock-result-card--split">
+                                        <div className="ve-mock-result-card__header ve-mock-result-card__header--spread">
+                                            <h2><Sparkles className="h-4 w-4" /> Smart Insights</h2>
+                                            <button
+                                                type="button"
+                                                className="ve-mock-result-chip"
+                                                onClick={toggleSmartInsights}
+                                                disabled={!totalSmartInsightEntries}
+                                            >
+                                                {smartInsightsOpen ? 'Hide' : 'Smart Insights'}
+                                            </button>
                                         </div>
-                                    ) : (
-                                        <p className="ve-mock-result-ai__text">{resultAiTypedText || '--'}</p>
-                                    )}
-                                </section>
+                                        {smartInsightsOpen ? (
+                                            <div className="ve-mock-result-smart">
+                                                {smartInsightsAnimating ? (
+                                                    <div className="ve-mock-result-smart__intro">Preparing your attempt analysis...</div>
+                                                ) : null}
+                                                {(() => {
+                                                    let revealCursor = 0;
+
+                                                    return smartInsightSections.map((section) => {
+                                                        const start = revealCursor;
+                                                        const end = start + section.entries.length;
+                                                        revealCursor = end;
+                                                        const visibleCount = Math.max(0, Math.min(section.entries.length, smartInsightsVisibleCount - start));
+
+                                                        if (visibleCount <= 0) {
+                                                            return null;
+                                                        }
+
+                                                        return (
+                                                            <div key={section.key} className="ve-mock-result-insight">
+                                                                <div className="ve-mock-result-insight__header">
+                                                                    <strong>{section.title || 'Smart Insight'}</strong>
+                                                                    <small>{visibleCount}/{section.entries.length} insights ready</small>
+                                                                </div>
+                                                                <div className="ve-mock-result-insight__body">
+                                                                    {section.entries.slice(0, visibleCount).map((entry) => renderSmartInsightEntry(entry))}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    });
+                                                })()}
+                                            </div>
+                                        ) : (
+                                            <div className="ve-mock-result-empty">Tap Smart Insights to build your attempt analysis.</div>
+                                        )}
+                                    </section>
+                                </>
+                            ) : showWeakStrongOnlyLayout ? (
+                                <>
+                                    <section className="ve-mock-result-card ve-mock-result-card--split">
+                                        <div className="ve-mock-result-card__header">
+                                            <h2><CircleAlert className="h-4 w-4" /> Weak Topics</h2>
+                                        </div>
+                                        <div className="ve-mock-result-stack">
+                                            {(submittedResultSummary?.weakTopics || []).slice(0, 3).length ? (submittedResultSummary?.weakTopics || []).slice(0, 3).map((topic) => (
+                                                <div key={topic.topic_id} className="ve-mock-result-topic ve-mock-result-topic--weak">
+                                                    <div>
+                                                        <strong>{topic.topic_name || '--'}</strong>
+                                                        <small>{topic.subject_name || 'Community'}</small>
+                                                    </div>
+                                                    <X className="h-3 w-3" />
+                                                </div>
+                                            )) : (
+                                                <div className="ve-mock-result-empty">No weak topics 🎉</div>
+                                            )}
+                                        </div>
+                                        <button type="button" className="ve-mock-result-card__link ve-mock-result-card__link--danger" onClick={openWeakPractice}>
+                                            Practice Weak Areas
+                                        </button>
+                                    </section>
+
+                                    <section className="ve-mock-result-card ve-mock-result-card--split">
+                                        <div className="ve-mock-result-card__header">
+                                            <h2><Trophy className="h-4 w-4" /> Strong Topics</h2>
+                                        </div>
+                                        <div className="ve-mock-result-stack">
+                                            {(submittedResultSummary?.strongTopics || []).slice(0, 3).length ? (submittedResultSummary?.strongTopics || []).slice(0, 3).map((topic) => (
+                                                <div key={topic.topic_id} className="ve-mock-result-topic" style={{ alignItems: 'center', background: '#ecfdf5', borderColor: '#bbf7d0', color: '#15803d' }}>
+                                                    <div>
+                                                        <strong>{topic.topic_name || '--'}</strong>
+                                                        <small>{topic.subject_name || 'Community'}</small>
+                                                    </div>
+                                                    <Check className="h-3 w-3" />
+                                                </div>
+                                            )) : (
+                                                <div className="ve-mock-result-empty">Strong topics will show after stable evidence.</div>
+                                            )}
+                                        </div>
+                                    </section>
+                                </>
                             ) : null}
 
                             <section className="ve-mock-result-card ve-mock-result-card--summary">
@@ -9806,10 +10787,15 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                     Answer all remaining questions to submit this diagnostic mock.
                                 </p>
                             ) : null}
+                            {submitLock?.required ? (
+                                <p className={clsx('mt-2 text-sm font-semibold', submitLocked ? 'text-amber-500' : 'text-emerald-500')}>
+                                    {submitLocked ? `Manual submit unlocks in ${formatExamClock(submitUnlockRemaining)}.` : submitLock.rule_text}
+                                </p>
+                            ) : null}
                         </div>
                         <div className="mt-5 grid grid-cols-2 gap-3">
                             <button type="button" onClick={() => !summaryReason.startsWith('Time is over') && !summaryReason.includes('submitted automatically') && setSummaryOpen(false)} className="secondary-cta justify-center" disabled={summaryReason.startsWith('Time is over') || summaryReason.includes('submitted automatically')}>Back to Exam</button>
-                            <button type="button" onClick={onSubmit} disabled={busy || (requiresAllAnswers && summary.unattempted > 0)} className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Submit Test</button>
+                            <button type="button" onClick={() => onSubmit()} disabled={submitBlocked} className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">{submitButtonLabel}</button>
                         </div>
                     </div>
                 ) : (

@@ -47,7 +47,7 @@ class AuthController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'country_code' => ['nullable', 'string', 'max:8'],
             'phone' => ['required', 'string', 'max:25'],
-            'selected_exam_id' => ['required', 'exists:exams,id'],
+            'selected_exam_id' => ['required', 'exists:taxonomy_exams,id'],
             'password' => ['required', 'confirmed', Password::defaults()],
             'referral_code' => ['nullable', 'string', 'exists:users,referral_code'],
             'accepted_legal' => ['accepted'],
