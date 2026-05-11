@@ -142,4 +142,17 @@ class AppNotificationAndHomeBannerTest extends TestCase
         $this->assertSame('App Only Banner', $appBanners[0]['title'] ?? null);
         $this->assertSame('Web Only Banner', $webBanners[0]['title'] ?? null);
     }
+
+    public function test_admin_dashboard_renders_for_admin_users_with_home_banner_navigation_available(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertSee('Home Banners');
+    }
 }

@@ -36,8 +36,8 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as SecureStore from 'expo-secure-store';
-import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo/node_modules/expo-keep-awake';
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
@@ -507,6 +507,38 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
     }),
     time_spent_seconds: currentAttempt.time_spent_seconds ?? serverAttempt.time_spent_seconds,
   };
+}
+
+function getApiErrorStatus(error) {
+  return Number(error?.status || 0);
+}
+
+function getApiErrorRedirect(error) {
+  return `${error?.redirect || ''}`.trim();
+}
+
+function getApiErrorMessage(error, fallback = 'Request failed') {
+  return `${error?.message || fallback}`.trim() || fallback;
+}
+
+function toHttpError(responseLike, payload = {}, fallback = 'Request failed') {
+  const status = Number(responseLike?.status || 0);
+  const responseText = `${responseLike?.responseText || ''}`.trim();
+  const message = payload?.message
+    || Object.values(payload?.errors || {})?.flat?.()[0]
+    || (status > 0 ? `HTTP ${status} request failed` : fallback);
+  const error = new Error(message);
+  error.status = status;
+  error.errors = payload?.errors || {};
+  error.redirect = `${payload?.redirect || ''}`.trim();
+  error.payload = payload;
+  error.responseText = responseText;
+
+  return error;
+}
+
+function isMockSessionRecoveryError(error) {
+  return [401, 409].includes(getApiErrorStatus(error)) || getApiErrorRedirect(error) !== '';
 }
 
 function applyOptimisticPracticeAnswer(session, sessionQuestionId, payload) {
@@ -1266,6 +1298,13 @@ function getFriendlyLoginError(error) {
     return buildLoginAlert(
       'The password you entered is incorrect.',
       'Please try again or reset your password.',
+    );
+  }
+
+  if (__DEV__ && getApiErrorStatus(error) >= 400) {
+    return buildLoginAlert(
+      `Login request failed (${getApiErrorStatus(error)}).`,
+      'Check the dev API URL and backend logs.',
     );
   }
 
@@ -2372,9 +2411,22 @@ export default function App() {
       throw new Error(`API connection failed. Verify backend is reachable at ${API_ROOT_URL}`);
     }
 
-    const data = await response.json().catch(() => ({}));
+    const responseText = await response.text().catch(() => '');
+    let data = {};
+
+    if (responseText) {
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        data = {};
+      }
+    }
+
     if (!response.ok) {
-      throw new Error(data?.message || Object.values(data?.errors || {})?.flat?.()[0] || 'Request failed');
+      throw toHttpError({
+        status: response.status,
+        responseText,
+      }, data, 'Request failed');
     }
 
     return data;
@@ -2929,6 +2981,7 @@ export default function App() {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', buildApiUrl(path));
       xhr.setRequestHeader('Accept', 'application/json');
+      xhr.setRequestHeader('X-Client-Platform', 'app');
       if (authToken) {
         xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
       }
@@ -2950,9 +3003,10 @@ export default function App() {
 
       xhr.onload = () => {
         let data = {};
+        const responseText = `${xhr.responseText || ''}`.trim();
 
         try {
-          data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+          data = responseText ? JSON.parse(responseText) : {};
         } catch {
           data = {};
         }
@@ -2962,7 +3016,10 @@ export default function App() {
           return;
         }
 
-        reject(new Error(data?.message || Object.values(data?.errors || {})?.flat?.()[0] || 'Request failed'));
+        reject(toHttpError({
+          status: xhr.status,
+          responseText,
+        }, data, 'Request failed'));
       };
 
       xhr.send(formData);
@@ -3509,7 +3566,8 @@ export default function App() {
 
   async function answerMock(answerId, extra = {}) {
     const attemptId = mockAttemptRef.current?.id;
-    if (!attemptId) return mockAttemptRef.current;
+    const previousAttempt = mockAttemptRef.current;
+    if (!attemptId) return previousAttempt;
 
     const payload = { answer_id: answerId, time_spent_seconds: 42, ...extra };
     setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, answerId, payload) : current);
@@ -3526,13 +3584,29 @@ export default function App() {
         }
         return data;
       } catch (error) {
-        setMessage(error.message || 'Mock answer could not be saved. Resyncing the test.');
+        setMessage(getApiErrorMessage(error, 'Mock answer could not be saved. Resyncing the test.'));
+
+        if (isMockSessionRecoveryError(error)) {
+          await clearAuthenticatedLocalState({
+            nextMessage: getApiErrorMessage(error, 'Your session changed before this answer could be saved. Please log in again.'),
+          });
+          return previousAttempt;
+        }
+
         try {
           const restored = await fetchJson(`/api/mock-attempts/${attemptId}`);
           setMockAttempt((current) => current?.id === attemptId ? restored : current);
           return restored;
-        } catch {
-          return mockAttemptRef.current;
+        } catch (restoreError) {
+          if (isMockSessionRecoveryError(restoreError)) {
+            await clearAuthenticatedLocalState({
+              nextMessage: getApiErrorMessage(restoreError, 'Your session changed before this answer could be saved. Please log in again.'),
+            });
+            return previousAttempt;
+          }
+
+          setMockAttempt((current) => current?.id === attemptId ? previousAttempt : current);
+          return previousAttempt;
         }
       }
     });
@@ -3591,8 +3665,8 @@ export default function App() {
             onUploadProgress: options.onUploadProgress,
           })
         : await fetchJson('/api/student/profile', {
-            method: 'POST',
-            body: payload,
+            method: 'PUT',
+            body: JSON.stringify(payload),
           });
 
       if (data?.status === 'saved') {
@@ -3685,6 +3759,9 @@ export default function App() {
     setViniMessages([]);
     setViniSessionId(createViniSessionId());
     setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
+    setPracticeSession(null);
+    setMockAttempt(null);
+    setMockSubmittedView('result');
     setToken('');
     setBootstrap(null);
     setScreen('home');
@@ -7413,8 +7490,8 @@ function AppBody({
             <Text style={[styles.copy, themeStyles.copy]}>{revisionQueue.length} items are ready right now.</Text>
             {revisionQueue.map((item) => (
               <View key={item.id} style={[styles.queueItem, themeStyles.queueItem]}>
-                <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{item.subject} â€¢ {item.topic}</Text>
-                <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{item.source} â€¢ {item.estimated_time}</Text>
+                <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{item.subject} • {item.topic}</Text>
+                <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{item.source} • {item.estimated_time}</Text>
               </View>
             ))}
             {!!revisionIds.length && (
@@ -7450,7 +7527,7 @@ function AppBody({
                 <View key={subject.id} style={[styles.progressRow, themeStyles.progressRow]}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.queueTitle, themeStyles.queueTitle]}>{subject.name} Circle</Text>
-                    <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{subject.attempts} attempts â€¢ {subject.mastery}</Text>
+                    <Text style={[styles.queueMeta, themeStyles.queueMeta]}>{subject.attempts} attempts • {subject.mastery}</Text>
                   </View>
                   <Text style={[styles.metricValue, themeStyles.metricValue]}>{180 + (index * 37)}</Text>
                 </View>
@@ -11875,6 +11952,10 @@ function getMockRowMeta(item, fallbackView = 'full') {
 function getMockTypeIconSpec(item, fallbackView = 'full') {
   const rawType = `${item?.generated_type || item?.type || fallbackView || 'full'}`.toLowerCase();
 
+  if (item?.is_ai_generated) {
+    return { icon: 'sparkles-outline', bg: '#F3E8FF', tint: '#7C3AED' };
+  }
+
   if (rawType.includes('subject')) {
     return { icon: 'book-outline', bg: '#FFF7ED', tint: '#F97316' };
   }
@@ -11888,6 +11969,40 @@ function getMockTypeIconSpec(item, fallbackView = 'full') {
   }
 
   return { icon: 'document-text-outline', bg: '#EEF2FF', tint: '#2563EB' };
+}
+
+function getAiMockTheme(theme = 'light') {
+  if (theme === 'dark') {
+    return {
+      cardBackground: 'rgba(43, 21, 84, 0.96)',
+      cardBorder: 'rgba(196, 181, 253, 0.32)',
+      cardShadow: '#C4B5FD',
+      softBackground: 'rgba(91, 33, 182, 0.18)',
+      softBorder: 'rgba(167, 139, 250, 0.24)',
+      title: '#F5F3FF',
+      meta: '#DDD6FE',
+      badgeBackground: 'rgba(124, 58, 237, 0.28)',
+      badgeText: '#E9D5FF',
+      accent: '#A78BFA',
+      accentStrong: '#8B5CF6',
+      buttonGradient: ['#7C3AED', '#A855F7'],
+    };
+  }
+
+  return {
+    cardBackground: '#FAF5FF',
+    cardBorder: '#D8B4FE',
+    cardShadow: '#C084FC',
+    softBackground: '#F3E8FF',
+    softBorder: '#E9D5FF',
+    title: '#4C1D95',
+    meta: '#6D28D9',
+    badgeBackground: '#EDE9FE',
+    badgeText: '#6D28D9',
+    accent: '#7C3AED',
+    accentStrong: '#6D28D9',
+    buttonGradient: ['#7C3AED', '#A855F7'],
+  };
 }
 
 function getMockActiveItemProgress(item) {
@@ -12212,24 +12327,29 @@ function MockListSubscreenNative({
       </View>
 
       {mockView === 'full' && aiMockCard?.visible ? (
-        <View style={[styles.mockListGeneratorCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+        <LinearGradient
+          colors={theme === 'dark' ? ['#3B1D77', '#241046'] : ['#FAF5FF', '#F3E8FF']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[styles.mockListGeneratorCard, styles.mockListGeneratorCardAi, { borderColor: theme === 'dark' ? 'rgba(196, 181, 253, 0.34)' : '#D8B4FE', shadowColor: '#A855F7' }]}
+        >
           <View style={styles.mockListGeneratorTopRow}>
             <View style={styles.mockListGeneratorBadge}>
-              <Ionicons name="sparkles-outline" size={12} color="#4338CA" />
+              <Ionicons name="sparkles-outline" size={12} color="#6D28D9" />
               <Text style={styles.mockListGeneratorBadgeText}>AI Mock</Text>
             </View>
           </View>
-          <Text style={[styles.mockListGeneratorTitle, { color: palette.textStrong }]}>{aiMockCard?.title || 'Generate AI Mock'}</Text>
-          <Text style={[styles.mockListGeneratorDescription, { color: palette.textSoft }]}>
+          <Text style={[styles.mockListGeneratorTitle, { color: theme === 'dark' ? '#F5F3FF' : '#4C1D95' }]}>{aiMockCard?.title || 'Generate AI Mock'}</Text>
+          <Text style={[styles.mockListGeneratorDescription, { color: theme === 'dark' ? '#DDD6FE' : '#6D28D9' }]}>
             {aiMockCard?.description || 'Create a fresh full-length HSSC CET Group D mock from the live subject pool.'}
           </Text>
           {aiMockCard?.disabled_reason ? (
-            <Text style={styles.mockListGeneratorHint}>{aiMockCard.disabled_reason}</Text>
+            <Text style={[styles.mockListGeneratorHint, { color: theme === 'dark' ? '#C4B5FD' : '#7C3AED' }]}>{aiMockCard.disabled_reason}</Text>
           ) : null}
           <Pressable
             disabled={!aiMockCard?.locked && !aiMockCard?.can_generate}
             style={({ pressed }) => [
-              styles.mockListGeneratorButton,
+              styles.mockListGeneratorButtonShell,
               (!aiMockCard?.locked && !aiMockCard?.can_generate) && styles.mockListGeneratorButtonDisabled,
               getButtonPressState(pressed),
             ]}
@@ -12242,16 +12362,28 @@ function MockListSubscreenNative({
               onGenerateAiMock?.();
             }}
           >
-            <Text
-              style={[
-                styles.mockListGeneratorButtonText,
-                (!aiMockCard?.locked && !aiMockCard?.can_generate) && styles.mockListGeneratorButtonTextDisabled,
-              ]}
+            <LinearGradient
+              colors={(!aiMockCard?.locked && !aiMockCard?.can_generate) ? ['#E2E8F0', '#CBD5E1'] : ['#7C3AED', '#A855F7']}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={styles.mockListGeneratorButton}
             >
-              {aiMockCard?.cta_label || 'Generate AI Mock'}
-            </Text>
+              <Ionicons
+                name={aiMockCard?.locked ? 'lock-closed-outline' : 'sparkles-outline'}
+                size={15}
+                color={(!aiMockCard?.locked && !aiMockCard?.can_generate) ? '#64748B' : '#FFFFFF'}
+              />
+              <Text
+                style={[
+                  styles.mockListGeneratorButtonText,
+                  (!aiMockCard?.locked && !aiMockCard?.can_generate) && styles.mockListGeneratorButtonTextDisabled,
+                ]}
+              >
+                {aiMockCard?.cta_label || 'Generate AI Mock'}
+              </Text>
+            </LinearGradient>
           </Pressable>
-        </View>
+        </LinearGradient>
       ) : null}
 
       <View style={styles.mockListItemsWrap}>
@@ -12291,24 +12423,42 @@ const MockListActiveCardNative = React.memo(function MockListActiveCardNative({
   const progress = getMockActiveItemProgress(item);
   const status = getMockStatusPresentation(item);
   const metaText = getMockRowMeta(item, fallbackView);
-  const gradientColors = theme === 'dark'
-    ? ['rgba(30,41,59,0.98)', 'rgba(15,23,42,0.96)']
-    : ['#EEF2FF', '#FFFFFF'];
+  const isAiGenerated = Boolean(item?.is_ai_generated);
+  const aiTheme = getAiMockTheme(theme);
+  const gradientColors = isAiGenerated
+    ? (theme === 'dark'
+      ? ['rgba(55, 27, 109, 0.98)', 'rgba(29, 12, 56, 0.98)']
+      : ['#FAF5FF', '#F3E8FF'])
+    : (theme === 'dark'
+      ? ['rgba(30,41,59,0.98)', 'rgba(15,23,42,0.96)']
+      : ['#EEF2FF', '#FFFFFF']);
+  const illustrationTint = isAiGenerated ? aiTheme.accentStrong : '#2563EB';
+  const statusBadgeBackground = isAiGenerated ? aiTheme.badgeBackground : '#DBEAFE';
+  const statusTextColor = isAiGenerated ? aiTheme.badgeText : '#2563EB';
+  const primaryButtonGradient = isAiGenerated ? aiTheme.buttonGradient : ['#2563EB', '#3B82F6'];
 
   return (
     <LinearGradient colors={gradientColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.mockListActiveCard}>
       <View style={styles.mockListActiveTopRow}>
         <View style={styles.mockListActiveIllustration}>
           <View style={styles.mockListActiveIllustrationSheet}>
-            <Ionicons name="document-text-outline" size={30} color="#2563EB" />
+            <Ionicons name={isAiGenerated ? 'sparkles-outline' : 'document-text-outline'} size={30} color={illustrationTint} />
           </View>
           <View style={styles.mockListActiveIllustrationClock}>
-            <Ionicons name="time-outline" size={16} color="#2563EB" />
+            <Ionicons name={isAiGenerated ? 'color-wand-outline' : 'time-outline'} size={16} color={illustrationTint} />
           </View>
         </View>
         <View style={styles.mockListActiveContent}>
-          <View style={[styles.mockListActiveStatusBadge, { backgroundColor: '#DBEAFE' }]}>
-            <Text style={[styles.mockListActiveStatusText, { color: '#2563EB' }]}>{status.label}</Text>
+          <View style={styles.mockListActiveBadgeRow}>
+            <View style={[styles.mockListActiveStatusBadge, { backgroundColor: statusBadgeBackground }]}>
+              <Text style={[styles.mockListActiveStatusText, { color: statusTextColor }]}>{status.label}</Text>
+            </View>
+            {isAiGenerated ? (
+              <View style={[styles.mockListActiveAiBadge, { backgroundColor: aiTheme.badgeBackground, borderColor: aiTheme.softBorder }]}>
+                <Ionicons name="sparkles" size={11} color={aiTheme.badgeText} />
+                <Text style={[styles.mockListActiveAiBadgeText, { color: aiTheme.badgeText }]}>AI Generated</Text>
+              </View>
+            ) : null}
           </View>
           <Text numberOfLines={2} style={styles.mockListActiveTitle}>{item?.title || 'Active Mock'}</Text>
           <Text numberOfLines={1} style={styles.mockListActiveMeta}>{metaText}</Text>
@@ -12323,7 +12473,7 @@ const MockListActiveCardNative = React.memo(function MockListActiveCardNative({
           </View>
           <View style={styles.mockListActiveButtonsRow}>
             <Pressable style={({ pressed }) => [styles.mockListActivePrimaryButton, getButtonPressState(pressed)]} onPress={onPrimaryPress}>
-              <LinearGradient colors={['#2563EB', '#3B82F6']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={styles.mockListActivePrimaryButtonFill}>
+              <LinearGradient colors={primaryButtonGradient} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={styles.mockListActivePrimaryButtonFill}>
                 <Ionicons name="play" size={14} color="#FFFFFF" />
                 <Text style={styles.mockListActivePrimaryButtonText}>Resume Test</Text>
               </LinearGradient>
@@ -12345,11 +12495,13 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
   onToggleExpand,
   onPressItem,
 }) {
-  const { palette } = useThemeMode();
+  const { palette, theme } = useThemeMode();
   const status = getMockStatusPresentation(item);
   const iconSpec = getMockTypeIconSpec(item, fallbackView);
   const metaText = getMockRowMeta(item, fallbackView);
   const isCompleted = status.key === 'completed';
+  const isAiGenerated = Boolean(item?.is_ai_generated);
+  const aiTheme = getAiMockTheme(theme);
   const showAttemptCards = Array.isArray(item?.attempt_cards) && item.attempt_cards.length > 0;
   const completedStats = getMockCompletedStats(item);
   const performance = getMockPerformanceBadge(completedStats.percentage);
@@ -12370,7 +12522,7 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
   });
 
   return (
-    <View style={[styles.mockListItemCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+    <View style={[styles.mockListItemCard, { backgroundColor: isAiGenerated ? aiTheme.cardBackground : palette.panel, borderColor: isAiGenerated ? aiTheme.cardBorder : palette.borderStrong, shadowColor: isAiGenerated ? aiTheme.cardShadow : palette.textStrong }]}>
       <Pressable
         style={({ pressed }) => [styles.mockListItemTopRow, getCardPressState(pressed)]}
         onPress={() => {
@@ -12383,17 +12535,25 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
         }}
       >
         <View style={styles.mockListItemLeft}>
-          <View style={[styles.mockListItemIconWrap, { backgroundColor: iconSpec.bg }]}>
+          <View style={[styles.mockListItemIconWrap, { backgroundColor: isAiGenerated ? aiTheme.softBackground : iconSpec.bg, borderColor: isAiGenerated ? aiTheme.softBorder : 'transparent', borderWidth: isAiGenerated ? 1 : 0 }]}>
             <Ionicons name={iconSpec.icon} size={20} color={iconSpec.tint} />
           </View>
           <View style={styles.mockListItemCopy}>
-            <Text numberOfLines={1} style={[styles.mockListItemTitle, { color: palette.textStrong }]}>{item?.title || 'Mock Test'}</Text>
-            <Text numberOfLines={1} style={[styles.mockListItemMeta, { color: palette.textSoft }]}>{metaText}</Text>
+            <Text numberOfLines={1} style={[styles.mockListItemTitle, { color: isAiGenerated ? aiTheme.title : palette.textStrong }]}>{item?.title || 'Mock Test'}</Text>
+            <Text numberOfLines={1} style={[styles.mockListItemMeta, { color: isAiGenerated ? aiTheme.meta : palette.textSoft }]}>{metaText}</Text>
+            {isAiGenerated ? (
+              <View style={[styles.mockListItemAiBadge, { backgroundColor: aiTheme.badgeBackground, borderColor: aiTheme.softBorder }]}>
+                <Ionicons name="sparkles" size={10} color={aiTheme.badgeText} />
+                <Text style={[styles.mockListItemAiBadgeText, { color: aiTheme.badgeText }]}>
+                  {Number.isFinite(Number(item?.ai_mock_sequence)) ? `AI Mock ${String(item.ai_mock_sequence).padStart(2, '0')}` : 'AI Generated'}
+                </Text>
+              </View>
+            ) : null}
           </View>
         </View>
         <View style={styles.mockListItemRight}>
-          <View style={[styles.mockListItemStatusBadge, { backgroundColor: status.bg }]}>
-            <Text style={[styles.mockListItemStatusText, { color: status.text }]}>{status.label}</Text>
+          <View style={[styles.mockListItemStatusBadge, { backgroundColor: isAiGenerated ? aiTheme.badgeBackground : status.bg }]}>
+            <Text style={[styles.mockListItemStatusText, { color: isAiGenerated ? aiTheme.badgeText : status.text }]}>{status.label}</Text>
           </View>
           {showAttemptCards || isCompleted ? (
             <Pressable
@@ -12405,10 +12565,10 @@ const MockLibraryListItemNative = React.memo(function MockLibraryListItemNative(
               }}
             >
               <Animated.View style={{ transform: [{ rotate: arrowRotation }] }}>
-                <Ionicons name="chevron-forward-outline" size={16} color="#64748B" />
+                <Ionicons name="chevron-forward-outline" size={16} color={isAiGenerated ? aiTheme.accentStrong : '#64748B'} />
               </Animated.View>
             </Pressable>
-          ) : <Ionicons name="chevron-forward-outline" size={16} color="#9CA3AF" />}
+          ) : <Ionicons name="chevron-forward-outline" size={16} color={isAiGenerated ? aiTheme.accentStrong : '#9CA3AF'} />}
         </View>
       </Pressable>
 
@@ -23194,6 +23354,9 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 1,
   },
+  mockListGeneratorCardAi: {
+    overflow: 'hidden',
+  },
   mockListGeneratorTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -23236,16 +23399,21 @@ const styles = StyleSheet.create({
     color: '#2563EB',
   },
   mockListGeneratorButton: {
-    marginTop: 12,
     minHeight: 44,
     borderRadius: 14,
-    backgroundColor: '#0F63F6',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  mockListGeneratorButtonShell: {
+    marginTop: 12,
+    minHeight: 44,
+    borderRadius: 14,
   },
   mockListGeneratorButtonDisabled: {
-    backgroundColor: '#E2E8F0',
+    opacity: 0.75,
   },
   mockListGeneratorButtonText: {
     fontSize: 14,
@@ -23304,6 +23472,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
   },
+  mockListItemAiBadge: {
+    marginTop: 7,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1,
+  },
+  mockListItemAiBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
   mockListItemRight: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -23325,6 +23510,27 @@ const styles = StyleSheet.create({
     height: 18,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  mockListActiveBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  mockListActiveAiBadge: {
+    minHeight: 24,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  mockListActiveAiBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.45,
+    textTransform: 'uppercase',
   },
   mockListCompletedStatsCard: {
     marginTop: 12,

@@ -355,6 +355,10 @@ class MockService
         bool $markedForReview,
         int $elapsedSeconds
     ): void {
+        if (! TaxonomyMockAttempt::hasInsightTrackingColumn()) {
+            return;
+        }
+
         $tracking = is_array($attempt->insight_tracking) ? $attempt->insight_tracking : [];
         $answerEntries = is_array($tracking['answers'] ?? null) ? $tracking['answers'] : [];
         $answerKey = (string) $answer->id;

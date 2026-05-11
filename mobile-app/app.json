@@ -24,6 +24,9 @@
       "permissions": [
         "com.android.vending.BILLING"
       ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon-20260511.png",

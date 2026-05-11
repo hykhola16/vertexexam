@@ -334,6 +334,42 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
     };
 }
 
+function getApiErrorStatus(error) {
+    return Number(error?.response?.status || 0);
+}
+
+function getApiErrorRedirect(error) {
+    return `${error?.response?.data?.redirect || ''}`.trim();
+}
+
+function getApiErrorMessage(error, fallback = 'Something went wrong.') {
+    return error?.response?.data?.message
+        || error?.response?.data?.errors?.attempt?.[0]
+        || error?.message
+        || fallback;
+}
+
+function isMockSessionRecoveryError(error) {
+    return [401, 409].includes(getApiErrorStatus(error)) || getApiErrorRedirect(error) !== '';
+}
+
+function recoverMockSessionFailure(error) {
+    const redirect = getApiErrorRedirect(error);
+
+    if (typeof window === 'undefined') {
+        return;
+    }
+
+    if (redirect) {
+        window.location.assign(redirect);
+        return;
+    }
+
+    if (getApiErrorStatus(error) === 401) {
+        window.location.reload();
+    }
+}
+
 function applyOptimisticPracticeAnswer(session, payload) {
     if (!session?.session_questions?.length) {
         return session;
@@ -578,9 +614,10 @@ function StudentApp() {
 
     const handleMockAnswer = (payload) => {
         const attemptId = mockAttemptRef.current?.id;
+        const previousAttempt = mockAttemptRef.current;
 
         if (!attemptId) {
-            return Promise.resolve(mockAttemptRef.current);
+            return Promise.resolve(previousAttempt);
         }
 
         setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, payload) : current);
@@ -596,14 +633,26 @@ function StudentApp() {
 
                 return syncedAttempt;
             } catch (error) {
-                setNotice(error?.response?.data?.message || error?.response?.data?.errors?.attempt?.[0] || 'Mock answer could not be saved. Resyncing the test.');
+                setNotice(getApiErrorMessage(error, 'Mock answer could not be saved. Resyncing the test.'));
+
+                if (isMockSessionRecoveryError(error)) {
+                    setMockAttempt((current) => current?.id === attemptId ? previousAttempt : current);
+                    recoverMockSessionFailure(error);
+                    return previousAttempt;
+                }
 
                 try {
                     const restoredAttempt = await loadMockAttempt(attemptId);
                     setMockAttempt((current) => current?.id === attemptId ? restoredAttempt : current);
                     return restoredAttempt;
-                } catch {
-                    return mockAttemptRef.current;
+                } catch (restoreError) {
+                    if (isMockSessionRecoveryError(restoreError)) {
+                        setNotice(getApiErrorMessage(restoreError, 'Your session changed before this answer could be saved.'));
+                        recoverMockSessionFailure(restoreError);
+                    }
+
+                    setMockAttempt((current) => current?.id === attemptId ? previousAttempt : current);
+                    return previousAttempt;
                 }
             }
         });

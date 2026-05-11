@@ -26,6 +26,8 @@ use App\Services\TaxonomyCategoryProgressService;
 use App\Services\TaxonomyCoverageGapService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -182,6 +184,46 @@ class TaxonomyStudentFlowTest extends TestCase
         $bootstrap->assertOk()
             ->assertJsonPath('ui.mentor.hero.topic', $masterA->name)
             ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'Math Full Mock');
+    }
+
+    public function test_mock_answers_still_save_when_insight_tracking_column_is_not_available(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $question = $this->createTaxonomyQuestion($categoryA1, 'Schema drift mock question', 'A', 'medium');
+        $mock = $this->createTaxonomyMock($exam, 'Schema Drift Mock', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->actingAs($user);
+
+        $attempt = $this->postJson("/student-api/mock-tests/{$mock->id}/start")
+            ->assertCreated()
+            ->json();
+
+        Schema::table('taxonomy_mock_attempts', function (Blueprint $table) {
+            $table->dropColumn('insight_tracking');
+        });
+
+        TaxonomyMockAttempt::flushInsightTrackingColumnCache();
+
+        $answer = $attempt['answers'][0];
+        $correctOption = collect($answer['question']['options'])->firstWhere('option_key', 'A');
+
+        $this->postJson("/student-api/mock-attempts/{$attempt['id']}/answer", [
+            'answer_id' => $answer['id'],
+            'selected_option_id' => $correctOption['id'],
+            'time_spent_seconds' => 45,
+        ])->assertOk()
+            ->assertJsonPath('answers.0.selected_option_id', $correctOption['id']);
     }
 
     public function test_trial_user_stays_locked_until_a_full_or_pyq_mock_is_submitted_with_ten_minutes_spent_then_mentor_unlocks(): void

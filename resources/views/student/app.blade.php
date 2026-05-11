@@ -15,18 +15,21 @@
             <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
         @endif
         <link rel="manifest" href="{{ asset('manifest.webmanifest') }}">
-        <script>
-            (() => {
-                const savedTheme = localStorage.getItem('theme') || 'light';
-                document.documentElement.setAttribute('data-theme', savedTheme);
-            })();
-            window.__VERTEX_STUDENT_BRANDING__ = @json([
+        @php
+            $studentBrandingPayload = [
                 'website_name' => data_get($platformBranding ?? [], 'website_name', 'Vertex Exam'),
                 'app_name' => data_get($platformBranding ?? [], 'app_name', 'Vertex Exam'),
                 'website_logo_url' => data_get($platformBranding ?? [], 'website_logo_url'),
                 'app_logo_url' => data_get($platformBranding ?? [], 'app_logo_url'),
                 'favicon_url' => data_get($platformBranding ?? [], 'favicon_url'),
-            ]);
+            ];
+        @endphp
+        <script>
+            (() => {
+                const savedTheme = localStorage.getItem('theme') || 'light';
+                document.documentElement.setAttribute('data-theme', savedTheme);
+            })();
+            window.__VERTEX_STUDENT_BRANDING__ = {{ \Illuminate\Support\Js::from($studentBrandingPayload) }};
         </script>
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/student-app.jsx'])

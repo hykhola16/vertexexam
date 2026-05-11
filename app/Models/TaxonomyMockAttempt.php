@@ -7,10 +7,13 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 class TaxonomyMockAttempt extends Model
 {
     use HasFactory;
+
+    protected static ?bool $insightTrackingColumnAvailable = null;
 
     protected $fillable = [
         'taxonomy_mock_id',
@@ -122,5 +125,19 @@ class TaxonomyMockAttempt extends Model
     public function getCanResumeAttribute(): bool
     {
         return in_array($this->status, ['paused', 'in_progress'], true) && $this->time_remaining_seconds > 0;
+    }
+
+    public static function hasInsightTrackingColumn(): bool
+    {
+        if (static::$insightTrackingColumnAvailable === null) {
+            static::$insightTrackingColumnAvailable = Schema::hasColumn((new static)->getTable(), 'insight_tracking');
+        }
+
+        return static::$insightTrackingColumnAvailable;
+    }
+
+    public static function flushInsightTrackingColumnCache(): void
+    {
+        static::$insightTrackingColumnAvailable = null;
     }
 }
