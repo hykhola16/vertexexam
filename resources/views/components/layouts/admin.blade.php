@@ -49,6 +49,11 @@
             if (request()->user()?->isSuperAdmin()) {
                 $items[] = ['route' => 'admin.system-health.index', 'active' => 'admin.system-health.*', 'label' => 'System Health'];
             }
+
+            $items = array_values(array_filter(
+                $items,
+                fn (array $item) => \Illuminate\Support\Facades\Route::has($item['route'])
+            ));
         @endphp
 
         <div class="admin-shell-frame mx-auto flex min-h-screen max-w-[1500px] gap-6 px-4 py-4 lg:px-6">
