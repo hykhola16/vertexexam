@@ -103,7 +103,11 @@ export async function loadBootstrap(options = {}) {
         return bootstrapRequest;
     }
 
-    bootstrapRequest = axios.get(`${apiBase}/bootstrap`)
+    bootstrapRequest = axios.get(`${apiBase}/bootstrap`, {
+        headers: {
+            'X-Client-Platform': 'web',
+        },
+    })
         .then(({ data }) => {
             bootstrapCache = data;
             return data;
@@ -117,6 +121,31 @@ export async function loadBootstrap(options = {}) {
 
 export function clearBootstrapCache() {
     bootstrapCache = null;
+}
+
+export async function loadNotifications() {
+    const { data } = await axios.get(`${apiBase}/notifications`);
+    return data;
+}
+
+export async function markAllNotificationsRead() {
+    const { data } = await axios.post(`${apiBase}/notifications/read-all`);
+    return data;
+}
+
+export async function markNotificationRead(notificationId) {
+    const { data } = await axios.post(`${apiBase}/notifications/${notificationId}/read`);
+    return data;
+}
+
+export async function deleteNotification(notificationId) {
+    const { data } = await axios.delete(`${apiBase}/notifications/${notificationId}`);
+    return data;
+}
+
+export async function clearNotifications() {
+    const { data } = await axios.delete(`${apiBase}/notifications`);
+    return data;
 }
 
 export async function updateProfile(payload, options = {}) {
@@ -186,6 +215,11 @@ export async function completePractice(sessionId) {
 
 export async function startMock(mockId) {
     const { data } = await axios.post(`${apiBase}/mock-tests/${mockId}/start`);
+    return data;
+}
+
+export async function generateAiMock() {
+    const { data } = await axios.post(`${apiBase}/ai-mocks/generate`);
     return data;
 }
 
@@ -339,6 +373,29 @@ export function subscribeToViniResponses({ realtimeConfig, userId, sessionId, on
     };
 
     echo.private(channelName).listen('.vini_response', handler);
+
+    return () => {
+        echo.leaveChannel(`private-${channelName}`);
+    };
+}
+
+export function subscribeToUserNotifications({ realtimeConfig, userId, onNotification }) {
+    const echo = ensureViniEcho(realtimeConfig);
+    const normalizedUserId = String(userId || '').trim();
+
+    if (!echo || !normalizedUserId || typeof onNotification !== 'function') {
+        return () => {};
+    }
+
+    const channelName = `App.Models.User.${normalizedUserId}`;
+    const handler = (payload = {}) => {
+        const notification = payload?.notification || null;
+        if (notification) {
+            onNotification(notification);
+        }
+    };
+
+    echo.private(channelName).listen('.notification.created', handler);
 
     return () => {
         echo.leaveChannel(`private-${channelName}`);

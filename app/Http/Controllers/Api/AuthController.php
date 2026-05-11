@@ -16,6 +16,10 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    private const INVALID_LOGIN_MESSAGE = 'Your login ID or password is incorrect.';
+
+    private const INVALID_PASSWORD_MESSAGE = 'The password you entered is incorrect.';
+
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
@@ -26,9 +30,15 @@ class AuthController extends Controller
         $identifier = trim((string) $credentials['email']);
         $user = $this->findLoginUser($identifier);
 
-        if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+        if (! $user) {
             throw ValidationException::withMessages([
-                'email' => ['The provided credentials do not match our records.'],
+                'email' => [self::INVALID_LOGIN_MESSAGE],
+            ]);
+        }
+
+        if (! Hash::check($credentials['password'], $user->password)) {
+            throw ValidationException::withMessages([
+                'password' => [self::INVALID_PASSWORD_MESSAGE],
             ]);
         }
 

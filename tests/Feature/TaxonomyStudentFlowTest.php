@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Exam;
+use App\Models\MarketingAsset;
 use App\Models\PlanAccessRule;
 use App\Models\TaxonomyCategoryPerformance;
 use App\Models\TaxonomyCategoryTopic;
@@ -13,12 +14,14 @@ use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyMockAttemptAnswer;
 use App\Models\TaxonomyMockQuestion;
 use App\Models\TaxonomyPracticeSession;
+use App\Models\TaxonomyPracticeSessionQuestion;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
 use App\Models\TaxonomyUserMasterTopicWeakness;
 use App\Models\TaxonomySubject;
 use App\Models\UserActivityLog;
 use App\Models\User;
+use App\Services\HomeBannerService;
 use App\Services\TaxonomyCategoryProgressService;
 use App\Services\TaxonomyCoverageGapService;
 use Carbon\Carbon;
@@ -314,7 +317,11 @@ class TaxonomyStudentFlowTest extends TestCase
         $bootstrap = $this->getJson('/student-api/bootstrap');
         $bootstrap->assertOk()
             ->assertJsonPath('ui.free_mode_experience.enabled', true)
-            ->assertJsonPath('ui.free_mode_experience.mock.allowed_view', 'full');
+            ->assertJsonPath('ui.free_mode_experience.mock.allowed_view', 'full')
+            ->assertJsonPath('ui.home.banners.0.title', 'Your 2-day trial has ended')
+            ->assertJsonPath('ui.home.banners.0.action_type', 'practice')
+            ->assertJsonPath('ui.home.banners.0.payload.mode', 'mixed')
+            ->assertJsonPath('ui.home.banners.0.payload.question_count', 10);
 
         $this->postJson("/student-api/mock-tests/{$fullMock->id}/start")
             ->assertCreated();
@@ -418,6 +425,50 @@ class TaxonomyStudentFlowTest extends TestCase
         config()->set('coverage_gap.revision_readiness.min_questions', 3);
     }
 
+    public function test_managed_home_banner_for_locked_trial_users_is_sanitized_to_the_diagnostic_mock_action(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $question = $this->createTaxonomyQuestion($categoryA1, 'Locked banner question', 'A', 'medium');
+        $mock = $this->createTaxonomyMock($exam, 'Locked Trial Mock', 'full', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'trial',
+            'selected_exam_id' => $legacyExamId,
+            'trial_started_at' => now(),
+            'trial_ends_at' => now()->addDays(2),
+        ]);
+
+        MarketingAsset::query()->create([
+            'asset_type' => HomeBannerService::ASSET_TYPE,
+            'title' => 'Unsafe Locked Banner',
+            'slug' => 'unsafe-locked-banner',
+            'subtitle' => 'This should never bypass the diagnostic gate.',
+            'is_active' => true,
+            'payload' => [
+                'cta_label' => 'Open Practice',
+                'action_type' => 'practice',
+                'action_payload' => ['mode' => 'mixed', 'question_count' => 25],
+                'required_states' => ['mentor_locked'],
+                'priority' => 999,
+                'display_order' => 1,
+            ],
+        ]);
+
+        $this->actingAs($user);
+
+        $this->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.home.banners.0.title', 'Unsafe Locked Banner')
+            ->assertJsonPath('ui.home.banners.0.action_type', 'mock')
+            ->assertJsonPath('ui.home.banners.0.payload.mock_id', $mock->id);
+    }
+
     public function test_bootstrap_prioritizes_last_paused_full_mock_then_first_unattempted_then_last_completed(): void
     {
         [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
@@ -479,12 +530,12 @@ class TaxonomyStudentFlowTest extends TestCase
 
         $this->getJson('/student-api/bootstrap')
             ->assertOk()
-            ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'Mock 03')
-            ->assertJsonPath('ui.mock_center.full_mocks.0.action_type', 'resume_mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'Mock 01')
+            ->assertJsonPath('ui.mock_center.full_mocks.0.action_type', 'submitted_mock')
             ->assertJsonPath('ui.mock_center.full_mocks.1.title', 'Mock 02')
             ->assertJsonPath('ui.mock_center.full_mocks.1.action_type', 'mock')
-            ->assertJsonPath('ui.mock_center.full_mocks.2.title', 'Mock 01')
-            ->assertJsonPath('ui.mock_center.full_mocks.2.action_type', 'submitted_mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.2.title', 'Mock 03')
+            ->assertJsonPath('ui.mock_center.full_mocks.2.action_type', 'resume_mock')
             ->assertJsonPath('ui.home.banners.0.title', 'Mock 03');
     }
 
@@ -549,12 +600,78 @@ class TaxonomyStudentFlowTest extends TestCase
 
         $this->getJson('/student-api/bootstrap')
             ->assertOk()
-            ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'Mock 02')
-            ->assertJsonPath('ui.mock_center.full_mocks.0.action_type', 'mock')
-            ->assertJsonPath('ui.mock_center.full_mocks.1.title', 'Mock 03')
-            ->assertJsonPath('ui.mock_center.full_mocks.1.action_type', 'submitted_mock')
-            ->assertJsonPath('ui.mock_center.full_mocks.2.title', 'Mock 01')
+            ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'Mock 01')
+            ->assertJsonPath('ui.mock_center.full_mocks.0.action_type', 'submitted_mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.1.title', 'Mock 02')
+            ->assertJsonPath('ui.mock_center.full_mocks.1.action_type', 'mock')
+            ->assertJsonPath('ui.mock_center.full_mocks.2.title', 'Mock 03')
             ->assertJsonPath('ui.home.banners.0.title', 'Mock 02');
+    }
+
+    public function test_mock_center_pyq_mocks_keep_numeric_sequence_regardless_of_state(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $question = $this->createTaxonomyQuestion($categoryA1, 'PYQ sequence question', 'A', 'medium');
+        $pyq01 = $this->createTaxonomyMock($exam, 'PYQ Mock 01', 'pyq', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $pyq02 = $this->createTaxonomyMock($exam, 'PYQ Mock 02', 'pyq', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $pyq03 = $this->createTaxonomyMock($exam, 'PYQ Mock 03', 'pyq', [$question], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $pyq03->id,
+            'user_id' => $user->id,
+            'status' => 'paused',
+            'score' => 0,
+            'accuracy' => 0,
+            'correct_count' => 0,
+            'wrong_count' => 0,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 300,
+            'started_at' => now()->subHours(2),
+            'paused_at' => now()->subHour(),
+            'created_at' => now()->subHours(2),
+            'updated_at' => now()->subHour(),
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $pyq01->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 42,
+            'accuracy' => 42.0,
+            'correct_count' => 11,
+            'wrong_count' => 14,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 2200,
+            'started_at' => now()->subDays(4),
+            'submitted_at' => now()->subDays(3),
+            'created_at' => now()->subDays(4),
+            'updated_at' => now()->subDays(3),
+        ]);
+
+        $this->actingAs($user);
+
+        $this->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.mock_center.pyq_mocks.0.title', 'PYQ Mock 01')
+            ->assertJsonPath('ui.mock_center.pyq_mocks.1.title', 'PYQ Mock 02')
+            ->assertJsonPath('ui.mock_center.pyq_mocks.2.title', 'PYQ Mock 03');
     }
 
     public function test_full_mock_cards_include_default_open_attempt_cards_for_completed_and_resumable_attempts(): void
@@ -1545,6 +1662,147 @@ class TaxonomyStudentFlowTest extends TestCase
         $this->assertSame($masterB->name, data_get($subjectCard, 'hero_cards.1.topic'));
     }
 
+    public function test_subject_card_readiness_starts_at_zero_without_subject_evidence(): void
+    {
+        [$exam, $subject] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $subjectCard = collect(
+            $this->actingAs($user)
+                ->getJson('/student-api/bootstrap')
+                ->assertOk()
+                ->json('ui.mentor.subject_cards')
+        )->firstWhere('subject_id', $subject->id);
+
+        $this->assertNotNull($subjectCard);
+        $this->assertSame(0, $subjectCard['readiness']);
+    }
+
+    public function test_subject_card_readiness_is_hard_earned_and_not_overstated_by_one_mock(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $questions = collect(range(1, 10))
+            ->map(fn (int $index) => $this->createTaxonomyQuestion($categoryA1, 'Readiness question '.$index, 'A', 'medium'));
+        $mock = $this->createTaxonomyMock($exam, 'Single readiness mock', 'full', $questions->all(), [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $attempt = TaxonomyMockAttempt::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_mock_id' => $mock->id,
+            'status' => 'submitted',
+            'question_count' => 10,
+            'correct_count' => 10,
+            'wrong_count' => 0,
+            'skipped_count' => 0,
+            'accuracy' => 100,
+            'score' => 10,
+            'time_spent_seconds' => 520,
+            'started_at' => now()->subHour(),
+            'submitted_at' => now()->subMinutes(45),
+        ]);
+
+        $questions->values()->each(function (TaxonomyQuestion $question, int $index) use ($attempt) {
+            TaxonomyMockAttemptAnswer::query()->create([
+                'taxonomy_mock_attempt_id' => $attempt->id,
+                'taxonomy_question_id' => $question->id,
+                'selected_option_key' => 'A',
+                'is_correct' => true,
+                'time_spent_seconds' => 52,
+                'position' => $index + 1,
+            ]);
+        });
+
+        $subjectCard = collect(
+            $this->actingAs($user)
+                ->getJson('/student-api/bootstrap')
+                ->assertOk()
+                ->json('ui.mentor.subject_cards')
+        )->firstWhere('subject_id', $subject->id);
+
+        $this->assertNotNull($subjectCard);
+        $this->assertGreaterThan(0, $subjectCard['readiness']);
+        $this->assertLessThanOrEqual(32, $subjectCard['readiness']);
+    }
+
+    public function test_subject_card_hero_uses_stateful_primary_recommendation_before_follow_up_weak_topics(): void
+    {
+        [$exam, $subject, $masterA, $masterB, $categoryA1, $categoryA2, $categoryB1] = $this->buildBasicTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        foreach (range(1, 10) as $index) {
+            $this->createTaxonomyQuestion($categoryA1, 'A1 stateful question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryA2, 'A2 stateful question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryB1, 'B1 stateful question '.$index, 'A', 'medium');
+        }
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 82, 90, 18);
+        $this->createCategoryWeakness($user, $categoryA2, 60, 50, 12);
+        $this->createCategoryWeakness($user, $categoryB1, 54, 44, 11);
+        $this->createMasterWeakness($user, $masterA, 82, 2, 2, 1.0);
+        $this->createMasterWeakness($user, $masterB, 61, 1, 1, 1.0);
+
+        TaxonomyPracticeSession::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_exam_id' => $exam->id,
+            'taxonomy_subject_id' => $subject->id,
+            'taxonomy_master_topic_id' => $masterA->id,
+            'mode' => 'mentor_weak_topic',
+            'status' => 'completed',
+            'question_count' => 10,
+            'answered_count' => 8,
+            'correct_count' => 6,
+            'wrong_count' => 2,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 240,
+            'timed' => false,
+            'started_at' => now()->subHours(2),
+            'completed_at' => now()->subHour(),
+            'meta' => [
+                'mentor' => [
+                    'kind' => 'weakest_master_topic',
+                    'master_topic_id' => $masterA->id,
+                ],
+            ],
+        ]);
+
+        $subjectCard = collect(
+            $this->actingAs($user)
+                ->getJson('/student-api/bootstrap')
+                ->assertOk()
+                ->json('ui.mentor.subject_cards')
+        )->firstWhere('subject_id', $subject->id);
+
+        $this->assertNotNull($subjectCard);
+        $this->assertSame('next_weak_area', $subjectCard['hero_state']);
+        $this->assertSame($masterB->name, data_get($subjectCard, 'hero_cards.0.topic'));
+        $this->assertSame($masterA->name, data_get($subjectCard, 'hero_cards.1.topic'));
+    }
+
     public function test_subject_card_hero_payload_can_start_practice_session(): void
     {
         [$exam, $subject, $masterA, $masterB, $categoryA1, $categoryA2, $categoryB1] = $this->buildBasicTaxonomy();
@@ -1586,6 +1844,115 @@ class TaxonomyStudentFlowTest extends TestCase
             ->assertJsonPath('mode', 'mentor_weak_topic')
             ->assertJsonPath('subject_id', $subject->id)
             ->assertJsonPath('topic_id', $masterA->id);
+    }
+
+    public function test_mentor_weak_topic_sessions_resume_until_finish_then_create_a_fresh_set(): void
+    {
+        [$exam, $subject, $masterA, $masterB, $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        $questions = collect(range(1, 12))
+            ->map(fn (int $index) => $this->createTaxonomyQuestion($categoryA1, 'Resume question '.$index, 'A', 'medium'));
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+            'preferred_language' => 'english',
+        ]);
+
+        $session = TaxonomyPracticeSession::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_exam_id' => $exam->id,
+            'taxonomy_subject_id' => $subject->id,
+            'taxonomy_master_topic_id' => $masterA->id,
+            'mode' => 'mentor_weak_topic',
+            'status' => 'in_progress',
+            'question_count' => 3,
+            'answered_count' => 1,
+            'correct_count' => 1,
+            'wrong_count' => 0,
+            'skipped_count' => 0,
+            'time_spent_seconds' => 32,
+            'timed' => false,
+            'started_at' => now()->subMinutes(15),
+            'meta' => [
+                'language' => 'english',
+                'mentor' => [
+                    'kind' => 'weakest_master_topic',
+                    'master_topic_id' => $masterA->id,
+                    'master_topic_name' => $masterA->name,
+                    'subject_name' => $subject->name,
+                ],
+            ],
+        ]);
+
+        $questions->take(3)->values()->each(function (TaxonomyQuestion $question, int $index) use ($session) {
+            TaxonomyPracticeSessionQuestion::query()->create([
+                'taxonomy_practice_session_id' => $session->id,
+                'taxonomy_question_id' => $question->id,
+                'selected_option_key' => $index === 0 ? 'A' : null,
+                'is_correct' => $index === 0 ? true : null,
+                'is_skipped' => false,
+                'time_spent_seconds' => $index === 0 ? 32 : 0,
+                'position' => $index + 1,
+            ]);
+        });
+
+        $payload = [
+            'exam_id' => $exam->id,
+            'subject_id' => $subject->id,
+            'topic_id' => $masterA->id,
+            'mode' => 'mentor_weak_topic',
+            'question_count' => 10,
+            'taxonomy_question_ids' => $questions->pluck('id')->all(),
+            'taxonomy_master_topic_ids' => [$masterA->id],
+            'language' => 'english',
+            'explanation_mode' => 'smart',
+            'mentor' => [
+                'kind' => 'weakest_master_topic',
+                'master_topic_id' => $masterA->id,
+                'master_topic_name' => $masterA->name,
+                'subject_name' => $subject->name,
+            ],
+        ];
+
+        $resumed = $this->actingAs($user)
+            ->postJson('/api/practice-sessions', $payload)
+            ->assertStatus(201);
+
+        $resumedQuestionIds = collect($resumed->json('session_questions'))->pluck('question_id')->all();
+
+        $this->assertSame($session->id, $resumed->json('id'));
+        $this->assertSame($questions->take(3)->pluck('id')->all(), $resumedQuestionIds);
+        $this->assertSame(
+            1,
+            TaxonomyPracticeSession::query()
+                ->where('user_id', $user->id)
+                ->where('mode', 'mentor_weak_topic')
+                ->count()
+        );
+
+        $this->postJson("/api/practice-sessions/{$session->id}/complete")
+            ->assertOk()
+            ->assertJsonPath('status', 'completed');
+
+        $fresh = $this->postJson('/api/practice-sessions', $payload)
+            ->assertStatus(201);
+
+        $this->assertNotSame($session->id, $fresh->json('id'));
+        $this->assertSame('in_progress', $fresh->json('status'));
+        $this->assertSame($subject->id, $fresh->json('subject_id'));
+        $this->assertSame($masterA->id, $fresh->json('topic_id'));
+        $this->assertCount(10, $fresh->json('session_questions'));
+        $this->assertSame(
+            2,
+            TaxonomyPracticeSession::query()
+                ->where('user_id', $user->id)
+                ->where('mode', 'mentor_weak_topic')
+                ->count()
+        );
     }
 
     public function test_hssc_group_d_mock_uses_five_options_with_explicit_not_attempted_and_blank_penalty_scoring(): void

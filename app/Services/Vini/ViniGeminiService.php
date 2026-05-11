@@ -110,17 +110,15 @@ class ViniGeminiService
 
     protected function extractStructuredResponse(string $rawText): array
     {
-        $fencedJson = $this->extractFencedJson($rawText);
-        if ($fencedJson !== null) {
-            $decoded = json_decode($fencedJson, true);
-            if (is_array($decoded)) {
-                return [$this->normalizeParsedPayload($decoded), false];
-            }
-        }
+        $candidates = array_values(array_unique(array_filter([
+            $this->extractFencedJson($rawText),
+            $this->extractAnyFencedBlock($rawText),
+            $this->balancedJsonObject($rawText),
+            trim($rawText),
+        ], fn ($value) => is_string($value) && trim($value) !== '')));
 
-        $json = $this->balancedJsonObject($rawText);
-        if ($json !== null) {
-            $decoded = json_decode($json, true);
+        foreach ($candidates as $candidate) {
+            $decoded = $this->decodeStructuredPayload($candidate);
             if (is_array($decoded)) {
                 return [$this->normalizeParsedPayload($decoded), false];
             }
@@ -128,7 +126,7 @@ class ViniGeminiService
 
         return [[
             'type' => 'final',
-            'message' => trim($rawText),
+            'message' => $this->extractMessageFromJsonLikeText($rawText) ?? $this->stripCodeFences($rawText),
             'confidence' => 'low',
             'needs_review' => true,
             'sources' => [],
@@ -139,6 +137,18 @@ class ViniGeminiService
     {
         $fenced = [];
         if (! preg_match('/```json\s*([\s\S]*?)\s*```/i', $rawText, $fenced)) {
+            return null;
+        }
+
+        $candidate = trim((string) ($fenced[1] ?? ''));
+
+        return $candidate !== '' ? $candidate : null;
+    }
+
+    protected function extractAnyFencedBlock(string $rawText): ?string
+    {
+        $fenced = [];
+        if (! preg_match('/```(?:[a-z0-9_-]+)?\s*([\s\S]*?)\s*```/i', $rawText, $fenced)) {
             return null;
         }
 
@@ -189,6 +199,35 @@ class ViniGeminiService
         }
 
         return null;
+    }
+
+    protected function decodeStructuredPayload(string $candidate): ?array
+    {
+        $decoded = json_decode(trim($candidate), true);
+
+        if (is_string($decoded)) {
+            $decoded = json_decode($decoded, true);
+        }
+
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        if (array_is_list($decoded)) {
+            $decoded = collect($decoded)->first(fn ($item) => is_array($item));
+            if (! is_array($decoded)) {
+                return null;
+            }
+        }
+
+        foreach (['response', 'data', 'result'] as $key) {
+            if (isset($decoded[$key]) && is_array($decoded[$key])) {
+                $decoded = $decoded[$key];
+                break;
+            }
+        }
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     protected function extractSources(array $payload, array $parsedSources = []): array
@@ -259,6 +298,65 @@ class ViniGeminiService
             $value = preg_replace('/(?<!\\\\)\\\\([A-Za-z]+)/', '\\\\$1', $value) ?? $value;
         });
 
-        return $payload;
+        $message = $payload['message']
+            ?? $payload['answer']
+            ?? $payload['text']
+            ?? data_get($payload, 'content.message')
+            ?? data_get($payload, 'content.text')
+            ?? '';
+
+        if (is_array($message)) {
+            $message = collect($message)
+                ->map(fn ($value) => is_scalar($value) ? (string) $value : '')
+                ->filter()
+                ->implode("\n");
+        }
+
+        $message = is_string($message) ? trim($message) : '';
+
+        if ($message !== '') {
+            $nested = $this->decodeStructuredPayload($message);
+            if (is_array($nested)) {
+                return $this->normalizeParsedPayload($nested + $payload);
+            }
+        }
+
+        return [
+            'type' => in_array(($payload['type'] ?? 'final'), ['final', 'clarification', 'off_topic'], true)
+                ? (string) $payload['type']
+                : 'final',
+            'message' => $message !== ''
+                ? $message
+                : ($this->extractMessageFromJsonLikeText((string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) ?? ''),
+            'confidence' => in_array(($payload['confidence'] ?? 'low'), ['high', 'medium', 'low'], true)
+                ? (string) $payload['confidence']
+                : 'low',
+            'needs_review' => (bool) ($payload['needs_review'] ?? false),
+            'sources' => is_array($payload['sources'] ?? null) ? $payload['sources'] : [],
+        ];
+    }
+
+    protected function stripCodeFences(string $text): string
+    {
+        $stripped = preg_replace('/```(?:[a-z0-9_-]+)?\s*([\s\S]*?)\s*```/i', '$1', trim($text));
+
+        return trim(is_string($stripped) ? $stripped : $text);
+    }
+
+    protected function extractMessageFromJsonLikeText(string $text): ?string
+    {
+        $messageMatch = [];
+        if (! preg_match('/"message"\s*:\s*"((?:\\\\.|[^"\\\\])*)"/s', $text, $messageMatch)) {
+            return null;
+        }
+
+        $decoded = json_decode('"'.$messageMatch[1].'"');
+        if (! is_string($decoded)) {
+            return null;
+        }
+
+        $decoded = trim($decoded);
+
+        return $decoded !== '' ? $decoded : null;
     }
 }

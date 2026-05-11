@@ -7,7 +7,7 @@
 
     @if ($errors->any())
         <div class="vertex-auth-status rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
-            Please check your sign-in details and try again.
+            {{ $errors->first('password') ?: $errors->first('email') }}
         </div>
     @endif
 

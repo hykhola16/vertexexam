@@ -16,11 +16,7 @@ use Illuminate\Support\Collection;
 
 class AnalyticsService
 {
-    protected const SUBJECT_READINESS_BASELINE = 45.0;
-
-    protected const SUBJECT_READINESS_MAX = 97.0;
-
-    protected const SUBJECT_READINESS_SHRINK = 4.0;
+    protected const SUBJECT_READINESS_MAX = 96.0;
 
     public function __construct(
         protected ExamCatalogBridgeService $examCatalogBridge,
@@ -763,10 +759,150 @@ class AnalyticsService
         $mockCount = $mockEvents->count();
         $answeredQuestions = $rows->count();
         $coveredTopics = (int) ($coverage['covered_topics'] ?? 0);
-        $evidenceScore = ($mockCount * 2.0) + min(2.5, $answeredQuestions / 60) + min(1.5, $coveredTopics / 5);
-        $shrinkWeight = $evidenceScore / ($evidenceScore + self::SUBJECT_READINESS_SHRINK);
-        $adjustedReadiness = self::SUBJECT_READINESS_BASELINE + (($rawReadiness - self::SUBJECT_READINESS_BASELINE) * $shrinkWeight);
-        $score = (int) round(max(25, min(self::SUBJECT_READINESS_MAX, $adjustedReadiness)));
+        $activeDays = (int) ($studyConsistency['active_days'] ?? 0);
+        $totalTopics = max(1, (int) ($coverage['total_topics'] ?? 1));
+        $coverageRatio = min(1, $coveredTopics / $totalTopics);
+        $studyRatio = min(1, $activeDays / max(1, (int) ($studyConsistency['window_days'] ?? 1)));
+        $hasAnyEvidence = $answeredQuestions > 0 || $mockCount > 0 || $coveredTopics > 0 || $activeDays > 0;
+
+        if (! $hasAnyEvidence) {
+            return [
+                'score' => 0,
+                'meta' => 'Starts at 0 until you build evidence in this subject.',
+                'breakdown' => [
+                    'mock_performance' => round($mockPerformance, 1),
+                    'mock_consistency' => round($mockConsistency, 1),
+                    'recent_accuracy' => round($recentAccuracy['score'], 1),
+                    'revision_retention' => round($revisionRetention['score'], 1),
+                    'coverage' => round($coverage['score'], 1),
+                    'study_consistency' => round($studyConsistency['score'], 1),
+                    'coverage_composite' => round($coverageComposite, 1),
+                    'evidence_factor' => 0.0,
+                    'hard_cap' => 0,
+                    'answered_questions' => $answeredQuestions,
+                    'mock_count' => $mockCount,
+                    'covered_topics' => $coveredTopics,
+                    'active_days' => $activeDays,
+                ],
+            ];
+        }
+
+        $questionEvidence = $this->interpolateScore($answeredQuestions, [
+            [0, 0.00],
+            [3, 0.04],
+            [8, 0.10],
+            [15, 0.18],
+            [30, 0.30],
+            [60, 0.46],
+            [120, 0.66],
+            [240, 0.85],
+            [400, 1.00],
+        ]);
+        $mockEvidence = $this->interpolateScore($mockCount, [
+            [0, 0.00],
+            [1, 0.14],
+            [2, 0.28],
+            [3, 0.42],
+            [5, 0.62],
+            [8, 0.82],
+            [12, 1.00],
+        ]);
+        $coverageEvidence = $this->interpolateScore($coverageRatio, [
+            [0.00, 0.00],
+            [0.10, 0.08],
+            [0.25, 0.18],
+            [0.40, 0.32],
+            [0.60, 0.52],
+            [0.80, 0.78],
+            [1.00, 1.00],
+        ]);
+        $studyEvidence = $this->interpolateScore($studyRatio, [
+            [0.00, 0.00],
+            [0.15, 0.08],
+            [0.35, 0.18],
+            [0.55, 0.32],
+            [0.75, 0.52],
+            [0.90, 0.72],
+            [1.00, 1.00],
+        ]);
+
+        $evidenceFactor = min(1.0, max(0.0,
+            ($questionEvidence * 0.42) +
+            ($mockEvidence * 0.32) +
+            ($coverageEvidence * 0.18) +
+            ($studyEvidence * 0.08)
+        ));
+
+        $questionCap = $this->interpolateScore($answeredQuestions, [
+            [0, 0],
+            [3, 6],
+            [8, 14],
+            [15, 22],
+            [30, 34],
+            [60, 48],
+            [120, 64],
+            [240, 78],
+            [400, 90],
+            [700, 96],
+        ]);
+        $mockCap = $this->interpolateScore($mockCount, [
+            [0, 22],
+            [1, 42],
+            [2, 56],
+            [3, 68],
+            [5, 80],
+            [8, 90],
+            [12, 96],
+        ]);
+        $coverageCap = $this->interpolateScore($coverageRatio, [
+            [0.00, 18],
+            [0.15, 26],
+            [0.35, 40],
+            [0.55, 58],
+            [0.75, 74],
+            [0.90, 88],
+            [1.00, 94],
+        ]);
+        $studyCap = $this->interpolateScore($studyRatio, [
+            [0.00, 12],
+            [0.20, 22],
+            [0.40, 36],
+            [0.60, 52],
+            [0.80, 70],
+            [1.00, 88],
+        ]);
+
+        $hardCap = min(
+            self::SUBJECT_READINESS_MAX,
+            ($questionCap * 0.40) + ($mockCap * 0.30) + ($coverageCap * 0.20) + ($studyCap * 0.10)
+        );
+
+        if ($mockCount === 0) {
+            $hardCap = min($hardCap, 60);
+        } elseif ($mockCount === 1) {
+            $hardCap = min($hardCap, 72);
+        }
+
+        if ($answeredQuestions < 8) {
+            $hardCap = min($hardCap, 18);
+        } elseif ($answeredQuestions < 20) {
+            $hardCap = min($hardCap, 32);
+        } elseif ($answeredQuestions < 40) {
+            $hardCap = min($hardCap, 48);
+        }
+
+        if ($coveredTopics <= 0) {
+            $hardCap = min($hardCap, 42);
+        } elseif ($coveredTopics === 1) {
+            $hardCap = min($hardCap, 55);
+        }
+
+        if ($activeDays <= 1 && $mockCount <= 1) {
+            $hardCap = min($hardCap, 38);
+        }
+
+        $adjustedReadiness = $rawReadiness * $evidenceFactor;
+        $score = (int) round(max(0, min(self::SUBJECT_READINESS_MAX, min($hardCap, $adjustedReadiness))));
         $meta = $mockCount > 0
             ? 'Built from submitted mocks, subject coverage, revision and recent study.'
             : 'Built from subject coverage, revision and recent study while mock evidence grows.';
@@ -782,7 +918,12 @@ class AnalyticsService
                 'coverage' => round($coverage['score'], 1),
                 'study_consistency' => round($studyConsistency['score'], 1),
                 'coverage_composite' => round($coverageComposite, 1),
-                'evidence' => round($evidenceScore, 2),
+                'evidence_factor' => round($evidenceFactor, 3),
+                'hard_cap' => round($hardCap, 1),
+                'answered_questions' => $answeredQuestions,
+                'mock_count' => $mockCount,
+                'covered_topics' => $coveredTopics,
+                'active_days' => $activeDays,
             ],
         ];
     }

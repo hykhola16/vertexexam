@@ -38,7 +38,7 @@
             <section class="w-full max-w-xl rounded-[32px] border border-white/10 bg-white/6 p-6 shadow-[0_30px_90px_rgba(15,23,42,0.45)] backdrop-blur-xl lg:p-8">
                 <div class="flex items-center gap-3">
                     @if ($logoUrl)
-                        <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-12 w-12 rounded-2xl object-cover">
+                        <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-12 w-12 rounded-2xl bg-white object-contain p-1">
                     @else
                         <span class="grid h-12 w-12 place-items-center rounded-2xl bg-white/10 text-lg font-black text-white">{{ strtoupper(substr($brandName, 0, 1)) }}</span>
                     @endif

@@ -14,7 +14,7 @@ function normalizeRealtimeConfig(config = {}) {
     host: String(config.host),
     wsPort: Number(config.ws_port || config.wss_port || 6001),
     wssPort: Number(config.wss_port || config.ws_port || 6001),
-    cluster: config.cluster ? String(config.cluster) : undefined,
+    cluster: config.cluster ? String(config.cluster) : 'mt1',
     forceTLS: Boolean(config.force_tls),
     authEndpoint: String(config.auth_endpoint || '/broadcasting/auth'),
     broadcaster: String(config.broadcaster || 'pusher'),

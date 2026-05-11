@@ -24,6 +24,7 @@ class PracticeService
             throw ValidationException::withMessages(['plan' => $guard['message']]);
         }
 
+        $mode = (string) ($payload['mode'] ?? 'mixed');
         $questionIds = collect($payload['taxonomy_question_ids'] ?? $payload['question_ids'] ?? [])
             ->map(fn ($id) => (int) $id)
             ->filter()
@@ -32,6 +33,36 @@ class PracticeService
             ->map(fn ($id) => (int) $id)
             ->filter()
             ->values();
+        $mentorWeakTopicMasterId = (int) ($payload['topic_id'] ?? $masterTopicIds->first() ?? 0);
+        $mentorWeakTopicSubjectId = (int) ($payload['subject_id'] ?? 0);
+
+        if ($mode === 'mentor_weak_topic' && $mentorWeakTopicMasterId > 0) {
+            $existingSession = TaxonomyPracticeSession::query()
+                ->where('user_id', $user->id)
+                ->where('mode', 'mentor_weak_topic')
+                ->where('status', 'in_progress')
+                ->where('taxonomy_master_topic_id', $mentorWeakTopicMasterId)
+                ->when($mentorWeakTopicSubjectId > 0, fn ($query) => $query->where('taxonomy_subject_id', $mentorWeakTopicSubjectId))
+                ->latest('started_at')
+                ->latest('id')
+                ->first();
+
+            if ($existingSession) {
+                return $this->serializeSession($existingSession->fresh());
+            }
+
+            $hasCompletedWeakTopicSession = TaxonomyPracticeSession::query()
+                ->where('user_id', $user->id)
+                ->where('mode', 'mentor_weak_topic')
+                ->where('status', 'completed')
+                ->where('taxonomy_master_topic_id', $mentorWeakTopicMasterId)
+                ->when($mentorWeakTopicSubjectId > 0, fn ($query) => $query->where('taxonomy_subject_id', $mentorWeakTopicSubjectId))
+                ->exists();
+
+            if ($hasCompletedWeakTopicSession) {
+                $questionIds = collect();
+            }
+        }
 
         $query = TaxonomyQuestion::query()
             ->with('categoryTopic.masterTopic.subject')
@@ -56,7 +87,7 @@ class PracticeService
             $query->where('difficulty', $difficulty);
         }
 
-        if (($payload['mode'] ?? null) === 'weak_subject') {
+        if ($mode === 'weak_subject') {
             $weakSubject = collect(app(AnalyticsService::class)->subjectPerformance($user))
                 ->filter(fn (array $subject) => (int) ($subject['attempts'] ?? 0) > 0)
                 ->sortBy('accuracy')
@@ -74,7 +105,7 @@ class PracticeService
         if (
             $questions->isEmpty()
             && $questionIds->isNotEmpty()
-            && (($payload['mode'] ?? null) === 'mentor_weak_topic')
+            && ($mode === 'mentor_weak_topic')
             && (! empty($payload['topic_id']) || $masterTopicIds->isNotEmpty())
         ) {
             $fallbackQuery = TaxonomyQuestion::query()
@@ -121,7 +152,7 @@ class PracticeService
             'taxonomy_exam_id' => (int) ($payload['exam_id'] ?? data_get($firstMaster, 'subject.taxonomy_exam_id') ?? 1),
             'taxonomy_subject_id' => $payload['subject_id'] ?? $firstMaster?->taxonomy_subject_id,
             'taxonomy_master_topic_id' => $payload['topic_id'] ?? null,
-            'mode' => $payload['mode'] ?? 'mixed',
+            'mode' => $mode,
             'difficulty' => $difficulty,
             'status' => 'in_progress',
             'question_count' => $questions->count(),

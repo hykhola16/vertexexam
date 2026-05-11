@@ -20,7 +20,7 @@
                     <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                         <div class="flex items-center gap-3">
                             @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                                <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-12 w-12 rounded-2xl object-cover">
+                                <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-12 w-12 rounded-2xl bg-white object-contain p-1">
                             @else
                                 <div class="brand-orb h-12 w-12 text-base font-bold">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                             @endif

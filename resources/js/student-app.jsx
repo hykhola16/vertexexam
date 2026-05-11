@@ -76,18 +76,24 @@ import {
     answerPractice,
     clearBootstrapCache,
     completePractice,
+    clearNotifications,
     createDoubt,
+    deleteNotification,
     deleteDoubt,
     deleteReply,
     createReply,
+    generateAiMock,
     loadMockAttempt,
     loadBootstrap,
+    loadNotifications,
     loadDoubtThread,
     loadDoubts,
     loadViniSync,
+    markAllNotificationsRead,
     pauseMock,
     registerMockViolation,
     resumeMock,
+    subscribeToUserNotifications,
     subscribeToViniResponses,
     startMock,
     startPractice,
@@ -147,6 +153,13 @@ const topicMockGroups = {};
 
 const pyqMockCards = [];
 const viniSessionStorageKey = 'vertexexam.vini.session_id';
+const defaultStudentBranding = {
+    website_name: 'Vertex Exam',
+    app_name: 'Vertex Exam',
+    website_logo_url: null,
+    app_logo_url: null,
+    favicon_url: null,
+};
 
 const mentorMiniCards = [];
 
@@ -321,6 +334,84 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
     };
 }
 
+function applyOptimisticPracticeAnswer(session, payload) {
+    if (!session?.session_questions?.length) {
+        return session;
+    }
+
+    const sessionQuestions = session.session_questions.map((sessionQuestion) => {
+        if (sessionQuestion.id !== payload.session_question_id) {
+            return sessionQuestion;
+        }
+
+        const hasSelection = Object.prototype.hasOwnProperty.call(payload, 'selected_option_id');
+        const hasSkip = Object.prototype.hasOwnProperty.call(payload, 'is_skipped');
+        const hasBookmark = Object.prototype.hasOwnProperty.call(payload, 'bookmark');
+        const hasTime = Object.prototype.hasOwnProperty.call(payload, 'time_spent_seconds');
+        const selectedOptionId = hasSelection ? payload.selected_option_id ?? null : sessionQuestion.selected_option_id;
+        const isSkipped = hasSkip ? Boolean(payload.is_skipped) : sessionQuestion.is_skipped;
+        const matchedOption = selectedOptionId === null
+            ? null
+            : sessionQuestion.question?.options?.find((option) => String(option.id) === String(selectedOptionId));
+        const isCorrect = isSkipped
+            ? null
+            : (selectedOptionId === null ? sessionQuestion.is_correct : Boolean(matchedOption?.is_correct));
+
+        return {
+            ...sessionQuestion,
+            selected_option_id: selectedOptionId,
+            is_skipped: isSkipped,
+            is_bookmarked: hasBookmark ? Boolean(payload.bookmark) : sessionQuestion.is_bookmarked,
+            time_spent_seconds: hasTime ? Number(payload.time_spent_seconds || 0) : sessionQuestion.time_spent_seconds,
+            is_correct: isCorrect,
+        };
+    });
+
+    const answeredCount = sessionQuestions.filter((item) => item.is_correct !== null).length;
+    const correctCount = sessionQuestions.filter((item) => item.is_correct === true).length;
+    const wrongCount = sessionQuestions.filter((item) => item.is_correct === false).length;
+    const skippedCount = sessionQuestions.filter((item) => item.is_skipped).length;
+
+    return {
+        ...session,
+        session_questions: sessionQuestions,
+        answered_count: answeredCount,
+        correct_count: correctCount,
+        wrong_count: wrongCount,
+        skipped_count: skippedCount,
+        time_spent_seconds: sessionQuestions.reduce((sum, item) => sum + Number(item.time_spent_seconds || 0), 0),
+    };
+}
+
+function mergePracticeSessionSnapshot(serverSession, currentSession) {
+    if (!serverSession?.session_questions?.length || !currentSession?.session_questions?.length) {
+        return serverSession;
+    }
+
+    const localQuestions = new Map(currentSession.session_questions.map((item) => [item.id, item]));
+
+    return {
+        ...serverSession,
+        session_questions: serverSession.session_questions.map((item) => {
+            const local = localQuestions.get(item.id);
+
+            return local ? {
+                ...item,
+                selected_option_id: local.selected_option_id,
+                is_skipped: local.is_skipped,
+                is_bookmarked: local.is_bookmarked,
+                time_spent_seconds: local.time_spent_seconds,
+                is_correct: local.is_correct,
+            } : item;
+        }),
+        answered_count: currentSession.answered_count ?? serverSession.answered_count,
+        correct_count: currentSession.correct_count ?? serverSession.correct_count,
+        wrong_count: currentSession.wrong_count ?? serverSession.wrong_count,
+        skipped_count: currentSession.skipped_count ?? serverSession.skipped_count,
+        time_spent_seconds: currentSession.time_spent_seconds ?? serverSession.time_spent_seconds,
+    };
+}
+
 function appendClientAssetVersion(url, version = Date.now()) {
     if (!url) {
         return '';
@@ -330,13 +421,103 @@ function appendClientAssetVersion(url, version = Date.now()) {
     return `${url}${separator}refresh=${version}`;
 }
 
+function normalizeNotificationItem(notification = {}) {
+    return {
+        id: notification?.id,
+        title: notification?.title || 'Notification',
+        body: notification?.body || '',
+        type: notification?.type || 'info',
+        action_url: notification?.action_url || '',
+        is_read: Boolean(notification?.is_read),
+        published_at: notification?.published_at || null,
+    };
+}
+
+function normalizeNotificationFeed(items = []) {
+    return Array.isArray(items)
+        ? items
+            .map((item) => normalizeNotificationItem(item))
+            .filter((item) => item.id !== undefined && item.id !== null)
+        : [];
+}
+
+function mergeNotificationFeed(current = [], incoming = []) {
+    const merged = new Map();
+
+    [...incoming, ...current].forEach((item) => {
+        const normalized = normalizeNotificationItem(item);
+        if (normalized.id === undefined || normalized.id === null) {
+            return;
+        }
+
+        merged.set(String(normalized.id), normalized);
+    });
+
+    return Array.from(merged.values()).sort((left, right) => {
+        const leftTime = left.published_at ? new Date(left.published_at).getTime() : 0;
+        const rightTime = right.published_at ? new Date(right.published_at).getTime() : 0;
+        if (leftTime !== rightTime) {
+            return rightTime - leftTime;
+        }
+
+        return Number(right.id || 0) - Number(left.id || 0);
+    });
+}
+
+function countUnreadNotifications(items = []) {
+    return normalizeNotificationFeed(items).filter((item) => !item.is_read).length;
+}
+
+function getStudentBrandingSeed() {
+    if (typeof window === 'undefined') {
+        return defaultStudentBranding;
+    }
+
+    return {
+        ...defaultStudentBranding,
+        ...(window.__VERTEX_STUDENT_BRANDING__ || {}),
+    };
+}
+
+function StudentBootstrapLoader({ branding = defaultStudentBranding }) {
+    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || branding?.favicon_url || null;
+    const brandName = `${branding?.website_name || branding?.app_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
+
+    return (
+        <div className="student-shell">
+            <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-6 py-10">
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(124,58,237,0.22),transparent_30%),linear-gradient(180deg,#040814_0%,#0b1120_52%,#111827_100%)]" />
+                <div className="absolute left-1/2 top-[22%] h-48 w-48 -translate-x-1/2 rounded-full bg-violet-500/20 blur-3xl" />
+                <div className="relative z-10 flex w-full max-w-sm flex-col items-center text-center">
+                    <h1 className="max-w-[16rem] text-[2rem] font-semibold leading-tight text-white">
+                        Your Personal AI Teacher is Loading
+                    </h1>
+                    <div className="mt-6 h-5 w-5 animate-spin rounded-full border-2 border-white/15 border-t-violet-300" />
+                    <div className="mt-9 flex flex-col items-center">
+                        {logoUrl ? (
+                            <img src={logoUrl} alt={`${brandName} logo`} className="h-24 w-24 rounded-[28px] bg-white object-contain p-1 shadow-[0_16px_50px_rgba(76,29,149,0.35)]" />
+                        ) : (
+                            <div className="flex h-24 w-24 items-center justify-center rounded-[28px] bg-white/10 text-3xl font-bold text-white shadow-[0_16px_50px_rgba(76,29,149,0.35)]">
+                                {brandName.slice(0, 1).toUpperCase()}
+                            </div>
+                        )}
+                        <p className="mt-4 text-base font-semibold uppercase tracking-[0.16em] text-white/92">{brandName}</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 function StudentApp() {
+    const brandingSeed = useMemo(() => getStudentBrandingSeed(), []);
     const [bootstrap, setBootstrap] = useState(null);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState('');
     const [practiceSession, setPracticeSession] = useState(null);
     const [mockAttempt, setMockAttempt] = useState(null);
     const [mockSubmittedView, setMockSubmittedView] = useState('result');
+    const practiceSessionRef = useRef(null);
     const mockAttemptRef = useRef(null);
     const mockSaveQueueRef = useRef(Promise.resolve());
     const [theme, setTheme] = useState(() => {
@@ -352,6 +533,10 @@ function StudentApp() {
         document.documentElement.setAttribute('data-theme', theme);
         document.body.setAttribute('data-theme', theme);
     }, [theme]);
+
+    useEffect(() => {
+        practiceSessionRef.current = practiceSession;
+    }, [practiceSession]);
 
     useEffect(() => {
         mockAttemptRef.current = mockAttempt;
@@ -449,19 +634,7 @@ function StudentApp() {
     };
 
     if (!bootstrap) {
-        return (
-            <div className="student-shell">
-                <div className="mx-auto flex min-h-screen max-w-md items-center justify-center px-6">
-                    <div className="glass-panel w-full rounded-[32px] p-8 text-center">
-                        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-500/20 text-orange-300">
-                            <Sparkles className="h-7 w-7" />
-                        </div>
-                        <h1 className="text-2xl font-semibold text-white">Loading Vertex Exam</h1>
-                        <p className="mt-2 text-sm text-slate-300">Building your AI study cockpit and syncing your latest prep signals.</p>
-                    </div>
-                </div>
-            </div>
-        );
+        return <StudentBootstrapLoader branding={brandingSeed} />;
     }
 
     return (
@@ -631,6 +804,30 @@ function useCommunityStore(setNotice) {
             existingImageUrl: reply.imageUrl || '',
             removeImage: false,
         });
+    };
+
+    const handlePracticeAnswer = async (payload) => {
+        const previousSession = practiceSessionRef.current;
+        const sessionId = previousSession?.id;
+
+        if (! sessionId) {
+            return previousSession;
+        }
+
+        setBusy(true);
+        setPracticeSession((current) => current?.id === sessionId ? applyOptimisticPracticeAnswer(current, payload) : current);
+
+        try {
+            const syncedSession = await answerPractice(sessionId, payload);
+            setPracticeSession((current) => current?.id === sessionId ? mergePracticeSessionSnapshot(syncedSession, current) : current);
+            return syncedSession;
+        } catch (error) {
+            setPracticeSession((current) => current?.id === sessionId ? previousSession : current);
+            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.questions?.[0] || 'Practice answer could not be saved.');
+            throw error;
+        } finally {
+            setBusy(false);
+        }
     };
 
     const cancelReplyEdit = () => {
@@ -1243,12 +1440,21 @@ function AppScaffold(props) {
     const [viniSending, setViniSending] = useState(false);
     const [viniMessages, setViniMessages] = useState([]);
     const [viniSessionId, setViniSessionId] = useState(() => localStorage.getItem(viniSessionStorageKey) || generateViniSessionId());
+    const [notificationsVisible, setNotificationsVisible] = useState(false);
+    const [notificationFeed, setNotificationFeed] = useState(() => normalizeNotificationFeed(bootstrap.notifications || []));
+    const [notificationUnreadCount, setNotificationUnreadCount] = useState(() => Number(bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || [])));
     const viniRealtimeBufferRef = useRef(new Map());
     const viniRealtimeWaitersRef = useRef(new Map());
+    const notificationPollTimerRef = useRef(null);
 
     useEffect(() => {
         localStorage.setItem(viniSessionStorageKey, viniSessionId);
     }, [viniSessionId]);
+
+    useEffect(() => {
+        setNotificationFeed(normalizeNotificationFeed(bootstrap.notifications || []));
+        setNotificationUnreadCount(Number(bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || [])));
+    }, [bootstrap.notifications, bootstrap.notifications_meta?.unread_count]);
 
     useEffect(() => () => {
         viniRealtimeWaitersRef.current.forEach((waiter) => {
@@ -1257,7 +1463,101 @@ function AppScaffold(props) {
         });
         viniRealtimeWaitersRef.current.clear();
         viniRealtimeBufferRef.current.clear();
+        if (notificationPollTimerRef.current) {
+            window.clearInterval(notificationPollTimerRef.current);
+        }
     }, []);
+
+    const applyNotificationSnapshot = (payload = {}) => {
+        const notifications = normalizeNotificationFeed(payload.notifications || []);
+        setNotificationFeed(notifications);
+        setNotificationUnreadCount(Number(payload.meta?.unread_count ?? countUnreadNotifications(notifications)));
+    };
+
+    const refreshNotifications = async () => {
+        const data = await loadNotifications();
+        applyNotificationSnapshot(data || {});
+        return data;
+    };
+
+    const openNotifications = async () => {
+        setNotificationsVisible(true);
+
+        try {
+            await refreshNotifications();
+        } catch (error) {
+            setNotice(error?.response?.data?.message || error.message || 'Notifications could not be loaded.');
+        }
+    };
+
+    const closeNotifications = () => setNotificationsVisible(false);
+
+    const markNotificationsRead = async () => {
+        if (notificationUnreadCount <= 0) {
+            return;
+        }
+
+        setNotificationFeed((current) => current.map((item) => ({ ...item, is_read: true })));
+        setNotificationUnreadCount(0);
+
+        try {
+            await markAllNotificationsRead();
+        } catch {
+            refreshNotifications().catch(() => null);
+        }
+    };
+
+    const handleDeleteNotification = async (notification) => {
+        if (!notification?.id) {
+            return;
+        }
+
+        const wasUnread = !notification.is_read;
+        setNotificationFeed((current) => current.filter((item) => String(item.id) !== String(notification.id)));
+        setNotificationUnreadCount((current) => Math.max(0, current - (wasUnread ? 1 : 0)));
+
+        try {
+            const response = await deleteNotification(notification.id);
+            if (response?.meta?.unread_count !== undefined) {
+                setNotificationUnreadCount(Number(response.meta.unread_count || 0));
+            }
+        } catch (error) {
+            refreshNotifications().catch(() => null);
+            setNotice(error?.response?.data?.message || error.message || 'Notification could not be removed.');
+        }
+    };
+
+    const handleClearNotifications = async () => {
+        const previousFeed = notificationFeed;
+        const previousUnreadCount = notificationUnreadCount;
+
+        setNotificationFeed([]);
+        setNotificationUnreadCount(0);
+
+        try {
+            await clearNotifications();
+        } catch (error) {
+            setNotificationFeed(previousFeed);
+            setNotificationUnreadCount(previousUnreadCount);
+            setNotice(error?.response?.data?.message || error.message || 'Notifications could not be cleared.');
+        }
+    };
+
+    const handleOpenNotificationItem = (notification) => {
+        const actionUrl = `${notification?.action_url || ''}`.trim();
+        closeNotifications();
+
+        if (!actionUrl) {
+            return;
+        }
+
+        if (/^https?:\/\//i.test(actionUrl)) {
+            window.open(actionUrl, '_blank', 'noopener,noreferrer');
+            return;
+        }
+
+        window.location.assign(actionUrl.startsWith('/') ? actionUrl : `/app/${actionUrl.replace(/^\/+/, '')}`);
+    };
 
     const waitForViniRealtimeResponse = ({ requestId, timeoutMs = 12000 }) => {
         if (!requestId) {
@@ -1350,6 +1650,59 @@ function AppScaffold(props) {
             onResponse: handleViniRealtimeResponse,
         });
     }, [bootstrap, viniOpen, viniSessionId]);
+
+    useEffect(() => {
+        if (!bootstrap?.user?.id) {
+            return undefined;
+        }
+
+        return subscribeToUserNotifications({
+            realtimeConfig: bootstrap?.platform?.realtime?.vini,
+            userId: bootstrap.user.id,
+            onNotification: (notification) => {
+                const normalized = {
+                    ...normalizeNotificationItem(notification),
+                    is_read: notificationsVisible ? true : Boolean(notification?.is_read),
+                };
+                setNotificationFeed((current) => mergeNotificationFeed(current, [normalized]));
+
+                if (!notificationsVisible && !normalized.is_read) {
+                    setNotificationUnreadCount((current) => current + 1);
+                } else if (notificationsVisible) {
+                    setNotificationUnreadCount(0);
+                    markAllNotificationsRead().catch(() => refreshNotifications().catch(() => null));
+                }
+            },
+        });
+    }, [bootstrap?.platform?.realtime?.vini, bootstrap?.user?.id, notificationsVisible]);
+
+    useEffect(() => {
+        if (notificationsVisible) {
+            markNotificationsRead().catch(() => null);
+        }
+    }, [notificationsVisible]);
+
+    useEffect(() => {
+        if (notificationPollTimerRef.current) {
+            window.clearInterval(notificationPollTimerRef.current);
+            notificationPollTimerRef.current = null;
+        }
+
+        notificationPollTimerRef.current = window.setInterval(() => {
+            if (document.hidden) {
+                return;
+            }
+
+            refreshNotifications().catch(() => null);
+        }, 15000);
+
+        return () => {
+            if (notificationPollTimerRef.current) {
+                window.clearInterval(notificationPollTimerRef.current);
+                notificationPollTimerRef.current = null;
+            }
+        };
+    }, []);
 
     useEffect(() => {
         const themeColorTag = document.querySelector('meta[name="theme-color"]');
@@ -1569,6 +1922,8 @@ function AppScaffold(props) {
                             onToggleTheme={onToggleTheme}
                             onShowNotice={setNotice}
                             onOpenVini={() => setViniOpen(true)}
+                            onOpenNotifications={openNotifications}
+                            notificationUnreadCount={notificationUnreadCount}
                         />
                     } />
                     <Route path="/practice" element={
@@ -1582,6 +1937,8 @@ function AppScaffold(props) {
                             onOpenUpgrade={(notice) => openUpgradePortal(notice)}
                             onOpenVini={() => setViniOpen(true)}
                             onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
+                            onOpenNotifications={openNotifications}
+                            notificationUnreadCount={notificationUnreadCount}
                         />
                     } />
                     <Route path="/mock" element={
@@ -1611,6 +1968,13 @@ function AppScaffold(props) {
                                     action_type: 'mock',
                                 });
                             }}
+                            onGenerateAiMock={() => onAction(async () => {
+                                const response = await generateAiMock();
+                                await refreshBootstrap(true);
+                                setNotice(response?.message || 'AI mock generated successfully.');
+                            })}
+                            onOpenNotifications={openNotifications}
+                            notificationUnreadCount={notificationUnreadCount}
                         />
                     } />
                     <Route path="/revision" element={
@@ -1625,8 +1989,8 @@ function AppScaffold(props) {
                             })))}
                         />
                     } />
-                    <Route path="/community" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} />} />
-                    <Route path="/progress" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} />} />
+                    <Route path="/community" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} onOpenNotifications={openNotifications} notificationUnreadCount={notificationUnreadCount} />} />
+                    <Route path="/progress" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} onOpenNotifications={openNotifications} notificationUnreadCount={notificationUnreadCount} />} />
                     <Route path="/profile" element={
                         <ProfilePage
                             bootstrap={bootstrap}
@@ -1677,6 +2041,8 @@ function AppScaffold(props) {
                                 await logoutStudent();
                                 window.location.href = '/';
                             }}
+                            onOpenNotifications={openNotifications}
+                            notificationUnreadCount={notificationUnreadCount}
                         />
                     } />
                 </Routes>
@@ -1719,13 +2085,23 @@ function AppScaffold(props) {
                 />
             )}
 
+            <NotificationsSheetWeb
+                visible={notificationsVisible}
+                notifications={notificationFeed}
+                unreadCount={notificationUnreadCount}
+                onClose={closeNotifications}
+                onOpenItem={handleOpenNotificationItem}
+                onDeleteItem={handleDeleteNotification}
+                onClearAll={handleClearNotifications}
+            />
+
             {practiceSession && (
                 <PracticePlayer
                     session={practiceSession}
                     busy={busy}
                     theme={theme}
                     onClose={() => setPracticeSession(null)}
-                    onAnswer={(payload) => onAction(async () => setPracticeSession(await answerPractice(practiceSession.id, payload)))}
+                    onAnswer={handlePracticeAnswer}
                     onComplete={() => onAction(async () => {
                         await completePractice(practiceSession.id);
                         setPracticeSession(null);
@@ -2101,7 +2477,160 @@ function HomePageLegacy({ bootstrap, navigate, theme, onToggleTheme }) {
     );
 }
 
-function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStartPractice, onStartMockId, theme = 'light', onToggleTheme, onShowNotice, onOpenVini }) {
+function notificationToneStyles(type = 'info') {
+    const normalized = `${type || 'info'}`.toLowerCase();
+
+    if (normalized === 'success') {
+        return {
+            iconBg: '#dcfce7',
+            iconColor: '#16a34a',
+            labelBg: '#dcfce7',
+            labelColor: '#166534',
+        };
+    }
+
+    if (normalized === 'warning') {
+        return {
+            iconBg: '#fef3c7',
+            iconColor: '#d97706',
+            labelBg: '#fef3c7',
+            labelColor: '#92400e',
+        };
+    }
+
+    if (normalized === 'error') {
+        return {
+            iconBg: '#fee2e2',
+            iconColor: '#dc2626',
+            labelBg: '#fee2e2',
+            labelColor: '#991b1b',
+        };
+    }
+
+    return {
+        iconBg: '#dbeafe',
+        iconColor: '#2563eb',
+        labelBg: '#dbeafe',
+        labelColor: '#1d4ed8',
+    };
+}
+
+function NotificationsSheetWeb({ visible, notifications, unreadCount, onClose, onOpenItem, onDeleteItem, onClearAll }) {
+    if (!visible) {
+        return null;
+    }
+
+    return (
+        <div className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/55 px-4 py-4 backdrop-blur-sm" onClick={onClose}>
+            <div
+                className="w-full max-w-lg rounded-[28px] border bg-white shadow-[0_28px_80px_rgba(15,23,42,0.28)]"
+                style={{ borderColor: '#dbe4f0' }}
+                onClick={(event) => event.stopPropagation()}
+            >
+                <div className="flex items-start justify-between gap-4 border-b px-5 py-4" style={{ borderColor: '#e2e8f0' }}>
+                    <div>
+                        <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#2563eb]">Notification Center</p>
+                        <h2 className="mt-1 text-[22px] font-bold text-[#0f172a]">Notifications</h2>
+                        <p className="mt-1 text-sm text-[#64748b]">
+                            {unreadCount > 0 ? `${unreadCount} new update${unreadCount === 1 ? '' : 's'}` : 'You are all caught up.'}
+                        </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        {notifications.length > 0 ? (
+                            <button
+                                type="button"
+                                onClick={onClearAll}
+                                className="rounded-full border px-3 py-1.5 text-xs font-semibold text-[#1e293b] transition duration-150 hover:bg-[#f8fafc]"
+                                style={{ borderColor: '#dbe4f0' }}
+                            >
+                                Clear Notifications
+                            </button>
+                        ) : null}
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border text-[#1e293b] transition duration-150 hover:bg-[#f8fafc]"
+                            style={{ borderColor: '#dbe4f0' }}
+                            aria-label="Close notifications"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+                </div>
+
+                <div className="max-h-[72vh] space-y-3 overflow-y-auto px-5 py-4">
+                    {!notifications.length ? (
+                        <div className="rounded-[22px] border border-dashed border-[#dbe4f0] bg-[#f8fafc] px-5 py-6">
+                            <p className="text-sm font-semibold text-[#0f172a]">No notifications yet.</p>
+                            <p className="mt-1 text-sm text-[#64748b]">Admin announcements and in-app updates will appear here.</p>
+                        </div>
+                    ) : notifications.map((item) => {
+                        const tone = notificationToneStyles(item.type);
+                        const hasAction = `${item?.action_url || ''}`.trim() !== '';
+
+                        return (
+                            <div
+                                key={String(item.id)}
+                                className="rounded-[22px] border bg-[#f8fafc] p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]"
+                                style={{ borderColor: item.is_read ? '#dbe4f0' : '#bfdbfe' }}
+                            >
+                                <div className="flex items-start gap-3">
+                                    <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl" style={{ background: tone.iconBg, color: tone.iconColor }}>
+                                        <Bell className="h-4.5 w-4.5" />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-2">
+                                                    <p className="truncate text-sm font-bold text-[#0f172a]">{item.title}</p>
+                                                    {!item.is_read ? <span className="h-2 w-2 shrink-0 rounded-full bg-[#ef4444]" /> : null}
+                                                </div>
+                                                <p className="mt-1 text-sm leading-6 text-[#475569]">{item.body || 'No details available for this update.'}</p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    onDeleteItem(item);
+                                                }}
+                                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-600 transition duration-150 hover:bg-red-100"
+                                                aria-label="Delete notification"
+                                            >
+                                                <X className="h-3.5 w-3.5" />
+                                            </button>
+                                        </div>
+
+                                        <div className="mt-3 flex items-center justify-between gap-3">
+                                            <span className="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.18em]" style={{ background: tone.labelBg, color: tone.labelColor }}>
+                                                {labelize(item.type || 'info')}
+                                            </span>
+                                            <span className="text-xs font-medium text-[#64748b]">
+                                                {item.published_at ? formatRelativeTime(item.published_at) : 'Recently'}
+                                            </span>
+                                        </div>
+
+                                        {hasAction ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => onOpenItem(item)}
+                                                className="mt-3 inline-flex items-center gap-2 rounded-full border border-[#dbe4f0] bg-white px-3 py-1.5 text-xs font-semibold text-[#1d4ed8] transition duration-150 hover:bg-[#eff6ff]"
+                                            >
+                                                Open
+                                                <ArrowRight className="h-3.5 w-3.5" />
+                                            </button>
+                                        ) : null}
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStartPractice, onStartMockId, theme = 'light', onToggleTheme, onShowNotice, onOpenVini, onOpenNotifications, notificationUnreadCount = 0 }) {
     const [bannerIndex, setBannerIndex] = useState(0);
     const [bannerPaused, setBannerPaused] = useState(false);
     const homeUi = bootstrap.ui?.home || {};
@@ -2131,7 +2660,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
     const selectedExamName = bootstrap.user?.selected_exam || catalog.exam_name || catalog.exams?.[0]?.name || recommendation.title || 'Active Exam';
     const subjectCount = Number(catalog.subjects?.length || homeUi.subject_count || 0);
-    const unreadCount = bootstrap.notifications?.length ?? 0;
+    const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const ThemeIcon = theme === 'light' ? Moon : Sun;
     const homeAccuracy = Math.round(Number(overview.accuracy || 0));
     const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
@@ -2161,7 +2690,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const coachPayload = resolveCoach(bootstrap)?.primary_cta?.payload || recommendation.payload || {};
     const trendLabel = performanceTrend?.label || performanceTrend?.status || performanceTrend?.direction || readiness.band || 'Building';
     const focusLabel = recommendation.topic || recommendation.action_label || coachHeadline || 'Next Weak Area';
-    const displayHomeBanners = [{
+    const fallbackHomeBanners = [{
         id: freeModeEnabled ? 'free-home-banner' : 'primary-home-banner',
         eyebrow: 'Active Exam',
         title: selectedExamName,
@@ -2174,6 +2703,9 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         focus_value: recommendation.topic || recommendation.action_label || focusLabel,
         trend_value: trendLabel,
     }];
+    const displayHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
+        ? homeUi.banners
+        : fallbackHomeBanners;
     const derivedCategories = [];
 
     if (selectedExamName) {
@@ -2335,6 +2867,11 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     };
 
     const handleBannerPress = (banner) => {
+        if (banner?.action_type === 'notifications') {
+            onOpenNotifications?.();
+            return;
+        }
+
         if (banner?.action_type === 'practice_resume' && banner?.payload?.session_id) {
             onCoachAction?.(banner.action_type, banner.payload);
             return;
@@ -2467,7 +3004,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                             type="button"
                             className="ve-home-header__action"
                             aria-label="Notifications"
-                            onClick={() => onShowNotice?.(unreadCount > 0 ? `${unreadCount} new notifications` : 'No new notifications yet')}
+                            onClick={() => onOpenNotifications?.()}
                         >
                             <Bell className="h-5 w-5" />
                             {unreadCount > 0 ? (
@@ -2507,7 +3044,15 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                     const heroTrendValue = banner.trend_value || banner.trend || trendLabel;
 
                                     return (
-                                        <article key={banner.id || `${heroTitle}-${index}`} className="ve-home-hero-card">
+                                        <article
+                                            key={banner.id || `${heroTitle}-${index}`}
+                                            className="ve-home-hero-card"
+                                            style={banner.image_url ? {
+                                                backgroundImage: `linear-gradient(135deg, rgba(15,23,42,0.78), rgba(76,29,149,0.62)), url(${banner.image_url})`,
+                                                backgroundSize: 'cover',
+                                                backgroundPosition: 'center',
+                                            } : undefined}
+                                        >
                                             <div className="ve-home-hero-card__copy">
                                                 <p className="ve-home-hero-card__eyebrow">{banner.eyebrow || 'Active Exam'}</p>
                                                 <h2 className="ve-home-hero-card__title">{heroTitle}</h2>
@@ -2717,7 +3262,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     );
 }
 
-function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgrade, onOpenVini, onToggleTheme, theme = 'light' }) {
+function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgrade, onOpenVini, onToggleTheme, theme = 'light', onOpenNotifications, notificationUnreadCount = 0 }) {
     const recommendation = bootstrap.recommendation || {};
     const overview = bootstrap.overview || {};
     const mentorUi = bootstrap.ui?.mentor || {};
@@ -2740,7 +3285,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
-    const unreadCount = bootstrap.notifications?.length ?? 0;
+    const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const ThemeIcon = theme === 'light' ? Moon : Sun;
 
     const discoveryCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('new coverage')) || {};
@@ -2805,6 +3350,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
             reason: heroFocusText,
             payload: heroPayload,
         }];
+    const mentorResumeHeroIndex = findResumeHeroCardIndex(mentorHeroCards);
     const mentorQuickStats = [
         { id: 'progress', icon: Target, value: `${heroProgress}%`, label: 'Overall Progress', tone: 'green' },
         { id: 'readiness', icon: TrendingUp, value: `${Math.round(Number(bootstrap.readiness?.score || 0))}%`, label: 'Readiness Score', tone: 'blue' },
@@ -2858,12 +3404,12 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     };
 
     useEffect(() => {
-        setMentorHeroIndex(0);
+        setMentorHeroIndex(mentorResumeHeroIndex >= 0 ? mentorResumeHeroIndex : 0);
         setMentorHeroPaused(false);
-    }, [mentorHeroCards.length]);
+    }, [mentorHeroCards.length, mentorResumeHeroIndex]);
 
     useEffect(() => {
-        if (mentorHeroCards.length <= 1 || mentorHeroPaused) {
+        if (mentorHeroCards.length <= 1 || mentorHeroPaused || mentorResumeHeroIndex >= 0) {
             return undefined;
         }
 
@@ -2872,7 +3418,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
         }, 3400);
 
         return () => window.clearInterval(timer);
-    }, [mentorHeroCards.length, mentorHeroPaused]);
+    }, [mentorHeroCards.length, mentorHeroPaused, mentorResumeHeroIndex]);
 
     if (selectedSubjectDetail) {
         return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} branding={branding} />;
@@ -2998,7 +3544,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                             <button type="button" onClick={onToggleTheme} className="ve-mentor-header__action" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}>
                                 <ThemeIcon className="h-5 w-5" />
                             </button>
-                            <button type="button" onClick={() => onOpenUpgrade?.('Notifications are managed from your profile area.') } className="ve-mentor-header__action ve-mentor-header__action--desktop relative" aria-label="Notifications">
+                            <button type="button" onClick={() => onOpenNotifications?.()} className="ve-mentor-header__action ve-mentor-header__action--desktop relative" aria-label="Notifications">
                                 <Bell className="h-5 w-5" />
                                 {unreadCount > 0 ? <span className="ve-mentor-header__dot">{Math.min(99, unreadCount)}</span> : null}
                             </button>
@@ -3037,6 +3583,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                             const cardProgress = Math.max(0, Math.min(100, Number(card?.progress ?? heroProgress ?? 0)));
                                             const cardPayload = card?.payload || null;
                                             const cardReason = card?.reason || heroFocusText;
+                                            const cardCta = `${card?.progress_state || card?.state || ''}` === 'in_progress_session' ? 'Resume Practice' : 'Start Practice';
 
                                             return (
                                                 <div
@@ -3092,7 +3639,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                                             disabled={busy || !cardPayload}
                                                             onClick={() => openMentorAction(cardPayload, 'No guided practice is available right now.')}
                                                         >
-                                                            Start Practice
+                                                            {cardCta}
                                                             <ArrowRight className="h-4 w-4" />
                                                         </button>
                                                     </section>
@@ -3674,7 +4221,8 @@ function buildSubjectMentorHeroCards(detail = {}) {
             progressValue: cardProgress,
             progressDisplay: card?.progress_display || `${cardProgress}%`,
             progressCaption: card?.progress_caption || 'Start your recovery',
-            cta: 'Start Practice',
+            progressState: card?.progress_state || card?.state || 'identified',
+            cta: (card?.progress_state || card?.state) === 'in_progress_session' ? 'Resume Practice' : 'Start Practice',
             payload: card?.payload || null,
         };
     });
@@ -3745,6 +4293,10 @@ function buildSubjectMentorHeroCards(detail = {}) {
     return cards.length ? cards : [{ id: 'fallback', eyebrow: 'AI Recommended', ...primary }];
 }
 
+function findResumeHeroCardIndex(cards = []) {
+    return cards.findIndex((card) => `${card?.progressState || card?.progress_state || card?.state || ''}` === 'in_progress_session');
+}
+
 function mentorSubjectVisual(title) {
     const normalized = String(title || '').toLowerCase();
 
@@ -3806,13 +4358,15 @@ function mentorSubjectVisual(title) {
 }
 
 function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null }) {
-    const progressOffset = 226.08 - ((detail.readiness || 58) / 100) * 226.08;
+    const readinessValue = Math.max(0, Math.min(100, Number(detail?.readiness ?? 0)));
+    const progressOffset = 226.08 - (readinessValue / 100) * 226.08;
     const TrendIcon = detail.trendDirection === 'down'
         ? TrendingDown
         : detail.trendDirection === 'flat'
             ? Activity
             : TrendingUp;
     const subjectHeroCards = buildSubjectMentorHeroCards(detail);
+    const subjectResumeHeroIndex = findResumeHeroCardIndex(subjectHeroCards);
     const [subjectHeroIndex, setSubjectHeroIndex] = useState(0);
     const [subjectHeroPaused, setSubjectHeroPaused] = useState(false);
     const improvementMeta = detail.improvement_payload?.smart_practice || {};
@@ -3823,12 +4377,12 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
     const improvementCta = improvementMeta?.cta || 'Start Practice';
 
     useEffect(() => {
-        setSubjectHeroIndex(0);
+        setSubjectHeroIndex(subjectResumeHeroIndex >= 0 ? subjectResumeHeroIndex : 0);
         setSubjectHeroPaused(false);
-    }, [subjectHeroCards.length, detail?.title]);
+    }, [subjectHeroCards.length, detail?.title, subjectResumeHeroIndex]);
 
     useEffect(() => {
-        if (subjectHeroCards.length <= 1 || subjectHeroPaused) {
+        if (subjectHeroCards.length <= 1 || subjectHeroPaused || subjectResumeHeroIndex >= 0) {
             return undefined;
         }
 
@@ -3837,7 +4391,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
         }, 3400);
 
         return () => window.clearInterval(timer);
-    }, [subjectHeroCards.length, subjectHeroPaused]);
+    }, [subjectHeroCards.length, subjectHeroPaused, subjectResumeHeroIndex]);
 
     return (
         <div className="subject-mentor">
@@ -3863,7 +4417,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                                 <circle className="subject-mentor__ring-track" cx="48" cy="48" r="36" />
                                 <circle className="subject-mentor__ring-fill" cx="48" cy="48" r="36" strokeDasharray="226.08" strokeDashoffset={progressOffset} />
                             </svg>
-                            <div className="subject-mentor__ring-label">{detail.readiness}%</div>
+                            <div className="subject-mentor__ring-label">{readinessValue}%</div>
                         </div>
                         <div className="subject-mentor__insight-copy">
                             <p className="subject-mentor__subject-name">{detail.title}</p>
@@ -4357,7 +4911,7 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
     );
 }
 
-function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onOpenUpgrade, onReattemptMock }) {
+function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onOpenUpgrade, onReattemptMock, onGenerateAiMock, onOpenNotifications, notificationUnreadCount = 0 }) {
     const location = useLocation();
     const navigate = useNavigate();
     const [searchTerm, setSearchTerm] = useState('');
@@ -4370,15 +4924,16 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
     const freeModeExperience = bootstrap.ui?.free_mode_experience || {};
     const freeModeEnabled = Boolean(freeModeExperience?.enabled);
     const freeMockExperience = freeModeExperience?.mock || {};
-    const fullMocks = mockUi.full_mocks || [];
+    const fullMocks = useMemo(() => sortMocksByDisplaySequence(mockUi.full_mocks || []), [mockUi.full_mocks]);
+    const aiMockCard = mockUi.ai_mock || null;
     const previousAttempts = mockUi.previous_attempts || [];
     const subjectGroups = mockUi.subject_groups || {};
     const topicGroups = mockUi.topic_groups || {};
-    const pyqMocks = mockUi.pyq_mocks || [];
+    const pyqMocks = useMemo(() => sortMocksByDisplaySequence(mockUi.pyq_mocks || []), [mockUi.pyq_mocks]);
     const branding = bootstrap.platform?.branding || null;
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
-    const unreadCount = Number(bootstrap.notifications?.length || 0);
+    const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
     const ThemeIcon = theme === 'light' ? Moon : Sun;
     const query = searchTerm.trim().toLowerCase();
@@ -4546,7 +5101,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                         <button type="button" className="ve-mock-header__action" onClick={() => onToggleTheme?.()} aria-label="Toggle theme">
                             <ThemeIcon className="h-5 w-5" />
                         </button>
-                        <button type="button" className="ve-mock-header__action ve-mock-header__action--desktop" aria-label="Notifications">
+                        <button type="button" className="ve-mock-header__action ve-mock-header__action--desktop" aria-label="Notifications" onClick={() => onOpenNotifications?.()}>
                             <Bell className="h-5 w-5" />
                             {unreadCount > 0 ? <span className="ve-mock-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
                         </button>
@@ -4865,10 +5420,13 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                             attempts={resolvedMockAttempts}
                             featuredMock={listFeaturedMock}
                             mockTypeOptions={mockTypeOptions}
+                            aiMockCard={aiMockCard}
                             onSelectLane={navigateToMockLane}
                             onOpenItem={handleMockItemAction}
                             onShowNotice={setToast}
                             onReattempt={onReattemptMock}
+                            onGenerateAiMock={onGenerateAiMock}
+                            onOpenUpgrade={onOpenUpgrade}
                         />
                     ) : (
                         <MockPageContent
@@ -4899,15 +5457,14 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
     );
 }
 
-function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mockTypeOptions, onSelectLane, onOpenItem, onShowNotice, onReattempt }) {
+function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mockTypeOptions, aiMockCard, onSelectLane, onOpenItem, onShowNotice, onReattempt, onGenerateAiMock, onOpenUpgrade }) {
     const [filterKey, setFilterKey] = useState('all');
-    const [expandedKeys, setExpandedKeys] = useState(() => getDefaultMockExpandedKeys(items));
+    const [expandedKeys, setExpandedKeys] = useState([]);
     const query = searchTerm.trim().toLowerCase();
 
     useEffect(() => {
         setExpandedKeys((current) => {
-            const valid = current.filter((key) => items.some((item) => item.uniqueKey === key));
-            return valid.length ? valid : getDefaultMockExpandedKeys(items);
+            return current.filter((key) => items.some((item) => item.uniqueKey === key));
         });
     }, [items]);
 
@@ -4930,6 +5487,7 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
             || item.typeKey === filterKey;
         return matchesQuery && matchesFilter;
     }), [items, query, filterKey]);
+    const showAiGeneratorCard = Boolean(aiMockCard?.visible) && !['subject', 'topic', 'pyq'].includes(filterKey);
 
     const summaryCounts = useMemo(() => ({
         full: items.filter((item) => item.typeKey === 'full').length,
@@ -5025,6 +5583,50 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                             <h3 className="ve-mock-library__tests-title">Available Tests</h3>
                             <span className="ve-mock-library__tests-count">{filteredItems.length} tests</span>
                         </div>
+
+                        {showAiGeneratorCard ? (
+                            <div className="mb-4 rounded-[24px] border border-[#dbe4f0] bg-white p-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                                <div className="flex items-start justify-between gap-4">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="inline-flex items-center gap-2 rounded-full bg-[#eef2ff] px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em] text-[#4338ca]">
+                                            <Sparkles className="h-3.5 w-3.5" />
+                                            AI Mock
+                                        </div>
+                                        <h4 className="mt-3 text-[20px] font-black text-[#0f172a]">{aiMockCard.title || 'Generate AI Mock'}</h4>
+                                        <p className="mt-2 max-w-2xl text-[14px] leading-6 text-[#64748b]">
+                                            {aiMockCard.description || 'Create a fresh full-length mock from the active HSSC CET Group D question pool.'}
+                                        </p>
+                                        {aiMockCard.disabled_reason ? (
+                                            <p className="mt-2 text-[13px] font-semibold text-[#2563eb]">{aiMockCard.disabled_reason}</p>
+                                        ) : null}
+                                    </div>
+                                    <div className="shrink-0">
+                                        <button
+                                            type="button"
+                                            disabled={busy || (!aiMockCard.locked && !aiMockCard.can_generate)}
+                                            onClick={() => {
+                                                if (aiMockCard.locked) {
+                                                    onOpenUpgrade?.(aiMockCard.upgrade_notice);
+                                                    return;
+                                                }
+
+                                                onGenerateAiMock?.();
+                                            }}
+                                            className={clsx(
+                                                'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black transition duration-150 active:scale-[0.98]',
+                                                aiMockCard.locked
+                                                    ? 'bg-[#0f63f6] text-white'
+                                                    : aiMockCard.can_generate
+                                                        ? 'bg-[#0f63f6] text-white'
+                                                        : 'cursor-not-allowed bg-[#e2e8f0] text-[#64748b]'
+                                            )}
+                                        >
+                                            {aiMockCard.cta_label || 'Generate AI Mock'}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        ) : null}
 
                         {filteredItems.length ? (
                             <div className="ve-mock-library__list">
@@ -5471,6 +6073,70 @@ function getMockLibraryType(item) {
     return { key: 'full', label: 'Full Mock' };
 }
 
+function getMockDisplaySequenceNumber(item) {
+    const match = String(item?.title || '').trim().match(/(\d+)(?!.*\d)/);
+
+    if (!match) {
+        return null;
+    }
+
+    return Math.max(0, Number(match[1] || 0));
+}
+
+function sortMocksByDisplaySequence(items = []) {
+    return [...(items || [])].sort((left, right) => {
+        const leftLane = getMockDisplayLane(left);
+        const rightLane = getMockDisplayLane(right);
+        const leftSequence = getMockSortableSequence(left);
+        const rightSequence = getMockSortableSequence(right);
+        const leftMissing = leftSequence === null ? 1 : 0;
+        const rightMissing = rightSequence === null ? 1 : 0;
+
+        if (leftLane !== rightLane) {
+            return leftLane - rightLane;
+        }
+
+        if (leftMissing !== rightMissing) {
+            return leftMissing - rightMissing;
+        }
+
+        if ((leftSequence ?? Number.MAX_SAFE_INTEGER) !== (rightSequence ?? Number.MAX_SAFE_INTEGER)) {
+            return (leftSequence ?? Number.MAX_SAFE_INTEGER) - (rightSequence ?? Number.MAX_SAFE_INTEGER);
+        }
+
+        const leftOrder = Number(left?.library_order || left?.id || Number.MAX_SAFE_INTEGER);
+        const rightOrder = Number(right?.library_order || right?.id || Number.MAX_SAFE_INTEGER);
+
+        if (leftOrder !== rightOrder) {
+            return leftOrder - rightOrder;
+        }
+
+        return String(left?.title || '').localeCompare(String(right?.title || ''));
+    });
+}
+
+function getMockDisplayLane(item = {}) {
+    const type = String(item?.generated_type || item?.category || '').toLowerCase();
+    if (type !== 'full') {
+        return 1;
+    }
+
+    if (!item?.is_ai_generated) {
+        return 1;
+    }
+
+    const submitted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
+    return submitted ? 2 : 0;
+}
+
+function getMockSortableSequence(item = {}) {
+    if (item?.is_ai_generated && Number.isFinite(Number(item?.ai_mock_sequence))) {
+        return Number(item.ai_mock_sequence);
+    }
+
+    return getMockDisplaySequenceNumber(item);
+}
+
 function buildResolvedMockLibrary({ fullMocks, subjectGroups, topicGroups, pyqMocks }) {
     const allItems = [
         ...(fullMocks || []),
@@ -5717,11 +6383,11 @@ function MockActionCard({ item, onStart }) {
     const isPaused = item?.action_type === 'resume_mock' || item?.attempt_status === 'paused';
     const isCompleted = item?.action_type === 'submitted_mock' || item?.attempt_status === 'submitted';
     const showAttemptCards = Array.isArray(item?.attempt_cards) && item?.attempt_cards.length > 0;
-    const [expanded, setExpanded] = useState(showAttemptCards);
+    const [expanded, setExpanded] = useState(false);
     const reattemptDisabled = Boolean(isCompleted && item?.can_reattempt === false);
 
     useEffect(() => {
-        setExpanded(showAttemptCards);
+        setExpanded(false);
     }, [item?.id, showAttemptCards]);
 
     if (isDead) {
@@ -6218,7 +6884,7 @@ function RevisionPage({ bootstrap, busy, onStartRevision }) {
     );
 }
 
-function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, onOpenUpgrade }) {
+function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, onOpenUpgrade, onOpenNotifications, notificationUnreadCount = 0 }) {
     const loadMoreRef = useRef(null);
     const composerImageRef = useRef(null);
     const replyImageRef = useRef(null);
@@ -6229,7 +6895,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
     const branding = bootstrap?.platform?.branding || null;
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap?.user?.name || 'Vertex Exam').slice(0, 1);
-    const unreadCount = Number(bootstrap?.notifications?.length || 0);
+    const unreadCount = Number(notificationUnreadCount || bootstrap?.notifications_meta?.unread_count || countUnreadNotifications(bootstrap?.notifications || []));
     const firstName = bootstrap?.user?.name?.split(' ')?.[0] || 'Student';
     const canWriteCommunity = `${bootstrap?.user?.plan_type || ''}`.trim().toLowerCase() === 'premium';
 
@@ -6344,7 +7010,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
                         <button type="button" className="ve-community-header__action" onClick={() => onToggleTheme?.()} aria-label="Toggle theme">
                             <ThemeIcon className="h-5 w-5" />
                         </button>
-                        <button type="button" className="ve-community-header__action ve-community-header__action--desktop" aria-label="Notifications">
+                        <button type="button" className="ve-community-header__action ve-community-header__action--desktop" aria-label="Notifications" onClick={() => onOpenNotifications?.()}>
                             <Bell className="h-5 w-5" />
                             {unreadCount > 0 ? <span className="ve-community-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
                         </button>
@@ -6958,6 +7624,8 @@ function ProfilePage({
     onLogout,
     theme = 'light',
     onToggleTheme,
+    onOpenNotifications,
+    notificationUnreadCount = 0,
 }) {
     const initialState = profileStateDistricts[bootstrap.user.state] ? bootstrap.user.state : '';
     const initialDistrict = initialState && profileStateDistricts[initialState]?.includes(bootstrap.user.district || '')
@@ -7001,7 +7669,7 @@ function ProfilePage({
     const branding = bootstrap.platform?.branding || null;
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
-    const unreadCount = Number(bootstrap.notifications?.length || 0);
+    const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const profileName = bootstrap.user?.name || 'Student';
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
     const selectedExamLabel = bootstrap.user?.selected_exam ? `${bootstrap.user.selected_exam} Aspirant` : '--';
@@ -7565,7 +8233,7 @@ function ProfilePage({
                         <button type="button" className="ve-profile-header__action" onClick={() => onToggleTheme?.()} aria-label="Toggle theme">
                             <ThemeIcon className="h-5 w-5" />
                         </button>
-                        <button type="button" className="ve-profile-header__action ve-profile-header__action--desktop relative" aria-label="Notifications">
+                        <button type="button" className="ve-profile-header__action ve-profile-header__action--desktop relative" aria-label="Notifications" onClick={() => onOpenNotifications?.()}>
                             <Bell className="h-5 w-5" />
                             {unreadCount > 0 ? <span className="ve-profile-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
                         </button>
@@ -9562,7 +10230,23 @@ function formatSmartInsightSections(smartInsights) {
 
 function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }) {
     const [agreed, setAgreed] = useState(false);
+    const [agreementInvalid, setAgreementInvalid] = useState(false);
+    const [agreementShakeTick, setAgreementShakeTick] = useState(0);
+    const agreementInvalidTimerRef = useRef(null);
     const instructions = mock.instruction_snapshot || {};
+    const startButtonStyle = agreed && !busy
+        ? {
+            background: 'var(--action-primary)',
+            color: '#ffffff',
+            border: '1px solid transparent',
+            boxShadow: '0 16px 32px color-mix(in srgb, var(--action-primary) 24%, transparent)',
+        }
+        : {
+            background: 'var(--surface-alt)',
+            color: 'var(--text-strong)',
+            border: '1px solid var(--border-strong)',
+            boxShadow: 'none',
+        };
     const instructionLines = [
         `This test contains ${instructions.question_count || mock.question_count || 0} questions.`,
         `Each question has ${instructions.options_per_question || 5} options. The last option is Not Attempted.`,
@@ -9572,6 +10256,57 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
         `Leaving a question completely blank deducts ${instructions.unselected_penalty || 1} mark.`,
         ...(mock?.submit_lock?.required ? [mock.submit_lock.rule_text] : []),
     ];
+
+    useEffect(() => () => {
+        if (agreementInvalidTimerRef.current) {
+            window.clearTimeout(agreementInvalidTimerRef.current);
+        }
+    }, []);
+
+    const clearAgreementFeedback = () => {
+        if (agreementInvalidTimerRef.current) {
+            window.clearTimeout(agreementInvalidTimerRef.current);
+            agreementInvalidTimerRef.current = null;
+        }
+        setAgreementInvalid(false);
+    };
+
+    const triggerAgreementFeedback = () => {
+        if (typeof window !== 'undefined' && typeof window.navigator?.vibrate === 'function') {
+            window.navigator.vibrate(35);
+        }
+        if (agreementInvalidTimerRef.current) {
+            window.clearTimeout(agreementInvalidTimerRef.current);
+        }
+        setAgreementInvalid(true);
+        setAgreementShakeTick((tick) => tick + 1);
+        agreementInvalidTimerRef.current = window.setTimeout(() => {
+            setAgreementInvalid(false);
+            agreementInvalidTimerRef.current = null;
+        }, 520);
+    };
+
+    const handleAgreementChange = (event) => {
+        const nextChecked = event.target.checked;
+        setAgreed(nextChecked);
+        if (nextChecked) {
+            clearAgreementFeedback();
+        }
+    };
+
+    const handleStartClick = () => {
+        if (busy) {
+            return;
+        }
+
+        if (!agreed) {
+            triggerAgreementFeedback();
+            return;
+        }
+
+        clearAgreementFeedback();
+        onStart();
+    };
 
     return (
         <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-5 backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
@@ -9597,8 +10332,15 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
                         ))}
                     </div>
 
-                    <label className="mt-5 flex items-start gap-3 rounded-2xl border px-4 py-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
-                        <input type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} className="mt-1 h-4 w-4 accent-orange-500" />
+                    <label
+                        key={`mock-intro-agreement-${agreementShakeTick}`}
+                        className={clsx(
+                            'mt-5 flex items-start gap-3 rounded-2xl border px-4 py-4 ve-mock-intro-check',
+                            agreementInvalid && 've-mock-intro-check--invalid ve-mock-intro-check--shake',
+                        )}
+                        style={{ background: 'var(--surface-soft)', borderColor: agreementInvalid ? '#ef4444' : 'var(--border)' }}
+                    >
+                        <input type="checkbox" checked={agreed} onChange={handleAgreementChange} className="mt-1 h-4 w-4 accent-orange-500" />
                         <span className="text-sm leading-6" style={{ color: 'var(--text-main)' }}>I have carefully read the instructions and have understood them. I agree not to cheat or use unfair means in this exam.</span>
                     </label>
 
@@ -9610,7 +10352,15 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
 
                     <div className="mt-5 grid grid-cols-2 gap-3">
                         <button type="button" onClick={onClose} disabled={busy} className="secondary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
-                        <button type="button" disabled={!agreed || busy} onClick={onStart} className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-50">Agree & Start</button>
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={handleStartClick}
+                            className="primary-cta justify-center disabled:cursor-not-allowed disabled:opacity-100"
+                            style={startButtonStyle}
+                        >
+                            Agree & Start
+                        </button>
                     </div>
                 </div>
             </div>

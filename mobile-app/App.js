@@ -24,8 +24,10 @@ import {
   TextInput,
   UIManager,
   useWindowDimensions,
+  Vibration,
   View,
 } from 'react-native';
+import { GestureHandlerRootView, Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -39,6 +41,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo/node_modules/e
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
+import { getOneSignalClient, supportsNativePushPermissions } from './src/services/oneSignal';
 
 const isNewArchitectureEnabled = typeof global?.nativeFabricUIManager !== 'undefined';
 
@@ -71,7 +74,7 @@ const normalizedMentorTargetSvg = mentorTargetSvg
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512">',
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid meet">',
   );
-const localAppLogo = require('./assets/app-icon-live.png');
+const localAppLogo = require('./assets/app-icon-20260511.png');
 const localLandingMascot = require('./assets/ai_robot_mascot.png');
 const localReferralPoster = require('./assets/referral-poster.png');
 const expoIapNativeModule = (() => {
@@ -186,7 +189,8 @@ function isGooglePlayPremiumActive(premiumEndsAt) {
 }
 
 function resolveGooglePlayUserFacingMessage(error, mode = 'purchase') {
-  const rawMessage = `${error?.message || ''}`.trim().toLowerCase();
+  const originalMessage = `${error?.message || ''}`.trim();
+  const rawMessage = originalMessage.toLowerCase();
   const code = `${error?.code || ''}`.trim().toLowerCase();
 
   if (
@@ -207,6 +211,10 @@ function resolveGooglePlayUserFacingMessage(error, mode = 'purchase') {
   }
 
   if (mode === 'verify') {
+    if (originalMessage) {
+      return originalMessage;
+    }
+
     return 'Unable to verify purchase. Please contact support.';
   }
 
@@ -360,6 +368,43 @@ const defaultPlatformBranding = {
   brand_initial: 'V',
 };
 
+const NOTIFICATION_PERMISSION_COPY = {
+  title: 'Stay updated',
+  body: 'Exam alerts, mock results, and important updates ke liye notifications enable karein.',
+  allowLabel: 'Enable notifications',
+  denyLabel: 'Not now',
+};
+
+function resolveNotificationPermissionStatus(granted, canAskAgain) {
+  if (granted) {
+    return 'granted';
+  }
+
+  return canAskAgain ? 'promptable' : 'denied';
+}
+
+function AppBootstrapLoadingState({ branding = defaultPlatformBranding }) {
+  const brandName = `${branding?.app_name || branding?.website_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
+  const logoUri = resolveApiAssetUrl(branding?.app_logo_url || branding?.website_logo_url || '');
+
+  return (
+    <LinearGradient
+      colors={['#050B14', '#0F172A', '#1E1B4B']}
+      start={{ x: 0.5, y: 0 }}
+      end={{ x: 0.5, y: 1 }}
+      style={styles.bootstrapLoaderShell}
+    >
+      <View style={styles.bootstrapLoaderGlow} />
+      <View style={styles.bootstrapLoaderContent}>
+        <Text style={styles.bootstrapLoaderTitle}>Your Personal AI Teacher is Loading</Text>
+        <ActivityIndicator size="small" color="#C4B5FD" style={styles.bootstrapLoaderSpinner} />
+        <Image source={logoUri ? { uri: logoUri } : localAppLogo} style={styles.bootstrapLoaderLogo} />
+        <Text style={styles.bootstrapLoaderBrand}>{brandName}</Text>
+      </View>
+    </LinearGradient>
+  );
+}
+
 function openCommunityReportPrompt(targetLabel, onSelectReason) {
   const safeTargetLabel = targetLabel === 'reply' ? 'reply' : 'post';
   const handleReason = (reason) => {
@@ -461,6 +506,84 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
       } : answer;
     }),
     time_spent_seconds: currentAttempt.time_spent_seconds ?? serverAttempt.time_spent_seconds,
+  };
+}
+
+function applyOptimisticPracticeAnswer(session, sessionQuestionId, payload) {
+  if (!session?.session_questions?.length) {
+    return session;
+  }
+
+  const sessionQuestions = session.session_questions.map((sessionQuestion) => {
+    if (sessionQuestion.id !== sessionQuestionId) {
+      return sessionQuestion;
+    }
+
+    const hasSelection = Object.prototype.hasOwnProperty.call(payload, 'selected_option_id');
+    const hasSkip = Object.prototype.hasOwnProperty.call(payload, 'is_skipped');
+    const hasBookmark = Object.prototype.hasOwnProperty.call(payload, 'bookmark');
+    const hasTime = Object.prototype.hasOwnProperty.call(payload, 'time_spent_seconds');
+    const selectedOptionId = hasSelection ? payload.selected_option_id ?? null : sessionQuestion.selected_option_id;
+    const isSkipped = hasSkip ? Boolean(payload.is_skipped) : sessionQuestion.is_skipped;
+    const matchedOption = selectedOptionId === null
+      ? null
+      : sessionQuestion.question?.options?.find((option) => String(option.id) === String(selectedOptionId));
+    const isCorrect = isSkipped
+      ? null
+      : (selectedOptionId === null ? sessionQuestion.is_correct : Boolean(matchedOption?.is_correct));
+
+    return {
+      ...sessionQuestion,
+      selected_option_id: selectedOptionId,
+      is_skipped: isSkipped,
+      is_bookmarked: hasBookmark ? Boolean(payload.bookmark) : sessionQuestion.is_bookmarked,
+      time_spent_seconds: hasTime ? Number(payload.time_spent_seconds || 0) : sessionQuestion.time_spent_seconds,
+      is_correct: isCorrect,
+    };
+  });
+
+  const answeredCount = sessionQuestions.filter((item) => item.is_correct !== null).length;
+  const correctCount = sessionQuestions.filter((item) => item.is_correct === true).length;
+  const wrongCount = sessionQuestions.filter((item) => item.is_correct === false).length;
+  const skippedCount = sessionQuestions.filter((item) => item.is_skipped).length;
+
+  return {
+    ...session,
+    session_questions: sessionQuestions,
+    answered_count: answeredCount,
+    correct_count: correctCount,
+    wrong_count: wrongCount,
+    skipped_count: skippedCount,
+    time_spent_seconds: sessionQuestions.reduce((sum, item) => sum + Number(item.time_spent_seconds || 0), 0),
+  };
+}
+
+function mergePracticeSessionSnapshot(serverSession, currentSession) {
+  if (!serverSession?.session_questions?.length || !currentSession?.session_questions?.length) {
+    return serverSession;
+  }
+
+  const localQuestions = new Map(currentSession.session_questions.map((item) => [item.id, item]));
+
+  return {
+    ...serverSession,
+    session_questions: serverSession.session_questions.map((item) => {
+      const local = localQuestions.get(item.id);
+
+      return local ? {
+        ...item,
+        selected_option_id: local.selected_option_id,
+        is_skipped: local.is_skipped,
+        is_bookmarked: local.is_bookmarked,
+        time_spent_seconds: local.time_spent_seconds,
+        is_correct: local.is_correct,
+      } : item;
+    }),
+    answered_count: currentSession.answered_count ?? serverSession.answered_count,
+    correct_count: currentSession.correct_count ?? serverSession.correct_count,
+    wrong_count: currentSession.wrong_count ?? serverSession.wrong_count,
+    skipped_count: currentSession.skipped_count ?? serverSession.skipped_count,
+    time_spent_seconds: currentSession.time_spent_seconds ?? serverSession.time_spent_seconds,
   };
 }
 
@@ -1078,7 +1201,6 @@ function toViniAssistantMessage(response) {
     id: `assistant-${requestId}`,
     role: 'assistant',
     text: response?.message || 'Vini could not answer right now.',
-    source: response?.meta?.answer_basis || response?.type || 'unknown',
     requestId,
   };
 }
@@ -1114,15 +1236,35 @@ function getFriendlyLoginError(error) {
   }
 
   if (
-    normalized.includes('invalid credentials')
-    || normalized.includes('incorrect')
-    || normalized.includes('unauthor')
+    normalized.includes('your login id or password is incorrect')
+    || normalized.includes('provided credentials do not match')
     || normalized.includes('these credentials do not match')
-    || normalized.includes('password')
     || normalized.includes('user not found')
+    || normalized.includes('invalid credentials')
+    || normalized.includes('unauthor')
   ) {
     return buildLoginAlert(
-      'Email or password is incorrect.',
+      'Your login ID or password is incorrect.',
+      'Please check your details and try again.',
+    );
+  }
+
+  if (
+    normalized.includes('the password you entered is incorrect')
+    || normalized.includes('password is wrong')
+  ) {
+    return buildLoginAlert(
+      'The password you entered is incorrect.',
+      'Please try again or reset your password.',
+    );
+  }
+
+  if (
+    normalized.includes('incorrect')
+    || normalized.includes('password')
+  ) {
+    return buildLoginAlert(
+      'The password you entered is incorrect.',
       'Please try again or reset your password.',
     );
   }
@@ -1690,6 +1832,53 @@ function deriveNotificationMockView(actionUrl = '') {
   return match?.[1] || 'full';
 }
 
+function normalizeNotificationItem(item = {}) {
+  return {
+    id: item?.id,
+    title: `${item?.title || 'Notification'}`.trim() || 'Notification',
+    body: `${item?.body || ''}`.trim(),
+    type: `${item?.type || 'info'}`.trim() || 'info',
+    action_url: `${item?.action_url || ''}`.trim(),
+    is_read: Boolean(item?.is_read),
+    published_at: item?.published_at || null,
+  };
+}
+
+function normalizeNotificationFeed(items = []) {
+  return (Array.isArray(items) ? items : [])
+    .map((item) => normalizeNotificationItem(item))
+    .filter((item) => item.id !== undefined && item.id !== null);
+}
+
+function mergeNotificationFeed(current = [], incoming = []) {
+  const merged = new Map();
+
+  [...normalizeNotificationFeed(incoming), ...normalizeNotificationFeed(current)].forEach((item) => {
+    const key = String(item.id);
+    const existing = merged.get(key);
+    merged.set(key, existing ? {
+      ...existing,
+      ...item,
+      is_read: Boolean(existing.is_read && item.is_read),
+    } : item);
+  });
+
+  return Array.from(merged.values()).sort((left, right) => {
+    const leftTime = left?.published_at ? new Date(left.published_at).getTime() : 0;
+    const rightTime = right?.published_at ? new Date(right.published_at).getTime() : 0;
+
+    if (rightTime !== leftTime) {
+      return rightTime - leftTime;
+    }
+
+    return Number(right.id || 0) - Number(left.id || 0);
+  });
+}
+
+function countUnreadNotifications(items = []) {
+  return normalizeNotificationFeed(items).filter((item) => !item.is_read).length;
+}
+
 function getNotificationToneMeta(type = 'info') {
   switch (`${type || ''}`.toLowerCase()) {
     case 'success':
@@ -1777,6 +1966,7 @@ export default function App() {
   const [practiceSession, setPracticeSession] = useState(null);
   const [mockAttempt, setMockAttempt] = useState(null);
   const [mockSubmittedView, setMockSubmittedView] = useState('result');
+  const practiceSessionRef = useRef(null);
   const mockAttemptRef = useRef(null);
   const mockSaveQueueRef = useRef(Promise.resolve());
   const [theme, setTheme] = useState('light');
@@ -1864,23 +2054,44 @@ export default function App() {
   const [viniSending, setViniSending] = useState(false);
   const [viniMessages, setViniMessages] = useState([]);
   const [viniSessionId, setViniSessionId] = useState(() => createViniSessionId());
+  const [notificationsVisible, setNotificationsVisible] = useState(false);
+  const [notificationFeed, setNotificationFeed] = useState([]);
+  const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
+  const [notificationPermissionStatus, setNotificationPermissionStatus] = useState(Platform.OS === 'web' ? 'granted' : 'idle');
+  const [permissionPromptBusy, setPermissionPromptBusy] = useState(false);
+  const [permissionPrompt, setPermissionPrompt] = useState(null);
   const viniRealtimeBufferRef = useRef(new Map());
   const viniRealtimeWaitersRef = useRef(new Map());
   const viniTypingRunRef = useRef(0);
   const viniPersistenceReadyRef = useRef(false);
   const viniStorageKeysRef = useRef(null);
   const viniPulse = useRef(new Animated.Value(0)).current;
+  const notificationPollTimerRef = useRef(null);
+  const appStateRef = useRef(AppState.currentState);
+  const permissionPromptActionRef = useRef(null);
+  const notificationPermissionPromptPendingRef = useRef(false);
+  const oneSignalStateRef = useRef({
+    appId: '',
+    initialized: false,
+    permissionListener: null,
+    clickListener: null,
+  });
 
   const palette = palettes[theme];
   const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
   const currentBranding = bootstrap?.platform?.branding || publicBranding;
   const viniUserId = bootstrap?.user?.id ? String(bootstrap.user.id) : '';
+  const notificationFeatureEnabled = Platform.OS === 'web' || notificationPermissionStatus === 'granted';
   const themeValue = useMemo(() => ({
     theme,
     palette,
     themeStyles,
     toggleTheme: () => setTheme((current) => current === 'light' ? 'dark' : 'light'),
   }), [theme, palette, themeStyles]);
+
+  useEffect(() => {
+    practiceSessionRef.current = practiceSession;
+  }, [practiceSession]);
 
   useEffect(() => {
     mockAttemptRef.current = mockAttempt;
@@ -1915,6 +2126,7 @@ export default function App() {
         }
 
         await clearStoredAuthToken();
+        setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
         setToken('');
       }
     }
@@ -1948,6 +2160,29 @@ export default function App() {
     viniRealtimeBufferRef.current.clear();
     viniTypingRunRef.current += 1;
     disconnectViniRealtime();
+  }, []);
+
+  useEffect(() => () => {
+    const oneSignal = getOneSignalClient();
+
+    if (!oneSignal || !oneSignalStateRef.current.initialized) {
+      return;
+    }
+
+    if (oneSignalStateRef.current.permissionListener) {
+      oneSignal.Notifications.removeEventListener('permissionChange', oneSignalStateRef.current.permissionListener);
+    }
+
+    if (oneSignalStateRef.current.clickListener) {
+      oneSignal.Notifications.removeEventListener('click', oneSignalStateRef.current.clickListener);
+    }
+
+    oneSignalStateRef.current = {
+      appId: '',
+      initialized: false,
+      permissionListener: null,
+      clickListener: null,
+    };
   }, []);
 
   useEffect(() => {
@@ -2129,6 +2364,7 @@ export default function App() {
           Accept: 'application/json',
           ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
           ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          'X-Client-Platform': 'app',
         },
         ...options,
       });
@@ -2324,6 +2560,349 @@ export default function App() {
     return request;
   }
 
+  function closePermissionPrompt() {
+    permissionPromptActionRef.current = null;
+    setPermissionPrompt(null);
+    setPermissionPromptBusy(false);
+  }
+
+  function openPermissionPrompt(config, actions = {}) {
+    permissionPromptActionRef.current = actions;
+    setPermissionPrompt({
+      icon: config?.icon || 'shield-checkmark-outline',
+      title: config?.title || 'Permission needed',
+      body: config?.body || 'Please allow this permission to continue.',
+      allowLabel: config?.allowLabel || 'Continue',
+      denyLabel: config?.denyLabel || 'Not now',
+    });
+  }
+
+  async function handlePermissionPromptAllow() {
+    const allow = permissionPromptActionRef.current?.onAllow;
+
+    if (typeof allow !== 'function') {
+      closePermissionPrompt();
+      return;
+    }
+
+    try {
+      setPermissionPromptBusy(true);
+      await allow();
+    } finally {
+      closePermissionPrompt();
+    }
+  }
+
+  function handlePermissionPromptDeny() {
+    const deny = permissionPromptActionRef.current?.onDeny;
+
+    try {
+      deny?.();
+    } finally {
+      closePermissionPrompt();
+    }
+  }
+
+  function resolveImagePermissionPrompt(target, source) {
+    const isCamera = source === 'camera';
+    const subject = target === 'composer' ? 'community post image' : 'community reply image';
+
+    return {
+      icon: isCamera ? 'camera-outline' : 'images-outline',
+      title: isCamera ? 'Allow camera access' : 'Allow photo access',
+      body: isCamera
+        ? `Camera access allow karein taaki aap ${subject} capture kar saken.`
+        : `Photo access allow karein taaki aap ${subject} select aur upload kar saken.`,
+      allowLabel: isCamera ? 'Allow camera' : 'Allow photos',
+      denyLabel: 'Not now',
+    };
+  }
+
+  function applyPickedImageAsset(target, asset) {
+    if (!asset) {
+      return;
+    }
+
+    if (target === 'composer') {
+      setCommunityComposer((current) => ({
+        ...current,
+        image: asset,
+        imagePreview: asset.uri,
+        removeImage: false,
+      }));
+      return;
+    }
+
+    setCommunityReplyDraft((current) => ({
+      ...current,
+      image: asset,
+      imagePreview: asset.uri,
+      removeImage: false,
+    }));
+  }
+
+  function resolveImagePickerOptions(target, source) {
+    return {
+      mediaTypes: ['images'],
+      quality: 0.8,
+      allowsEditing: false,
+    };
+  }
+
+  async function openImagePickerForTarget(target, source) {
+    const pickerOptions = resolveImagePickerOptions(target, source);
+    const result = source === 'camera'
+      ? await ImagePicker.launchCameraAsync(pickerOptions)
+      : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+
+    if (result.canceled || !result.assets?.[0]) {
+      return false;
+    }
+
+    applyPickedImageAsset(target, result.assets[0]);
+    return true;
+  }
+
+  async function requestImagePermissionAndOpen(target, source) {
+    if (Platform.OS === 'web') {
+      return openImagePickerForTarget(target, source);
+    }
+
+    const isCamera = source === 'camera';
+    const getPermission = isCamera
+      ? ImagePicker.getCameraPermissionsAsync
+      : ImagePicker.getMediaLibraryPermissionsAsync;
+    const requestPermission = isCamera
+      ? ImagePicker.requestCameraPermissionsAsync
+      : ImagePicker.requestMediaLibraryPermissionsAsync;
+
+    const currentPermission = await getPermission();
+    let granted = Boolean(currentPermission?.granted);
+
+    if (!granted && currentPermission?.canAskAgain !== false) {
+      const requestedPermission = await requestPermission();
+      granted = Boolean(requestedPermission?.granted);
+    }
+
+    if (!granted) {
+      setMessage(isCamera ? 'Camera access was denied.' : 'Photo access was denied.');
+      return false;
+    }
+
+    return openImagePickerForTarget(target, source);
+  }
+
+  function openImageSourcePicker(target) {
+    Alert.alert('Add photo', 'Choose how you want to add your image.', [
+      {
+        text: 'Take photo',
+        onPress: () => openPermissionPrompt(
+          resolveImagePermissionPrompt(target, 'camera'),
+          { onAllow: () => requestImagePermissionAndOpen(target, 'camera') },
+        ),
+      },
+      {
+        text: 'Choose from gallery',
+        onPress: () => openPermissionPrompt(
+          resolveImagePermissionPrompt(target, 'gallery'),
+          { onAllow: () => requestImagePermissionAndOpen(target, 'gallery') },
+        ),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  async function ensureOneSignalReady(config = bootstrap?.platform?.onesignal) {
+    if (Platform.OS === 'web' || !supportsNativePushPermissions()) {
+      return { supported: false, reason: 'unsupported' };
+    }
+
+    if (!config?.enabled || !`${config?.app_id || ''}`.trim()) {
+      return { supported: false, reason: 'unavailable' };
+    }
+
+    const oneSignal = getOneSignalClient();
+
+    if (!oneSignal) {
+      return { supported: false, reason: 'unsupported' };
+    }
+
+    const appId = `${config.app_id || ''}`.trim();
+
+    if (!oneSignalStateRef.current.initialized || oneSignalStateRef.current.appId !== appId) {
+      if (oneSignalStateRef.current.permissionListener) {
+        oneSignal.Notifications.removeEventListener('permissionChange', oneSignalStateRef.current.permissionListener);
+      }
+
+      if (oneSignalStateRef.current.clickListener) {
+        oneSignal.Notifications.removeEventListener('click', oneSignalStateRef.current.clickListener);
+      }
+
+      oneSignal.setConsentRequired(true);
+      oneSignal.initialize(appId);
+
+      const permissionListener = (granted) => {
+        setNotificationPermissionStatus(granted ? 'granted' : 'denied');
+      };
+      const clickListener = (event) => {
+        const notification = event?.notification;
+        const launchUrl = `${notification?.launchURL || notification?.additionalData?.action_url || notification?.additionalData?.url || ''}`.trim();
+        if (!launchUrl) {
+          return;
+        }
+        handleNotificationActionUrl(launchUrl, notification?.body || '');
+      };
+
+      oneSignal.Notifications.addEventListener('permissionChange', permissionListener);
+      oneSignal.Notifications.addEventListener('click', clickListener);
+
+      oneSignalStateRef.current = {
+        appId,
+        initialized: true,
+        permissionListener,
+        clickListener,
+      };
+    }
+
+    return { supported: true, client: oneSignal };
+  }
+
+  function enableNativeNotificationDelivery(oneSignal, externalId) {
+    if (!oneSignal) {
+      return;
+    }
+
+    oneSignal.setConsentGiven(true);
+    if (externalId) {
+      oneSignal.login(externalId);
+    }
+    oneSignal.User.pushSubscription.optIn();
+  }
+
+  function disableNativeNotificationDelivery(oneSignal) {
+    if (!oneSignal) {
+      return;
+    }
+
+    oneSignal.User.pushSubscription.optOut();
+    oneSignal.logout();
+    oneSignal.setConsentGiven(false);
+  }
+
+  async function syncNotificationPermissionState(options = {}) {
+    const { applyUserSubscription = true } = options;
+
+    if (Platform.OS === 'web') {
+      setNotificationPermissionStatus('granted');
+      return { supported: true, status: 'granted', granted: true, canAskAgain: true };
+    }
+
+    const prepared = await ensureOneSignalReady();
+
+    if (!prepared.supported) {
+      const fallbackStatus = prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported';
+      setNotificationPermissionStatus(fallbackStatus);
+      return { supported: false, status: fallbackStatus, granted: false, canAskAgain: false };
+    }
+
+    const granted = await prepared.client.Notifications.getPermissionAsync();
+    const canAskAgain = await prepared.client.Notifications.canRequestPermission();
+    const status = resolveNotificationPermissionStatus(granted, canAskAgain);
+
+    if (applyUserSubscription) {
+      if (granted) {
+        enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+      } else {
+        disableNativeNotificationDelivery(prepared.client);
+      }
+    }
+
+    setNotificationPermissionStatus(status);
+
+    return {
+      supported: true,
+      status,
+      granted,
+      canAskAgain,
+      client: prepared.client,
+    };
+  }
+
+  async function requestNotificationPermission() {
+    setPermissionPromptBusy(true);
+
+    try {
+      const prepared = await ensureOneSignalReady();
+
+      if (!prepared.supported) {
+        setNotificationPermissionStatus(prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported');
+        setMessage('Notifications are not available on this device right now.');
+        return false;
+      }
+
+      enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+
+      const granted = await prepared.client.Notifications.requestPermission(false);
+
+      if (!granted) {
+        disableNativeNotificationDelivery(prepared.client);
+      }
+
+      await syncNotificationPermissionState({ applyUserSubscription: granted });
+
+      if (!granted) {
+        setMessage('Notifications were not enabled.');
+      }
+
+      return granted;
+    } catch (error) {
+      setMessage(error.message || 'Notifications could not be enabled.');
+      setNotificationPermissionStatus('denied');
+      return false;
+    } finally {
+      setPermissionPromptBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    setNotificationFeed(normalizeNotificationFeed(bootstrap?.notifications || []));
+    setNotificationUnreadCount(Number(bootstrap?.notifications_meta?.unread_count || countUnreadNotifications(bootstrap?.notifications || [])));
+  }, [bootstrap?.notifications, bootstrap?.notifications_meta?.unread_count]);
+
+  const applyNotificationSnapshot = (payload = {}) => {
+    const notifications = normalizeNotificationFeed(payload?.notifications || []);
+    setNotificationFeed(notifications);
+    setNotificationUnreadCount(Number(payload?.meta?.unread_count ?? countUnreadNotifications(notifications)));
+  };
+
+  async function loadNotificationsFeed(authToken = tokenRef.current || token) {
+    const data = await fetchJson('/api/student/notifications', {}, authToken);
+    applyNotificationSnapshot(data || {});
+    return data;
+  }
+
+  async function markAllNotificationsAsRead(authToken = tokenRef.current || token) {
+    const data = await fetchJson('/api/student/notifications/read-all', {
+      method: 'POST',
+    }, authToken);
+
+    setNotificationFeed((current) => current.map((item) => ({ ...item, is_read: true })));
+    setNotificationUnreadCount(0);
+    return data;
+  }
+
+  async function deleteNotificationItem(notificationId, authToken = tokenRef.current || token) {
+    return fetchJson(`/api/student/notifications/${notificationId}`, {
+      method: 'DELETE',
+    }, authToken);
+  }
+
+  async function clearNotificationFeed(authToken = tokenRef.current || token) {
+    return fetchJson('/api/student/notifications', {
+      method: 'DELETE',
+    }, authToken);
+  }
+
   const communityWriteLocked = `${bootstrap?.user?.plan_type || ''}`.trim().toLowerCase() !== 'premium';
 
   async function openCommunityPlanManager(notice = 'Manage your plan status and support details from the app.') {
@@ -2426,6 +3005,8 @@ export default function App() {
           password,
         }),
       }, '');
+      notificationPermissionPromptPendingRef.current = true;
+      setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
       setToken(data.token);
       setLoginAlert(null);
       setMessage('');
@@ -2489,6 +3070,8 @@ export default function App() {
           otp: verificationForm.otp,
         }),
       }, '');
+      notificationPermissionPromptPendingRef.current = true;
+      setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
       setToken(data.token);
       setRegistrationVerification(null);
       setMessage('');
@@ -2809,15 +3392,20 @@ export default function App() {
   }
 
   async function answerPractice(sessionQuestionId, extra = {}) {
-    if (!practiceSession) return;
+    const previousSession = practiceSessionRef.current;
+    const sessionId = previousSession?.id;
+    if (!sessionId) return;
     setBusy(true);
+    const payload = { session_question_id: sessionQuestionId, time_spent_seconds: 35, ...extra };
+    setPracticeSession((current) => current?.id === sessionId ? applyOptimisticPracticeAnswer(current, sessionQuestionId, payload) : current);
     try {
-      const data = await fetchJson(`/api/practice-sessions/${practiceSession.id}/answer`, {
+      const data = await fetchJson(`/api/practice-sessions/${sessionId}/answer`, {
         method: 'POST',
-        body: JSON.stringify({ session_question_id: sessionQuestionId, time_spent_seconds: 35, ...extra }),
+        body: JSON.stringify(payload),
       });
-      setPracticeSession(data);
+      setPracticeSession((current) => current?.id === sessionId ? mergePracticeSessionSnapshot(data, current) : data);
     } catch (error) {
+      setPracticeSession((current) => current?.id === sessionId ? previousSession : current);
       setMessage(error.message);
     } finally {
       setBusy(false);
@@ -2856,6 +3444,19 @@ export default function App() {
       setMockAttempt(data);
     } catch (error) {
       setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function generateAiMock() {
+    setBusy(true);
+    try {
+      const data = await fetchJson('/api/student/ai-mocks/generate', { method: 'POST' });
+      await refreshBootstrap(tokenRef.current || token, { force: true });
+      setMessage(data?.message || 'AI mock generated successfully.');
+    } catch (error) {
+      setMessage(error.message || 'AI mock could not be generated right now.');
     } finally {
       setBusy(false);
     }
@@ -3077,10 +3678,13 @@ export default function App() {
     }
 
     await clearStoredAuthToken();
+    disableNativeNotificationDelivery(getOneSignalClient());
+    notificationPermissionPromptPendingRef.current = false;
     disconnectViniRealtime();
     viniPersistenceReadyRef.current = false;
     setViniMessages([]);
     setViniSessionId(createViniSessionId());
+    setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
     setToken('');
     setBootstrap(null);
     setScreen('home');
@@ -3502,40 +4106,7 @@ export default function App() {
       requestCommunityWriteAccess();
       return;
     }
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      setMessage('Media permission is required to attach an image.');
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.8,
-      allowsEditing: false,
-    });
-
-    if (result.canceled || !result.assets?.[0]) {
-      return;
-    }
-
-    const asset = result.assets[0];
-
-    if (target === 'composer') {
-      setCommunityComposer((current) => ({
-        ...current,
-        image: asset,
-        imagePreview: asset.uri,
-        removeImage: false,
-      }));
-      return;
-    }
-
-    setCommunityReplyDraft((current) => ({
-      ...current,
-      image: asset,
-      imagePreview: asset.uri,
-      removeImage: false,
-    }));
+    openImageSourcePicker(target);
   }
 
   async function submitCommunityDoubt() {
@@ -3885,6 +4456,7 @@ export default function App() {
     answerPractice,
     finishPractice,
     startMock,
+    generateAiMock,
     resumeMockAttempt,
     openSubmittedMockAttempt,
     pauseMockAttempt,
@@ -3972,6 +4544,27 @@ export default function App() {
     viniSending,
     viniMessages,
     viniPulse,
+    permissionPrompt,
+    permissionPromptBusy,
+    handlePermissionPromptAllow,
+    handlePermissionPromptDeny,
+    notificationPermissionPromptPendingRef,
+    openPermissionPrompt,
+    requestNotificationPermission,
+    syncNotificationPermissionState,
+    setNotificationPermissionStatus,
+    disableNativeNotificationDelivery,
+    notificationsVisible,
+    setNotificationsVisible,
+    notificationFeed,
+    setNotificationFeed,
+    notificationUnreadCount,
+    notificationFeatureEnabled,
+    setNotificationUnreadCount,
+    loadNotificationsFeed,
+    markAllNotificationsAsRead,
+    deleteNotificationItem,
+    clearNotificationFeed,
     sendViniMessage,
     fetchCommunityFeed,
     loadMoreCommunity,
@@ -3996,11 +4589,13 @@ export default function App() {
   };
 
   return (
-    <SafeAreaProvider>
-      <ThemeContext.Provider value={themeValue}>
-        <AppBody {...value} />
-      </ThemeContext.Provider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeContext.Provider value={themeValue}>
+          <AppBody {...value} />
+        </ThemeContext.Provider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 
@@ -4026,6 +4621,7 @@ function AppBody({
   answerPractice,
   finishPractice,
   startMock,
+  generateAiMock,
   resumeMockAttempt,
   openSubmittedMockAttempt,
   pauseMockAttempt,
@@ -4115,6 +4711,27 @@ function AppBody({
   viniSending,
   viniMessages,
   viniPulse,
+  permissionPrompt,
+  permissionPromptBusy,
+  handlePermissionPromptAllow,
+  handlePermissionPromptDeny,
+  notificationPermissionPromptPendingRef,
+  openPermissionPrompt,
+  requestNotificationPermission,
+  syncNotificationPermissionState,
+  setNotificationPermissionStatus,
+  disableNativeNotificationDelivery,
+  notificationsVisible,
+  setNotificationsVisible,
+  notificationFeed,
+  setNotificationFeed,
+  notificationUnreadCount,
+  notificationFeatureEnabled,
+  setNotificationUnreadCount,
+  loadNotificationsFeed,
+  markAllNotificationsAsRead,
+  deleteNotificationItem,
+  clearNotificationFeed,
   sendViniMessage,
   fetchCommunityFeed,
   loadMoreCommunity,
@@ -4171,6 +4788,9 @@ function AppBody({
   const viniBottomOffset = 82 + insets.bottom;
   const homeBottomPadding = 92 + insets.bottom;
   const { palette, theme, themeStyles } = useThemeMode();
+  const tokenRef = useRef(token);
+  const notificationPollTimerRef = useRef(null);
+  const appStateRef = useRef(AppState.currentState);
   const statusBarConfig = getScreenStatusBarConfig(screen);
   const authStatusBarConfig = getAuthStatusBarConfig(authMode, authLandingPage);
   const showAndroidAuthLanding = supportsAndroidAuthLanding && authMode === 'landing';
@@ -4179,8 +4799,6 @@ function AppBody({
   const [subjectFilter, setSubjectFilter] = useState('All');
   const [topicFilter, setTopicFilter] = useState('All');
   const [toastMessage, setToastMessage] = useState('');
-  const [notificationsVisible, setNotificationsVisible] = useState(false);
-  const [seenNotificationIds, setSeenNotificationIds] = useState([]);
   const [practiceDetail, setPracticeDetail] = useState(null);
   const [mockIntro, setMockIntro] = useState(null);
   const [practiceScrollY, setPracticeScrollY] = useState(0);
@@ -4202,6 +4820,11 @@ function AppBody({
   const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
   const [billingSyncing, setBillingSyncing] = useState(false);
   const [billingRestoreLoading, setBillingRestoreLoading] = useState(false);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
   const {
     connected: billingConnected,
     products: googlePlayProducts,
@@ -4238,13 +4861,13 @@ function AppBody({
   const coinsBalance = Math.max(0, Number(bootstrap?.wallet?.coins_balance ?? referral?.coins ?? 0));
   const referralInvite = buildReferralInvitePayloadNative(user, currentBranding);
   const catalog = bootstrap?.catalog || {};
-  const notificationFeed = Array.isArray(bootstrap?.notifications) ? bootstrap.notifications : [];
   const revisionQueue = bootstrap?.revision_queue || [];
   const subjectSummaries = bootstrap?.subjects || [];
   const milestones = bootstrap?.milestones || [];
   const homeUi = bootstrap?.ui?.home || {};
   const mentorUi = bootstrap?.ui?.mentor || {};
   const mockCenterUi = bootstrap?.ui?.mock_center || {};
+  const aiMockCard = mockCenterUi?.ai_mock || null;
   const trialExperience = bootstrap?.ui?.trial_experience || {};
   const freeModeExperience = bootstrap?.ui?.free_mode_experience || {};
   const freeModeEnabled = Boolean(freeModeExperience?.enabled);
@@ -4255,9 +4878,9 @@ function AppBody({
   const premiumPlayProduct = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.premium_monthly.id) || null;
   const playCoin30Product = googlePlayProducts.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.ai_coin_30.id) || null;
   const playCoin100Product = googlePlayProducts.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.ai_coin_100.id) || null;
-  const resolvedHomeBanners = freeModeEnabled && freeHomeBanner
-    ? [freeHomeBanner]
-    : (Array.isArray(homeUi.banners) && homeUi.banners.length ? homeUi.banners : homeBannerData);
+  const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
+    ? homeUi.banners
+    : (freeModeEnabled && freeHomeBanner ? [freeHomeBanner] : homeBannerData);
   const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length ? homeUi.exam_categories : homeExamCategories;
   const resolvedMentorHero = mentorUi.hero || {};
   const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
@@ -4317,6 +4940,7 @@ function AppBody({
         reason: mentorHeroFocusText,
         payload: resolvedMentorHero.payload || mentorSmartCard.payload || mentorDiscoveryCard.payload || null,
       }];
+  const mentorResumeHeroIndex = findResumeHeroCardIndexNative(resolvedMentorHeroCards);
   const mentorDiscoveryQuestionCount = getMentorQuestionCount(mentorDiscoveryCard.payload, mentorDiscoveryCard.meta, 0);
   const mentorDiscoveryUnlockedCount = Number(
     mentorDiscoveryCard?.payload?.discovery?.topics?.length
@@ -4349,7 +4973,6 @@ function AppBody({
   const mockTypeColumns = isTablet ? 4 : 2;
   const mockTypeCardWidth = Math.floor((contentWidth - (mockGridGap * (mockTypeColumns - 1))) / mockTypeColumns);
   const homeBannerCount = resolvedHomeBanners.length;
-  const unreadNotificationCount = notificationFeed.filter((item) => !seenNotificationIds.includes(String(item?.id))).length;
   const homeAccuracy = Math.round(Number(overview.accuracy || 0));
   const recentMockAverage = Math.round(Number(overview.recent_mock_average || 0));
   const performanceTrend = overview.performance_trend || {};
@@ -4478,11 +5101,17 @@ function AppBody({
     <View style={styles.appPageBannerActionRow}>
       <HeaderThemeToggleButton />
       <Pressable
-        style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12 }, getButtonPressState(pressed)]}
-        onPress={() => setNotificationsVisible(true)}
+        style={({ pressed }) => [
+          styles.appPageBannerActionButtonSoft,
+          { width: 38, height: 38, borderRadius: 12 },
+          !notificationFeatureEnabled ? styles.appPageBannerActionButtonDisabled : null,
+          getButtonPressState(pressed),
+        ]}
+        onPress={openNotifications}
+        disabled={!notificationFeatureEnabled}
       >
         <Ionicons name="notifications-outline" size={20} color="#FFFFFF" />
-        {unreadNotificationCount > 0 ? <View style={styles.homeHeaderNotifyDot} /> : null}
+        {notificationFeatureEnabled && notificationUnreadCount > 0 ? <View style={styles.homeHeaderNotifyDot} /> : null}
       </Pressable>
       <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12, overflow: 'hidden' }, getButtonPressState(pressed)]} onPress={() => setScreen('profile')}>
         {appHeaderAvatarUrl ? (
@@ -4670,8 +5299,6 @@ function AppBody({
             body: JSON.stringify({
               product_id: entry.product_id,
               purchase_token: purchaseToken,
-              order_id: entry.order_id || null,
-              package_name: entry.package_name || GOOGLE_PLAY_PACKAGE_NAME,
             }),
           }, token);
 
@@ -4916,11 +5543,70 @@ function AppBody({
       .then((queue) => processPendingGooglePlayQueue(queue))
       .catch(() => {});
   }, [googlePlayAvailablePurchases, token]);
-  const handleNotificationPress = async (notification) => {
-    const actionUrl = `${notification?.action_url || ''}`.trim();
-    setNotificationsVisible(false);
 
-    if (!actionUrl) {
+  async function openNotifications() {
+    if (!notificationFeatureEnabled) {
+      setMessage('Notifications are disabled for this login because permission was not allowed.');
+      return;
+    }
+
+    setNotificationsVisible(true);
+
+    try {
+      await loadNotificationsFeed();
+    } catch (error) {
+      setMessage(error.message || 'Notifications could not be loaded.');
+    }
+  }
+
+  function closeNotifications() {
+    setNotificationsVisible(false);
+  }
+
+  async function handleDeleteNotification(notification) {
+    if (!notification?.id) {
+      return;
+    }
+
+    const wasUnread = !notification.is_read;
+    const previousFeed = notificationFeed;
+    const previousUnreadCount = notificationUnreadCount;
+
+    setNotificationFeed((current) => current.filter((item) => String(item.id) !== String(notification.id)));
+    setNotificationUnreadCount((current) => Math.max(0, current - (wasUnread ? 1 : 0)));
+
+    try {
+      const response = await deleteNotificationItem(notification.id);
+      if (response?.meta?.unread_count !== undefined) {
+        setNotificationUnreadCount(Number(response.meta.unread_count || 0));
+      }
+    } catch (error) {
+      setNotificationFeed(previousFeed);
+      setNotificationUnreadCount(previousUnreadCount);
+      setMessage(error.message || 'Notification could not be removed.');
+    }
+  }
+
+  async function handleClearNotifications() {
+    const previousFeed = notificationFeed;
+    const previousUnreadCount = notificationUnreadCount;
+
+    setNotificationFeed([]);
+    setNotificationUnreadCount(0);
+
+    try {
+      await clearNotificationFeed();
+    } catch (error) {
+      setNotificationFeed(previousFeed);
+      setNotificationUnreadCount(previousUnreadCount);
+      setMessage(error.message || 'Notifications could not be cleared.');
+    }
+  }
+
+  async function handleNotificationActionUrl(actionUrl, fallbackBody = '') {
+    const normalizedActionUrl = `${actionUrl || ''}`.trim();
+
+    if (!normalizedActionUrl) {
       return;
     }
 
@@ -4929,7 +5615,7 @@ function AppBody({
 
       if (normalized.includes('/mock')) {
         setScreen('mock');
-        setMockView(deriveNotificationMockView(actionUrl));
+        setMockView(deriveNotificationMockView(normalizedActionUrl));
         return true;
       }
 
@@ -4954,7 +5640,7 @@ function AppBody({
       }
 
       if (normalized.includes('/billing') || normalized.includes('/upgrade') || normalized.includes('/plans')) {
-        openUpgrade(notification?.body || freeModeExperience?.upgrade_notice);
+        openUpgrade(fallbackBody || freeModeExperience?.upgrade_notice);
         return true;
       }
 
@@ -4962,16 +5648,16 @@ function AppBody({
     };
 
     try {
-      if (/^[a-z][a-z0-9+.\-]*:\/\//i.test(actionUrl)) {
-        const parsed = new URL(actionUrl);
+      if (/^[a-z][a-z0-9+.\-]*:\/\//i.test(normalizedActionUrl)) {
+        const parsed = new URL(normalizedActionUrl);
         if (routeNotificationPath(parsed.pathname || '')) {
           return;
         }
-        await Linking.openURL(actionUrl);
+        await Linking.openURL(normalizedActionUrl);
         return;
       }
 
-      if (routeNotificationPath(actionUrl)) {
+      if (routeNotificationPath(normalizedActionUrl)) {
         return;
       }
 
@@ -4979,7 +5665,12 @@ function AppBody({
     } catch (error) {
       setMessage(error.message || 'Notification action could not be opened.');
     }
-  };
+  }
+
+  async function handleNotificationPress(notification) {
+    closeNotifications();
+    await handleNotificationActionUrl(notification?.action_url || '', notification?.body || '');
+  }
   const runFreeModeAction = (action = {}) => {
     if (action?.action_type === 'practice' && action?.payload) {
       startPractice(action.payload);
@@ -5060,6 +5751,10 @@ function AppBody({
     setToastMessage('Coming Soon');
   };
   const handleBannerPress = (banner) => {
+    if (banner.action_type === 'notifications') {
+      openNotifications();
+      return;
+    }
     if (banner.action_type === 'practice_resume' && banner.payload?.session_id) {
       runCoachAction(banner.action_type, banner.payload);
       return;
@@ -5163,20 +5858,85 @@ function AppBody({
   }, [message, setMessage]);
 
   useEffect(() => {
-    if (!notificationsVisible || !notificationFeed.length) {
+    if (!token || !bootstrap?.user?.id) {
       return;
     }
 
-    setSeenNotificationIds((current) => {
-      const next = new Set(current);
-      notificationFeed.forEach((item) => {
-        if (item?.id !== undefined && item?.id !== null) {
-          next.add(String(item.id));
-        }
-      });
-      return Array.from(next);
+    let active = true;
+
+    syncNotificationPermissionState().then((result) => {
+      if (!active || !notificationPermissionPromptPendingRef.current) {
+        return;
+      }
+
+      notificationPermissionPromptPendingRef.current = false;
+
+      if (result.status === 'promptable') {
+        openPermissionPrompt(NOTIFICATION_PERMISSION_COPY, {
+          onAllow: requestNotificationPermission,
+          onDeny: () => {
+            setNotificationPermissionStatus('denied');
+            disableNativeNotificationDelivery(getOneSignalClient());
+          },
+        });
+      }
+    }).catch(() => null);
+
+    return () => {
+      active = false;
+    };
+  }, [token, bootstrap?.user?.id, bootstrap?.platform?.onesignal?.app_id]);
+
+  useEffect(() => {
+    if (!notificationFeatureEnabled || !notificationsVisible || notificationUnreadCount <= 0) {
+      return;
+    }
+
+    markAllNotificationsAsRead().catch(() => {
+      loadNotificationsFeed().catch(() => null);
     });
-  }, [notificationsVisible, notificationFeed]);
+  }, [notificationFeatureEnabled, notificationsVisible, notificationUnreadCount]);
+
+  useEffect(() => {
+    const refreshForegroundNotifications = () => {
+      if (!tokenRef.current || appStateRef.current !== 'active') {
+        return;
+      }
+
+      if (notificationFeatureEnabled) {
+        loadNotificationsFeed(tokenRef.current).catch(() => null);
+      }
+
+      syncNotificationPermissionState().catch(() => null);
+    };
+
+    if (notificationPollTimerRef.current) {
+      clearInterval(notificationPollTimerRef.current);
+      notificationPollTimerRef.current = null;
+    }
+
+    const handleAppStateChange = (nextState) => {
+      appStateRef.current = nextState;
+
+      if (nextState === 'active') {
+        refreshForegroundNotifications();
+      }
+    };
+
+    if (tokenRef.current && notificationFeatureEnabled) {
+      notificationPollTimerRef.current = setInterval(refreshForegroundNotifications, 6000);
+    }
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+
+    return () => {
+      subscription.remove?.();
+      if (notificationPollTimerRef.current) {
+        clearInterval(notificationPollTimerRef.current);
+        notificationPollTimerRef.current = null;
+      }
+    };
+  }, [notificationFeatureEnabled, token]);
 
   useEffect(() => {
     if (screen !== 'practice') {
@@ -5933,10 +6693,7 @@ function AppBody({
               </ScrollView>
             )
           ) : (
-            <View style={styles.centered}>
-              <ActivityIndicator color={palette.accent} />
-              <Text style={[styles.copy, themeStyles.copy]}>Loading your {currentBranding?.website_name || defaultPlatformBranding.website_name} dashboard...</Text>
-            </View>
+            <AppBootstrapLoadingState branding={currentBranding} />
           )}
         </SafeAreaView>
       </View>
@@ -6103,6 +6860,21 @@ function AppBody({
                     ]}
                     onPress={() => handleBannerPress(banner)}
                   >
+                    {resolveApiAssetUrl(banner.image_url || '') ? (
+                      <>
+                        <Image
+                          source={{ uri: resolveApiAssetUrl(banner.image_url || '') }}
+                          style={styles.homeBannerImage}
+                          resizeMode="cover"
+                        />
+                        <LinearGradient
+                          colors={['rgba(15,23,42,0.76)', 'rgba(76,29,149,0.62)']}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 1 }}
+                          style={styles.homeBannerImageOverlay}
+                        />
+                      </>
+                    ) : null}
                     {(() => {
                       const heroFocusValue = banner.focus_value || banner.focus || focusLabel;
                       const heroTrendValue = banner.trend_value || banner.trend || trendLabel;
@@ -6621,10 +7393,13 @@ function AppBody({
                 setTopicFilter={setTopicFilter}
                 previousAttempts={resolvedPreviousAttempts}
                 fullMocks={resolvedFullMocks}
+                aiMockCard={aiMockCard}
                 subjectGroups={resolvedSubjectGroups}
                 topicGroups={resolvedTopicGroups}
                 pyqMocks={resolvedPyqMocks}
                 onStartTest={handleMockItemAction}
+                onGenerateAiMock={generateAiMock}
+                onOpenUpgrade={openUpgrade}
                 onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
               />
                 )}
@@ -6709,6 +7484,7 @@ function AppBody({
             onLogout={logoutStudent}
             onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
+            onShowPermissionPrompt={openPermissionPrompt}
             branding={currentBranding}
           />
         )}
@@ -7121,14 +7897,25 @@ function AppBody({
         </View>
       )}
 
+      <PermissionPromptModalNative
+        visible={Boolean(permissionPrompt)}
+        palette={palette}
+        prompt={permissionPrompt}
+        busy={permissionPromptBusy}
+        onAllow={handlePermissionPromptAllow}
+        onDeny={handlePermissionPromptDeny}
+      />
+
       <NotificationsModalNative
-        visible={notificationsVisible}
+        visible={Boolean(notificationsVisible)}
         palette={palette}
         themeStyles={themeStyles}
         notifications={notificationFeed}
-        unreadCount={unreadNotificationCount}
-        onClose={() => setNotificationsVisible(false)}
+        unreadCount={notificationUnreadCount}
+        onClose={closeNotifications}
         onOpenItem={handleNotificationPress}
+        onDeleteItem={handleDeleteNotification}
+        onClearAll={handleClearNotifications}
       />
 
       <ViniChatModalNative
@@ -7136,6 +7923,7 @@ function AppBody({
         palette={palette}
         themeStyles={themeStyles}
         coachPrompt={bootstrap?.coach?.listen_prompt}
+        coinsBalance={coinsBalance}
         messages={viniMessages}
         draft={viniDraft}
         onDraftChange={setViniDraft}
@@ -7383,12 +8171,107 @@ function GooglePlayBillingModal({
   );
 }
 
-function NotificationsModalNative({ visible, palette, themeStyles, notifications, unreadCount, onClose, onOpenItem }) {
+function SwipeableNotificationRow({ children, onDelete, enabled = true }) {
+  const handleDelete = () => {
+    if (!enabled) {
+      return;
+    }
+    onDelete?.();
+  };
+
+  const renderAction = (dragX, side = 'right') => {
+    const translateX = dragX.interpolate({
+      inputRange: side === 'right' ? [-120, -20, 0] : [0, 20, 120],
+      outputRange: side === 'right' ? [0, 0, 24] : [-24, 0, 0],
+      extrapolate: 'clamp',
+    });
+
+    return (
+      <Animated.View
+        style={{
+          flex: 1,
+          marginVertical: 2,
+          borderRadius: 20,
+          backgroundColor: '#FEE2E2',
+          alignItems: side === 'right' ? 'flex-end' : 'flex-start',
+          justifyContent: 'center',
+          paddingHorizontal: 18,
+          transform: [{ translateX }],
+        }}
+      >
+        <Ionicons name="trash-outline" size={18} color="#DC2626" />
+      </Animated.View>
+    );
+  };
+
+  return (
+    <Swipeable
+      enabled={enabled}
+      friction={2}
+      overshootLeft={false}
+      overshootRight={false}
+      leftThreshold={72}
+      rightThreshold={72}
+      renderLeftActions={(_, dragX) => renderAction(dragX, 'left')}
+      renderRightActions={(_, dragX) => renderAction(dragX, 'right')}
+      onSwipeableOpen={handleDelete}
+    >
+      {children}
+    </Swipeable>
+  );
+}
+
+function PermissionPromptModalNative({ visible, palette, prompt, busy = false, onAllow, onDeny }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onDeny}>
+      <View style={styles.permissionPromptOverlay}>
+        <Pressable style={styles.permissionPromptBackdrop} onPress={busy ? undefined : onDeny} />
+        <SafeAreaView style={styles.permissionPromptSafe}>
+          <View style={[styles.permissionPromptCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+            <View style={[styles.permissionPromptIconWrap, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+              <Ionicons name={prompt?.icon || 'shield-checkmark-outline'} size={24} color={palette.textStrong} />
+            </View>
+            <Text style={[styles.permissionPromptTitle, { color: palette.textStrong }]}>{prompt?.title || 'Permission needed'}</Text>
+            <Text style={[styles.permissionPromptBody, { color: palette.textSoft }]}>{prompt?.body || ''}</Text>
+            <View style={styles.permissionPromptActions}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.permissionPromptSecondaryButton,
+                  { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
+                  getButtonPressState(pressed),
+                ]}
+                onPress={onDeny}
+                disabled={busy}
+              >
+                <Text style={[styles.permissionPromptSecondaryText, { color: palette.textStrong }]}>{prompt?.denyLabel || 'Not now'}</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.permissionPromptPrimaryButton,
+                  { backgroundColor: palette.accent },
+                  busy ? styles.permissionPromptPrimaryButtonDisabled : null,
+                  getButtonPressState(pressed),
+                ]}
+                onPress={onAllow}
+                disabled={busy}
+              >
+                <Text style={styles.permissionPromptPrimaryText}>{busy ? 'Please wait...' : (prompt?.allowLabel || 'Continue')}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </SafeAreaView>
+      </View>
+    </Modal>
+  );
+}
+
+function NotificationsModalNative({ visible, palette, themeStyles, notifications, unreadCount, onClose, onOpenItem, onDeleteItem, onClearAll }) {
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)', justifyContent: 'flex-start' }]}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.viniSheetWrap, { width: '100%', maxHeight: '82%', paddingTop: 6 }]}>
-          <View style={[styles.viniSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 28, borderBottomRightRadius: 28 }]}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)', justifyContent: 'flex-start' }]}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.viniSheetWrap, { width: '100%', maxHeight: '82%', paddingTop: 6 }]}>
+            <View style={[styles.viniSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 28, borderBottomRightRadius: 28 }]}>
             <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.viniEyebrow, { color: palette.accent }]}>Notification Center</Text>
@@ -7397,12 +8280,32 @@ function NotificationsModalNative({ visible, palette, themeStyles, notifications
                   {unreadCount > 0 ? `${unreadCount} new update${unreadCount === 1 ? '' : 's'}` : 'You are all caught up.'}
                 </Text>
               </View>
-              <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={onClose}>
-                <Ionicons name="close-outline" size={20} color={palette.textStrong} />
-              </Pressable>
+              <View style={{ alignItems: 'flex-end', gap: 8 }}>
+                {notifications.length ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.notificationClearButton,
+                      { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft },
+                      getButtonPressState(pressed),
+                    ]}
+                    onPress={onClearAll}
+                  >
+                    <Text style={{ color: palette.textStrong, fontSize: 11, fontWeight: '800' }}>Clear Notifications</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable style={[styles.iconButton, themeStyles.iconButton]} onPress={onClose}>
+                  <Ionicons name="close-outline" size={20} color={palette.textStrong} />
+                </Pressable>
+              </View>
             </View>
 
-            <ScrollView style={styles.viniMessages} contentContainerStyle={[styles.viniMessagesContent, { gap: 12 }]} showsVerticalScrollIndicator={false}>
+            <ScrollView
+              style={styles.viniMessages}
+              contentContainerStyle={[styles.viniMessagesContent, { gap: 12 }]}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              disableScrollViewPanResponder
+            >
               {!notifications.length ? (
                 <View style={[styles.viniIntroCard, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
                   <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>No notifications yet.</Text>
@@ -7413,64 +8316,75 @@ function NotificationsModalNative({ visible, palette, themeStyles, notifications
                 const hasAction = Boolean(`${item?.action_url || ''}`.trim());
 
                 return (
-                  <Pressable
+                  <SwipeableNotificationRow
                     key={String(item?.id || `${item?.title || 'notification'}-${item?.type || 'info'}`)}
-                    style={({ pressed }) => [
-                      {
-                        borderRadius: 20,
-                        padding: 14,
-                        borderWidth: 1,
-                        borderColor: palette.borderStrong,
-                        backgroundColor: palette.panelSoft,
-                      },
-                      getCardPressState(pressed),
-                    ]}
-                    disabled={!hasAction}
-                    onPress={() => onOpenItem(item)}
+                    enabled
+                    onDelete={() => onDeleteItem?.(item)}
                   >
-                    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
-                      <View style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: 14,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: tone.background,
-                      }}>
-                        <Ionicons name={tone.icon} size={20} color={tone.accent} />
-                      </View>
-                      <View style={{ flex: 1, gap: 8 }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
-                          <Text style={{ flex: 1, color: palette.textStrong, fontSize: 15, lineHeight: 20, fontWeight: '800' }}>
-                            {item?.title || 'Notification'}
-                          </Text>
-                          <View style={{
-                            paddingHorizontal: 8,
-                            paddingVertical: 5,
-                            borderRadius: 999,
-                            backgroundColor: tone.background,
-                          }}>
-                            <Text style={{ color: tone.accent, fontSize: 10, fontWeight: '800' }}>{labelize(item?.type || 'info')}</Text>
+                    <Pressable
+                      style={({ pressed }) => [
+                        {
+                          borderRadius: 20,
+                          padding: 14,
+                          borderWidth: 1,
+                          borderColor: item?.is_read ? palette.borderStrong : '#93C5FD',
+                          backgroundColor: palette.panelSoft,
+                        },
+                        getCardPressState(pressed),
+                      ]}
+                      disabled={!hasAction}
+                      onPress={() => onOpenItem(item)}
+                    >
+                      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+                        <View style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 14,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: tone.background,
+                        }}>
+                          <Ionicons name={tone.icon} size={20} color={tone.accent} />
+                        </View>
+                        <View style={{ flex: 1, gap: 8 }}>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+                            <View style={{ flex: 1 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                <Text style={{ flex: 1, color: palette.textStrong, fontSize: 15, lineHeight: 20, fontWeight: '800' }}>
+                                  {item?.title || 'Notification'}
+                                </Text>
+                                {!item?.is_read ? <View style={styles.notificationUnreadDot} /> : null}
+                              </View>
+                              <Text style={{ color: palette.textSoft, fontSize: 13, lineHeight: 19, marginTop: 4 }}>
+                                {item?.body || 'No details available for this update.'}
+                              </Text>
+                            </View>
+                            <View style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 5,
+                              borderRadius: 999,
+                              backgroundColor: tone.background,
+                            }}>
+                              <Text style={{ color: tone.accent, fontSize: 10, fontWeight: '800' }}>{labelize(item?.type || 'info')}</Text>
+                            </View>
+                          </View>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                            <Text style={{ color: palette.muted, fontSize: 12, fontWeight: '600' }}>
+                              {item?.published_at ? formatRelativeTime(item.published_at) : (hasAction ? 'Tap to open' : 'In-app update')}
+                            </Text>
+                            {hasAction ? <Ionicons name="chevron-forward-outline" size={16} color={palette.textSoft} /> : null}
                           </View>
                         </View>
-                        <Text style={{ color: palette.textSoft, fontSize: 13, lineHeight: 19 }}>
-                          {item?.body || 'No details available for this update.'}
-                        </Text>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                          <Text style={{ color: palette.muted, fontSize: 12, fontWeight: '600' }}>
-                            {hasAction ? 'Tap to open' : 'In-app update'}
-                          </Text>
-                          {hasAction ? <Ionicons name="chevron-forward-outline" size={16} color={palette.textSoft} /> : null}
-                        </View>
                       </View>
-                    </View>
-                  </Pressable>
+                    </Pressable>
+                  </SwipeableNotificationRow>
                 );
               })}
             </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+            </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -8081,11 +8995,13 @@ function CommunityScreen({
   );
 }
 
-function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messages, draft, onDraftChange, onClose, onSend, sending }) {
+function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coinsBalance = 0, messages, draft, onDraftChange, onClose, onSend, sending }) {
   const insets = useSafeAreaInsets();
   const [inputHeight, setInputHeight] = useState(48);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const scrollRef = useRef(null);
+  const normalizedCoinsBalance = Math.max(0, Number(coinsBalance || 0));
+  const signalPulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -8114,6 +9030,62 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
     return () => clearTimeout(timeout);
   }, [messages]);
 
+  useEffect(() => {
+    if (!visible) {
+      signalPulse.stopAnimation();
+      signalPulse.setValue(0);
+      return undefined;
+    }
+
+    const pulseLoop = Animated.loop(
+      Animated.timing(signalPulse, {
+        toValue: 1,
+        duration: 1800,
+        easing: Easing.out(Easing.ease),
+        useNativeDriver: true,
+      }),
+    );
+
+    signalPulse.setValue(0);
+    pulseLoop.start();
+
+    return () => {
+      pulseLoop.stop();
+      signalPulse.stopAnimation();
+      signalPulse.setValue(0);
+    };
+  }, [signalPulse, visible]);
+
+  const signalWavePrimaryStyle = {
+    opacity: signalPulse.interpolate({
+      inputRange: [0, 0.55, 1],
+      outputRange: [0.32, 0.18, 0],
+    }),
+    transform: [
+      {
+        scale: signalPulse.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0.72, 1.9],
+        }),
+      },
+    ],
+  };
+
+  const signalWaveSecondaryStyle = {
+    opacity: signalPulse.interpolate({
+      inputRange: [0, 0.25, 0.8, 1],
+      outputRange: [0, 0.18, 0.14, 0],
+    }),
+    transform: [
+      {
+        scale: signalPulse.interpolate({
+          inputRange: [0, 0.2, 1],
+          outputRange: [0.45, 0.58, 1.55],
+        }),
+      },
+    ],
+  };
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <SafeAreaView edges={['top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
@@ -8134,13 +9106,46 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
             ]}
           >
             <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.viniEyebrow, { color: palette.accent }]}>Vini AI</Text>
-                <Text style={[styles.viniTitle, { color: palette.textStrong }]}>Exam Mentor</Text>
+              <LinearGradient
+                colors={['#4c1d95', '#6d28d9', '#8b5cf6']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.viniBrandPill}
+              >
+                <View style={styles.viniBrandIconWrap}>
+                  <Ionicons name="sparkles" size={16} color="#F7FFFB" />
+                </View>
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.06)', 'rgba(255,255,255,0.0)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.viniBrandSheen}
+                />
+                <View style={styles.viniBrandTextWrap}>
+                  <Text style={styles.viniBrandEyebrow}>VINI AI</Text>
+                  <Text style={styles.viniBrandTitle}>Exam Mentor</Text>
+                </View>
+              </LinearGradient>
+
+              <View style={styles.viniSignalWrap}>
+                <Animated.View style={[styles.viniSignalWave, styles.viniSignalWavePrimary, signalWavePrimaryStyle]} />
+                <Animated.View style={[styles.viniSignalWave, styles.viniSignalWaveSecondary, signalWaveSecondaryStyle]} />
+                <View style={styles.viniSignalCore}>
+                  <View style={styles.viniSignalDot} />
+                </View>
               </View>
-              <Pressable style={[styles.iconButton, themeStyles.iconButton, styles.viniHeaderClose]} onPress={onClose}>
-                <Ionicons name="close-outline" size={20} color={palette.textStrong} />
-              </Pressable>
+
+              <View style={styles.viniHeaderActions}>
+                <View style={[styles.viniCoinPill, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                  <View style={styles.viniCoinIcon}>
+                    <View style={styles.viniCoinIconInner} />
+                  </View>
+                  <Text style={[styles.viniCoinText, { color: palette.textStrong }]}>{normalizedCoinsBalance}</Text>
+                </View>
+                <Pressable style={[styles.iconButton, themeStyles.iconButton, styles.viniHeaderClose]} onPress={onClose}>
+                  <Ionicons name="close-outline" size={20} color={palette.textStrong} />
+                </Pressable>
+              </View>
             </View>
 
             <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 2 }}>
@@ -8180,14 +9185,18 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, messa
                       : [styles.viniBubbleAssistant, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }],
                   ]}>
                     <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
-                    {item.role === 'assistant' && item.source ? (
-                      <View style={[styles.viniSourceBadge, { borderColor: palette.borderStrong, backgroundColor: palette.panel }]}>
-                        <Text style={[styles.viniSourceBadgeText, { color: palette.textSoft }]}>{labelize(item.source)}</Text>
-                      </View>
-                    ) : null}
                   </View>
                 </View>
               ))}
+
+              {sending ? (
+                <View style={[styles.viniBubbleRow, styles.viniBubbleRowAssistant]}>
+                  <View style={[styles.viniBubble, styles.viniThinkingBubble, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                    <ActivityIndicator color={palette.accent} size="small" />
+                    <Text style={[styles.viniThinkingText, { color: palette.textSoft }]}>Vini is Thinking...</Text>
+                  </View>
+                </View>
+              ) : null}
             </ScrollView>
 
             <View
@@ -8398,6 +9407,7 @@ function ProfileScreen({
   onLogout,
   onOpenUpgrade,
   onToast,
+  onShowPermissionPrompt,
   branding = null,
 }) {
   const { width: screenWidth } = useWindowDimensions();
@@ -8692,26 +9702,103 @@ function ProfileScreen({
     };
   };
 
-  const pickProfileImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      onToast('Media permission is required to change avatar.');
-      return;
-    }
+  const applyProfileAvatarAsset = (asset) => {
+    if (!asset) return;
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.8,
-      allowsEditing: true,
-      aspect: [1, 1],
-    });
-
-    if (result.canceled || !result.assets?.[0]) return;
-
-    const asset = result.assets[0];
     setAvatarAsset(asset);
     setAvatarPreview(asset.uri);
     setAvatarUploadProgress(null);
+  };
+
+  const requestProfileImageFromSource = async (source) => {
+    if (Platform.OS === 'web') {
+      const result = source === 'camera'
+        ? await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          quality: 0.8,
+          allowsEditing: true,
+          aspect: [1, 1],
+        })
+        : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.8,
+          allowsEditing: true,
+          aspect: [1, 1],
+        });
+
+      if (result.canceled || !result.assets?.[0]) return false;
+
+      applyProfileAvatarAsset(result.assets[0]);
+      return true;
+    }
+
+    const isCamera = source === 'camera';
+    const currentPermission = isCamera
+      ? await ImagePicker.getCameraPermissionsAsync()
+      : await ImagePicker.getMediaLibraryPermissionsAsync();
+
+    let granted = Boolean(currentPermission?.granted);
+
+    if (!granted && currentPermission?.canAskAgain !== false) {
+      const requestedPermission = isCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      granted = Boolean(requestedPermission?.granted);
+    }
+
+    if (!granted) {
+      onToast(isCamera ? 'Camera access was denied.' : 'Photo access was denied.');
+      return false;
+    }
+
+    const result = isCamera
+      ? await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsEditing: true,
+        aspect: [1, 1],
+      })
+      : await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsEditing: true,
+        aspect: [1, 1],
+      });
+
+    if (result.canceled || !result.assets?.[0]) return false;
+
+    applyProfileAvatarAsset(result.assets[0]);
+    return true;
+  };
+
+  const pickProfileImage = () => {
+    Alert.alert('Profile photo', 'Choose how you want to update your profile photo.', [
+      {
+        text: 'Take photo',
+        onPress: () => onShowPermissionPrompt?.({
+          icon: 'camera-outline',
+          title: 'Allow camera access',
+          body: 'Camera access allow karein taaki aap profile photo capture kar saken.',
+          allowLabel: 'Allow camera',
+          denyLabel: 'Not now',
+        }, {
+          onAllow: () => requestProfileImageFromSource('camera'),
+        }),
+      },
+      {
+        text: 'Choose from gallery',
+        onPress: () => onShowPermissionPrompt?.({
+          icon: 'images-outline',
+          title: 'Allow photo access',
+          body: 'Photo access allow karein taaki aap profile photo select aur upload kar saken.',
+          allowLabel: 'Allow photos',
+          denyLabel: 'Not now',
+        }, {
+          onAllow: () => requestProfileImageFromSource('gallery'),
+        }),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
   };
 
   const submitProfile = async () => {
@@ -10037,18 +11124,19 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
   const improvementNote = improvementMeta?.description || 'Mix of weak and forgotten topics';
   const improvementCta = improvementMeta?.cta || 'Start Practice';
   const subjectHeroCards = buildSubjectMentorHeroCardsNative(detail);
+  const subjectResumeHeroIndex = findResumeHeroCardIndexNative(subjectHeroCards);
   const subjectHeroWidth = screenWidth - (contentPadding * 2);
   const subjectHeroSnapInterval = subjectHeroWidth + 8;
   const primaryRotation = `${22 + ((Math.min(readiness, 50) / 50) * 180)}deg`;
   const secondaryRotation = `${202 + ((Math.max(readiness - 50, 0) / 50) * 180)}deg`;
 
   useEffect(() => {
-    setSubjectHeroIndex(0);
+    setSubjectHeroIndex(subjectResumeHeroIndex >= 0 ? subjectResumeHeroIndex : 0);
     setSubjectHeroPaused(false);
-  }, [subjectHeroCards.length, detail?.title]);
+  }, [subjectHeroCards.length, detail?.title, subjectResumeHeroIndex]);
 
   useEffect(() => {
-    if (subjectHeroCards.length <= 1 || subjectHeroPaused) {
+    if (subjectHeroCards.length <= 1 || subjectHeroPaused || subjectResumeHeroIndex >= 0) {
       return undefined;
     }
 
@@ -10057,7 +11145,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
     }, 3400);
 
     return () => clearInterval(timer);
-  }, [subjectHeroCards.length, subjectHeroPaused]);
+  }, [subjectHeroCards.length, subjectHeroPaused, subjectResumeHeroIndex]);
 
   useEffect(() => {
     subjectHeroRef.current?.scrollTo({ x: subjectHeroIndex * subjectHeroSnapInterval, animated: true });
@@ -10443,10 +11531,13 @@ function MockCenterContent({
   setTopicFilter,
   previousAttempts,
   fullMocks,
+  aiMockCard,
   subjectGroups,
   topicGroups,
   pyqMocks,
   onStartTest,
+  onGenerateAiMock,
+  onOpenUpgrade,
   onAiAnalysis,
 }) {
   const { palette, themeStyles } = useThemeMode();
@@ -10488,10 +11579,13 @@ function MockCenterContent({
         setMockView={setMockView}
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
+        aiMockCard={aiMockCard}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
+        onGenerateAiMock={onGenerateAiMock}
+        onOpenUpgrade={onOpenUpgrade}
       />
     );
   }
@@ -10503,10 +11597,13 @@ function MockCenterContent({
         setMockView={setMockView}
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
+        aiMockCard={aiMockCard}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
+        onGenerateAiMock={onGenerateAiMock}
+        onOpenUpgrade={onOpenUpgrade}
       />
     );
   }
@@ -10518,10 +11615,13 @@ function MockCenterContent({
         setMockView={setMockView}
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
+        aiMockCard={aiMockCard}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
+        onGenerateAiMock={onGenerateAiMock}
+        onOpenUpgrade={onOpenUpgrade}
       />
     );
   }
@@ -10533,10 +11633,13 @@ function MockCenterContent({
         setMockView={setMockView}
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
+        aiMockCard={aiMockCard}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
+        onGenerateAiMock={onGenerateAiMock}
+        onOpenUpgrade={onOpenUpgrade}
       />
     );
   }
@@ -10851,9 +11954,44 @@ function getMockLibrarySearchText(item, fallbackView = 'full') {
   ].filter(Boolean).join(' ').toLowerCase();
 }
 
+function getMockSequenceComparableType(item) {
+  const rawCategory = `${item?.category || item?.generated_type || ''}`.trim().toLowerCase();
+
+  if (rawCategory === 'full') return 'full';
+  if (rawCategory === 'pyq' || item?.is_pyq) return 'pyq';
+  if (`${item?.title || ''}`.toLowerCase().includes('pyq')) return 'pyq';
+
+  return null;
+}
+
+function getMockDisplaySequenceNumber(item) {
+  const title = `${item?.title || ''}`.trim();
+  const match = title.match(/(\d+)(?!.*\d)/);
+
+  if (!match) {
+    return null;
+  }
+
+  return Math.max(0, Number(match[1] || 0));
+}
+
 function mockListSortTuple(item) {
+  const comparableType = getMockSequenceComparableType(item);
+  const sequence = comparableType ? getMockSortableDisplaySequence(item) : null;
+
+  if (comparableType) {
+    return [
+      comparableType === 'full' ? getMockDisplayLaneNative(item) : 3,
+      sequence === null ? 1 : 0,
+      sequence ?? Number.MAX_SAFE_INTEGER,
+      Number(item?.library_order || item?.id || Number.MAX_SAFE_INTEGER),
+      0,
+    ];
+  }
+
   const status = getMockStatusKey(item);
   return [
+    2,
     status === 'in_progress' ? 0 : (status === 'paused' ? 1 : (status === 'ready' ? 2 : 3)),
     -Number(item?.progress_percent || 0),
     -Number(item?.submitted_attempt_ts || 0),
@@ -10861,15 +11999,34 @@ function mockListSortTuple(item) {
   ];
 }
 
+function getMockDisplayLaneNative(item = {}) {
+  if (!item?.is_ai_generated) {
+    return 1;
+  }
+
+  return getMockStatusKey(item) === 'completed' ? 2 : 0;
+}
+
+function getMockSortableDisplaySequence(item = {}) {
+  if (item?.is_ai_generated && Number.isFinite(Number(item?.ai_mock_sequence))) {
+    return Number(item.ai_mock_sequence);
+  }
+
+  return getMockDisplaySequenceNumber(item);
+}
+
 function MockListSubscreenNative({
   mockView,
   setMockView,
   mockSearchQuery,
   fullMocks,
+  aiMockCard,
   subjectGroups,
   topicGroups,
   pyqMocks,
   onPressItem,
+  onGenerateAiMock,
+  onOpenUpgrade,
 }) {
   const { palette, theme } = useThemeMode();
   const [statusFilter, setStatusFilter] = useState('All');
@@ -10888,14 +12045,13 @@ function MockListSubscreenNative({
     setStatusFilter('All');
     setSubjectLaneFilter('All');
     setTopicLaneFilter('All');
-    setExpandedItemIds(getDefaultExpandedMockItemIds(laneItems));
+    setExpandedItemIds([]);
   }, [mockView]);
 
   useEffect(() => {
     setExpandedItemIds((current) => {
       const visibleIds = new Set(laneItems.map((item) => `${item?.id || item?.title || ''}`));
-      const next = current.filter((id) => visibleIds.has(id));
-      return next.length ? next : getDefaultExpandedMockItemIds(laneItems);
+      return current.filter((id) => visibleIds.has(id));
     });
   }, [laneItems]);
 
@@ -11054,6 +12210,49 @@ function MockListSubscreenNative({
         <Text style={[styles.mockListSectionTitle, { color: palette.textStrong }]}>Available Tests</Text>
         <Text style={styles.mockListSectionCount}>{`${filteredItems.length} tests`}</Text>
       </View>
+
+      {mockView === 'full' && aiMockCard?.visible ? (
+        <View style={[styles.mockListGeneratorCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+          <View style={styles.mockListGeneratorTopRow}>
+            <View style={styles.mockListGeneratorBadge}>
+              <Ionicons name="sparkles-outline" size={12} color="#4338CA" />
+              <Text style={styles.mockListGeneratorBadgeText}>AI Mock</Text>
+            </View>
+          </View>
+          <Text style={[styles.mockListGeneratorTitle, { color: palette.textStrong }]}>{aiMockCard?.title || 'Generate AI Mock'}</Text>
+          <Text style={[styles.mockListGeneratorDescription, { color: palette.textSoft }]}>
+            {aiMockCard?.description || 'Create a fresh full-length HSSC CET Group D mock from the live subject pool.'}
+          </Text>
+          {aiMockCard?.disabled_reason ? (
+            <Text style={styles.mockListGeneratorHint}>{aiMockCard.disabled_reason}</Text>
+          ) : null}
+          <Pressable
+            disabled={!aiMockCard?.locked && !aiMockCard?.can_generate}
+            style={({ pressed }) => [
+              styles.mockListGeneratorButton,
+              (!aiMockCard?.locked && !aiMockCard?.can_generate) && styles.mockListGeneratorButtonDisabled,
+              getButtonPressState(pressed),
+            ]}
+            onPress={() => {
+              if (aiMockCard?.locked) {
+                onOpenUpgrade?.(aiMockCard?.upgrade_notice);
+                return;
+              }
+
+              onGenerateAiMock?.();
+            }}
+          >
+            <Text
+              style={[
+                styles.mockListGeneratorButtonText,
+                (!aiMockCard?.locked && !aiMockCard?.can_generate) && styles.mockListGeneratorButtonTextDisabled,
+              ]}
+            >
+              {aiMockCard?.cta_label || 'Generate AI Mock'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       <View style={styles.mockListItemsWrap}>
         {filteredItems.length ? filteredItems.map((item) => (
@@ -11533,7 +12732,8 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
       progressValue: cardProgress,
       progressDisplay: `${card?.progress_display || `${cardProgress}%`}`.trim(),
       progressCaption: `${card?.progress_caption || 'Start your recovery'}`.trim(),
-      cta: 'Start Practice',
+      progressState: `${card?.progress_state || card?.state || 'identified'}`.trim(),
+      cta: `${card?.progress_state || card?.state || ''}`.trim() === 'in_progress_session' ? 'Resume Practice' : 'Start Practice',
       payload: card?.payload || null,
     };
   });
@@ -11602,6 +12802,10 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
   ].filter(Boolean);
 
   return cards.length ? cards : [{ id: 'fallback', eyebrow: 'AI Recommended', ...primary }];
+}
+
+function findResumeHeroCardIndexNative(cards = []) {
+  return (cards || []).findIndex((card) => `${card?.progressState || card?.progress_state || card?.state || ''}` === 'in_progress_session');
 }
 
 function getMentorSubjectVisual(title = '') {
@@ -11757,16 +12961,17 @@ function MentorScreenNative({
         reason: heroFocusText || 'Weakest topic focus',
         payload: heroPayload,
       }];
+  const mentorResumeHeroIndex = findResumeHeroCardIndexNative(mentorHeroCards);
   const mentorHeroWidth = screenWidth - (contentPadding * 2);
   const mentorHeroSnapInterval = mentorHeroWidth + 8;
 
   useEffect(() => {
-    setMentorHeroIndex(0);
+    setMentorHeroIndex(mentorResumeHeroIndex >= 0 ? mentorResumeHeroIndex : 0);
     setMentorHeroPaused(false);
-  }, [mentorHeroCards.length]);
+  }, [mentorHeroCards.length, mentorResumeHeroIndex]);
 
   useEffect(() => {
-    if (mentorHeroCards.length <= 1 || mentorHeroPaused) {
+    if (mentorHeroCards.length <= 1 || mentorHeroPaused || mentorResumeHeroIndex >= 0) {
       return undefined;
     }
 
@@ -11775,7 +12980,7 @@ function MentorScreenNative({
     }, 3400);
 
     return () => clearInterval(timer);
-  }, [mentorHeroCards.length, mentorHeroPaused]);
+  }, [mentorHeroCards.length, mentorHeroPaused, mentorResumeHeroIndex]);
 
   useEffect(() => {
     mentorHeroRef.current?.scrollTo({ x: mentorHeroIndex * mentorHeroSnapInterval, animated: true });
@@ -11834,6 +13039,7 @@ function MentorScreenNative({
                 : Math.max(0, Math.min(100, Number(card.progress)));
               const cardProgressDisplay = card?.progress_display || `${Math.round(cardProgressValue)}%`;
               const cardPayload = card?.payload || null;
+              const cardCta = `${card?.progress_state || card?.state || ''}` === 'in_progress_session' ? 'Resume Practice' : 'Start Practice';
 
               return (
                 <View key={card?.id || `${cardSubject}-${cardTopic}`} style={{ width: mentorHeroWidth }}>
@@ -11884,7 +13090,7 @@ function MentorScreenNative({
                         style={({ pressed }) => [styles.mentorCompactHeroButton, (busy || !cardPayload) && styles.mentorLiveDisabledButton, getButtonPressState(pressed)]}
                         onPress={() => onStart(cardPayload)}
                       >
-                        <Text numberOfLines={1} style={styles.mentorCompactHeroButtonText}>Start Practice</Text>
+                        <Text numberOfLines={1} style={styles.mentorCompactHeroButtonText}>{cardCta}</Text>
                       </Pressable>
                     </View>
                   </View>
@@ -13240,10 +14446,81 @@ function buildMockResultPracticePayloadNative(attempt, summary) {
 
 function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose, onStart }) {
   const [agreed, setAgreed] = useState(false);
+  const [agreementInvalid, setAgreementInvalid] = useState(false);
+  const agreementShakeValue = useRef(new Animated.Value(0)).current;
+  const agreementInvalidTimerRef = useRef(null);
+  const startButtonBackground = agreed ? palette.accent : palette.panelAlt;
+  const startButtonBorderColor = agreed ? palette.accent : palette.borderStrong;
+  const startButtonTextColor = agreed
+    ? (palette.statusBar === 'dark' ? '#FFFFFF' : '#FFFFFF')
+    : palette.textStrong;
 
   useEffect(() => {
-    if (!visible) setAgreed(false);
+    if (!visible) {
+      setAgreed(false);
+      setAgreementInvalid(false);
+      agreementShakeValue.setValue(0);
+      if (agreementInvalidTimerRef.current) {
+        clearTimeout(agreementInvalidTimerRef.current);
+        agreementInvalidTimerRef.current = null;
+      }
+    }
   }, [visible]);
+
+  useEffect(() => () => {
+    if (agreementInvalidTimerRef.current) {
+      clearTimeout(agreementInvalidTimerRef.current);
+    }
+  }, []);
+
+  const clearAgreementFeedback = () => {
+    if (agreementInvalidTimerRef.current) {
+      clearTimeout(agreementInvalidTimerRef.current);
+      agreementInvalidTimerRef.current = null;
+    }
+    setAgreementInvalid(false);
+    agreementShakeValue.setValue(0);
+  };
+
+  const triggerAgreementFeedback = () => {
+    if (agreementInvalidTimerRef.current) {
+      clearTimeout(agreementInvalidTimerRef.current);
+    }
+    setAgreementInvalid(true);
+    Vibration.vibrate(20);
+    agreementShakeValue.stopAnimation();
+    agreementShakeValue.setValue(0);
+    Animated.sequence([
+      Animated.timing(agreementShakeValue, { toValue: -8, duration: 35, useNativeDriver: true }),
+      Animated.timing(agreementShakeValue, { toValue: 8, duration: 50, useNativeDriver: true }),
+      Animated.timing(agreementShakeValue, { toValue: -6, duration: 45, useNativeDriver: true }),
+      Animated.timing(agreementShakeValue, { toValue: 6, duration: 40, useNativeDriver: true }),
+      Animated.timing(agreementShakeValue, { toValue: 0, duration: 35, useNativeDriver: true }),
+    ]).start();
+    agreementInvalidTimerRef.current = setTimeout(() => {
+      setAgreementInvalid(false);
+      agreementInvalidTimerRef.current = null;
+    }, 520);
+  };
+
+  const handleAgreementToggle = () => {
+    setAgreed((current) => {
+      const nextValue = !current;
+      if (nextValue) {
+        clearAgreementFeedback();
+      }
+      return nextValue;
+    });
+  };
+
+  const handleStart = () => {
+    if (!agreed) {
+      triggerAgreementFeedback();
+      return;
+    }
+    clearAgreementFeedback();
+    onStart();
+  };
 
   const instructions = mock?.instruction_snapshot || {};
   const instructionLines = [
@@ -13289,21 +14566,47 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
                 </View>
               ))}
 
-              <Pressable style={({ pressed }) => [{ flexDirection: 'row', gap: 12, padding: 14, borderRadius: 18, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.borderStrong }, getCardPressState(pressed)]} onPress={() => setAgreed((current) => !current)}>
-                <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: agreed ? palette.accent : palette.borderStrong, alignItems: 'center', justifyContent: 'center', marginTop: 2, backgroundColor: agreed ? palette.accentSoft : 'transparent' }}>
-                  {agreed ? <Ionicons name="checkmark" size={14} color={palette.accent} /> : null}
-                </View>
-                <Text style={{ flex: 1, color: palette.text, fontSize: 14, lineHeight: 22 }}>
-                  I have carefully read the instructions and have understood them. I agree not to cheat or use unfair means in this exam.
-                </Text>
-              </Pressable>
+              <Animated.View style={{ transform: [{ translateX: agreementShakeValue }] }}>
+                <Pressable
+                  style={({ pressed }) => [{
+                    flexDirection: 'row',
+                    gap: 12,
+                    padding: 14,
+                    borderRadius: 18,
+                    backgroundColor: palette.panelSoft,
+                    borderWidth: 1,
+                    borderColor: agreementInvalid ? '#EF4444' : palette.borderStrong,
+                  }, getCardPressState(pressed)]}
+                  onPress={handleAgreementToggle}
+                >
+                  <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: agreementInvalid ? '#EF4444' : agreed ? palette.accent : palette.borderStrong, alignItems: 'center', justifyContent: 'center', marginTop: 2, backgroundColor: agreed ? palette.accentSoft : 'transparent' }}>
+                    {agreed ? <Ionicons name="checkmark" size={14} color={palette.accent} /> : null}
+                  </View>
+                  <Text style={{ flex: 1, color: palette.text, fontSize: 14, lineHeight: 22 }}>
+                    I have carefully read the instructions and have understood them. I agree not to cheat or use unfair means in this exam.
+                  </Text>
+                </Pressable>
+              </Animated.View>
 
               <View style={{ flexDirection: 'row', gap: 12 }}>
                 <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={onClose}>
                   <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '700' }}>Cancel</Text>
                 </Pressable>
-                <Pressable style={({ pressed }) => [{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: agreed ? palette.accent : palette.panelAlt, opacity: agreed ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={!agreed} onPress={onStart}>
-                  <Text style={{ color: palette.inverse, fontSize: 15, fontWeight: '700' }}>Agree & Start</Text>
+                <Pressable
+                  style={({ pressed }) => [{
+                    flex: 1,
+                    height: 48,
+                    borderRadius: 14,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: startButtonBackground,
+                    borderWidth: 1,
+                    borderColor: startButtonBorderColor,
+                    opacity: agreed ? 1 : 1,
+                  }, getButtonPressState(pressed)]}
+                  onPress={handleStart}
+                >
+                  <Text style={{ color: startButtonTextColor, fontSize: 15, fontWeight: '700' }}>Agree & Start</Text>
                 </Pressable>
               </View>
             </View>
@@ -17927,11 +19230,15 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    resizeMode: 'contain',
   },
   authBrandImageLogin: {
     width: 72,
     height: 72,
     borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    resizeMode: 'contain',
   },
   authKickerLogin: {
     fontSize: 13,
@@ -18217,6 +19524,8 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    resizeMode: 'contain',
   },
   onboardingHeaderCopy: {
     marginLeft: 10,
@@ -18667,6 +19976,60 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 12,
   },
+  bootstrapLoaderShell: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  bootstrapLoaderGlow: {
+    position: 'absolute',
+    width: 220,
+    height: 220,
+    borderRadius: 999,
+    backgroundColor: 'rgba(124, 58, 237, 0.26)',
+    top: '22%',
+    shadowColor: '#8B5CF6',
+    shadowOpacity: 0.45,
+    shadowRadius: 56,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 12,
+  },
+  bootstrapLoaderContent: {
+    width: '100%',
+    maxWidth: 320,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
+  bootstrapLoaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 31,
+    lineHeight: 39,
+    fontWeight: '800',
+    textAlign: 'center',
+    letterSpacing: -0.6,
+  },
+  bootstrapLoaderSpinner: {
+    marginTop: 24,
+    marginBottom: 34,
+  },
+  bootstrapLoaderLogo: {
+    width: 100,
+    height: 100,
+    borderRadius: 28,
+    backgroundColor: '#FFFFFF',
+    resizeMode: 'contain',
+  },
+  bootstrapLoaderBrand: {
+    marginTop: 16,
+    color: 'rgba(255,255,255,0.92)',
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 2.2,
+    textTransform: 'uppercase',
+    textAlign: 'center',
+  },
   header: {
     marginHorizontal: 16,
     marginTop: 12,
@@ -18718,7 +20081,7 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 14,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
@@ -18727,6 +20090,8 @@ const styles = StyleSheet.create({
   appPageBannerBrandImage: {
     width: '100%',
     height: '100%',
+    backgroundColor: '#FFFFFF',
+    resizeMode: 'contain',
   },
   appPageBannerBrandInitial: {
     color: '#FFFFFF',
@@ -18842,6 +20207,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  appPageBannerActionButtonDisabled: {
+    opacity: 0.46,
+  },
   appHeaderAvatarImage: {
     width: 38,
     height: 38,
@@ -18918,7 +20286,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -18927,6 +20295,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     resizeMode: 'contain',
+    backgroundColor: '#FFFFFF',
   },
   homeHeaderLogoText: {
     color: '#FFFFFF',
@@ -18955,6 +20324,18 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     backgroundColor: '#EF4444',
   },
+  notificationUnreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#EF4444',
+  },
+  notificationClearButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
   homeScreen: {
     paddingTop: Platform.OS === 'android' ? 4 : 0,
   },
@@ -18972,6 +20353,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.08,
     shadowRadius: 20,
     elevation: 5,
+  },
+  homeBannerImage: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  homeBannerImageOverlay: {
+    ...StyleSheet.absoluteFillObject,
   },
   homePremiumAiTop: {
     width: '100%',
@@ -21198,13 +22585,137 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 4,
+    paddingVertical: 10,
     borderBottomWidth: 1,
+    gap: 10,
+  },
+  viniBrandPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    position: 'relative',
+    overflow: 'hidden',
+    flexGrow: 0,
+    flexShrink: 1,
+    alignSelf: 'flex-start',
+    minHeight: 42,
+    borderRadius: 18,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    minWidth: 0,
+    maxWidth: 150,
+  },
+  viniBrandIconWrap: {
+    width: 26,
+    height: 26,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    marginRight: 8,
+  },
+  viniBrandSheen: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  viniBrandTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  viniHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 'auto',
   },
   viniHeaderClose: {
     width: 36,
     height: 36,
     borderRadius: 14,
+  },
+  viniSignalWrap: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  viniSignalWave: {
+    position: 'absolute',
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  viniSignalWavePrimary: {
+    width: 22,
+    height: 22,
+    borderColor: 'rgba(34,197,94,0.45)',
+    backgroundColor: 'rgba(34,197,94,0.08)',
+  },
+  viniSignalWaveSecondary: {
+    width: 30,
+    height: 30,
+    borderColor: 'rgba(74,222,128,0.3)',
+    backgroundColor: 'rgba(74,222,128,0.06)',
+  },
+  viniSignalCore: {
+    width: 14,
+    height: 14,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(34,197,94,0.16)',
+  },
+  viniSignalDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#22c55e',
+  },
+  viniCoinPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    gap: 6,
+  },
+  viniCoinText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  viniCoinIcon: {
+    width: 17,
+    height: 17,
+    borderRadius: 999,
+    backgroundColor: '#facc15',
+    borderWidth: 1,
+    borderColor: '#eab308',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#f59e0b',
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  viniCoinIconInner: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.55)',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  viniBrandEyebrow: {
+    color: '#F7FFFB',
+    fontSize: 9,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.9,
+  },
+  viniBrandTitle: {
+    color: '#FFFFFF',
+    marginTop: 1,
+    fontSize: 12.5,
+    fontWeight: '800',
   },
   viniEyebrow: {
     fontSize: 10,
@@ -21213,7 +22724,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
   },
   viniTitle: {
-    marginTop: 0,
+    marginTop: 1,
     fontSize: 15,
     fontWeight: '800',
   },
@@ -21256,6 +22767,16 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     paddingHorizontal: 14,
     paddingVertical: 12,
+  },
+  viniThinkingBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+  },
+  viniThinkingText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   viniBubbleUser: {
     backgroundColor: '#f97316',
@@ -21663,6 +23184,77 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#2563EB',
   },
+  mockListGeneratorCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
+  },
+  mockListGeneratorTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  mockListGeneratorBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  mockListGeneratorBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#4338CA',
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  mockListGeneratorTitle: {
+    marginTop: 10,
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '800',
+  },
+  mockListGeneratorDescription: {
+    marginTop: 6,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  mockListGeneratorHint: {
+    marginTop: 8,
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
+  mockListGeneratorButton: {
+    marginTop: 12,
+    minHeight: 44,
+    borderRadius: 14,
+    backgroundColor: '#0F63F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  mockListGeneratorButtonDisabled: {
+    backgroundColor: '#E2E8F0',
+  },
+  mockListGeneratorButtonText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  mockListGeneratorButtonTextDisabled: {
+    color: '#64748B',
+  },
   mockListItemsWrap: {
     gap: 10,
   },
@@ -21715,22 +23307,22 @@ const styles = StyleSheet.create({
   mockListItemRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 6,
   },
   mockListItemStatusBadge: {
-    minHeight: 22,
-    borderRadius: 12,
-    paddingHorizontal: 10,
+    minHeight: 21,
+    borderRadius: 11,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   mockListItemStatusText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
   },
   mockListItemArrowButton: {
-    width: 20,
-    height: 20,
+    width: 18,
+    height: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -22819,6 +24411,88 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  permissionPromptOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  permissionPromptBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  permissionPromptSafe: {
+    width: '100%',
+    maxWidth: 420,
+  },
+  permissionPromptCard: {
+    borderRadius: 28,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 18,
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.18,
+    shadowRadius: 34,
+    elevation: 16,
+  },
+  permissionPromptIconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permissionPromptTitle: {
+    marginTop: 16,
+    fontSize: 21,
+    lineHeight: 26,
+    fontWeight: '900',
+  },
+  permissionPromptBody: {
+    marginTop: 8,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  permissionPromptActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+  permissionPromptSecondaryButton: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  permissionPromptSecondaryText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  permissionPromptPrimaryButton: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  permissionPromptPrimaryButtonDisabled: {
+    opacity: 0.62,
+  },
+  permissionPromptPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900',
   },
   resultSummaryTitle: {
     fontSize: 15,

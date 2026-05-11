@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AdminMailController;
 use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\CommunityController as AdminCommunityController;
 use App\Http\Controllers\Admin\FooterSectionController;
+use App\Http\Controllers\Admin\HomeBannerController;
 use App\Http\Controllers\Admin\PricingController;
 use App\Http\Controllers\Admin\ReferralController;
 use App\Http\Controllers\Admin\SettingsController;
@@ -97,12 +98,18 @@ Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen
     Route::post('/practice-sessions/{practiceSession}/answer', [\App\Http\Controllers\Api\PracticeSessionController::class, 'answer']);
     Route::post('/practice-sessions/{practiceSession}/complete', [\App\Http\Controllers\Api\PracticeSessionController::class, 'complete']);
     Route::post('/mock-tests/{mockTest}/start', [\App\Http\Controllers\Api\MockAttemptController::class, 'store']);
+    Route::post('/ai-mocks/generate', [\App\Http\Controllers\Api\AiMockController::class, 'store'])->middleware('throttle:6,1');
     Route::get('/mock-attempts/{mockAttempt}', [\App\Http\Controllers\Api\MockAttemptController::class, 'show']);
     Route::post('/mock-attempts/{mockAttempt}/answer', [\App\Http\Controllers\Api\MockAttemptController::class, 'answer']);
     Route::post('/mock-attempts/{mockAttempt}/pause', [\App\Http\Controllers\Api\MockAttemptController::class, 'pause']);
     Route::post('/mock-attempts/{mockAttempt}/resume', [\App\Http\Controllers\Api\MockAttemptController::class, 'resume']);
     Route::post('/mock-attempts/{mockAttempt}/violation', [\App\Http\Controllers\Api\MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [\App\Http\Controllers\Api\MockAttemptController::class, 'submit']);
+    Route::get('/notifications', [\App\Http\Controllers\Api\AppNotificationController::class, 'index']);
+    Route::post('/notifications/read-all', [\App\Http\Controllers\Api\AppNotificationController::class, 'markAllRead']);
+    Route::post('/notifications/{appNotification}/read', [\App\Http\Controllers\Api\AppNotificationController::class, 'markRead']);
+    Route::delete('/notifications/{appNotification}', [\App\Http\Controllers\Api\AppNotificationController::class, 'destroy']);
+    Route::delete('/notifications', [\App\Http\Controllers\Api\AppNotificationController::class, 'clear']);
 });
 
 Route::post('/payments/cashfree/webhook', [BillingController::class, 'cashfreeWebhook'])->name('billing.cashfree.webhook');
@@ -164,6 +171,11 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
     Route::get('/notifications', [AdminNotificationController::class, 'index'])->name('notifications.index');
     Route::post('/notifications', [AdminNotificationController::class, 'store'])->name('notifications.store');
+    Route::get('/home-banners', [HomeBannerController::class, 'index'])->name('home-banners.index');
+    Route::post('/home-banners', [HomeBannerController::class, 'store'])->name('home-banners.store');
+    Route::put('/home-banners/settings', [HomeBannerController::class, 'updateSettings'])->name('home-banners.settings.update');
+    Route::put('/home-banners/{marketingAsset}', [HomeBannerController::class, 'update'])->name('home-banners.update');
+    Route::delete('/home-banners/{marketingAsset}', [HomeBannerController::class, 'destroy'])->name('home-banners.destroy');
 
     Route::get('/settings/weakness-system', [SettingsController::class, 'weaknessSystem'])->name('settings.weakness-system');
     Route::get('/community', [AdminCommunityController::class, 'index'])->name('community.index');

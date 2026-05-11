@@ -14,6 +14,8 @@ class MockService
 {
     public function start(User $user, TaxonomyMock $mockTest): array
     {
+        abort_unless(app(AiMockGenerationService::class)->canUserAccessMock($user, $mockTest), 403);
+
         $existing = TaxonomyMockAttempt::query()
             ->where('user_id', $user->id)
             ->where('taxonomy_mock_id', $mockTest->id)

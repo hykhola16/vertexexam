@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Events\AppNotificationCreated;
 use App\Mail\AdminOutboundMessageMail;
 use App\Models\AdminNotificationCampaign;
 use App\Models\AdminNotificationDelivery;
@@ -97,7 +98,7 @@ class AdminNotificationService
 
     protected function deliverInApp(AdminNotificationCampaign $campaign, User $user, AdminNotificationDelivery $delivery): AdminNotificationDelivery
     {
-        AppNotification::query()->create([
+        $notification = AppNotification::query()->create([
             'user_id' => $user->id,
             'exam_id' => $user->selected_exam_id,
             'segment' => $user->plan_type,
@@ -107,6 +108,14 @@ class AdminNotificationService
             'action_url' => $campaign->action_url,
             'published_at' => now(),
         ]);
+
+        dispatch(function () use ($notification): void {
+            try {
+                event(new AppNotificationCreated($notification));
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+        })->afterResponse();
 
         $delivery->forceFill([
             'status' => 'sent',

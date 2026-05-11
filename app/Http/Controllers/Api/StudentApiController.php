@@ -19,7 +19,12 @@ class StudentApiController extends Controller
 {
     public function bootstrap(Request $request, StudentDashboardService $dashboardService): JsonResponse
     {
-        $payload = $dashboardService->bootstrap($request->user());
+        $platform = strtolower(trim((string) $request->header('X-Client-Platform', 'app')));
+        if (! in_array($platform, ['web', 'app'], true)) {
+            $platform = 'app';
+        }
+
+        $payload = $dashboardService->bootstrap($request->user(), $platform);
         $payload['platform'] = is_array($payload['platform'] ?? null) ? $payload['platform'] : [];
         $payload['platform']['realtime'] = array_merge(
             is_array($payload['platform']['realtime'] ?? null) ? $payload['platform']['realtime'] : [],
@@ -38,6 +43,7 @@ class StudentApiController extends Controller
 
         $configuredKey = (string) ($connection['key'] ?? '');
         $cluster = (string) (config('vini.realtime.public_cluster') ?: ($options['cluster'] ?? ''));
+        $cluster = filled($cluster) ? $cluster : 'mt1';
         $host = (string) (config('vini.realtime.public_host') ?: ($options['host'] ?? ''));
         $scheme = (string) (config('vini.realtime.public_scheme') ?: ($options['scheme'] ?? 'https'));
         $port = (int) (config('vini.realtime.public_port') ?: ($options['port'] ?? ($scheme === 'https' ? 443 : 80)));
@@ -57,7 +63,7 @@ class StudentApiController extends Controller
             'wss_port' => $enabled ? $port : null,
             'scheme' => $enabled ? $scheme : null,
             'force_tls' => $enabled ? $forceTls : false,
-            'cluster' => $enabled && filled($cluster) ? $cluster : null,
+            'cluster' => $enabled ? $cluster : null,
             'auth_endpoint' => $enabled ? url('/broadcasting/auth') : null,
             'with_credentials' => $enabled && ! $request->expectsJson(),
         ];

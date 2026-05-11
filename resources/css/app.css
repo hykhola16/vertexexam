@@ -189,7 +189,7 @@
         overflow: hidden;
         border-radius: 16px;
         border: 1px solid rgba(255, 255, 255, 0.15);
-        background: rgba(255, 255, 255, 0.12);
+        background: #ffffff;
         box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12);
         backdrop-filter: blur(8px);
     }
@@ -197,7 +197,9 @@
     .app-page-banner__brand-image {
         height: 100%;
         width: 100%;
-        object-fit: cover;
+        object-fit: contain;
+        background: #ffffff;
+        padding: 2px;
     }
 
     .app-page-banner__brand-initial {
@@ -565,7 +567,9 @@
     .billing-upgrade-header__logo-image {
         height: 100%;
         width: 100%;
-        object-fit: cover;
+        object-fit: contain;
+        background: #ffffff;
+        padding: 2px;
     }
 
     .billing-upgrade-header__logo--fallback {
@@ -4956,14 +4960,16 @@
         justify-content: center;
         overflow: hidden;
         border-radius: 11px;
-        background: rgba(255, 255, 255, 0.16);
+        background: #ffffff;
         box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.18);
     }
 
     .ve-home-header__logo-image {
         height: 100%;
         width: 100%;
-        object-fit: cover;
+        object-fit: contain;
+        background: #ffffff;
+        padding: 2px;
     }
 
     .ve-home-header__logo-fallback {
@@ -6282,14 +6288,16 @@
         justify-content: center;
         overflow: hidden;
         border-radius: 11px;
-        background: rgba(255, 255, 255, 0.18);
+        background: #ffffff;
         box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.18);
     }
 
     .ve-mentor-header__logo-image {
         width: 100%;
         height: 100%;
-        object-fit: cover;
+        object-fit: contain;
+        background: #ffffff;
+        padding: 2px;
     }
 
     .ve-mentor-header__logo-fallback {
@@ -7849,7 +7857,7 @@
         height: 44px;
         border-radius: 14px;
         overflow: hidden;
-        background: rgba(255, 255, 255, 0.18);
+        background: #ffffff;
         border: 1px solid rgba(255, 255, 255, 0.22);
         box-shadow: 0 10px 22px rgba(15, 23, 42, 0.15);
     }
@@ -7857,7 +7865,9 @@
     .ve-mock-header__logo-image {
         width: 100%;
         height: 100%;
-        object-fit: cover;
+        object-fit: contain;
+        background: #ffffff;
+        padding: 2px;
     }
 
     .ve-mock-header__logo-fallback {
@@ -9046,6 +9056,38 @@
             var(--mock-result-ring-color, #2563eb) 0deg var(--mock-result-progress-deg, 0deg),
             #e5e7eb var(--mock-result-progress-deg, 0deg) 360deg
         );
+    }
+
+    .ve-mock-intro-check--invalid {
+        border-color: #ef4444 !important;
+        box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.14);
+    }
+
+    .ve-mock-intro-check--shake {
+        animation: ve-mock-intro-check-shake 320ms ease;
+    }
+
+    @keyframes ve-mock-intro-check-shake {
+        0%,
+        100% {
+            transform: translateX(0);
+        }
+
+        20% {
+            transform: translateX(-6px);
+        }
+
+        40% {
+            transform: translateX(6px);
+        }
+
+        60% {
+            transform: translateX(-4px);
+        }
+
+        80% {
+            transform: translateX(4px);
+        }
     }
 
     .ve-mock-result-ring__inner {
@@ -10768,7 +10810,7 @@
     .ve-mock-library__item-right {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
         color: #94a3b8;
         flex-shrink: 0;
     }
@@ -10777,11 +10819,11 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-width: 78px;
-        min-height: 24px;
-        padding: 0 12px;
+        min-width: 72px;
+        min-height: 22px;
+        padding: 0 10px;
         border-radius: 10px;
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 800;
     }
 
@@ -11389,8 +11431,9 @@
         }
 
         .ve-mock-library__item-status {
-            min-width: 70px;
-            font-size: 10.5px;
+            min-width: 66px;
+            padding: 0 9px;
+            font-size: 10px;
         }
 
         .ve-mock-library__item-stats {
@@ -11503,13 +11546,15 @@
     overflow: hidden;
     border-radius: 12px;
     border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(255, 255, 255, 0.14);
+    background: #ffffff;
 }
 
 .ve-community-header__logo-image {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
+    background: #ffffff;
+    padding: 2px;
 }
 
 .ve-community-header__logo-fallback {
@@ -12773,13 +12818,15 @@
     overflow: hidden;
     border-radius: 12px;
     border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(255, 255, 255, 0.14);
+    background: #ffffff;
 }
 
 .ve-profile-header__logo-image {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
+    background: #ffffff;
+    padding: 2px;
 }
 
 .ve-profile-header__logo-fallback {

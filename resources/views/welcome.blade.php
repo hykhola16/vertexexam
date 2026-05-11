@@ -10,6 +10,9 @@
     $freeUrl = auth()->check() ? route('student.app') : route('register');
     $premiumUrl = auth()->check() ? route('billing.plans') : route('register');
     $loginUrl = auth()->check() ? route('student.app') : route('login');
+    $playStoreUrl = 'https://play.google.com/store/apps/details?id=in.vertexexam.app';
+    $appDeepLinkUrl = 'vertexexam://open';
+    $androidIntentUrl = 'intent://open#Intent;scheme=vertexexam;package=in.vertexexam.app;S.browser_fallback_url='.rawurlencode($playStoreUrl).';end';
     $supportFooterPages = collect($supportFooterPages ?? []);
     $legalFooterPages = collect($legalFooterPages ?? []);
     $footerPageUrlResolver = $footerPageUrlResolver ?? fn ($page) => '#';
@@ -835,6 +838,52 @@
                 box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
             }
 
+            .landing-hero-app-open {
+                position: relative;
+                justify-content: center;
+                text-align: center;
+                padding-right: 64px;
+                padding-left: 24px;
+            }
+
+            .landing-hero-app-open-copy {
+                display: inline-flex;
+                width: 100%;
+                align-items: center;
+                justify-content: center;
+                min-width: 0;
+            }
+
+            .landing-hero-app-open-text {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                min-width: 0;
+            }
+
+            .landing-hero-store-badge {
+                display: inline-flex;
+                width: 30px;
+                height: 30px;
+                position: absolute;
+                top: 50%;
+                right: 18px;
+                flex-shrink: 0;
+                transform: translateY(-50%);
+                align-items: center;
+                justify-content: center;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, 0.14);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            }
+
+            .landing-hero-store-badge img {
+                width: 18px;
+                height: 18px;
+                display: block;
+            }
+
             .landing-hero-primary:hover,
             .landing-hero-primary:focus-visible,
             .landing-hero-secondary:hover,
@@ -1373,7 +1422,7 @@
                     <div class="landing-header-row flex items-center justify-between gap-3">
                         <a href="{{ url('/') }}" class="landing-focus-ring flex min-w-0 items-center gap-3 rounded-2xl">
                             @if ($logoUrl)
-                                <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-8 w-8 rounded-xl object-contain md:h-10 md:w-10 md:rounded-2xl lg:h-11 lg:w-11">
+                                <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-8 w-8 rounded-xl bg-white object-contain p-1 md:h-10 md:w-10 md:rounded-2xl lg:h-11 lg:w-11">
                             @else
                                 <span class="grid h-8 w-8 place-items-center rounded-xl bg-white/14 text-sm font-black text-white md:h-10 md:w-10 md:rounded-2xl lg:h-11 lg:w-11">{{ $brandInitial }}</span>
                             @endif
@@ -1464,8 +1513,20 @@
                                         </svg>
                                         Start 2-Day Free Trial
                                     </a>
-                                    <a href="#features" class="landing-hero-secondary landing-focus-ring">
-                                        Explore Features
+                                    <a
+                                        href="{{ $playStoreUrl }}"
+                                        class="landing-hero-secondary landing-hero-app-open landing-focus-ring"
+                                        data-open-vertex-app
+                                        data-play-store-url="{{ $playStoreUrl }}"
+                                        data-app-scheme-url="{{ $appDeepLinkUrl }}"
+                                        data-android-intent-url="{{ $androidIntentUrl }}"
+                                    >
+                                        <span class="landing-hero-app-open-copy">
+                                            <span class="landing-hero-app-open-text">Open Vertex Exam App</span>
+                                        </span>
+                                        <span class="landing-hero-store-badge" aria-hidden="true">
+                                            <img src="{{ asset('images/google-play-store.svg') }}" alt="">
+                                        </span>
                                     </a>
                                 </div>
 
@@ -1880,7 +1941,7 @@
                         <div>
                             <div class="flex items-center gap-3">
                                 @if ($logoUrl)
-                                    <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-9 w-9 rounded-2xl object-cover">
+                                    <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-9 w-9 rounded-2xl bg-white object-contain p-1">
                                 @else
                                     <span class="grid h-9 w-9 place-items-center rounded-2xl bg-white/10 text-sm font-black">{{ $brandInitial }}</span>
                                 @endif
@@ -1925,5 +1986,89 @@
                 </div>
             </footer>
         </div>
+        <script>
+            document.addEventListener('DOMContentLoaded', () => {
+                const trigger = document.querySelector('[data-open-vertex-app]');
+
+                if (!trigger) {
+                    return;
+                }
+
+                let launchInFlight = false;
+
+                trigger.addEventListener('click', (event) => {
+                    const playStoreUrl = trigger.getAttribute('data-play-store-url') || trigger.href;
+                    const appSchemeUrl = trigger.getAttribute('data-app-scheme-url') || 'vertexexam://open';
+                    const androidIntentUrl = trigger.getAttribute('data-android-intent-url') || appSchemeUrl;
+                    const userAgent = navigator.userAgent || '';
+                    const isAndroid = /Android/i.test(userAgent);
+                    const isMobile = /Android|iPhone|iPad|iPod/i.test(userAgent);
+
+                    if (!isMobile) {
+                        return;
+                    }
+
+                    event.preventDefault();
+
+                    if (launchInFlight) {
+                        return;
+                    }
+
+                    launchInFlight = true;
+
+                    let appOpened = false;
+                    let fallbackTimer = null;
+                    let releaseTimer = null;
+
+                    const cleanup = () => {
+                        document.removeEventListener('visibilitychange', handleVisibilityChange);
+                        window.removeEventListener('pagehide', markOpened);
+                        window.removeEventListener('blur', markOpened);
+
+                        if (fallbackTimer) {
+                            window.clearTimeout(fallbackTimer);
+                            fallbackTimer = null;
+                        }
+                    };
+
+                    const releaseLock = () => {
+                        if (releaseTimer) {
+                            window.clearTimeout(releaseTimer);
+                        }
+
+                        releaseTimer = window.setTimeout(() => {
+                            launchInFlight = false;
+                        }, 200);
+                    };
+
+                    const markOpened = () => {
+                        appOpened = true;
+                        cleanup();
+                        releaseLock();
+                    };
+
+                    const handleVisibilityChange = () => {
+                        if (document.visibilityState === 'hidden') {
+                            markOpened();
+                        }
+                    };
+
+                    document.addEventListener('visibilitychange', handleVisibilityChange);
+                    window.addEventListener('pagehide', markOpened, { once: true });
+                    window.addEventListener('blur', markOpened, { once: true });
+
+                    fallbackTimer = window.setTimeout(() => {
+                        cleanup();
+                        releaseLock();
+
+                        if (!appOpened) {
+                            window.location.href = playStoreUrl;
+                        }
+                    }, isAndroid ? 1400 : 1600);
+
+                    window.location.href = isAndroid ? androidIntentUrl : appSchemeUrl;
+                });
+            });
+        </script>
     </body>
 </html>

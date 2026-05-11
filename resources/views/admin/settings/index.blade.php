@@ -115,7 +115,7 @@
                     <div class="mt-4 rounded-[24px] border border-white/8 bg-slate-950/70 p-5">
                         <div class="flex items-center gap-3">
                             @if ($brandingPreview['website_logo_url'])
-                                <img id="website-logo-preview" src="{{ $brandingPreview['website_logo_url'] }}" alt="Website logo preview" class="h-12 w-12 rounded-2xl object-cover">
+                                <img id="website-logo-preview" src="{{ $brandingPreview['website_logo_url'] }}" alt="Website logo preview" class="h-12 w-12 rounded-2xl bg-white object-contain p-1">
                             @else
                                 <div id="website-logo-preview" class="brand-orb h-12 w-12 text-base font-bold">{{ $brandingPreview['brand_initial'] }}</div>
                             @endif
@@ -143,7 +143,7 @@
                         <div class="mx-auto max-w-[320px] rounded-[30px] border border-white/10 bg-slate-900/80 p-5">
                             <div class="flex items-center gap-3">
                                 @if ($brandingPreview['app_logo_url'])
-                                    <img id="app-logo-preview" src="{{ $brandingPreview['app_logo_url'] }}" alt="App logo preview" class="h-14 w-14 rounded-[20px] object-cover">
+                                    <img id="app-logo-preview" src="{{ $brandingPreview['app_logo_url'] }}" alt="App logo preview" class="h-14 w-14 rounded-[20px] bg-white object-contain p-1">
                                 @else
                                     <div id="app-logo-preview" class="brand-orb h-14 w-14 text-base font-bold">{{ $brandingPreview['brand_initial'] }}</div>
                                 @endif

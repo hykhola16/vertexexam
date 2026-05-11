@@ -1,0 +1,306 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
+use App\Models\TaxonomyMock;
+use App\Models\TaxonomyMockAttempt;
+use App\Models\TaxonomyMockQuestion;
+use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class AiMockGenerationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_premium_hssc_group_d_user_can_generate_random_subject_pool_ai_mock(): void
+    {
+        [$exam, $questionsBySubject] = $this->createHsscGroupDExamFixture();
+        $baselineQuestions = collect($questionsBySubject)->flatMap(fn (array $items) => array_slice($items, 0, 1))->all();
+
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 02', $baselineQuestions);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $exam->id,
+            'premium_ends_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.mock_center.ai_mock.can_generate', true)
+            ->assertJsonPath('ui.mock_center.ai_mock.locked', false);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertCreated()
+            ->assertJsonPath('status', 'created')
+            ->assertJsonPath('mock.title', 'HSSC GROUP D AI Mock 01');
+
+        $mock = TaxonomyMock::query()->where('name', 'HSSC GROUP D AI Mock 01')->firstOrFail();
+        $this->assertTrue((bool) data_get($mock->builder_payload, 'is_ai_generated'));
+        $this->assertSame($user->id, (int) data_get($mock->builder_payload, 'ai_owner_user_id'));
+        $this->assertSame(1, (int) data_get($mock->builder_payload, 'ai_mock_sequence'));
+        $this->assertSame(100, $mock->total_questions);
+
+        $rows = DB::table('taxonomy_mock_questions')
+            ->join('taxonomy_questions', 'taxonomy_questions.id', '=', 'taxonomy_mock_questions.taxonomy_question_id')
+            ->join('taxonomy_category_topics', 'taxonomy_category_topics.id', '=', 'taxonomy_questions.taxonomy_category_topic_id')
+            ->join('taxonomy_master_topics', 'taxonomy_master_topics.id', '=', 'taxonomy_category_topics.taxonomy_master_topic_id')
+            ->join('taxonomy_subjects', 'taxonomy_subjects.id', '=', 'taxonomy_master_topics.taxonomy_subject_id')
+            ->where('taxonomy_mock_questions.taxonomy_mock_id', $mock->id)
+            ->select([
+                'taxonomy_subjects.slug as subject_slug',
+                'taxonomy_questions.difficulty',
+                'taxonomy_mock_questions.selection_meta',
+            ])
+            ->get();
+
+        $this->assertCount(100, $rows);
+        $counts = $rows
+            ->groupBy('subject_slug')
+            ->map(fn ($group) => [
+                'total' => $group->count(),
+                'easy' => $group->where('difficulty', 'easy')->count(),
+                'medium' => $group->where('difficulty', 'medium')->count(),
+                'hard' => $group->where('difficulty', 'hard')->count(),
+            ])
+            ->all();
+
+        $this->assertSame(['total' => 25, 'easy' => 5, 'medium' => 13, 'hard' => 7], $counts['haryana-gk']);
+        $this->assertSame(['total' => 15, 'easy' => 3, 'medium' => 8, 'hard' => 4], $counts['general-science']);
+        $this->assertSame(['total' => 15, 'easy' => 3, 'medium' => 8, 'hard' => 4], $counts['mathematics']);
+        $this->assertSame(['total' => 10, 'easy' => 2, 'medium' => 5, 'hard' => 3], $counts['logical-reasoning']);
+        $this->assertSame(['total' => 10, 'easy' => 2, 'medium' => 5, 'hard' => 3], $counts['hindi']);
+        $this->assertSame(['total' => 10, 'easy' => 2, 'medium' => 5, 'hard' => 3], $counts['english']);
+        $this->assertSame(['total' => 15, 'easy' => 3, 'medium' => 8, 'hard' => 4], $counts['general-awareness']);
+
+        foreach ($rows as $row) {
+            $selectionMeta = json_decode((string) $row->selection_meta, true);
+            $this->assertSame('subject_random_all_masters', data_get($selectionMeta, 'source_type'));
+        }
+
+        $this->actingAs($user)
+            ->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.mock_center.full_mocks.0.title', 'HSSC GROUP D AI Mock 01');
+    }
+
+    public function test_ai_mock_generation_blocks_until_previous_ai_mock_is_submitted_then_allows_next_generation(): void
+    {
+        [$exam, $questionsBySubject] = $this->createHsscGroupDExamFixture();
+        $baselineQuestions = collect($questionsBySubject)->flatMap(fn (array $items) => array_slice($items, 0, 1))->all();
+
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 02', $baselineQuestions);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $exam->id,
+            'premium_ends_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($user)->postJson('/student-api/ai-mocks/generate')->assertCreated();
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('mock');
+
+        $firstAiMock = TaxonomyMock::query()->where('name', 'HSSC GROUP D AI Mock 01')->firstOrFail();
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $firstAiMock->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 41,
+            'accuracy' => 62,
+            'correct_count' => 41,
+            'wrong_count' => 9,
+            'skipped_count' => 50,
+            'time_spent_seconds' => 2200,
+            'started_at' => now()->subMinutes(40),
+            'submitted_at' => now()->subMinutes(5),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertCreated()
+            ->assertJsonPath('mock.title', 'HSSC GROUP D AI Mock 02');
+
+        $titles = $this->actingAs($user)
+            ->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->json('ui.mock_center.full_mocks');
+
+        $this->assertSame('HSSC GROUP D AI Mock 02', data_get($titles, '0.title'));
+        $this->assertSame('HSSC Group D Full Mock 01', data_get($titles, '1.title'));
+        $this->assertSame('HSSC Group D Full Mock 02', data_get($titles, '2.title'));
+        $this->assertSame('HSSC GROUP D AI Mock 01', data_get($titles, '3.title'));
+    }
+
+    public function test_free_user_sees_locked_ai_mock_upgrade_card_for_supported_exam(): void
+    {
+        [$exam] = $this->createHsscGroupDExamFixture();
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'free',
+            'trial_ends_at' => now()->subDay(),
+            'selected_exam_id' => $exam->id,
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.mock_center.ai_mock.locked', true)
+            ->assertJsonPath('ui.mock_center.ai_mock.cta_label', 'Unlock Now')
+            ->assertJsonPath('ui.mock_center.ai_mock.action_type', 'upgrade');
+    }
+
+    protected function createHsscGroupDExamFixture(): array
+    {
+        $exam = TaxonomyExam::query()->create([
+            'name' => 'HSSC GROUP D',
+            'slug' => 'hssc-group-d-'.Str::lower(Str::random(6)),
+            'is_active' => true,
+        ]);
+
+        $blueprint = [
+            'haryana-gk' => ['Haryana GK', ['easy' => 6, 'medium' => 15, 'hard' => 10]],
+            'general-science' => ['General Science', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'mathematics' => ['Mathematics', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'logical-reasoning' => ['Logical Reasoning', ['easy' => 3, 'medium' => 7, 'hard' => 5]],
+            'hindi' => ['Hindi', ['easy' => 3, 'medium' => 7, 'hard' => 5]],
+            'english' => ['English', ['easy' => 3, 'medium' => 7, 'hard' => 5]],
+            'general-awareness' => ['General Awareness', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+        ];
+
+        $questionsBySubject = [];
+
+        foreach ($blueprint as $slug => [$name, $counts]) {
+            $subject = TaxonomySubject::query()->create([
+                'taxonomy_exam_id' => $exam->id,
+                'name' => $name,
+                'slug' => $slug,
+                'is_active' => true,
+            ]);
+
+            $master = TaxonomyMasterTopic::query()->create([
+                'taxonomy_subject_id' => $subject->id,
+                'name' => $name.' Master',
+                'slug' => $slug.'-master',
+                'sort_order' => 1,
+                'is_active' => true,
+            ]);
+
+            $category = TaxonomyCategoryTopic::query()->create([
+                'taxonomy_master_topic_id' => $master->id,
+                'name' => $name.' Pool',
+                'slug' => $slug.'-pool',
+                'sort_order' => 1,
+                'is_active' => true,
+            ]);
+
+            $questionsBySubject[$slug] = [];
+
+            foreach ($counts as $difficulty => $count) {
+                for ($index = 1; $index <= $count; $index++) {
+                    $questionsBySubject[$slug][] = $this->createTaxonomyQuestion(
+                        $category,
+                        sprintf('%s %s Question %02d', $name, ucfirst($difficulty), $index),
+                        'A',
+                        $difficulty
+                    );
+                }
+            }
+        }
+
+        return [$exam, $questionsBySubject];
+    }
+
+    protected function createBaselineFullMock(TaxonomyExam $exam, string $name, array $questions): TaxonomyMock
+    {
+        $mock = TaxonomyMock::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => $name,
+            'slug' => Str::slug($name).'-'.Str::lower(Str::random(6)),
+            'mock_type' => 'full',
+            'total_questions' => count($questions),
+            'duration_minutes' => 105,
+            'order_mode' => 'random',
+            'comment' => 'Baseline mock.',
+            'builder_payload' => [
+                'mock_type' => 'full',
+                'mark_per_question' => 1,
+                'negative_mark_enabled' => false,
+                'negative_mark' => 0,
+                'unselected_penalty' => 0,
+                'subjects' => [],
+            ],
+            'summary_payload' => [
+                'mark_per_question' => 1,
+                'negative_mark_enabled' => false,
+                'negative_mark' => 0,
+                'unselected_penalty' => 0,
+            ],
+            'is_active' => true,
+        ]);
+
+        foreach (array_values($questions) as $index => $question) {
+            TaxonomyMockQuestion::query()->create([
+                'taxonomy_mock_id' => $mock->id,
+                'taxonomy_question_id' => $question->id,
+                'position' => $index + 1,
+                'selection_meta' => [],
+            ]);
+        }
+
+        return $mock;
+    }
+
+    protected function createTaxonomyQuestion(
+        TaxonomyCategoryTopic $category,
+        string $questionText,
+        string $correctOption = 'A',
+        string $difficulty = 'medium'
+    ): TaxonomyQuestion {
+        return TaxonomyQuestion::query()->create([
+            'taxonomy_category_topic_id' => $category->id,
+            'question_uid' => 'Q-'.TaxonomyQuestion::query()->count().'-'.(string) Str::uuid(),
+            'question_text' => $questionText,
+            'language' => 'english',
+            'difficulty' => $difficulty,
+            'source_name' => 'AI Mock Test Source',
+            'payload' => [
+                'question_text_en' => $questionText,
+                'question_text_hi' => '',
+                'option_a_en' => 'Option A',
+                'option_b_en' => 'Option B',
+                'option_c_en' => 'Option C',
+                'option_d_en' => 'Option D',
+                'option_a_hi' => '',
+                'option_b_hi' => '',
+                'option_c_hi' => '',
+                'option_d_hi' => '',
+                'correct_option' => $correctOption,
+                'explanation_en' => 'Explanation',
+                'explanation_hi' => '',
+            ],
+            'is_active' => true,
+        ]);
+    }
+}

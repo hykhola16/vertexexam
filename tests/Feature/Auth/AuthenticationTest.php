@@ -49,12 +49,30 @@ class AuthenticationTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->post('/login', [
+        $response = $this->from('/login')->post('/login', [
             'email' => $user->email,
             'password' => 'wrong-password',
         ]);
 
         $this->assertGuest();
+        $response->assertRedirect('/login');
+        $response->assertSessionHasErrors([
+            'password' => 'The password you entered is incorrect.',
+        ]);
+    }
+
+    public function test_users_see_login_id_or_password_error_when_the_identifier_does_not_exist(): void
+    {
+        $response = $this->from('/login')->post('/login', [
+            'email' => 'missing-user@example.com',
+            'password' => 'password',
+        ]);
+
+        $this->assertGuest();
+        $response->assertRedirect('/login');
+        $response->assertSessionHasErrors([
+            'email' => 'Your login ID or password is incorrect.',
+        ]);
     }
 
     public function test_users_can_logout(): void

@@ -27,7 +27,7 @@ class StudentDashboardService
     ) {
     }
 
-    public function bootstrap(User $user): array
+    public function bootstrap(User $user, string $platform = 'web'): array
     {
         $planService = app(PlanService::class);
         $analyticsService = app(AnalyticsService::class);
@@ -140,6 +140,12 @@ class StudentDashboardService
         $latestTransaction = PaymentTransaction::query()->where('user_id', $user->id)->latest('id')->first();
         $pendingDeletionRequest = $accountDeletionService->pendingForUser($user);
         $pendingProfileUpdateVerification = $profileUpdateVerificationService->pendingForUser($user);
+        $notificationFeed = $user->notificationsFeed()
+            ->latest('published_at')
+            ->latest('id')
+            ->take(20)
+            ->get(['id', 'title', 'body', 'type', 'action_url', 'is_read', 'published_at']);
+        $unreadNotificationCount = $user->notificationsFeed()->where('is_read', false)->count();
 
         $plans = PricingPlan::query()
             ->where('is_active', true)
@@ -208,7 +214,10 @@ class StudentDashboardService
             'ongoing_session' => $ongoingSession ? app(PracticeService::class)->serializeSession($ongoingSession) : null,
             'latest_mock_attempt' => $user->taxonomyMockAttempts()->latest()->first(),
             'mock_attempt_history' => $mockAttemptHistory->values()->all(),
-            'notifications' => $user->notificationsFeed()->latest()->take(5)->get(['id', 'title', 'body', 'type', 'action_url']),
+            'notifications' => $notificationFeed->values()->all(),
+            'notifications_meta' => [
+                'unread_count' => $unreadNotificationCount,
+            ],
             'mock_library' => $mockLibrary->values()->all(),
             'milestones' => $analyticsService->milestones($user),
             'campaigns' => $campaigns->values()->all(),
@@ -225,14 +234,21 @@ class StudentDashboardService
             'referral' => $referral,
             'platform' => [
                 'branding' => $platformSettings->publicBranding(),
+                'onesignal' => [
+                    'enabled' => (bool) config('services.onesignal.enabled')
+                        && filled((string) config('services.onesignal.app_id')),
+                    'app_id' => filled((string) config('services.onesignal.app_id'))
+                        ? (string) config('services.onesignal.app_id')
+                        : null,
+                ],
             ],
             'ui' => [
                 'home' => [
-                    'banners' => $this->buildHomeBanners($recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $diagnosticState),
+                    'banners' => $this->buildHomeBanners($user, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $diagnosticState, $freeModeExperience, $ongoingSession, $notificationFeed, $readiness, $platform),
                     'exam_categories' => $this->buildExamCategories($taxonomyExams, $selectedExam?->id),
                 ],
                 'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $user, $diagnosticState),
-                'mock_center' => $this->buildMockCenterUi($mockLibrary, $mockCenterAttemptHistory),
+                'mock_center' => $this->buildMockCenterUi($user, $selectedExam, $mockLibrary, $mockCenterAttemptHistory),
                 'trial_experience' => $this->buildTrialExperienceUi($user, $diagnosticState),
                 'free_mode_experience' => $freeModeExperience,
             ],
@@ -282,6 +298,7 @@ class StudentDashboardService
 
     protected function buildMockLibrary(User $user, ?TaxonomyExam $selectedExam, Collection $catalogSubjects): Collection
     {
+        $aiMockGenerationService = app(AiMockGenerationService::class);
         $subjectNameMap = $catalogSubjects->pluck('name', 'id');
         $attemptTimeline = TaxonomyMockAttempt::query()
             ->with(['mockTest', 'answers'])
@@ -341,7 +358,9 @@ class StudentDashboardService
             ->when($selectedExam, fn ($query) => $query->where('taxonomy_exam_id', $selectedExam->id))
             ->latest('updated_at')
             ->get()
+            ->filter(fn (TaxonomyMock $mock) => $aiMockGenerationService->canUserAccessMock($user, $mock))
             ->map(function (TaxonomyMock $mock) use ($subjectNameMap, $activeAttempts, $completedAttempts, $submittedAttemptCounts, $submittedAttemptWindows) {
+                $aiMockGenerationService = app(AiMockGenerationService::class);
                 $summary = $mock->summary_payload ?? [];
                 $builder = $mock->builder_payload ?? [];
                 $primarySubject = collect($builder['subjects'] ?? [])->first();
@@ -400,6 +419,9 @@ class StudentDashboardService
                     default => ucfirst($mock->mock_type),
                 };
 
+                $isAiGenerated = $aiMockGenerationService->isAiGeneratedMock($mock);
+                $aiSequence = $aiMockGenerationService->aiSequence($mock);
+
                 return [
                     'id' => $mock->id,
                     'title' => $mock->name,
@@ -416,6 +438,8 @@ class StudentDashboardService
                     'subject_name' => $subjectId ? $subjectNameMap->get($subjectId) : null,
                     'generated_type' => $mock->mock_type,
                     'is_pyq' => $isPyq,
+                    'is_ai_generated' => $isAiGenerated,
+                    'ai_mock_sequence' => $aiSequence,
                     'instruction_snapshot' => $instructionSnapshot,
                     'submit_lock' => MockSubmitLock::buildPayload($mock->mock_type),
                     'meta' => sprintf('%d Qs | %d mins', (int) $mock->total_questions, (int) $mock->duration_minutes),
@@ -859,62 +883,437 @@ class StudentDashboardService
             ->values();
     }
 
-    protected function buildHomeBanners(array $recommendation, Collection $mockLibrary, ?TaxonomyExam $selectedExam, Collection $catalogSubjects, array $diagnosticState): array
+    protected function buildHomeBanners(
+        User $user,
+        array $recommendation,
+        Collection $mockLibrary,
+        ?TaxonomyExam $selectedExam,
+        Collection $catalogSubjects,
+        array $diagnosticState,
+        array $freeModeExperience,
+        $ongoingSession,
+        Collection $notificationFeed,
+        array $readiness,
+        string $platform = 'web'
+    ): array
     {
-        if (($diagnosticState['mentor_locked'] ?? false) && ! empty($diagnosticState['card'])) {
-            $diagnosticCard = $diagnosticState['card'];
+        $homeBannerService = app(HomeBannerService::class);
+        $homeBannerContext = $this->buildHomeBannerContext(
+            $user,
+            $recommendation,
+            $mockLibrary,
+            $selectedExam,
+            $catalogSubjects,
+            $diagnosticState,
+            $freeModeExperience,
+            $ongoingSession,
+            $notificationFeed,
+            $readiness
+        );
 
-            return [[
-                'id' => 'diagnostic-banner',
-                'eyebrow' => 'Trial setup',
-                'title' => $diagnosticCard['title'],
+        $managedBanners = $homeBannerService->resolveForUser($user, [
+            'selected_exam_id' => $selectedExam?->id,
+            'mentor_locked' => (bool) ($diagnosticState['mentor_locked'] ?? false),
+            'free_mode' => (bool) ($freeModeExperience['enabled'] ?? false),
+            'has_ongoing_mock' => $mockLibrary->contains(fn (array $item) => ($item['action_type'] ?? null) === 'resume_mock'),
+            'has_submitted_mock' => $mockLibrary->contains(fn (array $item) => ($item['action_type'] ?? null) === 'submitted_mock'),
+            'has_ongoing_practice' => $ongoingSession !== null,
+            'subject_count' => $catalogSubjects->count(),
+            'unread_notification_count' => $notificationFeed->where('is_read', false)->count(),
+            'readiness_score' => (int) ($readiness['score'] ?? 0),
+        ], $platform);
+
+        $defaultBanners = $this->buildDefaultStateHomeBanners($homeBannerContext);
+        $limit = max(1, min(8, (int) ($homeBannerService->settings()['limit'] ?? 4)));
+
+        return collect($managedBanners)
+            ->concat($defaultBanners)
+            ->map(fn (array $banner) => $this->sanitizeHomeBanner($banner, $homeBannerContext))
+            ->filter()
+            ->unique(fn (array $banner) => (string) ($banner['id'] ?? 'banner-'.md5(json_encode($banner))))
+            ->take($limit)
+            ->values()
+            ->all();
+    }
+
+    protected function buildHomeBannerContext(
+        User $user,
+        array $recommendation,
+        Collection $mockLibrary,
+        ?TaxonomyExam $selectedExam,
+        Collection $catalogSubjects,
+        array $diagnosticState,
+        array $freeModeExperience,
+        mixed $ongoingSession,
+        Collection $notificationFeed,
+        array $readiness
+    ): array {
+        $prioritizedFullMocks = $this->prioritizeFullMocks($mockLibrary);
+        $resumeMock = $prioritizedFullMocks->first(fn (array $item) => ($item['action_type'] ?? null) === 'resume_mock');
+        $submittedMock = $prioritizedFullMocks->first(fn (array $item) => ($item['action_type'] ?? null) === 'submitted_mock');
+        $firstMock = $prioritizedFullMocks->first();
+        $subjectCount = $catalogSubjects->count();
+        $unreadCount = $notificationFeed->where('is_read', false)->count();
+        $readinessScore = (int) ($readiness['score'] ?? 0);
+        $readinessBand = $readinessScore >= 70
+            ? 'high_readiness'
+            : ($readinessScore >= 40 ? 'medium_readiness' : 'low_readiness');
+        $freeHomeBanner = is_array($freeModeExperience['home_banner'] ?? null) ? $freeModeExperience['home_banner'] : null;
+        $freeHomePrimary = is_array($freeModeExperience['home']['primary_cta'] ?? null) ? $freeModeExperience['home']['primary_cta'] : null;
+        $freePracticePayload = is_array($freeHomePrimary['payload'] ?? null)
+            ? $freeHomePrimary['payload']
+            : (is_array($freeHomeBanner['payload'] ?? null) ? $freeHomeBanner['payload'] : null);
+        $freeUpgradeNotice = (string) ($freeModeExperience['upgrade_notice'] ?? '');
+
+        return [
+            'plan_type' => strtolower(trim((string) ($user->plan_type ?? ''))),
+            'mentor_locked' => (bool) ($diagnosticState['mentor_locked'] ?? false),
+            'mentor_unlocked' => (bool) ($diagnosticState['completed'] ?? false),
+            'diagnostic_card' => is_array($diagnosticState['card'] ?? null) ? $diagnosticState['card'] : null,
+            'free_mode' => (bool) ($freeModeExperience['enabled'] ?? false),
+            'free_home_banner' => $freeHomeBanner,
+            'free_practice_payload' => $freePracticePayload,
+            'free_upgrade_notice' => $freeUpgradeNotice,
+            'resume_mock' => $resumeMock,
+            'submitted_mock' => $submittedMock,
+            'first_mock' => $firstMock,
+            'has_ongoing_mock' => $resumeMock !== null,
+            'has_submitted_mock' => $submittedMock !== null,
+            'has_ongoing_practice' => $ongoingSession !== null,
+            'ongoing_practice_session_id' => $ongoingSession?->id,
+            'selected_exam' => $selectedExam,
+            'selected_exam_name' => $selectedExam?->name ?: 'Choose your exam',
+            'subject_count' => $subjectCount,
+            'no_subjects' => $subjectCount <= 0,
+            'unread_notification_count' => $unreadCount,
+            'has_notifications' => $unreadCount > 0,
+            'readiness_score' => $readinessScore,
+            'readiness_band' => $readinessBand,
+            'recommendation' => $recommendation,
+        ];
+    }
+
+    protected function buildDefaultStateHomeBanners(array $context): array
+    {
+        $recommendation = is_array($context['recommendation'] ?? null) ? $context['recommendation'] : [];
+        $focusValue = trim((string) ($recommendation['topic'] ?? $recommendation['action_label'] ?? 'Next Best Step'));
+        $readinessScore = (int) ($context['readiness_score'] ?? 0);
+        $unreadCount = (int) ($context['unread_notification_count'] ?? 0);
+        $subjectCount = (int) ($context['subject_count'] ?? 0);
+        $trialUnlocked = ($context['plan_type'] ?? '') === 'trial' && ! ($context['mentor_locked'] ?? false);
+
+        $candidates = collect([
+            ($context['mentor_locked'] ?? false) && ! empty($context['diagnostic_card']) ? [
+                'id' => 'state-mentor-locked',
+                'priority' => 1000,
+                'eyebrow' => 'Unlock AI Mentor',
+                'title' => (string) (($context['diagnostic_card']['title'] ?? '') ?: 'Take Diagnostic Mock'),
                 'subtitle' => $this->mentorUnlockRuleText(),
-                'cta' => $diagnosticCard['cta_label'] ?? 'Start Diagnostic',
+                'cta' => (string) (($context['diagnostic_card']['cta_label'] ?? '') ?: 'Start Diagnostic'),
                 'tone' => 'orange',
                 'image_url' => null,
-                'action_type' => $diagnosticCard['action_type'] ?? 'mock',
-                'payload' => $diagnosticCard['payload'] ?? [],
-            ]];
-        }
-
-        $firstMock = $this->prioritizeFullMocks($mockLibrary)->first();
-        $subjectCount = $catalogSubjects->count();
-
-        return collect([
-            $firstMock ? [
-                'id' => 'mock-banner',
-                'eyebrow' => 'Live from your library',
-                'title' => $firstMock['title'],
-                'subtitle' => $firstMock['meta'].' with '.$firstMock['difficulty'].' difficulty.',
-                'cta' => $this->mockPrimaryCtaLabel($firstMock),
+                'action_type' => (string) (($context['diagnostic_card']['action_type'] ?? '') ?: 'mock_center'),
+                'payload' => is_array($context['diagnostic_card']['payload'] ?? null) ? $context['diagnostic_card']['payload'] : [],
+                'focus_value' => '1 mock required',
+                'trend_value' => 'Mentor locked',
+            ] : null,
+            ($context['has_ongoing_mock'] ?? false) && ! empty($context['resume_mock']) ? [
+                'id' => 'state-resume-mock',
+                'priority' => 940,
+                'eyebrow' => 'Mock In Progress',
+                'title' => (string) (($context['resume_mock']['title'] ?? '') ?: 'Resume your full mock'),
+                'subtitle' => 'Jahan chhoda tha wahi se continue karo aur result unlock karo.',
+                'cta' => 'Resume Test',
                 'tone' => 'blue',
                 'image_url' => null,
-                'action_type' => $firstMock['action_type'] ?? 'mock',
-                'payload' => $firstMock['payload'],
+                'action_type' => 'resume_mock',
+                'payload' => is_array($context['resume_mock']['payload'] ?? null) ? $context['resume_mock']['payload'] : [],
+                'focus_value' => 'Pending mock',
+                'trend_value' => 'Resume now',
             ] : null,
-            [
-                'id' => 'recommendation-banner',
-                'eyebrow' => 'AI target',
-                'title' => $recommendation['title'] ?? 'Focused practice ready',
-                'subtitle' => $recommendation['reason'] ?? 'Follow the next guided study action.',
+            ($context['has_ongoing_practice'] ?? false) && filled($context['ongoing_practice_session_id'] ?? null) ? [
+                'id' => 'state-resume-practice',
+                'priority' => 900,
+                'eyebrow' => 'Practice Paused',
+                'title' => 'Resume your guided practice set',
+                'subtitle' => 'Momentum break mat hone do. Last practice session ko complete karo.',
+                'cta' => 'Resume Practice',
+                'tone' => 'violet',
+                'image_url' => null,
+                'action_type' => 'practice_resume',
+                'payload' => ['session_id' => $context['ongoing_practice_session_id']],
+                'focus_value' => 'Pending practice',
+                'trend_value' => 'Continue',
+            ] : null,
+            ($context['free_mode'] ?? false) ? [
+                'id' => 'state-free-mode',
+                'priority' => 860,
+                'eyebrow' => (string) (($context['free_home_banner']['eyebrow'] ?? '') ?: 'Free Mode'),
+                'title' => (string) (($context['free_home_banner']['title'] ?? '') ?: 'Your 2-day trial has ended'),
+                'subtitle' => (string) (($context['free_home_banner']['subtitle'] ?? '') ?: 'Keep practicing for free while your progress stays safe.'),
+                'cta' => (string) (($context['free_home_banner']['cta'] ?? '') ?: (($context['free_practice_payload'] ?? null) ? 'Start Free Practice' : 'Manage Plan')),
+                'tone' => (string) (($context['free_home_banner']['tone'] ?? '') ?: 'green'),
+                'image_url' => $context['free_home_banner']['image_url'] ?? null,
+                'action_type' => (string) (($context['free_home_banner']['action_type'] ?? '') ?: (($context['free_practice_payload'] ?? null) ? 'practice' : 'profile')),
+                'payload' => is_array($context['free_home_banner']['payload'] ?? null) ? $context['free_home_banner']['payload'] : (($context['free_practice_payload'] ?? null) ?: ['notice' => $context['free_upgrade_notice']]),
+                'focus_value' => '10 Q / Day',
+                'trend_value' => '1 mock / week',
+            ] : null,
+            ($context['has_submitted_mock'] ?? false) && ! empty($context['submitted_mock']) ? [
+                'id' => 'state-submitted-mock',
+                'priority' => 820,
+                'eyebrow' => 'Result Ready',
+                'title' => (string) (($context['submitted_mock']['title'] ?? '') ?: 'Your mock result is ready'),
+                'subtitle' => 'Analysis kholo aur weak areas par targeted improvement start karo.',
+                'cta' => 'Analyse Result',
+                'tone' => 'green',
+                'image_url' => null,
+                'action_type' => 'submitted_mock',
+                'payload' => is_array($context['submitted_mock']['payload'] ?? null) ? $context['submitted_mock']['payload'] : [],
+                'focus_value' => $focusValue,
+                'trend_value' => 'Review now',
+            ] : null,
+            ($context['no_subjects'] ?? false) ? [
+                'id' => 'state-no-subjects',
+                'priority' => 780,
+                'eyebrow' => 'Setup Needed',
+                'title' => 'Complete your exam setup',
+                'subtitle' => 'Exam select karte hi personalized subjects, mocks, aur AI recommendations unlock ho jayenge.',
+                'cta' => 'Complete Profile',
+                'tone' => 'violet',
+                'image_url' => null,
+                'action_type' => 'profile',
+                'payload' => ['notice' => 'Select your exam first to unlock personalized practice and mocks.'],
+                'focus_value' => 'Exam mapping',
+                'trend_value' => 'Required',
+            ] : null,
+            ($context['has_notifications'] ?? false) ? [
+                'id' => 'state-notifications',
+                'priority' => 740,
+                'eyebrow' => 'New Updates',
+                'title' => $unreadCount === 1 ? '1 new update is waiting' : $unreadCount.' new updates are waiting',
+                'subtitle' => 'Exam alerts, community replies, aur important reminders check karo.',
+                'cta' => 'View Updates',
+                'tone' => 'blue',
+                'image_url' => null,
+                'action_type' => 'notifications',
+                'payload' => ['count' => $unreadCount],
+                'focus_value' => 'Inbox',
+                'trend_value' => 'Unread',
+            ] : null,
+            ($context['readiness_band'] ?? null) === 'low_readiness' ? [
+                'id' => 'state-low-readiness',
+                'priority' => 700,
+                'eyebrow' => 'Recovery Plan',
+                'title' => (string) (($recommendation['title'] ?? '') ?: 'AI recovery practice is ready'),
+                'subtitle' => 'Weakest areas se start karo aur accuracy ko stable banao.',
                 'cta' => 'Improve Now',
                 'tone' => 'orange',
                 'image_url' => null,
-                'action_type' => $recommendation['action_type'] ?? 'practice',
-                'payload' => $recommendation['payload'] ?? [],
-            ],
+                'action_type' => (string) (($recommendation['action_type'] ?? '') ?: 'practice'),
+                'payload' => is_array($recommendation['payload'] ?? null) ? $recommendation['payload'] : [],
+                'focus_value' => $focusValue,
+                'trend_value' => 'Low readiness',
+            ] : null,
+            ($context['readiness_band'] ?? null) === 'medium_readiness' ? [
+                'id' => 'state-medium-readiness',
+                'priority' => 660,
+                'eyebrow' => 'On Track',
+                'title' => (string) (($recommendation['title'] ?? '') ?: 'Keep building your momentum'),
+                'subtitle' => 'Consistency aur focused practice tumhe strong zone me le ja sakti hai.',
+                'cta' => 'Continue Practice',
+                'tone' => 'blue',
+                'image_url' => null,
+                'action_type' => (string) (($recommendation['action_type'] ?? '') ?: 'practice'),
+                'payload' => is_array($recommendation['payload'] ?? null) ? $recommendation['payload'] : [],
+                'focus_value' => $focusValue,
+                'trend_value' => 'Readiness '.$readinessScore.'%',
+            ] : null,
+            ($context['readiness_band'] ?? null) === 'high_readiness' ? [
+                'id' => 'state-high-readiness',
+                'priority' => 620,
+                'eyebrow' => 'Strong Readiness',
+                'title' => ! empty($context['first_mock']) ? 'You are ready for a full mock' : 'You are building strong exam readiness',
+                'subtitle' => ! empty($context['first_mock'])
+                    ? 'Ab performance ko mock environment me test karo.'
+                    : 'Consistency maintain rakho aur next challenge lo.',
+                'cta' => ! empty($context['first_mock']) ? $this->mockPrimaryCtaLabel($context['first_mock']) : 'Keep Improving',
+                'tone' => 'green',
+                'image_url' => null,
+                'action_type' => ! empty($context['first_mock']) ? (string) (($context['first_mock']['action_type'] ?? '') ?: 'mock_center') : (string) (($recommendation['action_type'] ?? '') ?: 'practice'),
+                'payload' => ! empty($context['first_mock'])
+                    ? (is_array($context['first_mock']['payload'] ?? null) ? $context['first_mock']['payload'] : [])
+                    : (is_array($recommendation['payload'] ?? null) ? $recommendation['payload'] : []),
+                'focus_value' => 'Readiness '.$readinessScore.'%',
+                'trend_value' => 'Exam ready',
+            ] : null,
+            $trialUnlocked ? [
+                'id' => 'state-trial',
+                'priority' => 580,
+                'eyebrow' => 'Trial Active',
+                'title' => 'Use your trial while premium tools are live',
+                'subtitle' => 'AI mentor, smart practice, aur full test library ka maximum use karo.',
+                'cta' => 'Use Mentor Now',
+                'tone' => 'violet',
+                'image_url' => null,
+                'action_type' => (string) (($recommendation['action_type'] ?? '') ?: 'practice'),
+                'payload' => is_array($recommendation['payload'] ?? null) ? $recommendation['payload'] : [],
+                'focus_value' => $focusValue,
+                'trend_value' => 'Trial active',
+            ] : null,
+            ($context['plan_type'] ?? '') === 'premium' ? [
+                'id' => 'state-premium',
+                'priority' => 540,
+                'eyebrow' => 'Premium Active',
+                'title' => (string) (($recommendation['title'] ?? '') ?: 'AI Mentor is ready for today'),
+                'subtitle' => 'Personalized practice, smart revision, aur full mock access abhi available hai.',
+                'cta' => 'Continue Prep',
+                'tone' => 'violet',
+                'image_url' => null,
+                'action_type' => (string) (($recommendation['action_type'] ?? '') ?: 'practice'),
+                'payload' => is_array($recommendation['payload'] ?? null) ? $recommendation['payload'] : [],
+                'focus_value' => $focusValue,
+                'trend_value' => 'Premium',
+            ] : null,
+            ! empty($context['first_mock']) ? [
+                'id' => 'state-generic-mock',
+                'priority' => (($context['first_mock']['action_type'] ?? null) === 'mock') ? 840 : 320,
+                'eyebrow' => 'Live from your library',
+                'title' => (string) (($context['first_mock']['title'] ?? '') ?: 'Full mock ready'),
+                'subtitle' => trim(((string) ($context['first_mock']['meta'] ?? '')).' with '.((string) ($context['first_mock']['difficulty'] ?? 'adaptive')).' difficulty.'),
+                'cta' => $this->mockPrimaryCtaLabel($context['first_mock']),
+                'tone' => 'blue',
+                'image_url' => null,
+                'action_type' => (string) (($context['first_mock']['action_type'] ?? '') ?: 'mock_center'),
+                'payload' => is_array($context['first_mock']['payload'] ?? null) ? $context['first_mock']['payload'] : [],
+                'focus_value' => $focusValue,
+                'trend_value' => 'Mock ready',
+            ] : null,
             [
-                'id' => 'exam-banner',
-                'eyebrow' => 'Active exam',
-                'title' => $selectedExam?->name ?: 'Choose your exam',
-                'subtitle' => $subjectCount > 0 ? $subjectCount.' subjects mapped and ready for study.' : 'No active subject mapping available yet.',
+                'id' => 'state-generic-exam',
+                'priority' => 260,
+                'eyebrow' => 'Active Exam',
+                'title' => (string) ($context['selected_exam_name'] ?? 'Choose your exam'),
+                'subtitle' => $subjectCount > 0
+                    ? $subjectCount.' subjects mapped and ready for study.'
+                    : 'No active subject mapping available yet.',
                 'cta' => 'Explore',
                 'tone' => 'violet',
                 'image_url' => null,
                 'action_type' => 'mock_center',
                 'payload' => [],
+                'focus_value' => $focusValue,
+                'trend_value' => 'Building',
             ],
-        ])->filter()->values()->take(4)->all();
+        ]);
+
+        return $candidates
+            ->filter()
+            ->sortByDesc('priority')
+            ->values()
+            ->all();
+    }
+
+    protected function sanitizeHomeBanner(array $banner, array $context): ?array
+    {
+        $title = trim((string) ($banner['title'] ?? ''));
+        if ($title === '') {
+            return null;
+        }
+
+        $actionType = strtolower(trim((string) ($banner['action_type'] ?? 'mock_center')));
+        $payload = is_array($banner['payload'] ?? null) ? $banner['payload'] : [];
+        $cta = trim((string) ($banner['cta'] ?? 'Explore')) ?: 'Explore';
+
+        if (($context['mentor_locked'] ?? false) && ! $this->isMentorLockedBannerActionAllowed($actionType)) {
+            ['action_type' => $actionType, 'payload' => $payload, 'cta' => $cta] = $this->mentorLockedFallbackAction($context);
+        } elseif (($context['no_subjects'] ?? false) && ! in_array($actionType, ['profile', 'notifications'], true)) {
+            ['action_type' => $actionType, 'payload' => $payload, 'cta' => $cta] = $this->noSubjectsFallbackAction();
+        } elseif (($context['free_mode'] ?? false) && ! $this->isFreeModeBannerActionAllowed($actionType, $payload, $context)) {
+            ['action_type' => $actionType, 'payload' => $payload, 'cta' => $cta] = $this->freeModeFallbackAction($context);
+        }
+
+        return [
+            'id' => trim((string) ($banner['id'] ?? Str::slug($title))),
+            'eyebrow' => trim((string) ($banner['eyebrow'] ?? 'Active Exam')) ?: 'Active Exam',
+            'title' => $title,
+            'subtitle' => trim((string) ($banner['subtitle'] ?? '')) ?: 'Keep moving with the next best action for your prep.',
+            'cta' => $cta,
+            'tone' => trim((string) ($banner['tone'] ?? 'violet')) ?: 'violet',
+            'image_url' => $banner['image_url'] ?? null,
+            'action_type' => $actionType,
+            'payload' => $payload,
+            'focus_value' => trim((string) ($banner['focus_value'] ?? '')),
+            'trend_value' => trim((string) ($banner['trend_value'] ?? '')),
+        ];
+    }
+
+    protected function isMentorLockedBannerActionAllowed(string $actionType): bool
+    {
+        return in_array($actionType, ['mock', 'resume_mock', 'submitted_mock', 'mock_center', 'profile', 'notifications'], true);
+    }
+
+    protected function mentorLockedFallbackAction(array $context): array
+    {
+        $diagnosticCard = is_array($context['diagnostic_card'] ?? null) ? $context['diagnostic_card'] : null;
+
+        if ($diagnosticCard) {
+            return [
+                'action_type' => (string) (($diagnosticCard['action_type'] ?? '') ?: 'mock_center'),
+                'payload' => is_array($diagnosticCard['payload'] ?? null) ? $diagnosticCard['payload'] : [],
+                'cta' => (string) (($diagnosticCard['cta_label'] ?? '') ?: 'Start Diagnostic'),
+            ];
+        }
+
+        return [
+            'action_type' => 'mock_center',
+            'payload' => [],
+            'cta' => 'Open Mock Center',
+        ];
+    }
+
+    protected function isFreeModeBannerActionAllowed(string $actionType, array $payload, array $context): bool
+    {
+        if (in_array($actionType, ['mock', 'resume_mock', 'submitted_mock', 'mock_center', 'profile', 'notifications'], true)) {
+            return true;
+        }
+
+        if ($actionType === 'practice') {
+            $freePayload = is_array($context['free_practice_payload'] ?? null) ? $context['free_practice_payload'] : null;
+
+            return $freePayload !== null && $payload === $freePayload;
+        }
+
+        return false;
+    }
+
+    protected function freeModeFallbackAction(array $context): array
+    {
+        $freePayload = is_array($context['free_practice_payload'] ?? null) ? $context['free_practice_payload'] : null;
+        $upgradeNotice = (string) ($context['free_upgrade_notice'] ?? '');
+
+        if (! ($context['no_subjects'] ?? false) && $freePayload !== null) {
+            return [
+                'action_type' => 'practice',
+                'payload' => $freePayload,
+                'cta' => 'Start Free Practice',
+            ];
+        }
+
+        return [
+            'action_type' => 'profile',
+            'payload' => ['notice' => $upgradeNotice ?: 'Manage your plan to unlock more practice options.'],
+            'cta' => ($context['no_subjects'] ?? false) ? 'Complete Profile' : 'Manage Plan',
+        ];
+    }
+
+    protected function noSubjectsFallbackAction(): array
+    {
+        return [
+            'action_type' => 'profile',
+            'payload' => ['notice' => 'Select your exam first to unlock personalized practice and mocks.'],
+            'cta' => 'Complete Profile',
+        ];
     }
 
     protected function buildExamCategories(Collection $exams, ?int $selectedExamId): array
@@ -1004,6 +1403,29 @@ class StudentDashboardService
                 $studyTimeDisplay = (string) ($stats['study_time_display'] ?? (($studyHours > 0 ? rtrim(rtrim(number_format($studyHours, 1), '0'), '.') : '0').' hrs'));
                 $trend = (array) ($stats['trend'] ?? []);
                 $subjectHero = $mentorPracticeService->heroRecommendation($user, (int) $subject['id']);
+                $subjectHeroPayload = is_array($subjectHero['payload'] ?? null) ? $subjectHero['payload'] : null;
+                $subjectHeroQuestionIds = collect($subjectHeroPayload['taxonomy_question_ids'] ?? $subjectHeroPayload['question_ids'] ?? [])
+                    ->filter()
+                    ->values();
+                $subjectHeroPrimaryMasterId = (int) ($subjectHeroPayload['mentor']['master_topic_id'] ?? $subjectHeroPayload['topic_id'] ?? 0);
+
+                $subjectHeroPrimaryCard = [
+                    'id' => 'mentor-hero-subject-'.$subject['id'],
+                    'eyebrow' => 'AI Recommended',
+                    'subject' => $subject['name'],
+                    'subject_name' => $subject['name'],
+                    'topic' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
+                    'topic_name' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
+                    'tag' => $subjectHero['tag'] ?? 'Next Best Step',
+                    'meta' => $subjectHero['meta'] ?? 'Not enough data yet',
+                    'progress' => $subjectHero['progress'] ?? null,
+                    'progress_display' => $subjectHero['progress_display'] ?? '--',
+                    'progress_caption' => $subjectHero['progress_caption'] ?? 'Not enough data',
+                    'progress_state' => $subjectHero['progress_state'] ?? $subjectHero['state'] ?? 'no_data',
+                    'reason' => $subjectHero['reason'] ?? 'Take a guided practice burst to build your first mentor signal.',
+                    'payload' => $subjectHeroQuestionIds->isNotEmpty() ? $subjectHeroPayload : null,
+                ];
+
                 $subjectHeroCards = collect($mentorPracticeService->heroRecommendations($user, 4, (int) $subject['id']))
                     ->filter(function (array $card) {
                         $payload = $card['payload'] ?? null;
@@ -1018,51 +1440,25 @@ class StudentDashboardService
 
                         return $questionIds->isNotEmpty();
                     })
+                    ->reject(function (array $card) use ($subjectHeroPrimaryMasterId) {
+                        if ($subjectHeroPrimaryMasterId <= 0) {
+                            return false;
+                        }
+
+                        $cardPayload = $card['payload'] ?? [];
+                        $cardMasterId = (int) ($cardPayload['mentor']['master_topic_id'] ?? $cardPayload['topic_id'] ?? 0);
+
+                        return $cardMasterId === $subjectHeroPrimaryMasterId;
+                    })
                     ->values()
                     ->all();
 
-                $subjectHeroPayload = is_array($subjectHero['payload'] ?? null) ? $subjectHero['payload'] : null;
-                $subjectHeroQuestionIds = collect($subjectHeroPayload['taxonomy_question_ids'] ?? $subjectHeroPayload['question_ids'] ?? [])
+                $subjectHeroCards = collect([$subjectHeroPrimaryCard])
+                    ->merge($subjectHeroCards)
                     ->filter()
-                    ->values();
-
-                if (empty($subjectHeroCards) && $subjectHeroPayload && $subjectHeroQuestionIds->isNotEmpty()) {
-                    $subjectHeroCards = [[
-                        'id' => 'mentor-hero-subject-'.$subject['id'],
-                        'eyebrow' => 'AI Recommended',
-                        'subject' => $subject['name'],
-                        'subject_name' => $subject['name'],
-                        'topic' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
-                        'topic_name' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
-                        'tag' => $subjectHero['tag'] ?? 'Next Best Step',
-                        'meta' => $subjectHero['meta'] ?? 'Not enough data yet',
-                        'progress' => $subjectHero['progress'] ?? null,
-                        'progress_display' => $subjectHero['progress_display'] ?? '--',
-                        'progress_caption' => $subjectHero['progress_caption'] ?? 'Not enough data',
-                        'progress_state' => $subjectHero['progress_state'] ?? $subjectHero['state'] ?? 'no_data',
-                        'reason' => $subjectHero['reason'] ?? 'Take a guided practice burst to build your first mentor signal.',
-                        'payload' => $subjectHeroPayload,
-                    ]];
-                }
-
-                if (empty($subjectHeroCards)) {
-                    $subjectHeroCards = [[
-                        'id' => 'mentor-hero-subject-'.$subject['id'],
-                        'eyebrow' => 'AI Recommended',
-                        'subject' => $subject['name'],
-                        'subject_name' => $subject['name'],
-                        'topic' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
-                        'topic_name' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? 'Focused practice',
-                        'tag' => $subjectHero['tag'] ?? 'Next Best Step',
-                        'meta' => $subjectHero['meta'] ?? 'Not enough data yet',
-                        'progress' => $subjectHero['progress'] ?? null,
-                        'progress_display' => $subjectHero['progress_display'] ?? '--',
-                        'progress_caption' => $subjectHero['progress_caption'] ?? 'Not enough data',
-                        'progress_state' => $subjectHero['progress_state'] ?? $subjectHero['state'] ?? 'no_data',
-                        'reason' => $subjectHero['reason'] ?? 'Take a guided practice burst to build your first mentor signal.',
-                        'payload' => null,
-                    ]];
-                }
+                    ->values()
+                    ->take(4)
+                    ->all();
                 $subjectCoverage = $coverageGapService->getCoverageGap($user, (int) $subject['id']);
                 $subjectCoveragePayload = $coverageGapService->buildPracticePayload($user, $subjectCoverage, (int) $subject['id']);
                 $subjectDiscovery = $coverageGapService->getDiscoveryLane($user, (int) $subject['id']);
@@ -1076,8 +1472,8 @@ class StudentDashboardService
                     'subject_id' => $subject['id'],
                     'subject_name' => $subject['name'],
                     'topic_name' => $subjectHero['topic'] ?? $subjectHero['topic_name'] ?? $subjectHero['label'] ?? 'Focused practice',
-                    'readiness' => (int) ($stats['subject_readiness'] ?? round(max(25, min(98, $accuracy > 0 ? $accuracy : 48)))),
-                    'readinessMeta' => ($stats['subject_readiness_meta'] ?? 'Built from submitted mocks, subject coverage, revision and recent study.'),
+                    'readiness' => (int) ($stats['subject_readiness'] ?? 0),
+                    'readinessMeta' => ($stats['subject_readiness_meta'] ?? 'Starts at 0 until you build evidence in this subject.'),
                     'trendLabel' => $trend['label'] ?? ($stats['mastery'] ?? 'Recovering'),
                     'trendDirection' => $trend['direction'] ?? 'flat',
                     'studyTime' => $studyTimeDisplay,
@@ -1087,7 +1483,7 @@ class StudentDashboardService
                     'hero_progress' => $subjectHero['progress'] ?? null,
                     'hero_progress_display' => $subjectHero['progress_display'] ?? '--',
                     'hero_progress_caption' => $subjectHero['progress_caption'] ?? 'Start your recovery',
-                    'hero_state' => $subjectHero['progress_state'] ?? $subjectHero['state'] ?? 'identified',
+                    'hero_state' => $subjectHero['state'] ?? $subjectHero['progress_state'] ?? 'identified',
                     'discoverySystem' => $this->discoveryLaneNote($subjectDiscovery),
                     'coverageSystem' => $this->coverageGapNote($subjectCoverage),
                     'fullMeta' => $subjectImprovement['meta'] ?? '10 Questions | Improvement mix',
@@ -1159,9 +1555,11 @@ class StudentDashboardService
         ];
     }
 
-    protected function buildMockCenterUi(Collection $mockLibrary, Collection $mockAttemptHistory): array
+    protected function buildMockCenterUi(User $user, ?TaxonomyExam $selectedExam, Collection $mockLibrary, Collection $mockAttemptHistory): array
     {
-        $fullMocks = $this->prioritizeFullMocks($mockLibrary)
+        $fullMocks = $this->sortMockCenterFullItems(
+            $mockLibrary->where('category', 'full')
+        )
             ->take(8)
             ->all();
 
@@ -1179,11 +1577,12 @@ class StudentDashboardService
 
         $pyqMocks = $mockLibrary
             ->filter(fn (array $item) => (bool) ($item['is_pyq'] ?? false) || ($item['generated_type'] ?? null) === 'pyq')
-            ->sortBy('library_order')
+            ->pipe(fn (Collection $items) => $this->sortMockCenterLibraryItemsBySequence($items))
             ->values()
             ->all();
 
         return [
+            'ai_mock' => app(AiMockGenerationService::class)->buildGeneratorCard($user, $selectedExam),
             'full_mocks' => $fullMocks,
             'subject_groups' => $subjectGroups,
             'topic_groups' => $topicGroups,
@@ -1304,6 +1703,88 @@ class StudentDashboardService
                 return $leftPriority['library_order'] <=> $rightPriority['library_order'];
             })
             ->values();
+    }
+
+    protected function sortMockCenterLibraryItemsBySequence(Collection $items): Collection
+    {
+        return $items
+            ->sort(function (array $left, array $right) {
+                $leftTuple = $this->mockCenterSequenceSortTuple($left);
+                $rightTuple = $this->mockCenterSequenceSortTuple($right);
+
+                foreach (['missing_sequence', 'sequence', 'library_order', 'title'] as $key) {
+                    if ($leftTuple[$key] === $rightTuple[$key]) {
+                        continue;
+                    }
+
+                    return $leftTuple[$key] <=> $rightTuple[$key];
+                }
+
+                return 0;
+            })
+            ->values();
+    }
+
+    protected function sortMockCenterFullItems(Collection $items): Collection
+    {
+        return $items
+            ->sort(function (array $left, array $right) {
+                $leftTuple = $this->mockCenterFullSortTuple($left);
+                $rightTuple = $this->mockCenterFullSortTuple($right);
+
+                foreach (['lane', 'missing_sequence', 'sequence', 'library_order', 'title'] as $key) {
+                    if ($leftTuple[$key] === $rightTuple[$key]) {
+                        continue;
+                    }
+
+                    return $leftTuple[$key] <=> $rightTuple[$key];
+                }
+
+                return 0;
+            })
+            ->values();
+    }
+
+    protected function mockCenterFullSortTuple(array $item): array
+    {
+        $isAiGenerated = (bool) ($item['is_ai_generated'] ?? false);
+        $statusKey = (string) ($item['attempt_status'] ?? '');
+        $actionType = (string) ($item['action_type'] ?? '');
+        $lane = ! $isAiGenerated
+            ? 1
+            : (($statusKey === 'submitted' || $actionType === 'submitted_mock') ? 2 : 0);
+        $sequence = $isAiGenerated
+            ? (is_numeric($item['ai_mock_sequence'] ?? null) ? (int) $item['ai_mock_sequence'] : null)
+            : $this->extractMockDisplaySequence((string) ($item['title'] ?? ''));
+
+        return [
+            'lane' => $lane,
+            'missing_sequence' => $sequence === null ? 1 : 0,
+            'sequence' => $sequence ?? PHP_INT_MAX,
+            'library_order' => (int) ($item['library_order'] ?? $item['id'] ?? PHP_INT_MAX),
+            'title' => Str::lower(trim((string) ($item['title'] ?? ''))),
+        ];
+    }
+
+    protected function mockCenterSequenceSortTuple(array $item): array
+    {
+        $sequence = $this->extractMockDisplaySequence((string) ($item['title'] ?? ''));
+
+        return [
+            'missing_sequence' => $sequence === null ? 1 : 0,
+            'sequence' => $sequence ?? PHP_INT_MAX,
+            'library_order' => (int) ($item['library_order'] ?? $item['id'] ?? PHP_INT_MAX),
+            'title' => Str::lower(trim((string) ($item['title'] ?? ''))),
+        ];
+    }
+
+    protected function extractMockDisplaySequence(string $title): ?int
+    {
+        if (! preg_match('/(\d+)(?!.*\d)/', $title, $matches)) {
+            return null;
+        }
+
+        return max(0, (int) $matches[1]);
     }
 
     protected function fullMockPriorityTuple(array $item): array

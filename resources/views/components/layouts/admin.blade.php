@@ -33,6 +33,7 @@
                 ['route' => 'admin.account-deletions.index', 'active' => 'admin.account-deletions.*', 'label' => 'Account Deletions', 'badge' => $pendingAccountDeletionCount > 0 ? $pendingAccountDeletionCount : null],
                 ['route' => 'admin.mail.index', 'active' => 'admin.mail.*', 'label' => 'Mail'],
                 ['route' => 'admin.notifications.index', 'active' => 'admin.notifications.*', 'label' => 'Notifications'],
+                ['route' => 'admin.home-banners.index', 'active' => 'admin.home-banners.*', 'label' => 'Home Banners'],
                 ['route' => 'admin.community.index', 'active' => 'admin.community.*', 'label' => 'Community'],
                 ['route' => 'admin.pricing.index', 'active' => 'admin.pricing.*', 'label' => 'Pricing'],
                 ['route' => 'admin.referrals.index', 'active' => 'admin.referrals.*', 'label' => 'Referrals'],
@@ -48,7 +49,7 @@
             <aside class="admin-side-nav hidden w-72 shrink-0 rounded-[34px] border border-white/8 bg-slate-950/75 p-5 xl:block">
                 <div class="mb-8 flex items-center gap-3">
                     @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-12 w-12 rounded-2xl object-cover">
+                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-12 w-12 rounded-2xl bg-white object-contain p-1">
                     @else
                         <div class="brand-orb h-12 w-12">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                     @endif
@@ -86,7 +87,7 @@
                 <div class="admin-top-nav admin-card mb-4 xl:hidden">
                     <div class="mb-4 flex items-center gap-3">
                         @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-11 w-11 rounded-2xl object-cover">
+                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-11 w-11 rounded-2xl bg-white object-contain p-1">
                         @else
                             <div class="brand-orb h-11 w-11">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                         @endif

@@ -78,7 +78,9 @@
                     width: 50px;
                     height: 50px;
                     border-radius: 18px;
-                    object-fit: cover;
+                    object-fit: contain;
+                    padding: 2px;
+                    background: #ffffff;
                     box-shadow: 0 14px 30px rgba(76, 29, 149, 0.18);
                 }
 

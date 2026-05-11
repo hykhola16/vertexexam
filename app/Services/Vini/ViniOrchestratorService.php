@@ -452,7 +452,7 @@ PROMPT
         }
 
         $sources = $this->prioritizeSources((array) ($result['sources'] ?? []));
-        [$confidence, $notes] = $this->applyGroundedSourcePolicy(
+        [$confidence] = $this->applyGroundedSourcePolicy(
             (string) ($result['confidence'] ?? 'low'),
             $sources,
             $intent,
@@ -466,15 +466,6 @@ PROMPT
             || $confidence === 'low';
 
         $message = trim((string) ($result['message'] ?? ''));
-        foreach ($notes as $note) {
-            if (! str_contains($message, $note)) {
-                $message .= "\n\n".$note;
-            }
-        }
-
-        if ($confidence === 'low' && ! str_contains($message, 'low confidence mark')) {
-            $message .= "\n\nIs answer ko low confidence mark kar rahi hoon kyunki verified context/source strong nahi mila.";
-        }
 
         $response = $this->baseResponse(
             trim($message).' – Vini Ma’am 😊',

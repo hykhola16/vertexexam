@@ -107,6 +107,9 @@ class PlatformSettingsService
             'user_auth_key' => '',
             'android_channel_id' => '',
         ],
+        'home_banners' => [
+            'limit' => 4,
+        ],
         'vini' => [
             'enabled' => true,
             'gemini_model' => 'gemini-2.5-flash',
@@ -463,7 +466,14 @@ class PlatformSettingsService
             return null;
         }
 
-        return asset('storage/'.$path);
+        $url = asset('storage/'.$path);
+        $absolutePath = storage_path('app/public/'.$path);
+
+        if (! is_file($absolutePath)) {
+            return $url;
+        }
+
+        return $url.'?v='.filemtime($absolutePath);
     }
 
     protected function normalizeSection(string $section, array $resolved): array

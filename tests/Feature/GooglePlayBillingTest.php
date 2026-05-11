@@ -175,6 +175,69 @@ class GooglePlayBillingTest extends TestCase
         ]);
     }
 
+    public function test_google_play_verification_uses_server_confirmed_values_even_if_client_payload_is_stale(): void
+    {
+        $user = User::factory()->create([
+            'status' => 'active',
+            'plan_type' => PlanType::FREE,
+            'premium_ends_at' => null,
+        ]);
+
+        $plan = $this->resolveMappedPremiumPlan();
+
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('packageName')->once()->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('verifySubscription')->once()->with(
+            'in.vertexexam.app',
+            'premium_monthly',
+            'sub-token-stale-payload',
+        )->andReturn([
+            'legacy' => $this->makeLegacySubscriptionPurchase(
+                orderId: 'GPA.2222-3333-4444-55555..0',
+                expiresAtIso: now()->addDays(30)->toIso8601String(),
+                acknowledged: true,
+                paymentState: 1,
+                autoRenewing: true,
+            ),
+            'v2' => $this->makeV2SubscriptionPurchase(
+                orderId: 'GPA.2222-3333-4444-55555..0',
+                expiresAtIso: now()->addDays(30)->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
+                acknowledged: true,
+            ),
+        ]);
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_monthly',
+            'purchase_token' => 'sub-token-stale-payload',
+            'order_id' => 'client-side-old-order-id',
+            'package_name' => 'com.stale.client.package',
+        ])
+            ->assertOk()
+            ->assertJsonPath('result.purchase_type', 'subscription')
+            ->assertJsonPath('result.order_id', 'GPA.2222-3333-4444-55555..0')
+            ->assertJsonPath('result.premium_active', true);
+
+        $user->refresh();
+
+        $this->assertSame(PlanType::PREMIUM, $user->plan_type);
+        $this->assertDatabaseHas('purchase_transactions', [
+            'user_id' => $user->id,
+            'pricing_plan_id' => $plan->id,
+            'product_id' => 'premium_monthly',
+            'purchase_token' => 'sub-token-stale-payload',
+            'order_id' => 'GPA.2222-3333-4444-55555..0',
+            'status' => 'active',
+        ]);
+
+        $transaction = PurchaseTransaction::query()->where('purchase_token', 'sub-token-stale-payload')->firstOrFail();
+        $this->assertSame('client-side-old-order-id', data_get($transaction->meta, 'client_order_id'));
+        $this->assertTrue((bool) data_get($transaction->meta, 'client_order_id_mismatch'));
+    }
+
     public function test_refresh_linked_purchases_preserves_premium_during_grace_period(): void
     {
         $plan = $this->resolveMappedPremiumPlan();

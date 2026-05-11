@@ -44,19 +44,13 @@ class GooglePlayBillingService
     {
         $productId = trim((string) ($payload['product_id'] ?? ''));
         $purchaseToken = trim((string) ($payload['purchase_token'] ?? ''));
-        $packageName = trim((string) ($payload['package_name'] ?? $this->publisherService->packageName()));
+        $packageName = $this->publisherService->packageName();
         $orderId = trim((string) ($payload['order_id'] ?? ''));
         $productConfig = $this->productConfig($productId);
 
         if (! $productConfig) {
             throw ValidationException::withMessages([
                 'product_id' => 'This Google Play product is not configured on the server.',
-            ]);
-        }
-
-        if ($packageName !== $this->publisherService->packageName()) {
-            throw ValidationException::withMessages([
-                'package_name' => 'Package name mismatch for Google Play verification.',
             ]);
         }
 
@@ -161,11 +155,9 @@ class GooglePlayBillingService
         ['legacy' => $legacyPurchase, 'v2' => $v2Purchase] = $this->publisherService->verifySubscription($packageName, $productId, $purchaseToken);
 
         $resolvedOrderId = $this->resolveSubscriptionOrderId($legacyPurchase, $v2Purchase);
-        if ($providedOrderId !== '' && $resolvedOrderId !== '' && ! $this->orderIdsMatch($providedOrderId, $resolvedOrderId)) {
-            throw ValidationException::withMessages([
-                'order_id' => 'Order id mismatch for the supplied Google Play subscription purchase.',
-            ]);
-        }
+        $clientOrderIdMismatch = $providedOrderId !== ''
+            && $resolvedOrderId !== ''
+            && ! $this->orderIdsMatch($providedOrderId, $resolvedOrderId);
 
         $expiryAt = $this->resolveSubscriptionExpiry($legacyPurchase, $v2Purchase);
         $acknowledged = $this->subscriptionAcknowledged($legacyPurchase, $v2Purchase);
@@ -191,6 +183,7 @@ class GooglePlayBillingService
             $shouldGrant,
             $purchasedAt,
             $providedOrderId,
+            $clientOrderIdMismatch,
             $productConfig,
             $legacyPurchase,
             $v2Purchase
@@ -235,6 +228,7 @@ class GooglePlayBillingService
                     'latest_order_id' => $resolvedOrderId ?: null,
                     'subscription_state' => $v2Purchase->getSubscriptionState() ?: null,
                     'client_order_id' => $providedOrderId !== '' ? $providedOrderId : null,
+                    'client_order_id_mismatch' => $clientOrderIdMismatch ?: null,
                 ], fn ($value) => $value !== null && $value !== ''),
             ]);
             $transaction->save();
@@ -278,11 +272,9 @@ class GooglePlayBillingService
         $productPurchase = $this->publisherService->verifyProduct($packageName, $productId, $purchaseToken);
 
         $resolvedOrderId = trim((string) ($productPurchase->getOrderId() ?: ''));
-        if ($providedOrderId !== '' && $resolvedOrderId !== '' && $providedOrderId !== $resolvedOrderId) {
-            throw ValidationException::withMessages([
-                'order_id' => 'Order id mismatch for the supplied Google Play coin purchase.',
-            ]);
-        }
+        $clientOrderIdMismatch = $providedOrderId !== ''
+            && $resolvedOrderId !== ''
+            && $providedOrderId !== $resolvedOrderId;
 
         $purchaseState = (int) ($productPurchase->getPurchaseState() ?? 2);
         $purchaseStatus = match ($purchaseState) {
@@ -315,6 +307,8 @@ class GooglePlayBillingService
             $purchaseStatus,
             $acknowledged,
             $consumed,
+            $providedOrderId,
+            $clientOrderIdMismatch,
             $productPurchase
         ) {
             $transaction = PurchaseTransaction::query()
@@ -352,6 +346,10 @@ class GooglePlayBillingService
                 'raw_response' => [
                     'product_get' => json_decode(json_encode($productPurchase), true),
                 ],
+                'meta' => array_filter([
+                    'client_order_id' => $providedOrderId !== '' ? $providedOrderId : null,
+                    'client_order_id_mismatch' => $clientOrderIdMismatch ?: null,
+                ], fn ($value) => $value !== null && $value !== ''),
             ]);
             $transaction->save();
 

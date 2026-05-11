@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\AiMockController;
+use App\Http\Controllers\Api\AppNotificationController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\GooglePlayBillingController;
 use App\Http\Controllers\Api\MockAttemptController;
@@ -59,12 +61,18 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/practice-sessions/{practiceSession}/complete', [PracticeSessionController::class, 'complete']);
 
     Route::post('/mock-tests/{mockTest}/start', [MockAttemptController::class, 'store']);
+    Route::post('/student/ai-mocks/generate', [AiMockController::class, 'store'])->middleware('throttle:6,1');
     Route::get('/mock-attempts/{mockAttempt}', [MockAttemptController::class, 'show']);
     Route::post('/mock-attempts/{mockAttempt}/answer', [MockAttemptController::class, 'answer']);
     Route::post('/mock-attempts/{mockAttempt}/pause', [MockAttemptController::class, 'pause']);
     Route::post('/mock-attempts/{mockAttempt}/resume', [MockAttemptController::class, 'resume']);
     Route::post('/mock-attempts/{mockAttempt}/violation', [MockAttemptController::class, 'violation']);
     Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
+    Route::get('/student/notifications', [AppNotificationController::class, 'index']);
+    Route::post('/student/notifications/read-all', [AppNotificationController::class, 'markAllRead']);
+    Route::post('/student/notifications/{appNotification}/read', [AppNotificationController::class, 'markRead']);
+    Route::delete('/student/notifications/{appNotification}', [AppNotificationController::class, 'destroy']);
+    Route::delete('/student/notifications', [AppNotificationController::class, 'clear']);
 
     Route::middleware('throttle:vini-chat')->group(function () {
         Route::post('/vini/chat', [ViniChatController::class, 'store'])->name('api.vini.chat.store');
