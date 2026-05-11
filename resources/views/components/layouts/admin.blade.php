@@ -14,9 +14,15 @@
     </head>
     <body class="admin-shell">
         @php
-            $pendingAccountDeletionCount = \App\Models\AccountDeletionRequest::query()
-                ->where('status', 'pending')
-                ->count();
+            $pendingAccountDeletionCount = rescue(
+                fn () => \Illuminate\Support\Facades\Schema::hasTable('account_deletion_requests')
+                    ? \App\Models\AccountDeletionRequest::query()
+                        ->where('status', 'pending')
+                        ->count()
+                    : 0,
+                0,
+                report: false,
+            );
             $items = [
                 ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
                 ['route' => 'admin.taxonomy.dashboard', 'active' => 'admin.taxonomy.*', 'label' => 'Content Taxonomy'],
