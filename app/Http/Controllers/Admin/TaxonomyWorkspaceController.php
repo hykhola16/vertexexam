@@ -14,6 +14,7 @@ use App\Services\TaxonomyMockBuilderService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -521,62 +522,13 @@ class TaxonomyWorkspaceController extends Controller
 
     public function questionsIndex(Request $request): View
     {
-        $filters = $request->validate([
-            'exam_id' => ['nullable', 'integer', 'exists:taxonomy_exams,id'],
-            'subject_id' => ['nullable', 'integer', 'exists:taxonomy_subjects,id'],
-            'master_topic_id' => ['nullable', 'integer', 'exists:taxonomy_master_topics,id'],
-            'category_topic_id' => ['nullable', 'integer', 'exists:taxonomy_category_topics,id'],
-            'search' => ['nullable', 'string', 'max:255'],
-            'edit' => ['nullable', 'integer'],
-        ]);
+        $filters = $this->validateQuestionFilters($request);
 
         $exams = TaxonomyExam::query()->orderBy('name')->get();
         $subjects = $this->subjectsForExam($filters['exam_id'] ?? null);
         $masterTopics = $this->masterTopicsForSubject($filters['subject_id'] ?? null, $filters['exam_id'] ?? null);
         $categoryTopics = $this->categoryTopicsForMaster($filters['master_topic_id'] ?? null, $filters['subject_id'] ?? null, $filters['exam_id'] ?? null);
-        $questions = TaxonomyQuestion::query()
-            ->with('categoryTopic.masterTopic.subject.exam')
-            ->when($filters['category_topic_id'] ?? null, fn ($query, $categoryId) => $query->where('taxonomy_category_topic_id', $categoryId))
-            ->when(
-                ($filters['master_topic_id'] ?? null) && ! ($filters['category_topic_id'] ?? null),
-                fn ($query) => $query->whereHas('categoryTopic', fn ($categoryQuery) => $categoryQuery->where('taxonomy_master_topic_id', $filters['master_topic_id']))
-            )
-            ->when(
-                ($filters['subject_id'] ?? null) && ! ($filters['master_topic_id'] ?? null),
-                fn ($query) => $query->whereHas('categoryTopic.masterTopic', fn ($masterTopicQuery) => $masterTopicQuery->where('taxonomy_subject_id', $filters['subject_id']))
-            )
-            ->when(
-                ($filters['exam_id'] ?? null) && ! ($filters['subject_id'] ?? null),
-                fn ($query) => $query->whereHas('categoryTopic.masterTopic.subject', fn ($subjectQuery) => $subjectQuery->where('taxonomy_exam_id', $filters['exam_id']))
-            )
-            ->when($filters['search'] ?? null, function ($query, $search) {
-                $like = '%'.$search.'%';
-
-                $query->where(function ($searchQuery) use ($like, $search) {
-                    $searchQuery
-                        ->where('id', $search)
-                        ->orWhere('question_uid', 'like', $like)
-                        ->orWhere('question_text', 'like', $like)
-                        ->orWhere('source_name', 'like', $like)
-                        ->orWhere('language', 'like', $like)
-                        ->orWhere('difficulty', 'like', $like)
-                        ->orWhereHas('categoryTopic', function ($categoryQuery) use ($like) {
-                            $categoryQuery
-                                ->where('name', 'like', $like)
-                                ->orWhere('slug', 'like', $like)
-                                ->orWhereHas('masterTopic', function ($masterTopicQuery) use ($like) {
-                                    $masterTopicQuery
-                                        ->where('name', 'like', $like)
-                                        ->orWhere('slug', 'like', $like)
-                                        ->orWhereHas('subject', function ($subjectQuery) use ($like) {
-                                            $subjectQuery
-                                                ->where('name', 'like', $like)
-                                                ->orWhere('slug', 'like', $like);
-                                        });
-                                });
-                        });
-                });
-            })
+        $questions = $this->buildQuestionsQuery($filters)
             ->latest('id')
             ->paginate(20)
             ->appends($request->except(['page', 'edit']));
@@ -596,7 +548,97 @@ class TaxonomyWorkspaceController extends Controller
         ]);
     }
 
-    public function bulkQuestionsIndex(): View
+    public function questionsExportExcel(Request $request): StreamedResponse
+    {
+        $filters = $this->validateQuestionFilters($request);
+        $questions = $this->buildQuestionsQuery($filters)
+            ->latest('id')
+            ->get();
+
+        $filename = 'taxonomy-questions-'.now()->format('Y-m-d-His').'.xls';
+
+        return response()->streamDownload(function () use ($questions) {
+            echo '<html><head><meta charset="UTF-8"></head><body>';
+            echo '<table border="1">';
+            echo '<tr>';
+            foreach ([
+                'ID',
+                'Question UID',
+                'Exam',
+                'Subject',
+                'Master Topic',
+                'Category Topic',
+                'Category Slug',
+                'Question English',
+                'Question Hindi',
+                'Option A English',
+                'Option B English',
+                'Option C English',
+                'Option D English',
+                'Option A Hindi',
+                'Option B Hindi',
+                'Option C Hindi',
+                'Option D Hindi',
+                'Correct Option',
+                'Explanation English',
+                'Explanation Hindi',
+                'Language',
+                'Difficulty',
+                'Source',
+                'Tag',
+                'Is Active',
+                'Created At',
+                'Updated At',
+            ] as $heading) {
+                echo '<th>'.e($heading).'</th>';
+            }
+            echo '</tr>';
+
+            foreach ($questions as $question) {
+                $payload = (array) ($question->payload ?? []);
+
+                echo '<tr>';
+                foreach ([
+                    $question->id,
+                    $question->question_uid,
+                    $question->categoryTopic?->masterTopic?->subject?->exam?->name,
+                    $question->categoryTopic?->masterTopic?->subject?->name,
+                    $question->categoryTopic?->masterTopic?->name,
+                    $question->categoryTopic?->name,
+                    $question->categoryTopic?->slug,
+                    $payload['question_text_en'] ?? ($question->language === 'english' ? $question->question_text : ''),
+                    $payload['question_text_hi'] ?? ($question->language === 'hindi' ? $question->question_text : ''),
+                    $payload['option_a_en'] ?? '',
+                    $payload['option_b_en'] ?? '',
+                    $payload['option_c_en'] ?? '',
+                    $payload['option_d_en'] ?? '',
+                    $payload['option_a_hi'] ?? '',
+                    $payload['option_b_hi'] ?? '',
+                    $payload['option_c_hi'] ?? '',
+                    $payload['option_d_hi'] ?? '',
+                    $payload['correct_option'] ?? '',
+                    $payload['explanation_en'] ?? '',
+                    $payload['explanation_hi'] ?? '',
+                    $question->language,
+                    $question->difficulty,
+                    $question->source_name,
+                    $payload['tag'] ?? '',
+                    $question->is_active ? 'Yes' : 'No',
+                    optional($question->created_at)->format('Y-m-d H:i:s'),
+                    optional($question->updated_at)->format('Y-m-d H:i:s'),
+                ] as $value) {
+                    echo '<td>'.e((string) ($value ?? '')).'</td>';
+                }
+                echo '</tr>';
+            }
+
+            echo '</table></body></html>';
+        }, $filename, [
+            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+        ]);
+    }
+
+    public function bulkQuestionsIndex(Request $request): View
     {
         $recentQuestions = TaxonomyQuestion::query()
             ->with('categoryTopic.masterTopic.subject.exam')
@@ -607,6 +649,8 @@ class TaxonomyWorkspaceController extends Controller
         return view('admin.taxonomy.questions-bulk', [
             'recentQuestions' => $recentQuestions,
             'schemaTemplate' => $this->bulkQuestionSchemaTemplate(),
+            'csvTemplateHeader' => $this->bulkQuestionCsvTemplateHeader(),
+            'previewBatch' => $request->session()->get($this->bulkQuestionPreviewSessionKey()),
         ]);
     }
 
@@ -650,38 +694,64 @@ class TaxonomyWorkspaceController extends Controller
             'comment' => ['nullable', 'string'],
         ]);
 
-        try {
-            $createPyqMock = $data['import_mode'] === 'pyq_with_mock';
-            $options = [
-                'create_pyq_mock' => $createPyqMock,
-                'created_by' => $request->user()?->id,
-                'mock_title' => $data['mock_title'] ?? null,
-                'duration_minutes' => isset($data['duration_minutes']) ? (int) $data['duration_minutes'] : null,
-                'mark_per_question' => isset($data['mark_per_question']) ? (float) $data['mark_per_question'] : null,
-                'negative_mark_enabled' => $request->boolean('negative_mark_enabled'),
-                'negative_mark' => isset($data['negative_mark']) ? (float) $data['negative_mark'] : null,
-                'unselected_penalty' => isset($data['unselected_penalty']) ? (float) $data['unselected_penalty'] : null,
-                'comment' => $data['comment'] ?? null,
-            ];
+        $options = [
+            'create_pyq_mock' => $data['import_mode'] === 'pyq_with_mock',
+            'created_by' => $request->user()?->id,
+            'mock_title' => $data['mock_title'] ?? null,
+            'duration_minutes' => isset($data['duration_minutes']) ? (int) $data['duration_minutes'] : null,
+            'mark_per_question' => isset($data['mark_per_question']) ? (float) $data['mark_per_question'] : null,
+            'negative_mark_enabled' => $request->boolean('negative_mark_enabled'),
+            'negative_mark' => isset($data['negative_mark']) ? (float) $data['negative_mark'] : null,
+            'unselected_penalty' => isset($data['unselected_penalty']) ? (float) $data['unselected_penalty'] : null,
+            'comment' => $data['comment'] ?? null,
+        ];
 
-            if ($request->hasFile('payload_file')) {
-                $file = $request->file('payload_file');
-                $extension = strtolower((string) $file?->getClientOriginalExtension());
-                $payload = (string) $file?->get();
+        if ($request->hasFile('payload_file')) {
+            $file = $request->file('payload_file');
+            $extension = strtolower((string) $file?->getClientOriginalExtension());
+            $payload = (string) $file?->get();
 
-                $result = in_array($extension, ['csv', 'txt'], true)
-                    ? $service->importCsv($payload, $options)
-                    : $service->import($payload, $options);
-            } else {
-                $result = $service->import((string) ($data['json_payload'] ?? ''), $options);
-            }
-        } catch (ValidationException $exception) {
-            throw $exception;
+            $preview = in_array($extension, ['csv', 'txt'], true)
+                ? $service->previewCsv($payload, $options)
+                : $service->preview($payload, $options);
+        } else {
+            $preview = $service->preview((string) ($data['json_payload'] ?? ''), $options);
         }
 
+        $request->session()->put($this->bulkQuestionPreviewSessionKey(), $preview);
+
+        return redirect()
+            ->route('admin.taxonomy.questions.bulk.index')
+            ->with('status', sprintf(
+                'Preview ready: %d valid, %d duplicate, %d error rows.',
+                $preview['summary']['ready'],
+                $preview['summary']['duplicates'],
+                $preview['summary']['errors']
+            ));
+    }
+
+    public function bulkQuestionsCommit(Request $request, TaxonomyBulkQuestionImportService $service): RedirectResponse
+    {
+        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey());
+
+        if (! is_array($preview)) {
+            return redirect()
+                ->route('admin.taxonomy.questions.bulk.index')
+                ->withErrors([
+                    'json_payload' => 'Upload JSON or CSV first so the admin preview can be generated.',
+                ]);
+        }
+
+        $result = $service->commitPreview($preview, [
+            'created_by' => $request->user()?->id,
+        ]);
+
+        $request->session()->forget($this->bulkQuestionPreviewSessionKey());
+
         $status = sprintf(
-            'Imported %d taxonomy questions into %d matched categories.',
+            'Imported %d questions. Skipped %d duplicates across %d category buckets.',
             $result['imported'],
+            $result['skipped'],
             count($result['category_slugs'])
         );
 
@@ -692,6 +762,56 @@ class TaxonomyWorkspaceController extends Controller
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
             ->with('status', $status);
+    }
+
+    public function bulkQuestionsPreviewUpdate(Request $request, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
+    {
+        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey());
+
+        if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
+            return redirect()
+                ->route('admin.taxonomy.questions.bulk.index')
+                ->withErrors([
+                    'json_payload' => 'Preview row no longer exists. Re-upload the file once more.',
+                ]);
+        }
+
+        $rawRows = $preview['raw_rows'];
+        $rawRows[$rowIndex] = $this->validateBulkQuestionPreviewRow($request);
+        $rebuiltPreview = $service->previewRows(array_values($rawRows), $preview['options'] ?? []);
+        $request->session()->put($this->bulkQuestionPreviewSessionKey(), $rebuiltPreview);
+
+        return redirect()
+            ->route('admin.taxonomy.questions.bulk.index')
+            ->with('status', 'Preview row updated. Validation and duplicate checks were refreshed.');
+    }
+
+    public function bulkQuestionsPreviewDestroy(Request $request, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
+    {
+        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey());
+
+        if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
+            return redirect()->route('admin.taxonomy.questions.bulk.index');
+        }
+
+        $rawRows = $preview['raw_rows'];
+        unset($rawRows[$rowIndex]);
+        $rawRows = array_values($rawRows);
+
+        if ($rawRows === []) {
+            $request->session()->forget($this->bulkQuestionPreviewSessionKey());
+
+            return redirect()
+                ->route('admin.taxonomy.questions.bulk.index')
+                ->with('status', 'Preview cleared because all rows were removed.');
+        }
+
+        $rebuiltPreview = $service->previewRows($rawRows, $preview['options'] ?? []);
+        $request->session()->put($this->bulkQuestionPreviewSessionKey(), $rebuiltPreview);
+
+        return redirect()
+            ->route('admin.taxonomy.questions.bulk.index')
+            ->with('status', 'Preview row deleted.');
     }
 
     public function storeQuestion(Request $request): RedirectResponse
@@ -1090,27 +1210,134 @@ class TaxonomyWorkspaceController extends Controller
         return <<<'JSON'
 [
   {
-    "question_uid": "",
-    "question_text_en": "",
-    "question_text_hi": "",
-    "option_a_en": "",
-    "option_b_en": "",
-    "option_c_en": "",
-    "option_d_en": "",
-    "option_a_hi": "",
-    "option_b_hi": "",
-    "option_c_hi": "",
-    "option_d_hi": "",
-    "correct_option": "",
-    "explanation_en": "",
-    "explanation_hi": "",
-    "category_slug": "",
-    "difficulty": "",
-    "source": "",
-    "tag": "",
+    "question_uid": "SSC-CGL-GS-CELL-001",
+    "exam": "SSC CGL",
+    "subject": "General Science",
+    "master_topic": "Biology",
+    "category_topic": "Cell Structure",
+    "question_text_en": "Which organelle is known as the powerhouse of the cell?",
+    "question_text_hi": "कोशिका का पावरहाउस किस अंगक को कहा जाता है?",
+    "option_a_en": "Nucleus",
+    "option_b_en": "Mitochondria",
+    "option_c_en": "Ribosome",
+    "option_d_en": "Golgi body",
+    "option_a_hi": "नाभिक",
+    "option_b_hi": "माइटोकॉन्ड्रिया",
+    "option_c_hi": "राइबोसोम",
+    "option_d_hi": "गोल्जी बॉडी",
+    "correct_option": "B",
+    "explanation_en": "Mitochondria release usable energy for the cell.",
+    "explanation_hi": "माइटोकॉन्ड्रिया कोशिका के लिए उपयोगी ऊर्जा बनाते हैं।",
+    "difficulty": "easy",
+    "source": "VertexExam Editorial",
+    "tag": "biology-basics",
     "is_active": true
   }
 ]
 JSON;
+    }
+
+    protected function bulkQuestionCsvTemplateHeader(): string
+    {
+        return 'question_uid,exam,exam_slug,subject,subject_slug,master_topic,master_topic_slug,category_topic,category_slug,question_text_en,question_text_hi,option_a_en,option_b_en,option_c_en,option_d_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,correct_option,explanation_en,explanation_hi,difficulty,source,tag,is_active';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function validateBulkQuestionPreviewRow(Request $request): array
+    {
+        return $request->validate([
+            'question_uid' => ['nullable', 'string', 'max:255'],
+            'exam' => ['nullable', 'string', 'max:255'],
+            'exam_slug' => ['nullable', 'string', 'max:255'],
+            'subject' => ['nullable', 'string', 'max:255'],
+            'subject_slug' => ['nullable', 'string', 'max:255'],
+            'master_topic' => ['nullable', 'string', 'max:255'],
+            'master_topic_slug' => ['nullable', 'string', 'max:255'],
+            'category_topic' => ['nullable', 'string', 'max:255'],
+            'category_slug' => ['nullable', 'string', 'max:255'],
+            'question_text_en' => ['nullable', 'string'],
+            'question_text_hi' => ['nullable', 'string'],
+            'option_a_en' => ['nullable', 'string'],
+            'option_b_en' => ['nullable', 'string'],
+            'option_c_en' => ['nullable', 'string'],
+            'option_d_en' => ['nullable', 'string'],
+            'option_a_hi' => ['nullable', 'string'],
+            'option_b_hi' => ['nullable', 'string'],
+            'option_c_hi' => ['nullable', 'string'],
+            'option_d_hi' => ['nullable', 'string'],
+            'correct_option' => ['nullable', 'string', 'max:5'],
+            'explanation_en' => ['nullable', 'string'],
+            'explanation_hi' => ['nullable', 'string'],
+            'difficulty' => ['nullable', 'string', 'max:40'],
+            'source' => ['nullable', 'string', 'max:255'],
+            'tag' => ['nullable', 'string', 'max:255'],
+            'is_active' => ['required'],
+        ]);
+    }
+
+    protected function bulkQuestionPreviewSessionKey(): string
+    {
+        return 'admin.taxonomy.questions.bulk.preview';
+    }
+
+    protected function validateQuestionFilters(Request $request): array
+    {
+        return $request->validate([
+            'exam_id' => ['nullable', 'integer', 'exists:taxonomy_exams,id'],
+            'subject_id' => ['nullable', 'integer', 'exists:taxonomy_subjects,id'],
+            'master_topic_id' => ['nullable', 'integer', 'exists:taxonomy_master_topics,id'],
+            'category_topic_id' => ['nullable', 'integer', 'exists:taxonomy_category_topics,id'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'edit' => ['nullable', 'integer'],
+        ]);
+    }
+
+    protected function buildQuestionsQuery(array $filters)
+    {
+        return TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject.exam')
+            ->when($filters['category_topic_id'] ?? null, fn ($query, $categoryId) => $query->where('taxonomy_category_topic_id', $categoryId))
+            ->when(
+                ($filters['master_topic_id'] ?? null) && ! ($filters['category_topic_id'] ?? null),
+                fn ($query) => $query->whereHas('categoryTopic', fn ($categoryQuery) => $categoryQuery->where('taxonomy_master_topic_id', $filters['master_topic_id']))
+            )
+            ->when(
+                ($filters['subject_id'] ?? null) && ! ($filters['master_topic_id'] ?? null),
+                fn ($query) => $query->whereHas('categoryTopic.masterTopic', fn ($masterTopicQuery) => $masterTopicQuery->where('taxonomy_subject_id', $filters['subject_id']))
+            )
+            ->when(
+                ($filters['exam_id'] ?? null) && ! ($filters['subject_id'] ?? null),
+                fn ($query) => $query->whereHas('categoryTopic.masterTopic.subject', fn ($subjectQuery) => $subjectQuery->where('taxonomy_exam_id', $filters['exam_id']))
+            )
+            ->when($filters['search'] ?? null, function ($query, $search) {
+                $like = '%'.$search.'%';
+
+                $query->where(function ($searchQuery) use ($like, $search) {
+                    $searchQuery
+                        ->where('id', $search)
+                        ->orWhere('question_uid', 'like', $like)
+                        ->orWhere('question_text', 'like', $like)
+                        ->orWhere('source_name', 'like', $like)
+                        ->orWhere('language', 'like', $like)
+                        ->orWhere('difficulty', 'like', $like)
+                        ->orWhereHas('categoryTopic', function ($categoryQuery) use ($like) {
+                            $categoryQuery
+                                ->where('name', 'like', $like)
+                                ->orWhere('slug', 'like', $like)
+                                ->orWhereHas('masterTopic', function ($masterTopicQuery) use ($like) {
+                                    $masterTopicQuery
+                                        ->where('name', 'like', $like)
+                                        ->orWhere('slug', 'like', $like)
+                                        ->orWhereHas('subject', function ($subjectQuery) use ($like) {
+                                            $subjectQuery
+                                                ->where('name', 'like', $like)
+                                                ->orWhere('slug', 'like', $like);
+                                        });
+                                });
+                        });
+                });
+            });
     }
 }

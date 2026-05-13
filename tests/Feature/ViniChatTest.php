@@ -217,14 +217,23 @@ class ViniChatTest extends TestCase
 
         $gemini = Mockery::mock(ViniGeminiService::class);
         $gemini->shouldReceive('ask')
-            ->once()
-            ->andReturn([
-                'type' => 'final',
-                'message' => 'Pehla jawab.',
-                'confidence' => 'medium',
-                'needs_review' => false,
-                'sources' => [],
-            ]);
+            ->twice()
+            ->andReturn(
+                [
+                    'type' => 'final',
+                    'message' => 'Probability me favorable outcomes aur total outcomes ka relation dekha jata hai.',
+                    'confidence' => 'medium',
+                    'needs_review' => false,
+                    'sources' => [],
+                ],
+                [
+                    'type' => 'final',
+                    'message' => 'Probability me sabse basic rule hota hai favorable outcomes divided by total outcomes. Agar coin toss me head ki probability poochhi jaye to 1/2 hoti hai. Step 1 total outcomes count karo, step 2 favorable outcomes count karo, step 3 ratio nikaalo. Is detailed answer se retry branch bhi cover hoti hai aur daily limit assertion bhi stable rehti hai.',
+                    'confidence' => 'medium',
+                    'needs_review' => false,
+                    'sources' => [],
+                ]
+            );
         $this->app->instance(ViniGeminiService::class, $gemini);
 
         Sanctum::actingAs($user);
@@ -401,14 +410,23 @@ class ViniChatTest extends TestCase
 
         $gemini = Mockery::mock(ViniGeminiService::class);
         $gemini->shouldReceive('ask')
-            ->once()
-            ->andReturn([
-                'type' => 'final',
-                'message' => 'Cached hone wala answer.',
-                'confidence' => 'medium',
-                'needs_review' => false,
-                'sources' => [],
-            ]);
+            ->twice()
+            ->andReturn(
+                [
+                    'type' => 'final',
+                    'message' => 'Probability concept outcomes ka ratio hota hai.',
+                    'confidence' => 'medium',
+                    'needs_review' => false,
+                    'sources' => [],
+                ],
+                [
+                    'type' => 'final',
+                    'message' => 'Probability concept me total possible outcomes aur favorable outcomes ka ratio use hota hai. Example ke liye fair die me even number aane ki probability 3/6 yani 1/2 hoti hai. Formula favorable outcomes divided by total outcomes hota hai, aur isi detailed answer ko cache kiya jana chahiye taaki second request par extra credit deduct na ho.',
+                    'confidence' => 'medium',
+                    'needs_review' => false,
+                    'sources' => [],
+                ]
+            );
         $this->app->instance(ViniGeminiService::class, $gemini);
 
         Sanctum::actingAs($user);

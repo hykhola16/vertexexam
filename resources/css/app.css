@@ -5278,12 +5278,13 @@
         align-items: center;
         justify-content: center;
         border-radius: 999px;
-        background: #ffffff;
-        color: #111827;
+        background: color-mix(in srgb, var(--surface) 94%, white 6%);
+        color: var(--text-strong);
         text-align: center;
         font-size: 12.5px;
         font-weight: 800;
         line-height: 1.05;
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--surface-alt) 72%, transparent);
     }
 
     .ve-home-stat-card__label {
@@ -14009,6 +14010,12 @@
     color: var(--text-soft) !important;
 }
 
+:root[data-theme='dark'] .ve-home-page .ve-home-stat-ring__inner {
+    background: color-mix(in srgb, var(--surface-alt) 82%, #020617 18%) !important;
+    color: var(--text-strong) !important;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
 :root[data-theme='dark'] .ve-home-page .ve-home-hero-card__badge,
 :root[data-theme='dark'] .ve-home-page .ve-home-category-card__badge,
 :root[data-theme='dark'] .ve-home-page .ve-home-category-card__arrow,
@@ -14055,6 +14062,34 @@
 :root[data-theme='dark'] .ve-community-page .ve-community-stat,
 :root[data-theme='dark'] .ve-profile-page .ve-profile-summary__block {
     background-color: color-mix(in srgb, var(--surface-alt) 88%, transparent) !important;
+}
+
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-ring {
+    background: conic-gradient(
+        var(--mock-result-ring-color, #93c5fd) 0deg var(--mock-result-progress-deg, 0deg),
+        color-mix(in srgb, var(--surface-alt) 88%, transparent) var(--mock-result-progress-deg, 0deg) 360deg
+    ) !important;
+}
+
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-ring__inner {
+    background: var(--panel-strong) !important;
+}
+
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-ring__inner strong,
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-hero__score,
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-hero__meta-card strong {
+    color: var(--text-strong) !important;
+}
+
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-ring__inner span,
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-hero__score-label,
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-hero__meta-card span {
+    color: var(--text-soft) !important;
+}
+
+:root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-hero__meta-card {
+    background: color-mix(in srgb, var(--surface-soft) 92%, transparent) !important;
+    border-color: var(--border-strong) !important;
 }
 
 @layer utilities {

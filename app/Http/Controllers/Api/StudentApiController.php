@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Subscription;
+use App\Services\Auth\StudentSingleSessionService;
 use App\Services\Payments\GooglePlayBillingService;
 use App\Services\AccountDeletionService;
 use App\Services\Payments\CoinWalletService;
@@ -29,6 +30,13 @@ class StudentApiController extends Controller
         $payload['platform']['realtime'] = array_merge(
             is_array($payload['platform']['realtime'] ?? null) ? $payload['platform']['realtime'] : [],
             ['vini' => $this->resolveViniRealtimeConfig($request)]
+        );
+        $payload['auth'] = array_merge(
+            is_array($payload['auth'] ?? null) ? $payload['auth'] : [],
+            [
+                'session_uuid' => trim((string) $request->user()?->student_active_login_uuid),
+                'session_storage_key' => StudentSingleSessionService::WEB_SESSION_KEY,
+            ]
         );
 
         return response()->json($payload);

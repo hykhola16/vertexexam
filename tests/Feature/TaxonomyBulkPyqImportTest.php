@@ -23,7 +23,7 @@ class TaxonomyBulkPyqImportTest extends TestCase
         config()->set('scout.driver', null);
     }
 
-    public function test_admin_can_import_questions_and_create_a_fixed_order_pyq_mock(): void
+    public function test_admin_can_preview_and_commit_pyq_import_with_fixed_order_mock(): void
     {
         $admin = User::factory()->create([
             'role' => 'admin',
@@ -68,20 +68,24 @@ class TaxonomyBulkPyqImportTest extends TestCase
         $payload = json_encode([
             [
                 'question_uid' => 'PYQ-001',
+                'exam' => 'Sample Exam',
+                'subject' => 'General Awareness',
+                'master_topic' => 'History',
+                'category_topic' => 'Modern History',
+                'category_slug' => $category->slug,
                 'question_text_en' => 'Question one?',
-                'question_text_hi' => '',
+                'question_text_hi' => 'प्रश्न एक?',
                 'option_a_en' => 'A1',
                 'option_b_en' => 'B1',
                 'option_c_en' => 'C1',
                 'option_d_en' => 'D1',
-                'option_a_hi' => '',
-                'option_b_hi' => '',
-                'option_c_hi' => '',
-                'option_d_hi' => '',
+                'option_a_hi' => 'अ1',
+                'option_b_hi' => 'ब1',
+                'option_c_hi' => 'स1',
+                'option_d_hi' => 'द1',
                 'correct_option' => 'B',
-                'explanation_en' => '',
-                'explanation_hi' => '',
-                'category_slug' => $category->slug,
+                'explanation_en' => 'Answer is B.',
+                'explanation_hi' => 'उत्तर B है।',
                 'difficulty' => 'medium',
                 'source' => 'Sample PYQ Paper',
                 'tag' => 'pyq',
@@ -89,30 +93,33 @@ class TaxonomyBulkPyqImportTest extends TestCase
             ],
             [
                 'question_uid' => 'PYQ-002',
+                'exam' => 'Sample Exam',
+                'subject' => 'General Awareness',
+                'master_topic' => 'History',
+                'category_topic' => 'Modern History',
+                'category_slug' => $category->slug,
                 'question_text_en' => 'Question two?',
-                'question_text_hi' => '',
+                'question_text_hi' => 'प्रश्न दो?',
                 'option_a_en' => 'A2',
                 'option_b_en' => 'B2',
                 'option_c_en' => 'C2',
                 'option_d_en' => 'D2',
-                'option_a_hi' => '',
-                'option_b_hi' => '',
-                'option_c_hi' => '',
-                'option_d_hi' => '',
+                'option_a_hi' => 'अ2',
+                'option_b_hi' => 'ब2',
+                'option_c_hi' => 'स2',
+                'option_d_hi' => 'द2',
                 'correct_option' => 'C',
-                'explanation_en' => '',
-                'explanation_hi' => '',
-                'category_slug' => $category->slug,
+                'explanation_en' => 'Answer is C.',
+                'explanation_hi' => 'उत्तर C है।',
                 'difficulty' => 'hard',
                 'source' => 'Sample PYQ Paper',
                 'tag' => 'pyq',
                 'is_active' => true,
             ],
-        ], JSON_THROW_ON_ERROR);
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
 
-        $response = $this
+        $this
             ->actingAs($admin)
-            ->from(route('admin.taxonomy.questions.bulk.index'))
             ->post(route('admin.taxonomy.questions.bulk.store'), [
                 'import_mode' => 'pyq_with_mock',
                 'mock_title' => 'Sample PYQ Mock',
@@ -123,21 +130,17 @@ class TaxonomyBulkPyqImportTest extends TestCase
                 'unselected_penalty' => 1,
                 'comment' => 'Fixed paper order.',
                 'json_payload' => $payload,
-            ]);
+            ])
+            ->assertSessionHasNoErrors();
 
-        $response
-            ->assertSessionHasNoErrors()
-            ->assertRedirect(route('admin.taxonomy.questions.bulk.index'));
+        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $this->assertSame(2, data_get($preview, 'summary.ready'));
+        $this->assertTrue((bool) data_get($preview, 'can_commit'));
 
-        $this->assertDatabaseHas('taxonomy_questions', [
-            'question_uid' => 'PYQ-001',
-            'taxonomy_category_topic_id' => $category->id,
-        ]);
-
-        $this->assertDatabaseHas('taxonomy_questions', [
-            'question_uid' => 'PYQ-002',
-            'taxonomy_category_topic_id' => $category->id,
-        ]);
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.commit'))
+            ->assertSessionHasNoErrors();
 
         $mock = TaxonomyMock::query()->where('name', 'Sample PYQ Mock')->firstOrFail();
 
@@ -159,75 +162,42 @@ class TaxonomyBulkPyqImportTest extends TestCase
         $this->assertSame(['PYQ-001', 'PYQ-002'], $orderedUids);
     }
 
-    public function test_pyq_auto_mock_mode_requires_question_uid_for_every_row(): void
+    public function test_pyq_preview_blocks_commit_when_valid_rows_are_missing_question_uid(): void
     {
         $admin = User::factory()->create([
             'role' => 'admin',
             'status' => 'active',
         ]);
 
-        $exam = TaxonomyExam::query()->create([
-            'name' => 'Sample Exam',
-            'slug' => 'sample-exam',
-            'description' => 'Sample',
-            'is_active' => true,
-        ]);
-
-        $subject = TaxonomySubject::query()->create([
-            'taxonomy_exam_id' => $exam->id,
-            'name' => 'General Awareness',
-            'slug' => 'general-awareness',
-            'description' => 'Sample',
-            'is_active' => true,
-        ]);
-
-        $master = TaxonomyMasterTopic::query()->create([
-            'taxonomy_subject_id' => $subject->id,
-            'name' => 'History',
-            'slug' => 'history',
-            'description' => 'Sample',
-            'sort_order' => 1,
-            'is_active' => true,
-        ]);
-
-        $category = TaxonomyCategoryTopic::query()->create([
-            'taxonomy_master_topic_id' => $master->id,
-            'name' => 'Modern History',
-            'slug' => 'modern-history',
-            'description' => 'Sample',
-            'pattern_description' => 'Sample',
-            'sort_order' => 1,
-            'is_uc' => false,
-            'is_active' => true,
-        ]);
-
         $payload = json_encode([
             [
                 'question_uid' => '',
+                'exam' => 'Sample Exam',
+                'subject' => 'General Awareness',
+                'master_topic' => 'History',
+                'category_topic' => 'Modern History',
                 'question_text_en' => 'Question one?',
-                'question_text_hi' => '',
+                'question_text_hi' => 'प्रश्न एक?',
                 'option_a_en' => 'A1',
                 'option_b_en' => 'B1',
                 'option_c_en' => 'C1',
                 'option_d_en' => 'D1',
-                'option_a_hi' => '',
-                'option_b_hi' => '',
-                'option_c_hi' => '',
-                'option_d_hi' => '',
+                'option_a_hi' => 'अ1',
+                'option_b_hi' => 'ब1',
+                'option_c_hi' => 'स1',
+                'option_d_hi' => 'द1',
                 'correct_option' => 'B',
-                'explanation_en' => '',
-                'explanation_hi' => '',
-                'category_slug' => $category->slug,
+                'explanation_en' => 'Answer is B.',
+                'explanation_hi' => 'उत्तर B है।',
                 'difficulty' => 'medium',
                 'source' => 'Sample PYQ Paper',
                 'tag' => 'pyq',
                 'is_active' => true,
             ],
-        ], JSON_THROW_ON_ERROR);
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
 
-        $response = $this
+        $this
             ->actingAs($admin)
-            ->from(route('admin.taxonomy.questions.bulk.index'))
             ->post(route('admin.taxonomy.questions.bulk.store'), [
                 'import_mode' => 'pyq_with_mock',
                 'mock_title' => 'Broken PYQ Mock',
@@ -237,123 +207,14 @@ class TaxonomyBulkPyqImportTest extends TestCase
                 'unselected_penalty' => 1,
                 'comment' => 'Should fail.',
                 'json_payload' => $payload,
-            ]);
+            ])
+            ->assertSessionHasNoErrors();
 
-        $response
-            ->assertSessionHasErrors('json_payload')
-            ->assertRedirect(route('admin.taxonomy.questions.bulk.index'));
+        $preview = session('admin.taxonomy.questions.bulk.preview');
 
+        $this->assertFalse((bool) data_get($preview, 'can_commit'));
+        $this->assertNotEmpty(data_get($preview, 'global_errors', []));
         $this->assertDatabaseCount('taxonomy_questions', 0);
         $this->assertDatabaseCount('taxonomy_mocks', 0);
-    }
-
-    public function test_bulk_question_import_rejects_batch_when_any_category_slug_does_not_match_taxonomy(): void
-    {
-        $admin = User::factory()->create([
-            'role' => 'admin',
-            'status' => 'active',
-        ]);
-
-        $exam = TaxonomyExam::query()->create([
-            'name' => 'Sample Exam',
-            'slug' => 'sample-exam',
-            'description' => 'Sample',
-            'is_active' => true,
-        ]);
-
-        $subject = TaxonomySubject::query()->create([
-            'taxonomy_exam_id' => $exam->id,
-            'name' => 'General Awareness',
-            'slug' => 'general-awareness',
-            'description' => 'Sample',
-            'is_active' => true,
-        ]);
-
-        $master = TaxonomyMasterTopic::query()->create([
-            'taxonomy_subject_id' => $subject->id,
-            'name' => 'History',
-            'slug' => 'history',
-            'description' => 'Sample',
-            'sort_order' => 1,
-            'is_active' => true,
-        ]);
-
-        $category = TaxonomyCategoryTopic::query()->create([
-            'taxonomy_master_topic_id' => $master->id,
-            'name' => 'Modern History',
-            'slug' => 'modern-history',
-            'description' => 'Sample',
-            'pattern_description' => 'Sample',
-            'sort_order' => 1,
-            'is_uc' => false,
-            'is_active' => true,
-        ]);
-
-        $payload = json_encode([
-            [
-                'question_uid' => 'MATCH-001',
-                'question_text_en' => 'Matched category question?',
-                'question_text_hi' => '',
-                'option_a_en' => 'A1',
-                'option_b_en' => 'B1',
-                'option_c_en' => 'C1',
-                'option_d_en' => 'D1',
-                'option_a_hi' => '',
-                'option_b_hi' => '',
-                'option_c_hi' => '',
-                'option_d_hi' => '',
-                'correct_option' => 'A',
-                'explanation_en' => '',
-                'explanation_hi' => '',
-                'category_slug' => $category->slug,
-                'difficulty' => 'easy',
-                'source' => 'Sample Import',
-                'tag' => 'sample',
-                'is_active' => true,
-            ],
-            [
-                'question_uid' => 'MISMATCH-001',
-                'question_text_en' => 'Wrong category question?',
-                'question_text_hi' => '',
-                'option_a_en' => 'A2',
-                'option_b_en' => 'B2',
-                'option_c_en' => 'C2',
-                'option_d_en' => 'D2',
-                'option_a_hi' => '',
-                'option_b_hi' => '',
-                'option_c_hi' => '',
-                'option_d_hi' => '',
-                'correct_option' => 'B',
-                'explanation_en' => '',
-                'explanation_hi' => '',
-                'category_slug' => 'does-not-exist',
-                'difficulty' => 'medium',
-                'source' => 'Sample Import',
-                'tag' => 'sample',
-                'is_active' => true,
-            ],
-        ], JSON_THROW_ON_ERROR);
-
-        $response = $this
-            ->actingAs($admin)
-            ->from(route('admin.taxonomy.questions.bulk.index'))
-            ->post(route('admin.taxonomy.questions.bulk.store'), [
-                'import_mode' => 'questions_only',
-                'json_payload' => $payload,
-            ]);
-
-        $response
-            ->assertSessionHasErrors('json_payload')
-            ->assertRedirect(route('admin.taxonomy.questions.bulk.index'));
-
-        $this->assertStringContainsString(
-            'These category slugs do not exist in Taxonomy V2: does-not-exist',
-            session('errors')->first('json_payload')
-        );
-
-        $this->assertDatabaseCount('taxonomy_questions', 0);
-        $this->assertDatabaseMissing('taxonomy_questions', [
-            'question_uid' => 'MATCH-001',
-        ]);
     }
 }

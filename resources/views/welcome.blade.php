@@ -58,6 +58,14 @@
                 --landing-accent-cyan: #06b6d4;
                 --landing-accent-green: #16a34a;
                 --landing-accent-orange: #f97316;
+                --landing-ring-track: #e2e8f0;
+                --landing-ring-inner: #ffffff;
+                --landing-ring-text: #111827;
+                --landing-mock-mini-surface: rgba(255, 255, 255, 0.84);
+                --landing-mock-mini-label: #64748b;
+                --landing-mock-mini-value: #0f172a;
+                --landing-mock-score-tone: #b45309;
+                --landing-mock-score-value: #0f172a;
             }
 
             html {
@@ -92,6 +100,14 @@
                 --landing-hero-border: rgba(255, 255, 255, 0.14);
                 --landing-footer: #020617;
                 --landing-footer-muted: #94a3b8;
+                --landing-ring-track: rgba(148, 163, 184, 0.24);
+                --landing-ring-inner: #172033;
+                --landing-ring-text: #f8fafc;
+                --landing-mock-mini-surface: rgba(15, 23, 42, 0.6);
+                --landing-mock-mini-label: #cbd5e1;
+                --landing-mock-mini-value: #f8fafc;
+                --landing-mock-score-tone: #fdba74;
+                --landing-mock-score-value: #f8fafc;
             }
 
             [x-cloak] {
@@ -326,7 +342,7 @@
                 width: 84px;
                 height: 84px;
                 border-radius: 999px;
-                background: conic-gradient(#16a34a 0 73%, #e5e7eb 73% 100%);
+                background: conic-gradient(#16a34a 0 73%, var(--landing-ring-track) 73% 100%);
                 position: relative;
             }
 
@@ -335,7 +351,7 @@
                 position: absolute;
                 inset: 8px;
                 border-radius: inherit;
-                background: #ffffff;
+                background: var(--landing-ring-inner);
             }
 
             .landing-ring > span {
@@ -345,13 +361,36 @@
                 place-items: center;
                 font-size: 18px;
                 font-weight: 900;
+                color: var(--landing-ring-text);
                 z-index: 1;
             }
 
             .landing-feature-grid {
                 display: grid;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                gap: 10px;
+                grid-template-columns: minmax(0, 1fr);
+                gap: 12px;
+            }
+
+            .landing-mock-mini-stat {
+                border-radius: 14px;
+                background: var(--landing-mock-mini-surface);
+                border: 1px solid rgba(148, 163, 184, 0.16);
+            }
+
+            .landing-mock-mini-stat-label {
+                color: var(--landing-mock-mini-label);
+            }
+
+            .landing-mock-mini-stat-value {
+                color: var(--landing-mock-mini-value);
+            }
+
+            .landing-mock-score-tone {
+                color: var(--landing-mock-score-tone);
+            }
+
+            .landing-mock-score-value {
+                color: var(--landing-mock-score-value);
             }
 
             .landing-how-grid,
@@ -397,7 +436,7 @@
                 }
 
                 .landing-feature-grid {
-                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
                     gap: 14px;
                 }
 
@@ -1672,8 +1711,8 @@
                             ] as $feature)
                                 <article class="landing-card rounded-[20px] p-4 transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_20px_42px_rgba(15,23,42,0.12)] md:p-5 lg:min-h-[150px]">
                                     <div class="{{ $feature['bg'] }} {{ $feature['color'] }} grid h-[34px] w-[34px] place-items-center rounded-2xl text-sm font-black lg:h-10 lg:w-10">•</div>
-                                    <h3 class="mt-4 text-[13.5px] font-black lg:text-base">{{ $feature['title'] }}</h3>
-                                    <p class="landing-muted mt-2 text-[10.5px] leading-5 lg:text-[13px] lg:leading-6">{{ $feature['copy'] }}</p>
+                                    <h3 class="mt-4 text-base font-black lg:text-base">{{ $feature['title'] }}</h3>
+                                    <p class="landing-muted mt-2 text-sm leading-6 lg:text-[13px] lg:leading-6">{{ $feature['copy'] }}</p>
                                 </article>
                             @endforeach
                         </div>
@@ -1710,17 +1749,17 @@
                                         <div class="flex items-start justify-between gap-4">
                                             <div class="landing-ring h-[78px] w-[78px] shrink-0"><span>68%</span></div>
                                             <div class="min-w-0 flex-1">
-                                                <p class="text-sm font-black text-amber-700">Good control with room to improve</p>
+                                                <p class="landing-mock-score-tone text-sm font-black">Good control with room to improve</p>
                                                 <p class="landing-muted mt-1 text-[11px]">Score</p>
-                                                <p class="text-[22px] font-black text-slate-900">68 / 100</p>
+                                                <p class="landing-mock-score-value text-[22px] font-black">68 / 100</p>
                                                 <div class="mt-3 grid grid-cols-2 gap-2 text-center">
-                                                    <div class="rounded-xl bg-white/80 px-3 py-2">
-                                                        <p class="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">Rank</p>
-                                                        <p class="mt-1 text-sm font-black text-slate-900">Not published</p>
+                                                    <div class="landing-mock-mini-stat px-3 py-2">
+                                                        <p class="landing-mock-mini-stat-label text-[10px] font-bold uppercase tracking-[0.16em]">Rank</p>
+                                                        <p class="landing-mock-mini-stat-value mt-1 text-sm font-black">Not published</p>
                                                     </div>
-                                                    <div class="rounded-xl bg-white/80 px-3 py-2">
-                                                        <p class="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">Percentile</p>
-                                                        <p class="mt-1 text-sm font-black text-slate-900">82%</p>
+                                                    <div class="landing-mock-mini-stat px-3 py-2">
+                                                        <p class="landing-mock-mini-stat-label text-[10px] font-bold uppercase tracking-[0.16em]">Percentile</p>
+                                                        <p class="landing-mock-mini-stat-value mt-1 text-sm font-black">82%</p>
                                                     </div>
                                                 </div>
                                             </div>
@@ -1728,7 +1767,7 @@
                                     </div>
 
                                     <div class="landing-card rounded-[22px] p-4">
-                                        <div class="grid grid-cols-4 gap-2 text-center">
+                                        <div class="grid grid-cols-2 gap-2 text-center md:grid-cols-4">
                                             @foreach ([
                                                 ['label' => 'Attempted', 'value' => '84', 'tone' => 'text-sky-600', 'bg' => 'bg-sky-50'],
                                                 ['label' => 'Correct', 'value' => '68', 'tone' => 'text-emerald-600', 'bg' => 'bg-emerald-50'],

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\RegistrationVerification;
 use App\Models\User;
+use App\Services\Auth\StudentSingleSessionService;
 use App\Services\PasswordResetVerificationService;
 use App\Services\RegistrationVerificationService;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +21,7 @@ class AuthController extends Controller
 
     private const INVALID_PASSWORD_MESSAGE = 'The password you entered is incorrect.';
 
-    public function login(Request $request): JsonResponse
+    public function login(Request $request, StudentSingleSessionService $studentSingleSessionService): JsonResponse
     {
         $credentials = $request->validate([
             'email' => ['required', 'string', 'max:255'],
@@ -42,7 +43,7 @@ class AuthController extends Controller
             ]);
         }
 
-        $token = $user->createToken('mobile-app')->plainTextToken;
+        $token = $studentSingleSessionService->issueMobileToken($user)->plainTextToken;
 
         return response()->json([
             'token' => $token,
@@ -82,7 +83,11 @@ class AuthController extends Controller
         ], 202);
     }
 
-    public function verifyRegistration(Request $request, RegistrationVerificationService $registrationVerificationService): JsonResponse
+    public function verifyRegistration(
+        Request $request,
+        RegistrationVerificationService $registrationVerificationService,
+        StudentSingleSessionService $studentSingleSessionService,
+    ): JsonResponse
     {
         $data = $request->validate([
             'verification_token' => ['required', 'string', 'exists:registration_verifications,public_token'],
@@ -94,7 +99,7 @@ class AuthController extends Controller
             $data['otp'],
         );
 
-        $token = $user->createToken('mobile-app')->plainTextToken;
+        $token = $studentSingleSessionService->issueMobileToken($user)->plainTextToken;
 
         return response()->json([
             'status' => 'verified',

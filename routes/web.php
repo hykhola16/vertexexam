@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\CommunityController as AdminCommunityController;
 use App\Http\Controllers\Admin\FooterSectionController;
 use App\Http\Controllers\Admin\HomeBannerController;
+use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\Admin\PricingController;
 use App\Http\Controllers\Admin\ReferralController;
 use App\Http\Controllers\Admin\SettingsController;
@@ -56,7 +57,7 @@ Route::get('/admin', function () {
         : redirect()->route('student.app');
 })->name('admin.home');
 
-Route::middleware(['auth', 'touch-last-seen', 'impersonation.context'])->group(function () {
+Route::middleware(['auth', 'touch-last-seen', 'impersonation.context', 'single.student.session'])->group(function () {
     Route::get('/dashboard', function () {
         return request()->user()?->isAdmin()
             ? redirect()->route('admin.dashboard')
@@ -74,7 +75,7 @@ Route::middleware(['auth', 'touch-last-seen', 'impersonation.context'])->group(f
         ->name('student.app');
 });
 
-Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen', 'impersonation.context'])->group(function () {
+Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen', 'impersonation.context', 'single.student.session'])->group(function () {
     Route::get('/bootstrap', [\App\Http\Controllers\Api\StudentApiController::class, 'bootstrap']);
     Route::put('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'updateProfile'])->middleware('impersonation.protected');
     Route::post('/profile/verify', [\App\Http\Controllers\Api\StudentApiController::class, 'verifyProfileUpdate'])->middleware('impersonation.protected');
@@ -110,11 +111,14 @@ Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen
     Route::post('/notifications/{appNotification}/read', [\App\Http\Controllers\Api\AppNotificationController::class, 'markRead']);
     Route::delete('/notifications/{appNotification}', [\App\Http\Controllers\Api\AppNotificationController::class, 'destroy']);
     Route::delete('/notifications', [\App\Http\Controllers\Api\AppNotificationController::class, 'clear']);
+    Route::post('/play-billing/verify', [\App\Http\Controllers\Api\GooglePlayBillingController::class, 'verify'])->middleware('throttle:12,1');
+    Route::post('/play-billing/finalize', [\App\Http\Controllers\Api\GooglePlayBillingController::class, 'finalize'])->middleware('throttle:20,1');
+    Route::post('/play-billing/sync', [\App\Http\Controllers\Api\GooglePlayBillingController::class, 'sync'])->middleware('throttle:12,1');
 });
 
 Route::post('/payments/cashfree/webhook', [BillingController::class, 'cashfreeWebhook'])->name('billing.cashfree.webhook');
 
-Route::middleware(['auth', 'touch-last-seen', 'impersonation.context'])->group(function () {
+Route::middleware(['auth', 'touch-last-seen', 'impersonation.context', 'single.student.session'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->middleware('impersonation.protected')->name('profile.update');
     Route::post('/profile/verify', [ProfileController::class, 'verifyUpdate'])->middleware('impersonation.protected')->name('profile.update.verify');
@@ -163,6 +167,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/students/{user}/coins', [StudentController::class, 'adjustCoins'])->name('students.coins.adjust');
     Route::post('/students/{user}/notes', [StudentController::class, 'storeNote'])->name('students.notes.store');
     Route::post('/students/{user}/impersonate', [StudentController::class, 'impersonate'])->name('students.impersonate');
+    Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
     Route::get('/account-deletions', [AccountDeletionRequestController::class, 'index'])->name('account-deletions.index');
 
     Route::get('/mail', [AdminMailController::class, 'index'])->name('mail.index');
@@ -222,11 +227,15 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::delete('/category-topics/{taxonomyCategoryTopic}', [TaxonomyWorkspaceController::class, 'destroyCategoryTopic'])->name('categories.destroy');
 
         Route::get('/questions', [TaxonomyWorkspaceController::class, 'questionsIndex'])->name('questions.index');
+        Route::get('/questions/export/excel', [TaxonomyWorkspaceController::class, 'questionsExportExcel'])->name('questions.export.excel');
         Route::post('/questions', [TaxonomyWorkspaceController::class, 'storeQuestion'])->name('questions.store');
         Route::put('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'updateQuestion'])->name('questions.update');
         Route::delete('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'destroyQuestion'])->name('questions.destroy');
         Route::get('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsIndex'])->name('questions.bulk.index');
         Route::post('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsStore'])->name('questions.bulk.store');
+        Route::post('/questions/bulk/commit', [TaxonomyWorkspaceController::class, 'bulkQuestionsCommit'])->name('questions.bulk.commit');
+        Route::put('/questions/bulk/preview/{rowIndex}', [TaxonomyWorkspaceController::class, 'bulkQuestionsPreviewUpdate'])->name('questions.bulk.preview.update');
+        Route::delete('/questions/bulk/preview/{rowIndex}', [TaxonomyWorkspaceController::class, 'bulkQuestionsPreviewDestroy'])->name('questions.bulk.preview.destroy');
     });
 
     Route::any('/taxonomy-v2/{path?}', function (Request $request, ?string $path = null) {

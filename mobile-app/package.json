@@ -6,7 +6,9 @@
     "start": "expo start --lan",
     "android": "expo start --lan --android",
     "ios": "expo start --lan --ios",
-    "web": "expo start --lan --web"
+    "web": "expo start --lan --web",
+    "android:export-release-artifacts": "node ./scripts/export-android-release-artifacts.js",
+    "eas-build-on-success": "node ./scripts/export-android-release-artifacts.js"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
@@ -15,6 +17,7 @@
     "@react-native-community/netinfo": "11.4.1",
     "expo": "~54.0.34",
     "expo-blur": "~15.0.8",
+    "expo-build-properties": "~1.0.10",
     "expo-file-system": "~19.0.22",
     "expo-font": "~14.0.11",
     "expo-iap": "^4.2.4",

@@ -19,6 +19,8 @@ class GooglePlayBillingController extends Controller
         $data = $request->validate([
             'product_id' => ['required', 'string', 'max:190'],
             'purchase_token' => ['required', 'string', 'max:255'],
+            'purchase_type' => ['nullable', 'string', 'max:40'],
+            'transaction_id' => ['nullable', 'string', 'max:255'],
             'order_id' => ['nullable', 'string', 'max:255'],
             'package_name' => ['nullable', 'string', 'max:190'],
         ]);
@@ -29,12 +31,31 @@ class GooglePlayBillingController extends Controller
         ]);
     }
 
+    public function finalize(Request $request, GooglePlayBillingService $billingService): JsonResponse
+    {
+        $data = $request->validate([
+            'product_id' => ['required', 'string', 'max:190'],
+            'purchase_token' => ['required', 'string', 'max:255'],
+            'purchase_type' => ['nullable', 'string', 'max:40'],
+            'package_name' => ['nullable', 'string', 'max:190'],
+            'acknowledged' => ['nullable', 'boolean'],
+            'consumed' => ['nullable', 'boolean'],
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'result' => $billingService->markClientFinalize($request->user(), $data),
+        ]);
+    }
+
     public function sync(Request $request, GooglePlayBillingService $billingService): JsonResponse
     {
         $data = $request->validate([
             'purchases' => ['required', 'array', 'min:1'],
             'purchases.*.product_id' => ['required', 'string', 'max:190'],
             'purchases.*.purchase_token' => ['required', 'string', 'max:255'],
+            'purchases.*.purchase_type' => ['nullable', 'string', 'max:40'],
+            'purchases.*.transaction_id' => ['nullable', 'string', 'max:255'],
             'purchases.*.order_id' => ['nullable', 'string', 'max:255'],
             'purchases.*.package_name' => ['nullable', 'string', 'max:190'],
         ]);

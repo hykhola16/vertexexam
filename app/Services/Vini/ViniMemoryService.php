@@ -7,6 +7,11 @@ use Illuminate\Support\Facades\Redis;
 
 class ViniMemoryService
 {
+    protected array $subjectHints = [
+        'math', 'maths', 'mathematics', 'reasoning', 'english', 'hindi', 'science',
+        'history', 'geography', 'polity', 'economy', 'gk', 'current affairs',
+    ];
+
     public function getHistory(string $sessionId): array|string
     {
         $key = 'vini:session:'.$sessionId;
@@ -56,6 +61,46 @@ class ViniMemoryService
             ->take(-3)
             ->map(fn (array $turn) => 'User: '.($turn['user'] ?? '').' | Vini: '.($turn['assistant'] ?? ''))
             ->implode("\n");
+    }
+
+    public function latestTurn(string $sessionId): ?array
+    {
+        $history = $this->getHistory($sessionId);
+        if (! is_array($history) || empty($history)) {
+            return null;
+        }
+
+        $latest = end($history);
+
+        return is_array($latest) ? $latest : null;
+    }
+
+    public function resolveFollowUpContext(string $sessionId, string $message): array
+    {
+        $trimmed = trim($message);
+        $latestTurn = $this->latestTurn($sessionId);
+
+        if ($trimmed === '' || ! $latestTurn || ! $this->containsPronounFollowUp($trimmed)) {
+            return [
+                'resolved_message' => $trimmed,
+                'memory_context' => null,
+            ];
+        }
+
+        $reference = $this->extractReferenceFromTurn($latestTurn);
+        if ($reference === null) {
+            return [
+                'resolved_message' => $trimmed,
+                'memory_context' => null,
+            ];
+        }
+
+        $resolved = preg_replace('/\b(usko|isko|ye|wo)\b/iu', $reference, $trimmed, 1) ?? $trimmed;
+
+        return [
+            'resolved_message' => trim($resolved),
+            'memory_context' => sprintf('Previous user context: %s', $latestTurn['user'] ?? ''),
+        ];
     }
 
     protected function trimRedisHistory(string $key): void
@@ -109,5 +154,31 @@ class ViniMemoryService
         $allowedWords = max(1, (int) floor($limit / 1.3));
 
         return implode(' ', array_slice($words, 0, $allowedWords)).' ...[truncated]';
+    }
+
+    protected function containsPronounFollowUp(string $message): bool
+    {
+        return preg_match('/\b(usko|isko|ye|wo)\b/iu', $message) === 1;
+    }
+
+    protected function extractReferenceFromTurn(array $turn): ?string
+    {
+        $userMessage = mb_strtolower((string) ($turn['user'] ?? ''), 'UTF-8');
+        if ($userMessage === '') {
+            return null;
+        }
+
+        foreach ($this->subjectHints as $hint) {
+            if (preg_match('/\b'.preg_quote($hint, '/').'\b/iu', $userMessage) === 1) {
+                return $hint;
+            }
+        }
+
+        $quoted = [];
+        if (preg_match('/weak subject\s+([a-z ]{3,30})/iu', $userMessage, $quoted) === 1) {
+            return trim((string) ($quoted[1] ?? ''));
+        }
+
+        return null;
     }
 }

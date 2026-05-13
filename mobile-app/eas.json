@@ -9,11 +9,19 @@
     },
     "preview": {
       "distribution": "internal",
+      "buildArtifactPaths": [
+        "android/app/build/outputs/mapping/release/*",
+        "build-artifacts/android/release/*"
+      ],
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
+      "buildArtifactPaths": [
+        "android/app/build/outputs/mapping/release/*",
+        "build-artifacts/android/release/*"
+      ],
       "android": {
         "buildType": "app-bundle"
       }

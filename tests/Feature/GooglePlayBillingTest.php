@@ -60,15 +60,15 @@ class GooglePlayBillingTest extends TestCase
                 acknowledged: false,
             ),
         ]);
-        $publisher->shouldReceive('acknowledgeSubscription')->once();
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
         Sanctum::actingAs($user);
 
         $response = $this->postJson('/api/mobile/google-play/verify', [
-            'product_id' => 'premium_monthly',
+            'product_id' => 'premium_monthly_129',
             'purchase_token' => 'sub-token-1',
-            'order_id' => 'GPA.1111-2222-3333-44444..0',
+            'transaction_id' => 'GPA.1111-2222-3333-44444..0',
+            'purchase_type' => 'subscription',
             'package_name' => 'in.vertexexam.app',
         ]);
 
@@ -77,7 +77,8 @@ class GooglePlayBillingTest extends TestCase
             ->assertJsonPath('status', 'success')
             ->assertJsonPath('result.purchase_type', 'subscription')
             ->assertJsonPath('result.premium_active', true)
-            ->assertJsonPath('result.acknowledged', true);
+            ->assertJsonPath('result.should_consume', false)
+            ->assertJsonPath('result.acknowledged', false);
 
         $user->refresh();
 
@@ -86,10 +87,17 @@ class GooglePlayBillingTest extends TestCase
         $this->assertDatabaseHas('purchase_transactions', [
             'user_id' => $user->id,
             'pricing_plan_id' => $plan->id,
-            'product_id' => 'premium_monthly',
+            'product_id' => 'premium_monthly_129',
             'purchase_token' => 'sub-token-1',
             'status' => 'active',
-            'acknowledgement_state' => 1,
+            'acknowledgement_state' => 0,
+        ]);
+        $this->assertDatabaseHas('play_purchases', [
+            'user_id' => $user->id,
+            'product_id' => 'premium_monthly_129',
+            'purchase_token' => 'sub-token-1',
+            'purchase_type' => 'subscription',
+            'status' => 'active',
         ]);
         $this->assertDatabaseHas('subscriptions', [
             'user_id' => $user->id,
@@ -105,7 +113,7 @@ class GooglePlayBillingTest extends TestCase
         ]);
     }
 
-    public function test_google_play_coin_purchase_is_idempotent_and_consumes_only_once(): void
+    public function test_google_play_coin_purchase_is_idempotent_and_can_be_finalized_without_double_credit(): void
     {
         $user = User::factory()->create([
             'status' => 'active',
@@ -130,16 +138,15 @@ class GooglePlayBillingTest extends TestCase
                 purchaseState: 0,
             ),
         );
-        $publisher->shouldReceive('acknowledgeProduct')->once();
-        $publisher->shouldReceive('consumeProduct')->once();
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
         Sanctum::actingAs($user);
 
         $payload = [
-            'product_id' => 'ai_coin_30',
+            'product_id' => 'ai_coins_30_29',
             'purchase_token' => 'coin-token-1',
-            'order_id' => 'GPA.5555-6666-7777-88888',
+            'transaction_id' => 'GPA.5555-6666-7777-88888',
+            'purchase_type' => 'consumable',
             'package_name' => 'in.vertexexam.app',
         ];
 
@@ -147,12 +154,25 @@ class GooglePlayBillingTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.purchase_type', 'consumable')
             ->assertJsonPath('result.coins_added', $pack->totalCoins())
+            ->assertJsonPath('result.should_consume', true)
+            ->assertJsonPath('result.consumed', false);
+
+        $this->postJson('/api/mobile/google-play/finalize', [
+            'product_id' => 'ai_coins_30_29',
+            'purchase_token' => 'coin-token-1',
+            'purchase_type' => 'consumable',
+            'package_name' => 'in.vertexexam.app',
+            'acknowledged' => true,
+            'consumed' => true,
+        ])->assertOk()
             ->assertJsonPath('result.consumed', true);
 
         $this->postJson('/api/mobile/google-play/verify', $payload)
             ->assertOk()
             ->assertJsonPath('result.purchase_type', 'consumable')
-            ->assertJsonPath('result.coins_added', $pack->totalCoins());
+            ->assertJsonPath('result.coins_added', 0)
+            ->assertJsonPath('result.already_processed', true)
+            ->assertJsonPath('result.should_consume', false);
 
         $balance = AiCoinBalance::query()->where('user_id', $user->id)->first();
 
@@ -161,10 +181,18 @@ class GooglePlayBillingTest extends TestCase
         $this->assertSame(1, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'coin_purchase')->count());
         $this->assertDatabaseHas('purchase_transactions', [
             'user_id' => $user->id,
-            'product_id' => 'ai_coin_30',
+            'product_id' => 'ai_coins_30_29',
             'purchase_token' => 'coin-token-1',
             'status' => 'granted',
             'consumed_state' => 1,
+        ]);
+        $this->assertDatabaseHas('play_purchases', [
+            'user_id' => $user->id,
+            'product_id' => 'ai_coins_30_29',
+            'purchase_token' => 'coin-token-1',
+            'purchase_type' => 'consumable',
+            'coins_added' => $pack->totalCoins(),
+            'status' => 'granted',
         ]);
         $this->assertDatabaseHas('ai_coin_transactions', [
             'user_id' => $user->id,
@@ -186,10 +214,10 @@ class GooglePlayBillingTest extends TestCase
         $plan = $this->resolveMappedPremiumPlan();
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
-        $publisher->shouldReceive('packageName')->once()->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('packageName')->twice()->andReturn('in.vertexexam.app');
         $publisher->shouldReceive('verifySubscription')->once()->with(
             'in.vertexexam.app',
-            'premium_monthly',
+            'premium_monthly_129',
             'sub-token-stale-payload',
         )->andReturn([
             'legacy' => $this->makeLegacySubscriptionPurchase(
@@ -211,10 +239,19 @@ class GooglePlayBillingTest extends TestCase
         Sanctum::actingAs($user);
 
         $this->postJson('/api/mobile/google-play/verify', [
-            'product_id' => 'premium_monthly',
+            'product_id' => 'premium_monthly_129',
             'purchase_token' => 'sub-token-stale-payload',
-            'order_id' => 'client-side-old-order-id',
+            'transaction_id' => 'client-side-old-order-id',
+            'purchase_type' => 'subscription',
             'package_name' => 'com.stale.client.package',
+        ])->assertStatus(422);
+
+        $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_monthly_129',
+            'purchase_token' => 'sub-token-stale-payload',
+            'transaction_id' => 'client-side-old-order-id',
+            'purchase_type' => 'subscription',
+            'package_name' => 'in.vertexexam.app',
         ])
             ->assertOk()
             ->assertJsonPath('result.purchase_type', 'subscription')
@@ -227,7 +264,7 @@ class GooglePlayBillingTest extends TestCase
         $this->assertDatabaseHas('purchase_transactions', [
             'user_id' => $user->id,
             'pricing_plan_id' => $plan->id,
-            'product_id' => 'premium_monthly',
+            'product_id' => 'premium_monthly_129',
             'purchase_token' => 'sub-token-stale-payload',
             'order_id' => 'GPA.2222-3333-4444-55555..0',
             'status' => 'active',
@@ -254,7 +291,7 @@ class GooglePlayBillingTest extends TestCase
             'purchase_type' => 'subscription',
             'source' => 'google_play',
             'package_name' => 'in.vertexexam.app',
-            'product_id' => 'premium_monthly',
+            'product_id' => 'premium_monthly_129',
             'purchase_token' => 'sub-token-grace',
             'order_id' => 'GPA.9999-0000-1111-22222..2',
             'status' => 'active',
@@ -286,7 +323,11 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscription')->once()->andReturn([
+        $publisher->shouldReceive('verifySubscription')->once()->with(
+            'in.vertexexam.app',
+            'premium_monthly_129',
+            'sub-token-grace',
+        )->andReturn([
             'legacy' => $this->makeLegacySubscriptionPurchase(
                 orderId: 'GPA.9999-0000-1111-22222..2',
                 expiresAtIso: now()->addDays(5)->toIso8601String(),

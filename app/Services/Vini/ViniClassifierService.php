@@ -17,6 +17,10 @@ class ViniClassifierService
             return $this->build('APP_FEATURE', false, 'high', 'matched_app_feature', $matchedRules);
         }
 
+        if ($this->matchesAiIdentity($text, $matchedRules)) {
+            return $this->build('AI_IDENTITY', false, 'high', 'matched_ai_identity', $matchedRules);
+        }
+
         if ($this->matchesPersonalizedStudy($text, $matchedRules)) {
             return $this->build('EXAM_SUBJECT', false, 'high', 'matched_personalized_study', $matchedRules, 'PERSONALIZED_STUDY');
         }
@@ -53,16 +57,31 @@ class ViniClassifierService
         $text = preg_replace('/\s+/u', ' ', $text) ?? $text;
         $text = ' '.$text.' ';
         $text = strtr($text, [
+            ' hryna ' => ' haryana ',
+            ' haryanaa ' => ' haryana ',
+            ' hryana ' => ' haryana ',
+            ' hrayana ' => ' haryana ',
+            ' hrynaa ' => ' haryana ',
+            ' haryana rajya ' => ' haryana ',
+            ' kb ' => ' kab ',
+            ' bna ' => ' bana ',
+            ' bna tha ' => ' bana tha ',
+            ' bna tha ' => ' bana tha ',
             ' kon ' => ' kaun ',
             ' kaun h ' => ' kaun hai ',
             ' kya h ' => ' kya hai ',
-            ' kb ' => ' kab ',
             ' kha ' => ' kahan ',
             ' kaha ' => ' kahan ',
             ' btao ' => ' batao ',
             ' bta ' => ' batao ',
             ' batana ' => ' batao ',
             ' btana ' => ' batao ',
+            ' kese ' => ' kaise ',
+            ' khte ' => ' kahte ',
+            ' khte h ' => ' kahte hain ',
+            ' kise khte ' => ' kise kahte ',
+            ' ptl ' => ' peetal ',
+            ' ngr ' => ' nagri ',
             ' h ' => ' hai ',
             ' hn ' => ' hain ',
             ' ajj ' => ' aaj ',
@@ -76,12 +95,25 @@ class ViniClassifierService
         return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
     }
 
+    protected function containsKeyword(string $text, string $keyword): bool
+    {
+        $needle = $this->normalize($keyword);
+        if ($needle === '') {
+            return false;
+        }
+
+        $pattern = '/(?<![\pL\pN])'.preg_quote($needle, '/').'(?![\pL\pN])/u';
+
+        return preg_match($pattern, $text) === 1;
+    }
+
     protected function matchesAppFeature(string $text, array &$matchedRules): bool
     {
         $keywords = [
             'subscription', 'payment', 'login', 'plan', 'upgrade', 'download', 'pdf', 'coins', 'credits',
             'app me', 'app mein', 'mock test kaise', 'test kaha', 'test kahan', 'mentor kaise use',
             'password reset', 'signup', 'sign up', 'otp', 'payment failed', 'ai mentor kaise use karu',
+            'plan active', 'subscription active', 'vini credits', 'credits kitne',
         ];
 
         $examEscalation = [
@@ -92,14 +124,40 @@ class ViniClassifierService
         ];
 
         foreach ($examEscalation as $phrase) {
-            if (str_contains($text, $phrase)) {
+            if ($this->containsKeyword($text, $phrase)) {
                 return false;
             }
         }
 
         foreach ($keywords as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 $matchedRules[] = 'app:'.$keyword;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    protected function matchesAiIdentity(string $text, array &$matchedRules): bool
+    {
+        $keywords = [
+            'tum kon ho', 'tum kaun ho', 'tera naam kya hai', 'tumhara naam kya hai',
+            'kya tum ai ho', 'kya tu ai ho', 'tumhe kisne banaya', 'tum kab bani',
+            'kya tum insaan ho', 'kya tu insaan ho', 'tum kya kar sakti ho', 'tum kya kya kar sakti ho',
+            'kya tu mock generate kar sakti hai', 'kya tu mock generate kar sakti h',
+            'kya tu notes bana sakti hai', 'kya tu maths solve kar sakti hai',
+            'kya tu current affairs bata sakti hai', 'vertex exam kya hai',
+            'vertex exam kis company ka hai', 'app ka owner kaun hai', 'app ka owner kon hai',
+            'ye app kisne banayi', 'ye app kisne banai', 'company ka naam kya hai',
+            'vertex exam ka owner kon hai', 'vertex exam ka owner kaun hai',
+            'owner kon hai', 'owner kaun hai', 'founder kon hai', 'founder kaun hai',
+        ];
+
+        foreach ($keywords as $keyword) {
+            if ($this->containsKeyword($text, $keyword)) {
+                $matchedRules[] = 'identity:'.$keyword;
 
                 return true;
             }
@@ -112,9 +170,13 @@ class ViniClassifierService
     {
         foreach ([
             'exam', 'gk', 'current affairs', 'probability', 'math', 'reasoning', 'question', 'pyq', 'static',
-            'history', 'geography', 'polity', 'science', 'article', 'mock test question', 'topic',
+            'history', 'geography', 'polity', 'science', 'article', 'mock test question', 'topic', 'ratio',
+            'proportion', 'percentage', 'distance', 'train', 'coding decoding', 'directive principles',
+            'fundamental rights', 'photosynthesis', 'cell membrane', 'grammar', 'noun', 'pronoun',
+            'subject verb agreement', 'muhavara', 'democracy', 'mensuration', 'respiration', 'breathing',
+            'latitude', 'longitude', 'synonym', 'antonym', 'mughal', 'हरियाणा', 'पीतल', 'संधि',
         ] as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 return true;
             }
         }
@@ -132,10 +194,12 @@ class ViniClassifierService
             'weak subject batao', 'score kaise badhau', 'score kaise badhega', 'daily plan', 'daily target',
             'study plan bnao', 'study plan banao', 'revision plan', 'revision plan batao', 'revision kaise karu',
             'mera score kaise badhega', 'm score kaise badhau', 'daily plan bnao', 'daily target batao',
+            'which subject is weakest', 'my weak subject', 'improve my score', 'daily study plan',
+            'improve kaise karu', 'kaise improve karu',
         ];
 
         foreach ($keywords as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 $matchedRules[] = 'personal:'.$keyword;
 
                 return true;
@@ -157,7 +221,7 @@ class ViniClassifierService
             'cm', 'chief minister', 'mukhyamantri', 'governor', 'rajyapal', 'president', 'prime minister',
             'district count', 'kitne district', 'districts', 'aaj ki date', 'result', 'exam date', 'notification',
             'admit card', 'answer key', 'cutoff', 'cut off', 'cut-off', 'vacancy', 'recruitment',
-            'syllabus latest', 'exam pattern latest', 'official', 'form date', 'last date',
+            'syllabus latest', 'exam pattern latest', 'official', 'form date', 'last date', 'आज की', 'जिले',
         ];
 
         if (preg_match('/\b20(2[4-9]|3\d)\b/u', $text)) {
@@ -167,7 +231,7 @@ class ViniClassifierService
         }
 
         foreach ($keywords as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 $matchedRules[] = 'current:'.$keyword;
 
                 return true;
@@ -184,7 +248,9 @@ class ViniClassifierService
             'math', 'maths', 'reasoning', 'gk', 'history', 'geography', 'polity', 'economy',
             'science', 'hindi', 'english', 'computer', 'haryana gk', 'india gk', 'pyq', 'article',
             'profit and loss', 'blood relation', 'average', 'lcm', 'hcf', 'constitution',
-            'nagri', 'panipat', 'gurugram', 'battle', 'question', 'probability',
+            'nagri', 'panipat', 'gurugram', 'battle', 'question', 'probability', 'mensuration',
+            'explanation', 'sandhi', 'samas', 'parts of speech', 'noun', 'antonym', 'synonym', 'haryana',
+            'हरियाणा', 'पीतल', 'संधि', 'समास',
         ];
         $dynamic = [
             'pattern', 'syllabus', 'date', 'notification', 'cutoff', 'cut off', 'result',
@@ -194,9 +260,26 @@ class ViniClassifierService
         ];
 
         foreach ($keywords as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 $matchedRules[] = 'subject:'.$keyword;
             }
+        }
+
+        if (empty($matchedRules)) {
+            foreach ([
+                'batao', 'samjhao', 'explain', 'difference', 'solve', 'formula', 'rule', 'example',
+                'meaning', 'function', 'concept', 'chapter', 'notes', 'grammar', 'vyakaran', 'muhavara',
+                'yaad', 'remember', 'practice question', 'order', 'short trick',
+            ] as $signal) {
+                if ($this->containsKeyword($text, $signal)) {
+                    $matchedRules[] = 'subject:learning_intent';
+                    break;
+                }
+            }
+        }
+
+        if (empty($matchedRules) && preg_match('/\b\d+\s*(percent|%)\b/u', $text)) {
+            $matchedRules[] = 'subject:numeric_pattern';
         }
 
         if (empty($matchedRules) && preg_match('/\b(kab|kahan|kitne|kaise|kya)\b/u', $text)) {
@@ -208,7 +291,7 @@ class ViniClassifierService
         }
 
         foreach ($dynamic as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 $needsGrounding = true;
                 $matchedRules[] = 'dynamic:'.$keyword;
                 break;
@@ -224,15 +307,15 @@ class ViniClassifierService
 
     protected function matchesOffTopic(string $text, array &$matchedRules): bool
     {
-        if ((str_contains($text, 'ipl') || str_contains($text, 'match')) && str_contains($text, 'probability')) {
+        if (($this->containsKeyword($text, 'ipl') || $this->containsKeyword($text, 'match')) && $this->containsKeyword($text, 'probability')) {
             return false;
         }
 
-        if (str_contains($text, 'pulsar') && (str_contains($text, 'gk') || str_contains($text, 'exam'))) {
+        if ($this->containsKeyword($text, 'pulsar') && ($this->containsKeyword($text, 'gk') || $this->containsKeyword($text, 'exam'))) {
             return false;
         }
 
-        if (str_contains($text, 'mock test') && str_contains($text, 'question galat')) {
+        if ($this->containsKeyword($text, 'mock test') && $this->containsKeyword($text, 'question galat')) {
             return false;
         }
 
@@ -244,7 +327,7 @@ class ViniClassifierService
         ];
 
         foreach ($offTopic as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 $matchedRules[] = 'off_topic:'.$keyword;
 
                 return true;
@@ -264,7 +347,7 @@ class ViniClassifierService
 
         $hasDynamicKeyword = false;
         foreach ($dynamicKeywords as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 $matchedRules[] = 'dynamic_exam:'.$keyword;
                 $hasDynamicKeyword = true;
             }
@@ -295,7 +378,7 @@ class ViniClassifierService
     protected function hasExamScopeSignal(string $text, array $userContext): bool
     {
         foreach (['hssc', 'ssc', 'railway', 'group d', 'group c', 'cet', 'exam', 'paper', 'recruitment'] as $keyword) {
-            if (str_contains($text, $keyword)) {
+            if ($this->containsKeyword($text, $keyword)) {
                 return true;
             }
         }
@@ -308,7 +391,7 @@ class ViniClassifierService
 
         foreach ($contextParts as $part) {
             $normalized = $this->normalize($part);
-            if ($normalized !== '' && str_contains($text, $normalized)) {
+            if ($normalized !== '' && $this->containsKeyword($text, $normalized)) {
                 return true;
             }
         }
@@ -326,7 +409,7 @@ class ViniClassifierService
         ];
 
         foreach ($offTopicAnchors as $anchor) {
-            if (str_contains($text, $anchor)) {
+            if ($this->containsKeyword($text, $anchor)) {
                 return true;
             }
         }

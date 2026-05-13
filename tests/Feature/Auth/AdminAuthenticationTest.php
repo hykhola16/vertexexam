@@ -74,4 +74,22 @@ class AdminAuthenticationTest extends TestCase
         $studentResponse = $this->actingAs($student)->get('/admin');
         $studentResponse->assertRedirect(route('student.app', absolute: false));
     }
+
+    public function test_admin_routes_are_not_subject_to_single_student_session_enforcement(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'student_active_login_uuid' => 'expected-admin-uuid',
+        ]);
+
+        $response = $this
+            ->actingAs($admin)
+            ->withSession([
+                'student_active_login_uuid' => 'different-admin-uuid',
+            ])
+            ->get('/admin/dashboard');
+
+        $response->assertOk();
+        $this->assertAuthenticatedAs($admin);
+    }
 }

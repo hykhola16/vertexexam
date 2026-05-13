@@ -60,7 +60,7 @@ import {
   GOOGLE_PLAY_SUBSCRIPTION_IDS,
   resolveGooglePlayProduct,
 } from './src/config/googlePlay';
-import { disconnectViniRealtime, subscribeToViniRealtime } from './viniRealtime';
+import { disconnectViniRealtime, subscribeToStudentSessionUpdates, subscribeToViniRealtime } from './viniRealtime';
 
 const SUPPORT_EMAIL = 'support@vertexexam.in';
 const APP_KEEP_AWAKE_TAG = 'VertexExamAppActive';
@@ -129,6 +129,7 @@ function getGooglePlayOrderId(purchase = {}) {
 function toGooglePlayPendingPurchase(purchase = {}) {
   const productId = `${purchase?.productId || ''}`.trim();
   const purchaseToken = getGooglePlayPurchaseToken(purchase);
+  const productMeta = resolveGooglePlayProduct(productId);
 
   if (!productId || !purchaseToken) {
     return null;
@@ -137,6 +138,8 @@ function toGooglePlayPendingPurchase(purchase = {}) {
   return {
     product_id: productId,
     purchase_token: purchaseToken,
+    purchase_type: productMeta?.purchaseType || null,
+    transaction_id: getGooglePlayOrderId(purchase) || null,
     order_id: getGooglePlayOrderId(purchase) || null,
     package_name: `${purchase?.packageNameAndroid || GOOGLE_PLAY_PACKAGE_NAME}`.trim() || GOOGLE_PLAY_PACKAGE_NAME,
     purchase_state: `${purchase?.purchaseState || ''}`.trim() || null,
@@ -208,6 +211,46 @@ function resolveGooglePlayUserFacingMessage(error, mode = 'purchase') {
     || rawMessage.includes('google play billing needs')
   ) {
     return GOOGLE_PLAY_UNAVAILABLE_MESSAGE;
+  }
+
+  if (
+    code === `${ResolvedErrorCode?.AlreadyOwned || ''}`.toLowerCase()
+    || code === `${ResolvedErrorCode?.DuplicatePurchase || ''}`.toLowerCase()
+    || rawMessage.includes('already own this item')
+    || rawMessage.includes('already owned')
+  ) {
+    return mode === 'coin-already-owned'
+      ? 'Completing your previous coin purchase. Please wait...'
+      : 'You already have an active plan.';
+  }
+
+  if (
+    rawMessage.includes('authentication is required')
+    || rawMessage.includes('sign in to your google account')
+    || rawMessage.includes('need to sign in')
+  ) {
+    return 'Please sign in to Google Play Store with your tester account and try again.';
+  }
+
+  if (
+    code === `${ResolvedErrorCode?.Pending || ''}`.toLowerCase()
+    || rawMessage.includes('pending')
+  ) {
+    return 'Payment is pending. Coins/plan will activate after Google confirms payment.';
+  }
+
+  if (
+    code === `${ResolvedErrorCode?.NetworkError || ''}`.toLowerCase()
+    || code === `${ResolvedErrorCode?.ServiceDisconnected || ''}`.toLowerCase()
+    || code === `${ResolvedErrorCode?.ServiceError || ''}`.toLowerCase()
+    || code === `${ResolvedErrorCode?.BillingUnavailable || ''}`.toLowerCase()
+    || rawMessage.includes('network')
+    || rawMessage.includes('timeout')
+    || rawMessage.includes('service disconnected')
+  ) {
+    return mode === 'verify'
+      ? 'Payment verification failed due to network issue. Your purchase will be restored automatically.'
+      : 'Payment verification failed due to network issue. Your purchase will be restored automatically.';
   }
 
   if (mode === 'verify') {
@@ -368,12 +411,53 @@ const defaultPlatformBranding = {
   brand_initial: 'V',
 };
 
-const NOTIFICATION_PERMISSION_COPY = {
-  title: 'Stay updated',
-  body: 'Exam alerts, mock results, and important updates ke liye notifications enable karein.',
-  allowLabel: 'Enable notifications',
-  denyLabel: 'Not now',
+const APP_PERMISSIONS_STORAGE_KEY_PREFIX = 'vertexexam.app.permissions.v1';
+const APP_PERMISSIONS_MODAL_COPY = {
+  title: 'Enable app permissions',
+  body: 'VertexExam uses notifications for exam alerts and reminders, camera for profile/photo uploads, and gallery access for selecting images.',
+  allowLabel: 'Allow Permissions',
+  denyLabel: 'Not Now',
 };
+
+function createDefaultAppPermissionsState() {
+  return {
+    promptShown: false,
+    notification: Platform.OS === 'web' ? 'granted' : 'idle',
+    camera: 'idle',
+    gallery: 'idle',
+    updatedAt: '',
+  };
+}
+
+function getAppPermissionsStorageKey(userId = '') {
+  return `${APP_PERMISSIONS_STORAGE_KEY_PREFIX}:${String(userId || 'guest').trim() || 'guest'}`;
+}
+
+function normalizeStoredAppPermissionsState(snapshot = {}) {
+  const base = createDefaultAppPermissionsState();
+
+  return {
+    ...base,
+    ...snapshot,
+    promptShown: Boolean(snapshot?.promptShown),
+    notification: `${snapshot?.notification || base.notification}`.trim() || base.notification,
+    camera: `${snapshot?.camera || base.camera}`.trim() || base.camera,
+    gallery: `${snapshot?.gallery || base.gallery}`.trim() || base.gallery,
+    updatedAt: `${snapshot?.updatedAt || ''}`.trim(),
+  };
+}
+
+function resolveMediaPermissionStatus(permission) {
+  if (permission?.granted) {
+    return 'granted';
+  }
+
+  if (permission?.canAskAgain === false) {
+    return 'denied';
+  }
+
+  return 'idle';
+}
 
 function resolveNotificationPermissionStatus(granted, canAskAgain) {
   if (granted) {
@@ -1152,6 +1236,37 @@ async function clearStoredAuthToken() {
     await resolvedSecureStore.deleteItemAsync(AUTH_TOKEN_STORAGE_KEY);
   } catch {
     // Ignore storage cleanup failures during logout/account deletion.
+  }
+}
+
+async function loadStoredAppPermissionsState(userId) {
+  if (!resolvedAsyncStorage || typeof resolvedAsyncStorage.getItem !== 'function') {
+    return createDefaultAppPermissionsState();
+  }
+
+  try {
+    const raw = await resolvedAsyncStorage.getItem(getAppPermissionsStorageKey(userId));
+    if (!raw) {
+      return createDefaultAppPermissionsState();
+    }
+
+    return normalizeStoredAppPermissionsState(JSON.parse(raw));
+  } catch {
+    return createDefaultAppPermissionsState();
+  }
+}
+
+async function saveStoredAppPermissionsState(userId, snapshot) {
+  if (!resolvedAsyncStorage || typeof resolvedAsyncStorage.setItem !== 'function') {
+    return;
+  }
+
+  try {
+    await resolvedAsyncStorage.setItem(
+      getAppPermissionsStorageKey(userId),
+      JSON.stringify(normalizeStoredAppPermissionsState(snapshot)),
+    );
+  } catch {
   }
 }
 
@@ -2097,6 +2212,9 @@ export default function App() {
   const [notificationFeed, setNotificationFeed] = useState([]);
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
   const [notificationPermissionStatus, setNotificationPermissionStatus] = useState(Platform.OS === 'web' ? 'granted' : 'idle');
+  const [appPermissionsState, setAppPermissionsState] = useState(() => createDefaultAppPermissionsState());
+  const [appPermissionsModalVisible, setAppPermissionsModalVisible] = useState(false);
+  const [appPermissionsBusy, setAppPermissionsBusy] = useState(false);
   const [permissionPromptBusy, setPermissionPromptBusy] = useState(false);
   const [permissionPrompt, setPermissionPrompt] = useState(null);
   const viniRealtimeBufferRef = useRef(new Map());
@@ -2108,7 +2226,8 @@ export default function App() {
   const notificationPollTimerRef = useRef(null);
   const appStateRef = useRef(AppState.currentState);
   const permissionPromptActionRef = useRef(null);
-  const notificationPermissionPromptPendingRef = useRef(false);
+  const appPermissionsStateRef = useRef(createDefaultAppPermissionsState());
+  const appPermissionsHydratedUserRef = useRef('');
   const oneSignalStateRef = useRef({
     appId: '',
     initialized: false,
@@ -2139,6 +2258,10 @@ export default function App() {
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+
+  useEffect(() => {
+    appPermissionsStateRef.current = appPermissionsState;
+  }, [appPermissionsState]);
 
   useEffect(() => {
     let active = true;
@@ -2423,6 +2546,12 @@ export default function App() {
     }
 
     if (!response.ok) {
+      if (response.status === 401 && authToken) {
+        await clearAuthenticatedLocalState({
+          nextMessage: data?.message || 'Your account was signed in on another device. Please log in again.',
+        });
+      }
+
       throw toHttpError({
         status: response.status,
         responseText,
@@ -2539,6 +2668,29 @@ export default function App() {
       onResponse: handleViniRealtimeResponse,
     });
   }, [bootstrap, viniSessionId, viniUserId, viniVisible, token]);
+
+  useEffect(() => {
+    const currentSessionUuid = String(bootstrap?.auth?.session_uuid || '').trim();
+    if (!bootstrap?.user?.id || !tokenRef.current || !currentSessionUuid) {
+      return undefined;
+    }
+
+    return subscribeToStudentSessionUpdates({
+      realtimeConfig: bootstrap?.platform?.realtime?.vini,
+      userId: bootstrap.user.id,
+      authToken: tokenRef.current,
+      onSessionUpdate: (payload = {}) => {
+        const activeLoginUuid = String(payload?.active_login_uuid || '').trim();
+        if (!activeLoginUuid || activeLoginUuid === currentSessionUuid) {
+          return;
+        }
+
+        clearAuthenticatedLocalState({
+          nextMessage: 'Your account was signed in on another device. Please log in again.',
+        }).catch(() => null);
+      },
+    });
+  }, [bootstrap?.auth?.session_uuid, bootstrap?.platform?.realtime?.vini, bootstrap?.user?.id, token]);
 
   useEffect(() => {
     let active = true;
@@ -2880,15 +3032,24 @@ export default function App() {
     };
   }
 
-  async function requestNotificationPermission() {
-    setPermissionPromptBusy(true);
+  async function requestNotificationPermission(options = {}) {
+    const {
+      managedByPermissionPrompt = true,
+      showFailureMessage = true,
+    } = options;
+
+    if (managedByPermissionPrompt) {
+      setPermissionPromptBusy(true);
+    }
 
     try {
       const prepared = await ensureOneSignalReady();
 
       if (!prepared.supported) {
         setNotificationPermissionStatus(prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported');
-        setMessage('Notifications are not available on this device right now.');
+        if (showFailureMessage) {
+          setMessage('Notifications are not available on this device right now.');
+        }
         return false;
       }
 
@@ -2902,18 +3063,177 @@ export default function App() {
 
       await syncNotificationPermissionState({ applyUserSubscription: granted });
 
-      if (!granted) {
+      if (!granted && showFailureMessage) {
         setMessage('Notifications were not enabled.');
       }
 
       return granted;
     } catch (error) {
-      setMessage(error.message || 'Notifications could not be enabled.');
+      if (showFailureMessage) {
+        setMessage(error.message || 'Notifications could not be enabled.');
+      }
       setNotificationPermissionStatus('denied');
       return false;
     } finally {
-      setPermissionPromptBusy(false);
+      if (managedByPermissionPrompt) {
+        setPermissionPromptBusy(false);
+      }
     }
+  }
+
+  async function persistAppPermissionsState(patch = {}, options = {}) {
+    const userId = `${bootstrap?.user?.id || ''}`.trim();
+    const nextState = normalizeStoredAppPermissionsState({
+      ...appPermissionsStateRef.current,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    });
+
+    appPermissionsStateRef.current = nextState;
+    setAppPermissionsState(nextState);
+
+    if (userId && !options.skipStorage) {
+      await saveStoredAppPermissionsState(userId, nextState);
+    }
+
+    return nextState;
+  }
+
+  async function syncCameraPermissionStatus() {
+    if (Platform.OS === 'web' || typeof ImagePicker?.getCameraPermissionsAsync !== 'function') {
+      return Platform.OS === 'web' ? 'granted' : 'unsupported';
+    }
+
+    try {
+      return resolveMediaPermissionStatus(await ImagePicker.getCameraPermissionsAsync());
+    } catch {
+      return 'unsupported';
+    }
+  }
+
+  async function syncGalleryPermissionStatus() {
+    if (Platform.OS === 'web' || typeof ImagePicker?.getMediaLibraryPermissionsAsync !== 'function') {
+      return Platform.OS === 'web' ? 'granted' : 'unsupported';
+    }
+
+    try {
+      return resolveMediaPermissionStatus(await ImagePicker.getMediaLibraryPermissionsAsync());
+    } catch {
+      return 'unsupported';
+    }
+  }
+
+  async function syncAppPermissionStatuses(options = {}) {
+    const notification = await syncNotificationPermissionState({
+      applyUserSubscription: options.applyUserSubscription !== false,
+    }).catch(() => ({ status: 'denied' }));
+    const camera = await syncCameraPermissionStatus();
+    const gallery = await syncGalleryPermissionStatus();
+
+    return persistAppPermissionsState({
+      ...(typeof options.promptShown === 'boolean' ? { promptShown: options.promptShown } : {}),
+      notification: notification.status || 'idle',
+      camera,
+      gallery,
+    }, { skipStorage: options.skipStorage === true });
+  }
+
+  async function requestCameraPermissionForApp() {
+    if (Platform.OS === 'web' || typeof ImagePicker?.requestCameraPermissionsAsync !== 'function') {
+      const status = Platform.OS === 'web' ? 'granted' : 'unsupported';
+      await persistAppPermissionsState({ camera: status });
+      return status;
+    }
+
+    try {
+      const permission = await ImagePicker.getCameraPermissionsAsync();
+      const granted = permission?.granted
+        ? permission
+        : (permission?.canAskAgain === false ? permission : await ImagePicker.requestCameraPermissionsAsync());
+      const status = resolveMediaPermissionStatus(granted);
+      await persistAppPermissionsState({ camera: status });
+      return status;
+    } catch {
+      await persistAppPermissionsState({ camera: 'unsupported' });
+      return 'unsupported';
+    }
+  }
+
+  async function requestGalleryPermissionForApp() {
+    if (Platform.OS === 'web' || typeof ImagePicker?.requestMediaLibraryPermissionsAsync !== 'function') {
+      const status = Platform.OS === 'web' ? 'granted' : 'unsupported';
+      await persistAppPermissionsState({ gallery: status });
+      return status;
+    }
+
+    try {
+      const permission = await ImagePicker.getMediaLibraryPermissionsAsync();
+      const granted = permission?.granted
+        ? permission
+        : (permission?.canAskAgain === false ? permission : await ImagePicker.requestMediaLibraryPermissionsAsync());
+      const status = resolveMediaPermissionStatus(granted);
+      await persistAppPermissionsState({ gallery: status });
+      return status;
+    } catch {
+      await persistAppPermissionsState({ gallery: 'unsupported' });
+      return 'unsupported';
+    }
+  }
+
+  async function openDeviceSettings() {
+    try {
+      await Linking.openSettings();
+    } catch (error) {
+      setMessage(error?.message || 'System settings could not be opened.');
+    }
+  }
+
+  async function handleAppPermissionsAllow() {
+    setAppPermissionsBusy(true);
+
+    try {
+      await persistAppPermissionsState({ promptShown: true });
+      const notificationGranted = await requestNotificationPermission({
+        managedByPermissionPrompt: false,
+        showFailureMessage: false,
+      });
+      await persistAppPermissionsState({
+        notification: notificationGranted ? 'granted' : (appPermissionsStateRef.current.notification || 'denied'),
+      });
+      await requestCameraPermissionForApp();
+      await requestGalleryPermissionForApp();
+      await syncAppPermissionStatuses({ promptShown: true });
+    } finally {
+      setAppPermissionsBusy(false);
+      setAppPermissionsModalVisible(false);
+    }
+  }
+
+  async function handleAppPermissionsNotNow() {
+    await persistAppPermissionsState({ promptShown: true });
+    setAppPermissionsModalVisible(false);
+  }
+
+  async function openAppPermissionsManager(options = {}) {
+    const userId = `${bootstrap?.user?.id || ''}`.trim();
+
+    if (!userId) {
+      setMessage('Permissions will be available after login.');
+      return;
+    }
+
+    const storedState = await loadStoredAppPermissionsState(userId);
+    appPermissionsStateRef.current = storedState;
+    setAppPermissionsState(storedState);
+    await syncAppPermissionStatuses({
+      promptShown: storedState.promptShown,
+      skipStorage: false,
+      applyUserSubscription: true,
+    });
+    if (options.forcePromptShown === true) {
+      await persistAppPermissionsState({ promptShown: true });
+    }
+    setAppPermissionsModalVisible(true);
   }
 
   useEffect(() => {
@@ -3062,7 +3382,6 @@ export default function App() {
           password,
         }),
       }, '');
-      notificationPermissionPromptPendingRef.current = true;
       setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
       setToken(data.token);
       setLoginAlert(null);
@@ -3127,7 +3446,6 @@ export default function App() {
           otp: verificationForm.otp,
         }),
       }, '');
-      notificationPermissionPromptPendingRef.current = true;
       setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
       setToken(data.token);
       setRegistrationVerification(null);
@@ -3753,7 +4071,10 @@ export default function App() {
 
     await clearStoredAuthToken();
     disableNativeNotificationDelivery(getOneSignalClient());
-    notificationPermissionPromptPendingRef.current = false;
+    appPermissionsHydratedUserRef.current = '';
+    appPermissionsStateRef.current = createDefaultAppPermissionsState();
+    setAppPermissionsState(createDefaultAppPermissionsState());
+    setAppPermissionsModalVisible(false);
     disconnectViniRealtime();
     viniPersistenceReadyRef.current = false;
     setViniMessages([]);
@@ -4625,8 +4946,14 @@ export default function App() {
     permissionPromptBusy,
     handlePermissionPromptAllow,
     handlePermissionPromptDeny,
-    notificationPermissionPromptPendingRef,
     openPermissionPrompt,
+    appPermissionsModalVisible,
+    appPermissionsState,
+    appPermissionsBusy,
+    handleAppPermissionsAllow,
+    handleAppPermissionsNotNow,
+    openAppPermissionsManager,
+    openDeviceSettings,
     requestNotificationPermission,
     syncNotificationPermissionState,
     setNotificationPermissionStatus,
@@ -4792,8 +5119,14 @@ function AppBody({
   permissionPromptBusy,
   handlePermissionPromptAllow,
   handlePermissionPromptDeny,
-  notificationPermissionPromptPendingRef,
   openPermissionPrompt,
+  appPermissionsModalVisible,
+  appPermissionsState,
+  appPermissionsBusy,
+  handleAppPermissionsAllow,
+  handleAppPermissionsNotNow,
+  openAppPermissionsManager,
+  openDeviceSettings,
   requestNotificationPermission,
   syncNotificationPermissionState,
   setNotificationPermissionStatus,
@@ -4893,6 +5226,7 @@ function AppBody({
   const pendingGooglePlayQueueRef = useRef([]);
   const processingGooglePlayTokensRef = useRef(new Set());
   const googlePlayBootstrapSyncRef = useRef(false);
+  const billingProcessingProductIdRef = useRef('');
   const [billingModalVisible, setBillingModalVisible] = useState(false);
   const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
   const [billingSyncing, setBillingSyncing] = useState(false);
@@ -4901,6 +5235,10 @@ function AppBody({
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+
+  useEffect(() => {
+    billingProcessingProductIdRef.current = billingProcessingProductId;
+  }, [billingProcessingProductId]);
 
   const {
     connected: billingConnected,
@@ -5353,6 +5691,24 @@ function AppBody({
     return nextQueue;
   }
 
+  async function reportGooglePlayFinalize(entry, productMeta, options = {}) {
+    if (!entry?.purchase_token || !productMeta) {
+      return null;
+    }
+
+    return fetchJson('/api/mobile/google-play/finalize', {
+      method: 'POST',
+      body: JSON.stringify({
+        product_id: entry.product_id,
+        purchase_token: entry.purchase_token,
+        purchase_type: productMeta.purchaseType,
+        package_name: entry.package_name || GOOGLE_PLAY_PACKAGE_NAME,
+        acknowledged: options.acknowledged !== false,
+        consumed: productMeta.type === 'in-app' ? options.consumed !== false : false,
+      }),
+    }, token);
+  }
+
   async function processPendingGooglePlayQueue(queue = pendingGooglePlayQueueRef.current) {
     if (!token || !Array.isArray(queue) || !queue.length) {
       return;
@@ -5371,16 +5727,21 @@ function AppBody({
         processingGooglePlayTokensRef.current.add(purchaseToken);
 
         try {
+          const productMeta = resolveGooglePlayProduct(entry?.product_id);
           const response = await fetchJson('/api/mobile/google-play/verify', {
             method: 'POST',
             body: JSON.stringify({
               product_id: entry.product_id,
               purchase_token: purchaseToken,
+              purchase_type: entry.purchase_type || productMeta?.purchaseType || null,
+              transaction_id: entry.transaction_id || entry.order_id || null,
+              package_name: entry.package_name || GOOGLE_PLAY_PACKAGE_NAME,
             }),
           }, token);
 
           const result = response?.result || {};
           if (`${result?.status || ''}`.trim().toLowerCase() === 'pending') {
+            setToastMessage('Payment is pending. Coins/plan will activate after Google confirms payment.');
             continue;
           }
 
@@ -5389,16 +5750,24 @@ function AppBody({
               || (`${item?.productId || ''}`.trim() === `${entry?.product_id || ''}`.trim()
                 && getGooglePlayOrderId(item) === `${entry?.order_id || ''}`.trim())
           ));
-          const productMeta = resolveGooglePlayProduct(entry?.product_id);
+          const shouldConsume = Boolean(result?.should_consume && productMeta?.type === 'in-app');
+          const shouldFinishTransaction = Boolean(
+            purchase && (
+              shouldConsume
+              || productMeta?.type === 'subs'
+              || result?.acknowledged === false
+            )
+          );
 
-          if (purchase) {
-            try {
-              await finishGooglePlayTransaction({
-                purchase,
-                isConsumable: productMeta?.type === 'in-app',
-              });
-            } catch {
-            }
+          if (shouldFinishTransaction) {
+            await finishGooglePlayTransaction({
+              purchase,
+              isConsumable: productMeta?.type === 'in-app',
+            });
+            await reportGooglePlayFinalize(entry, productMeta, {
+              acknowledged: true,
+              consumed: productMeta?.type === 'in-app',
+            }).catch(() => null);
           }
 
           await removePendingGooglePlayPurchase(purchaseToken);
@@ -5422,6 +5791,7 @@ function AppBody({
     const entry = toGooglePlayPendingPurchase(purchase);
 
     setBillingProcessingProductId('');
+    billingProcessingProductIdRef.current = '';
 
     if (!entry) {
       setToastMessage('Unable to verify purchase. Please contact support.');
@@ -5433,10 +5803,31 @@ function AppBody({
   }
 
   function handleGooglePlayPurchaseError(error) {
+    const productMeta = resolveGooglePlayProduct(billingProcessingProductIdRef.current);
     setBillingProcessingProductId('');
+    billingProcessingProductIdRef.current = '';
 
     if (error?.code === ResolvedErrorCode.UserCancelled) {
       setToastMessage('Purchase was cancelled.');
+      return;
+    }
+
+    const rawMessage = `${error?.message || ''}`.toLowerCase();
+    const code = `${error?.code || ''}`.toLowerCase();
+    const isAlreadyOwned = code === `${ResolvedErrorCode?.AlreadyOwned || ''}`.toLowerCase()
+      || code === `${ResolvedErrorCode?.DuplicatePurchase || ''}`.toLowerCase()
+      || rawMessage.includes('already own this item')
+      || rawMessage.includes('already owned');
+
+    if (isAlreadyOwned && productMeta?.type === 'in-app') {
+      setToastMessage('Completing your previous coin purchase. Please wait...');
+      restoreGooglePlayPurchases({ silent: true }).catch(() => null);
+      return;
+    }
+
+    if (isAlreadyOwned && productMeta?.type === 'subs') {
+      setToastMessage('You already have an active plan.');
+      refreshBootstrap(tokenRef.current || token, { force: true }).catch(() => null);
       return;
     }
 
@@ -5470,6 +5861,7 @@ function AppBody({
     }
 
     setBillingProcessingProductId(productId);
+    billingProcessingProductIdRef.current = productId;
 
     try {
       if (productMeta.type === 'subs') {
@@ -5501,11 +5893,12 @@ function AppBody({
       });
     } catch (error) {
       setBillingProcessingProductId('');
+      billingProcessingProductIdRef.current = '';
       setToastMessage(resolveGooglePlayUserFacingMessage(error));
     }
   }
 
-  async function restoreGooglePlayPurchases() {
+  async function restoreGooglePlayPurchases(options = {}) {
     if (billingRestoreLoading) {
       return;
     }
@@ -5544,7 +5937,9 @@ function AppBody({
         await refreshBootstrap(token, { force: true }).catch(() => {});
       }
     } catch (error) {
-      setToastMessage(resolveGooglePlayUserFacingMessage(error, 'verify'));
+      if (!options.silent) {
+        setToastMessage(resolveGooglePlayUserFacingMessage(error, 'verify'));
+      }
     } finally {
       setBillingRestoreLoading(false);
     }
@@ -5941,23 +6336,34 @@ function AppBody({
 
     let active = true;
 
-    syncNotificationPermissionState().then((result) => {
-      if (!active || !notificationPermissionPromptPendingRef.current) {
-        return;
-      }
+    const userId = `${bootstrap?.user?.id || ''}`.trim();
 
-      notificationPermissionPromptPendingRef.current = false;
+    loadStoredAppPermissionsState(userId)
+      .then(async (storedState) => {
+        if (!active) {
+          return;
+        }
 
-      if (result.status === 'promptable') {
-        openPermissionPrompt(NOTIFICATION_PERMISSION_COPY, {
-          onAllow: requestNotificationPermission,
-          onDeny: () => {
-            setNotificationPermissionStatus('denied');
-            disableNativeNotificationDelivery(getOneSignalClient());
-          },
+        appPermissionsHydratedUserRef.current = userId;
+        appPermissionsStateRef.current = storedState;
+        setAppPermissionsState(storedState);
+
+        const nextState = await syncAppPermissionStatuses({
+          promptShown: storedState.promptShown,
+          applyUserSubscription: true,
         });
-      }
-    }).catch(() => null);
+
+        if (!active) {
+          return;
+        }
+
+        if (!nextState.promptShown) {
+          setAppPermissionsModalVisible(true);
+        }
+      })
+      .catch(() => {
+        syncNotificationPermissionState().catch(() => null);
+      });
 
     return () => {
       active = false;
@@ -7562,6 +7968,7 @@ function AppBody({
             onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
             onShowPermissionPrompt={openPermissionPrompt}
+            onOpenAppPermissions={openAppPermissionsManager}
             branding={currentBranding}
           />
         )}
@@ -7885,7 +8292,7 @@ function AppBody({
                           }, getButtonPressState(pressed)]}
                           onPress={() => setPracticeQuestionId(item.id)}
                         >
-                          <Text style={{ color: state === 'unattempted' ? palette.textStrong : '#0f172a', fontSize: isCurrent ? 14 : 13, fontWeight: '800' }}>{questionIndex + 1}</Text>
+                          <Text style={{ color: getRunnerIndexTextColorNative(state, palette), fontSize: isCurrent ? 14 : 13, fontWeight: '800' }}>{questionIndex + 1}</Text>
                         </Pressable>
                       );
                     })}
@@ -7981,6 +8388,16 @@ function AppBody({
         busy={permissionPromptBusy}
         onAllow={handlePermissionPromptAllow}
         onDeny={handlePermissionPromptDeny}
+      />
+
+      <AppPermissionsModalNative
+        visible={appPermissionsModalVisible}
+        palette={palette}
+        permissionsState={appPermissionsState}
+        busy={appPermissionsBusy}
+        onAllow={handleAppPermissionsAllow}
+        onDeny={handleAppPermissionsNotNow}
+        onOpenSettings={openDeviceSettings}
       />
 
       <NotificationsModalNative
@@ -8342,6 +8759,109 @@ function PermissionPromptModalNative({ visible, palette, prompt, busy = false, o
   );
 }
 
+function AppPermissionsModalNative({
+  visible,
+  palette,
+  permissionsState,
+  busy = false,
+  onAllow,
+  onDeny,
+  onOpenSettings,
+}) {
+  const rows = [
+    ['notifications-outline', 'Notifications', permissionsState?.notification || 'idle'],
+    ['camera-outline', 'Camera', permissionsState?.camera || 'idle'],
+    ['images-outline', 'Gallery / Photos', permissionsState?.gallery || 'idle'],
+  ];
+
+  const formatStatus = (status) => {
+    switch (`${status || ''}`.toLowerCase()) {
+      case 'granted':
+        return 'Granted';
+      case 'denied':
+        return 'Denied';
+      case 'unsupported':
+      case 'unavailable':
+        return 'Unavailable';
+      default:
+        return 'Not enabled';
+    }
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={busy ? undefined : onDeny}>
+      <View style={styles.permissionPromptOverlay}>
+        <Pressable style={styles.permissionPromptBackdrop} onPress={busy ? undefined : onDeny} />
+        <SafeAreaView style={styles.permissionPromptSafe}>
+          <View style={[styles.appPermissionsCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+            <View style={[styles.appPermissionsIconWrap, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+              <Ionicons name="shield-checkmark-outline" size={28} color={palette.accent} />
+            </View>
+            <Text style={[styles.permissionPromptTitle, { color: palette.textStrong }]}>{APP_PERMISSIONS_MODAL_COPY.title}</Text>
+            <Text style={[styles.permissionPromptBody, { color: palette.textSoft }]}>{APP_PERMISSIONS_MODAL_COPY.body}</Text>
+
+            <View style={styles.appPermissionsStatusList}>
+              {rows.map(([icon, label, status]) => (
+                <View key={label} style={[styles.appPermissionsStatusRow, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+                  <View style={styles.appPermissionsStatusMain}>
+                    <View style={[styles.appPermissionsStatusIcon, { backgroundColor: palette.overlay }]}>
+                      <Ionicons name={icon} size={18} color={palette.textStrong} />
+                    </View>
+                    <Text style={[styles.appPermissionsStatusLabel, { color: palette.textStrong }]}>{label}</Text>
+                  </View>
+                  <Text style={[styles.appPermissionsStatusValue, { color: status === 'granted' ? palette.accent : palette.textSoft }]}>
+                    {formatStatus(status)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            <View style={styles.appPermissionsFooterActions}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.permissionPromptSecondaryButton,
+                  { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong, flex: 1 },
+                  getButtonPressState(pressed),
+                ]}
+                onPress={onOpenSettings}
+                disabled={busy}
+              >
+                <Text style={[styles.permissionPromptSecondaryText, { color: palette.textStrong }]}>Open Settings</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.permissionPromptActions}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.permissionPromptSecondaryButton,
+                  { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
+                  getButtonPressState(pressed),
+                ]}
+                onPress={onDeny}
+                disabled={busy}
+              >
+                <Text style={[styles.permissionPromptSecondaryText, { color: palette.textStrong }]}>{APP_PERMISSIONS_MODAL_COPY.denyLabel}</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.permissionPromptPrimaryButton,
+                  { backgroundColor: palette.accent },
+                  busy ? styles.permissionPromptPrimaryButtonDisabled : null,
+                  getButtonPressState(pressed),
+                ]}
+                onPress={onAllow}
+                disabled={busy}
+              >
+                <Text style={styles.permissionPromptPrimaryText}>{busy ? 'Please wait...' : APP_PERMISSIONS_MODAL_COPY.allowLabel}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </SafeAreaView>
+      </View>
+    </Modal>
+  );
+}
+
 function NotificationsModalNative({ visible, palette, themeStyles, notifications, unreadCount, onClose, onOpenItem, onDeleteItem, onClearAll }) {
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -8549,10 +9069,11 @@ function CommunityScreen({
   const [communityImageViewerUri, setCommunityImageViewerUri] = useState('');
   const resizedWindowKeyboardHeight = Math.max(0, baselineWindowHeightRef.current - windowHeight);
   const effectiveKeyboardHeight = Math.max(replyKeyboardHeight, resizedWindowKeyboardHeight);
+  const keyboardInsetOffset = Math.max(0, effectiveKeyboardHeight - insets.bottom);
   const keyboardVisible = isReplyKeyboardVisible || effectiveKeyboardHeight > 40;
   const keyboardDockOffset = resizedWindowKeyboardHeight > 40
     ? 8
-    : Math.max(8, effectiveKeyboardHeight + 8);
+    : Math.max(8, keyboardInsetOffset + 8);
   const communityReplyDockBottom = keyboardVisible ? keyboardDockOffset : bottomDockOffset;
   const communityReplyBarHeight = writeLocked ? 58 : Math.max(56, replyInputHeight + 16);
   const communityReplyPreviewBottom = communityReplyDockBottom + communityReplyBarHeight + 8;
@@ -8679,7 +9200,7 @@ function CommunityScreen({
 
       {thread ? (
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 8) : 0}
           style={styles.communityThreadContainer}
         >
@@ -8694,6 +9215,8 @@ function CommunityScreen({
                 data={thread.replies}
                 keyExtractor={(item) => item.id}
                 renderItem={renderReplyCard}
+                keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+                keyboardShouldPersistTaps="handled"
                 contentContainerStyle={[styles.communityThreadList, { paddingBottom: communityThreadBottomPadding }]}
                 ListHeaderComponent={(
                   <View>
@@ -8802,6 +9325,8 @@ function CommunityScreen({
             contentContainerStyle={[styles.communityBodyContent, { paddingBottom: communityBottomSpace }]}
             showsVerticalScrollIndicator={false}
             style={styles.communityFeedFlatList}
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            keyboardShouldPersistTaps="handled"
             scrollEventThrottle={16}
             onScroll={(event) => {
               const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -8895,7 +9420,11 @@ function CommunityScreen({
       )}
 
       <Modal visible={composerVisible && !writeLocked} transparent animationType="slide" onRequestClose={onCloseComposer}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.communityComposerOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 8) : 0}
+          style={styles.communityComposerOverlay}
+        >
           <Pressable style={styles.communityComposerBackdrop} onPress={onCloseComposer} />
           <View style={[styles.communityComposerSheet, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
             <View style={[styles.communityComposerHeader, { borderBottomColor: palette.border }]}>
@@ -8906,7 +9435,11 @@ function CommunityScreen({
               </Pressable>
             </View>
 
-            <ScrollView contentContainerStyle={styles.communityComposerContent} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              contentContainerStyle={[styles.communityComposerContent, { paddingBottom: Math.max(32, insets.bottom + 18) }]}
+              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+              keyboardShouldPersistTaps="handled"
+            >
               <Pressable style={[styles.communityUploadBox, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickComposerImage}>
                 {!composer.imagePreview ? (
                   <View style={styles.communityUploadPlaceholder}>
@@ -9074,23 +9607,31 @@ function CommunityScreen({
 
 function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coinsBalance = 0, messages, draft, onDraftChange, onClose, onSend, sending }) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [inputHeight, setInputHeight] = useState(48);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollRef = useRef(null);
+  const baselineWindowHeightRef = useRef(windowHeight);
   const normalizedCoinsBalance = Math.max(0, Number(coinsBalance || 0));
   const signalPulse = useRef(new Animated.Value(0)).current;
+  const resizedWindowKeyboardHeight = Math.max(0, baselineWindowHeightRef.current - windowHeight);
+  const effectiveKeyboardHeight = Math.max(keyboardHeight, resizedWindowKeyboardHeight);
+  const keyboardVisible = isKeyboardVisible || effectiveKeyboardHeight > 40;
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSubscription = Keyboard.addListener(showEvent, () => {
+    const showSubscription = Keyboard.addListener(showEvent, (event) => {
       setIsKeyboardVisible(true);
+      setKeyboardHeight(Math.max(0, Number(event?.endCoordinates?.height || 0)));
       requestAnimationFrame(() => {
         scrollRef.current?.scrollToEnd({ animated: true });
       });
     });
     const hideSubscription = Keyboard.addListener(hideEvent, () => {
       setIsKeyboardVisible(false);
+      setKeyboardHeight(0);
     });
 
     return () => {
@@ -9098,6 +9639,12 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
       hideSubscription.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (!keyboardVisible) {
+      baselineWindowHeightRef.current = windowHeight;
+    }
+  }, [keyboardVisible, windowHeight]);
 
   useEffect(() => {
     const timeout = setTimeout(() => {
@@ -9167,7 +9714,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <SafeAreaView edges={['top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           keyboardVerticalOffset={Platform.OS === 'android' ? 0 : insets.top}
           style={styles.viniSheetWrap}
         >
@@ -9241,6 +9788,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                 },
               ]}
               showsVerticalScrollIndicator={false}
+              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={() => {
                 scrollRef.current?.scrollToEnd({ animated: true });
@@ -9281,7 +9829,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                 styles.viniComposer,
                 {
                   borderTopColor: palette.borderStrong,
-                  paddingBottom: isKeyboardVisible ? 6 : Math.max(insets.bottom, 8),
+                  paddingBottom: keyboardVisible ? 6 : Math.max(insets.bottom, 8),
                 },
               ]}
             >
@@ -9303,6 +9851,16 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                 textAlignVertical="top"
                 value={draft}
                 onChangeText={onDraftChange}
+                onFocus={() => {
+                  setIsKeyboardVisible(true);
+                  requestAnimationFrame(() => {
+                    scrollRef.current?.scrollToEnd({ animated: true });
+                  });
+                }}
+                onBlur={() => {
+                  setIsKeyboardVisible(false);
+                  setKeyboardHeight(0);
+                }}
                 onContentSizeChange={(event) => {
                   const measured = Number(event?.nativeEvent?.contentSize?.height || 48);
                   const nextHeight = Math.max(48, Math.min(120, Math.ceil(measured) + 12));
@@ -9485,6 +10043,7 @@ function ProfileScreen({
   onOpenUpgrade,
   onToast,
   onShowPermissionPrompt,
+  onOpenAppPermissions,
   branding = null,
 }) {
   const { width: screenWidth } = useWindowDimensions();
@@ -10384,10 +10943,11 @@ function ProfileScreen({
       <ProfileSectionNative
         title="Account"
         palette={palette}
-        style={{ minHeight: 104, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+        style={{ minHeight: 142, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
       >
         <ProfileListRowNative icon="create-outline" label="Edit Profile" palette={palette} onPress={() => setSubScreen('edit')} iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
         <ProfileListRowNative icon="key-outline" label="Change Password" palette={palette} onPress={() => setSubScreen('password')} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
+        <ProfileListRowNative icon="shield-checkmark-outline" label="App Permissions" palette={palette} onPress={() => onOpenAppPermissions?.()} border iconColor="#2563EB" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
       </ProfileSectionNative>
 
       <ProfileSectionNative
@@ -14159,6 +14719,14 @@ function getPaletteBackgroundColorNative(state, palette) {
   return '#64748b';
 }
 
+function getRunnerIndexTextColorNative(state, palette) {
+  if (state === 'unattempted' || state === 'fifth_option') {
+    return palette.textStrong;
+  }
+
+  return '#0f172a';
+}
+
 function buildMockSummaryNative(attempt, draftSelections) {
   const answers = attempt?.answers || [];
   const attempted = answers.filter((answer) => {
@@ -14482,65 +15050,65 @@ function formatSmartInsightSections(smartInsights) {
   }).filter((section) => section.entries.length > 0);
 }
 
-function getMockResultPerformanceMeta(scorePercent) {
+function getMockResultPerformanceMeta(scorePercent, isLightTheme = true) {
   const safePercent = Number.isFinite(Number(scorePercent)) ? Number(scorePercent) : 0;
 
   if (safePercent >= 80) {
     return {
       label: 'Excellent',
-      textColor: '#166534',
-      badgeText: '#16A34A',
-      badgeBg: '#DCFCE7',
-      badgeBorder: '#BBF7D0',
-      heroGradient: ['#ECFDF5', '#DCFCE7'],
-      heroBorder: '#BBF7D0',
+      textColor: isLightTheme ? '#166534' : '#DCFCE7',
+      badgeText: isLightTheme ? '#16A34A' : '#DCFCE7',
+      badgeBg: isLightTheme ? '#DCFCE7' : 'rgba(34,197,94,0.16)',
+      badgeBorder: isLightTheme ? '#BBF7D0' : 'rgba(34,197,94,0.3)',
+      heroGradient: isLightTheme ? ['#ECFDF5', '#DCFCE7'] : ['#052e2b', '#14532d'],
+      heroBorder: isLightTheme ? '#BBF7D0' : 'rgba(34,197,94,0.3)',
       ringTone: 'success',
       icon: 'sparkles-outline',
-      iconColor: '#16A34A',
+      iconColor: isLightTheme ? '#16A34A' : '#86EFAC',
     };
   }
 
   if (safePercent >= 60) {
     return {
       label: 'Good',
-      textColor: '#1D4ED8',
-      badgeText: '#2563EB',
-      badgeBg: '#DBEAFE',
-      badgeBorder: '#BFDBFE',
-      heroGradient: ['#EFF6FF', '#DBEAFE'],
-      heroBorder: '#BFDBFE',
+      textColor: isLightTheme ? '#1D4ED8' : '#DBEAFE',
+      badgeText: isLightTheme ? '#2563EB' : '#DBEAFE',
+      badgeBg: isLightTheme ? '#DBEAFE' : 'rgba(37,99,235,0.16)',
+      badgeBorder: isLightTheme ? '#BFDBFE' : 'rgba(59,130,246,0.3)',
+      heroGradient: isLightTheme ? ['#EFF6FF', '#DBEAFE'] : ['#172554', '#1d4ed8'],
+      heroBorder: isLightTheme ? '#BFDBFE' : 'rgba(59,130,246,0.3)',
       ringTone: 'warning',
       icon: 'thumbs-up-outline',
-      iconColor: '#2563EB',
+      iconColor: isLightTheme ? '#2563EB' : '#BFDBFE',
     };
   }
 
   if (safePercent >= 40) {
     return {
       label: 'Average',
-      textColor: '#B45309',
-      badgeText: '#D97706',
-      badgeBg: '#FEF3C7',
-      badgeBorder: '#FDE68A',
-      heroGradient: ['#FFFBEB', '#FEF3C7'],
-      heroBorder: '#FDE68A',
+      textColor: isLightTheme ? '#B45309' : '#FDE68A',
+      badgeText: isLightTheme ? '#D97706' : '#FDE68A',
+      badgeBg: isLightTheme ? '#FEF3C7' : 'rgba(245,158,11,0.16)',
+      badgeBorder: isLightTheme ? '#FDE68A' : 'rgba(245,158,11,0.3)',
+      heroGradient: isLightTheme ? ['#FFFBEB', '#FEF3C7'] : ['#451a03', '#78350f'],
+      heroBorder: isLightTheme ? '#FDE68A' : 'rgba(245,158,11,0.3)',
       ringTone: 'warning',
       icon: 'analytics-outline',
-      iconColor: '#D97706',
+      iconColor: isLightTheme ? '#D97706' : '#FCD34D',
     };
   }
 
   return {
     label: 'Poor',
-    textColor: '#B91C1C',
-    badgeText: '#DC2626',
-    badgeBg: '#FEE2E2',
-    badgeBorder: '#FECACA',
-    heroGradient: ['#FFF7ED', '#FEE2E2'],
-    heroBorder: '#FED7AA',
+    textColor: isLightTheme ? '#B91C1C' : '#FECACA',
+    badgeText: isLightTheme ? '#DC2626' : '#FECACA',
+    badgeBg: isLightTheme ? '#FEE2E2' : 'rgba(239,68,68,0.16)',
+    badgeBorder: isLightTheme ? '#FECACA' : 'rgba(239,68,68,0.3)',
+    heroGradient: isLightTheme ? ['#FFF7ED', '#FEE2E2'] : ['#450a0a', '#7f1d1d'],
+    heroBorder: isLightTheme ? '#FED7AA' : 'rgba(239,68,68,0.3)',
     ringTone: 'danger',
     icon: 'warning-outline',
-    iconColor: '#EA580C',
+    iconColor: isLightTheme ? '#EA580C' : '#FCA5A5',
   };
 }
 
@@ -15281,29 +15849,49 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setSmartInsightsOpen((current) => !current);
   };
+  const isLightRunnerTheme = palette.statusBar === 'dark';
+  const runnerCardBackground = isLightRunnerTheme ? '#FFFFFF' : palette.panel;
+  const runnerCardBorder = isLightRunnerTheme ? '#E5E7EB' : palette.borderStrong;
+  const runnerMutedSurface = isLightRunnerTheme ? '#F8FAFC' : palette.panelSoft;
+  const runnerMutedBorder = isLightRunnerTheme ? '#E2E8F0' : palette.border;
+  const runnerPrimaryText = palette.textStrong;
+  const runnerSecondaryText = palette.textSoft;
+  const runnerStatusText = isLightRunnerTheme ? '#475569' : palette.textSoft;
+  const runnerAccentSurface = isLightRunnerTheme ? '#DBEAFE' : 'rgba(59,130,246,0.16)';
+  const runnerAccentBorder = isLightRunnerTheme ? '#BFDBFE' : 'rgba(59,130,246,0.28)';
+  const runnerAccentText = isLightRunnerTheme ? '#2563EB' : '#BFDBFE';
+  const runnerSuccessSurface = isLightRunnerTheme ? '#ECFDF5' : 'rgba(34,197,94,0.16)';
+  const runnerSuccessBorder = isLightRunnerTheme ? '#BBF7D0' : 'rgba(34,197,94,0.28)';
+  const runnerSuccessText = isLightRunnerTheme ? '#16A34A' : '#DCFCE7';
+  const runnerDangerSurface = isLightRunnerTheme ? '#FEF2F2' : 'rgba(239,68,68,0.16)';
+  const runnerDangerBorder = isLightRunnerTheme ? '#FECACA' : 'rgba(239,68,68,0.28)';
+  const runnerDangerText = isLightRunnerTheme ? '#DC2626' : '#FECACA';
+  const runnerVioletSurface = isLightRunnerTheme ? '#FCF7FF' : 'rgba(124,58,237,0.16)';
+  const runnerVioletBorder = isLightRunnerTheme ? '#E9D5FF' : 'rgba(139,92,246,0.28)';
+  const runnerVioletText = isLightRunnerTheme ? '#7C3AED' : '#E9D5FF';
   const renderSmartInsightEntry = (entry) => {
     const sharedCardStyle = {
       borderRadius: 12,
       paddingHorizontal: 10,
       paddingVertical: 9,
-      backgroundColor: '#FFFFFF',
+      backgroundColor: runnerCardBackground,
       borderWidth: 1,
-      borderColor: '#E9D5FF',
+      borderColor: runnerVioletBorder,
       gap: 7,
     };
     const statusStyle = entry.statusTone === 'fast'
-      ? { backgroundColor: '#DCFCE7', borderColor: '#BBF7D0', color: '#15803D' }
+      ? { backgroundColor: runnerSuccessSurface, borderColor: runnerSuccessBorder, color: runnerSuccessText }
       : entry.statusTone === 'late'
-        ? { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', color: '#B45309' }
-        : { backgroundColor: '#DBEAFE', borderColor: '#BFDBFE', color: '#1D4ED8' };
+        ? { backgroundColor: isLightRunnerTheme ? '#FEF3C7' : 'rgba(245,158,11,0.18)', borderColor: isLightRunnerTheme ? '#FDE68A' : 'rgba(245,158,11,0.32)', color: isLightRunnerTheme ? '#B45309' : '#FDE68A' }
+        : { backgroundColor: runnerAccentSurface, borderColor: runnerAccentBorder, color: runnerAccentText };
 
     if (entry.type === 'pace') {
       return (
         <View key={entry.key} style={sharedCardStyle}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>{entry.label}</Text>
-              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>{entry.primaryLabel} vs ideal pace</Text>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: runnerPrimaryText }}>{entry.label}</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: runnerSecondaryText }}>{entry.primaryLabel} vs ideal pace</Text>
             </View>
             <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', borderWidth: 1, ...statusStyle }}>
               <Text style={{ fontSize: 10, fontWeight: '800', color: statusStyle.color }}>{entry.status}</Text>
@@ -15314,10 +15902,10 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
               { label: entry.primaryLabel, value: entry.primaryValue, meta: entry.primaryMeta },
               { label: entry.secondaryLabel, value: entry.secondaryValue, meta: entry.secondaryMeta },
             ].map((metric) => (
-              <View key={`${entry.key}-${metric.label}`} style={{ flex: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 7, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E5E7EB' }}>
-                <Text style={{ fontSize: 10, color: '#64748B' }}>{metric.label}</Text>
-                <Text style={{ marginTop: 3, fontSize: 14, fontWeight: '800', color: '#111827' }}>{metric.value}</Text>
-                <Text style={{ marginTop: 2, fontSize: 10, color: '#64748B' }}>{metric.meta}</Text>
+              <View key={`${entry.key}-${metric.label}`} style={{ flex: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 7, backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerCardBorder }}>
+                <Text style={{ fontSize: 10, color: runnerSecondaryText }}>{metric.label}</Text>
+                <Text style={{ marginTop: 3, fontSize: 14, fontWeight: '800', color: runnerPrimaryText }}>{metric.value}</Text>
+                <Text style={{ marginTop: 2, fontSize: 10, color: runnerSecondaryText }}>{metric.meta}</Text>
               </View>
             ))}
           </View>
@@ -15327,13 +15915,13 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
 
     if (entry.type === 'subject') {
       return (
-        <View key={entry.key} style={[sharedCardStyle, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>{entry.subjectName}</Text>
-            <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>{entry.supportText}</Text>
+          <View key={entry.key} style={[sharedCardStyle, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
+            <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: runnerPrimaryText }}>{entry.subjectName}</Text>
+            <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: runnerSecondaryText }}>{entry.supportText}</Text>
           </View>
-          <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
-            <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.displayText}</Text>
+          <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface, borderWidth: 1, borderColor: runnerAccentBorder }}>
+            <Text style={{ fontSize: 10, fontWeight: '800', color: runnerAccentText }}>{entry.displayText}</Text>
           </View>
         </View>
       );
@@ -15344,11 +15932,11 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
         <View key={entry.key} style={sharedCardStyle}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>Marked conversion</Text>
-              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>Review-marked questions ka outcome</Text>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: runnerPrimaryText }}>Marked conversion</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: runnerSecondaryText }}>Review-marked questions ka outcome</Text>
             </View>
-            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
-              <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.markedCount} marked</Text>
+            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface, borderWidth: 1, borderColor: runnerAccentBorder }}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: runnerAccentText }}>{entry.markedCount} marked</Text>
             </View>
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -15357,13 +15945,13 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
               ['Correct', entry.correctCount],
               ['Wrong', entry.wrongCount],
             ].map(([label, value]) => (
-              <View key={`${entry.key}-${label}`} style={{ flex: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 7, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E5E7EB' }}>
-                <Text style={{ fontSize: 10, color: '#64748B' }}>{label}</Text>
-                <Text style={{ marginTop: 3, fontSize: 14, fontWeight: '800', color: '#111827' }}>{value}</Text>
+              <View key={`${entry.key}-${label}`} style={{ flex: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 7, backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerCardBorder }}>
+                <Text style={{ fontSize: 10, color: runnerSecondaryText }}>{label}</Text>
+                <Text style={{ marginTop: 3, fontSize: 14, fontWeight: '800', color: runnerPrimaryText }}>{value}</Text>
               </View>
             ))}
           </View>
-          <Text style={{ fontSize: 11, lineHeight: 16, color: '#475569' }}>{entry.followUp}</Text>
+          <Text style={{ fontSize: 11, lineHeight: 16, color: runnerStatusText }}>{entry.followUp}</Text>
         </View>
       );
     }
@@ -15373,21 +15961,21 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
         <View key={entry.key} style={sharedCardStyle}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>Hard questions with extra time</Text>
-              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>Expected time se zyada delay wale hard questions</Text>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: runnerPrimaryText }}>Hard questions with extra time</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: runnerSecondaryText }}>Expected time se zyada delay wale hard questions</Text>
             </View>
-            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
-              <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.questionLabels.length} questions</Text>
+            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface, borderWidth: 1, borderColor: runnerAccentBorder }}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: runnerAccentText }}>{entry.questionLabels.length} questions</Text>
             </View>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {entry.questionLabels.map((label) => (
-              <View key={`${entry.key}-${label}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE' }}>
-                <Text style={{ fontSize: 10, fontWeight: '800', color: '#6D28D9' }}>{label}</Text>
+              <View key={`${entry.key}-${label}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerVioletSurface, borderWidth: 1, borderColor: runnerVioletBorder }}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: runnerVioletText }}>{label}</Text>
               </View>
             ))}
           </View>
-          <Text style={{ fontSize: 11, lineHeight: 16, color: '#475569' }}>
+          <Text style={{ fontSize: 11, lineHeight: 16, color: runnerStatusText }}>
             {entry.correctCount > 0 && entry.wrongCount === 0
               ? 'Extra time worthwhile raha, kyunki ye sab hard questions sahi convert hue.'
               : entry.correctCount > 0
@@ -15403,27 +15991,27 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
         <View key={entry.key} style={sharedCardStyle}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>Easy scoring questions lost</Text>
-              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: '#64748B' }}>In questions ko miss karna direct score loss tha</Text>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: runnerPrimaryText }}>Easy scoring questions lost</Text>
+              <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 14, color: runnerSecondaryText }}>In questions ko miss karna direct score loss tha</Text>
             </View>
-            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' }}>
-              <Text style={{ fontSize: 10, fontWeight: '800', color: '#2563EB' }}>{entry.questionLabels.length} mistakes</Text>
+            <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface, borderWidth: 1, borderColor: runnerAccentBorder }}>
+              <Text style={{ fontSize: 10, fontWeight: '800', color: runnerAccentText }}>{entry.questionLabels.length} mistakes</Text>
             </View>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {entry.questionLabels.map((label) => (
-              <View key={`${entry.key}-${label}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}>
-                <Text style={{ fontSize: 10, fontWeight: '800', color: '#DC2626' }}>{label}</Text>
+              <View key={`${entry.key}-${label}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerDangerSurface, borderWidth: 1, borderColor: runnerDangerBorder }}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: runnerDangerText }}>{label}</Text>
               </View>
             ))}
           </View>
           {entry.topics.length ? (
             <>
-              <Text style={{ fontSize: 10.5, color: '#64748B' }}>Topic signal</Text>
+              <Text style={{ fontSize: 10.5, color: runnerSecondaryText }}>Topic signal</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                 {entry.topics.map((topic) => (
-                  <View key={`${entry.key}-${topic}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                    <Text style={{ fontSize: 10, fontWeight: '700', color: '#334155' }}>{topic}</Text>
+                  <View key={`${entry.key}-${topic}`} style={{ minHeight: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerMutedBorder }}>
+                    <Text style={{ fontSize: 10, fontWeight: '700', color: runnerPrimaryText }}>{topic}</Text>
                   </View>
                 ))}
               </View>
@@ -15435,7 +16023,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
 
     return (
       <View key={entry.key} style={sharedCardStyle}>
-        <Text style={{ fontSize: 11, lineHeight: 16, color: '#475569' }}>{entry.text}</Text>
+        <Text style={{ fontSize: 11, lineHeight: 16, color: runnerStatusText }}>{entry.text}</Text>
       </View>
     );
   };
@@ -15555,7 +16143,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                         }, getButtonPressState(pressed)]}
                         onPress={() => { setReviewAnswerId(answer.id); setAiTypedText(''); setAiThinking(false); }}
                       >
-                        <Text style={{ color: state === 'fifth_option' ? palette.textStrong : '#0f172a', fontSize: isCurrent ? 14 : 13, fontWeight: '800' }}>{answerIndex + 1}</Text>
+                        <Text style={{ color: getRunnerIndexTextColorNative(state, palette), fontSize: isCurrent ? 14 : 13, fontWeight: '800' }}>{answerIndex + 1}</Text>
                       </Pressable>
                     );
                   })}
@@ -15563,15 +16151,15 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
               </View>
             </View>
           ) : (
-            <View style={{ flex: 1, backgroundColor: '#F8FAFC' }}>
+            <View style={{ flex: 1, backgroundColor: palette.appBg }}>
               {(() => {
-                const performanceMeta = getMockResultPerformanceMeta(resultSummary.scorePercent);
+                const performanceMeta = getMockResultPerformanceMeta(resultSummary.scorePercent, isLightRunnerTheme);
                 const visibleSections = showAllResultSections ? resultSummary.sections : resultSummary.sections.slice(0, 7);
                 const visibleWeakTopics = resultSummary.weakTopics.slice(0, 3);
                 const visibleStrongTopics = resultSummary.strongTopics.slice(0, 3);
                 return (
                   <>
-                    <LinearGradient colors={['#172554', '#4C1D95']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 14, borderBottomLeftRadius: 22, borderBottomRightRadius: 22 }}>
+                    <LinearGradient colors={isLightRunnerTheme ? ['#172554', '#4C1D95'] : ['#0F172A', '#312E81']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 14, borderBottomLeftRadius: 22, borderBottomRightRadius: 22 }}>
                       <View style={{ height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                         <Pressable style={({ pressed }) => [{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' }, getButtonPressState(pressed)]} onPress={onClose}>
                           <Ionicons name="chevron-back" size={18} color="#FFFFFF" />
@@ -15596,9 +16184,9 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 paddingHorizontal: 14,
-                                backgroundColor: switchItem.active ? '#E0E7FF' : '#FFFFFF',
+                                backgroundColor: switchItem.active ? (isLightRunnerTheme ? '#E0E7FF' : palette.accentSoft) : runnerCardBackground,
                                 borderWidth: 1,
-                                borderColor: switchItem.active ? '#6366F1' : '#E5E7EB',
+                                borderColor: switchItem.active ? (isLightRunnerTheme ? '#6366F1' : palette.accent) : runnerCardBorder,
                                 opacity: switchItem.disabled ? 0.45 : 1,
                               },
                               getButtonPressState(pressed),
@@ -15606,7 +16194,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                             disabled={switchItem.disabled || switchItem.active || !switchItem.attempt_id}
                             onPress={() => onSwitchSubmittedAttempt?.('result', switchItem.attempt_id)}
                           >
-                            <Text style={{ fontSize: 11.5, fontWeight: '800', color: switchItem.active ? '#312E81' : '#475569', textTransform: 'uppercase', letterSpacing: 0.8 }}>
+                            <Text style={{ fontSize: 11.5, fontWeight: '800', color: switchItem.active ? (isLightRunnerTheme ? '#312E81' : palette.textStrong) : runnerStatusText, textTransform: 'uppercase', letterSpacing: 0.8 }}>
                               {switchItem.label}
                             </Text>
                           </Pressable>
@@ -15619,15 +16207,15 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                         <View style={{ minHeight: 82, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                           <View style={{ width: 76, alignItems: 'center', justifyContent: 'center' }}>
                             <HomePremiumProgressRing progress={resultSummary.accuracyPercent} tone={getAccuracyRingTone(resultSummary.accuracyPercent)} valueText={resultSummary.accuracyText} size={76} valueFontSize={20} strokeWidth={7} />
-                            <Text style={{ marginTop: 2, fontSize: 10, fontWeight: '600', color: '#475569' }}>Accuracy</Text>
+                            <Text style={{ marginTop: 2, fontSize: 10, fontWeight: '600', color: runnerStatusText }}>Accuracy</Text>
                           </View>
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                               <Ionicons name={performanceMeta.icon} size={15} color={performanceMeta.iconColor} />
-                              <Text style={{ flex: 1, fontSize: 14.5, lineHeight: 18, fontWeight: '800', color: '#111827' }}>{resultSummary.headline || '--'}</Text>
+                              <Text style={{ flex: 1, fontSize: 14.5, lineHeight: 18, fontWeight: '800', color: runnerPrimaryText }}>{resultSummary.headline || '--'}</Text>
                             </View>
-                            <Text style={{ marginTop: 8, fontSize: 24, fontWeight: '800', color: '#111827' }}>{resultSummary.scoreText}</Text>
-                            <Text style={{ marginTop: 2, fontSize: 10, fontWeight: '600', color: '#64748B' }}>Score</Text>
+                            <Text style={{ marginTop: 8, fontSize: 24, fontWeight: '800', color: runnerPrimaryText }}>{resultSummary.scoreText}</Text>
+                            <Text style={{ marginTop: 2, fontSize: 10, fontWeight: '600', color: runnerSecondaryText }}>Score</Text>
                           </View>
                           <View style={{ width: 48, height: 60, alignItems: 'center', justifyContent: 'flex-end', paddingTop: 12 }}>
                             {normalizedMentorTargetSvg ? (
@@ -15642,44 +16230,44 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                             { icon: 'podium-outline', label: 'Rank', value: resultSummary.rankText },
                             { icon: 'stats-chart-outline', label: 'Percentile', value: resultSummary.percentileText },
                           ].map((chip) => (
-                            <View key={chip.label} style={{ flex: 1, height: 32, borderRadius: 12, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.76)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.7)' }}>
+                            <View key={chip.label} style={{ flex: 1, height: 32, borderRadius: 12, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: isLightRunnerTheme ? 'rgba(255,255,255,0.76)' : palette.panelSoft, borderWidth: 1, borderColor: isLightRunnerTheme ? 'rgba(255,255,255,0.7)' : palette.borderStrong }}>
                               <Ionicons name={chip.icon} size={15} color={performanceMeta.badgeText} />
                               <View style={{ flex: 1, minWidth: 0 }}>
-                                <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: '700', color: '#64748B' }}>{chip.label}</Text>
-                                <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 11, fontWeight: '700', color: '#111827' }}>{chip.value || '--'}</Text>
+                                <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: '700', color: runnerSecondaryText }}>{chip.label}</Text>
+                                <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 11, fontWeight: '700', color: runnerPrimaryText }}>{chip.value || '--'}</Text>
                               </View>
                             </View>
                           ))}
                         </View>
                       </LinearGradient>
 
-                      <View style={{ minHeight: 72, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB', flexDirection: 'row', overflow: 'hidden' }}>
+                      <View style={{ minHeight: 72, borderRadius: 16, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder, flexDirection: 'row', overflow: 'hidden' }}>
                         {[
                           ['Attempted', resultSummary.attempted, '#2563EB', 'document-text-outline'],
                           ['Correct', resultSummary.correct, '#16A34A', 'checkmark-circle-outline'],
                           ['Incorrect', resultSummary.incorrect, '#DC2626', 'close-circle-outline'],
                           ['Unattempted', resultSummary.unattempted, '#64748B', 'remove-circle-outline'],
                         ].map(([label, value, accent, icon], index) => (
-                          <View key={label} style={{ flex: 1, minHeight: 72, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 8, borderRightWidth: index < 3 ? 1 : 0, borderRightColor: '#E5E7EB' }}>
+                          <View key={label} style={{ flex: 1, minHeight: 72, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 8, borderRightWidth: index < 3 ? 1 : 0, borderRightColor: runnerCardBorder }}>
                             <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: `${accent}14` }}>
                               <Ionicons name={icon} size={15} color={accent} />
                             </View>
-                            <Text numberOfLines={1} style={{ marginTop: 5, fontSize: 9.5, fontWeight: '600', color: '#64748B' }}>{label}</Text>
+                            <Text numberOfLines={1} style={{ marginTop: 5, fontSize: 9.5, fontWeight: '600', color: runnerSecondaryText }}>{label}</Text>
                             <Text numberOfLines={1} style={{ marginTop: 2, fontSize: 18, fontWeight: '800', color: accent }}>{value}</Text>
-                            <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 9, color: '#94A3B8' }}>Questions</Text>
+                            <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 9, color: palette.muted }}>Questions</Text>
                           </View>
                         ))}
                       </View>
 
-                      <View style={{ minHeight: 170, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                      <View style={{ minHeight: 170, borderRadius: 18, padding: 10, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder }}>
                         <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                          <Text style={{ fontSize: 15.5, fontWeight: '800', color: '#111827' }}>{resultSummary.performanceTitle || 'Subject Performance'}</Text>
+                          <Text style={{ fontSize: 15.5, fontWeight: '800', color: runnerPrimaryText }}>{resultSummary.performanceTitle || 'Subject Performance'}</Text>
                           {resultSummary.sections.length > 7 ? (
                             <Pressable style={({ pressed }) => [getButtonPressState(pressed)]} onPress={() => setShowAllResultSections((current) => !current)}>
-                              <Text style={{ fontSize: 13, fontWeight: '700', color: '#2563EB' }}>{showAllResultSections ? 'Show Less' : 'View All'}</Text>
+                              <Text style={{ fontSize: 13, fontWeight: '700', color: runnerAccentText }}>{showAllResultSections ? 'Show Less' : 'View All'}</Text>
                             </Pressable>
                           ) : (
-                            <Text style={{ fontSize: 13, fontWeight: '700', color: '#2563EB' }}>{resultSummary.sections.length} {resultSummary.mockType === 'topic' ? 'topic' : 'subjects'}</Text>
+                            <Text style={{ fontSize: 13, fontWeight: '700', color: runnerAccentText }}>{resultSummary.sections.length} {resultSummary.mockType === 'topic' ? 'topic' : 'subjects'}</Text>
                           )}
                         </View>
                         {visibleSections.length > 0 ? visibleSections.map((section, index) => {
@@ -15688,18 +16276,18 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                           return (
                             <View key={`${section.name}-${index}`} style={{ minHeight: 19, marginBottom: index === visibleSections.length - 1 ? 0 : 7 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                <View style={{ width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF6FF' }}>
-                                  <Text style={{ fontSize: 8.5, fontWeight: '800', color: '#2563EB' }}>{subjectInitials}</Text>
+                                <View style={{ width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface }}>
+                                  <Text style={{ fontSize: 8.5, fontWeight: '800', color: runnerAccentText }}>{subjectInitials}</Text>
                                 </View>
                                 <View style={{ flex: 1, minWidth: 0 }}>
                                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                                    <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{section.name || '--'}</Text>
-                                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#DC2626' }}>{sectionPercent}%</Text>
+                                    <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, fontWeight: '700', color: runnerPrimaryText }}>{section.name || '--'}</Text>
+                                    <Text style={{ fontSize: 12, fontWeight: '800', color: sectionPercent >= 60 ? runnerSuccessText : runnerDangerText }}>{sectionPercent}%</Text>
                                   </View>
-                                  <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 11, color: '#64748B' }}>{section.correct} sahi · {section.wrong} galat · {section.unattempted} baki</Text>
+                                  <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 11, color: runnerSecondaryText }}>{section.correct} sahi · {section.wrong} galat · {section.unattempted} baki</Text>
                                 </View>
                               </View>
-                              <View style={{ marginTop: 4, height: 5, borderRadius: 5, overflow: 'hidden', flexDirection: 'row', backgroundColor: '#E5E7EB' }}>
+                              <View style={{ marginTop: 4, height: 5, borderRadius: 5, overflow: 'hidden', flexDirection: 'row', backgroundColor: runnerMutedBorder }}>
                                 <View style={{ width: `${(section.correct / Math.max(1, section.total)) * 100}%`, backgroundColor: '#16A34A' }} />
                                 <View style={{ width: `${(section.wrong / Math.max(1, section.total)) * 100}%`, backgroundColor: '#DC2626' }} />
                                 <View style={{ width: `${(section.unattempted / Math.max(1, section.total)) * 100}%`, backgroundColor: '#CBD5E1' }} />
@@ -15708,7 +16296,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                           );
                         }) : (
                           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                            <Text style={{ fontSize: 12.5, color: '#64748B' }}>--</Text>
+                            <Text style={{ fontSize: 12.5, color: runnerSecondaryText }}>--</Text>
                           </View>
                         )}
                       </View>
@@ -15716,68 +16304,68 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                       {showSmartInsightsLayout ? (
                         <>
                           <View style={{ minHeight: 150, flexDirection: 'row', gap: 8 }}>
-                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder }}>
                               <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <Ionicons name="warning-outline" size={15} color="#DC2626" />
-                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Weak Topics</Text>
+                                <Ionicons name="warning-outline" size={15} color={runnerDangerText} />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: runnerPrimaryText }}>Weak Topics</Text>
                               </View>
                               <View style={{ marginTop: 8, gap: 6 }}>
                                 {visibleWeakTopics.length > 0 ? visibleWeakTopics.map((topic) => (
-                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}>
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: runnerDangerSurface, borderWidth: 1, borderColor: runnerDangerBorder }}>
                                     <View style={{ flex: 1, minWidth: 0 }}>
-                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
-                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: runnerPrimaryText }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: runnerSecondaryText }}>{topic.subject_name || '--'}</Text>
                                     </View>
-                                    <Ionicons name="close-outline" size={12} color="#DC2626" />
+                                    <Ionicons name="close-outline" size={12} color={runnerDangerText} />
                                   </View>
                                 )) : (
-                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                                    <Text style={{ fontSize: 12.5, color: '#64748B' }}>--</Text>
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerMutedBorder }}>
+                                    <Text style={{ fontSize: 12.5, color: runnerSecondaryText }}>--</Text>
                                   </View>
                                 )}
                               </View>
                               <Pressable style={({ pressed }) => [{ marginTop: 8, height: 22, alignItems: 'center', justifyContent: 'center' }, getButtonPressState(pressed)]} onPress={openWeakPractice}>
-                                <Text style={{ fontSize: 10, fontWeight: '700', color: '#DC2626' }}>Practice Weak Areas</Text>
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: runnerDangerText }}>Practice Weak Areas</Text>
                               </Pressable>
                             </View>
 
-                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder }}>
                               <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <Ionicons name="trophy-outline" size={15} color="#16A34A" />
-                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Strong Topics</Text>
+                                <Ionicons name="trophy-outline" size={15} color={runnerSuccessText} />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: runnerPrimaryText }}>Strong Topics</Text>
                               </View>
                               <View style={{ marginTop: 8, gap: 6 }}>
                                 {visibleStrongTopics.length > 0 ? visibleStrongTopics.map((topic) => (
-                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#BBF7D0' }}>
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: runnerSuccessSurface, borderWidth: 1, borderColor: runnerSuccessBorder }}>
                                     <View style={{ flex: 1, minWidth: 0 }}>
-                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
-                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: runnerPrimaryText }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: runnerSecondaryText }}>{topic.subject_name || '--'}</Text>
                                     </View>
-                                    <Ionicons name="checkmark-outline" size={12} color="#16A34A" />
+                                    <Ionicons name="checkmark-outline" size={12} color={runnerSuccessText} />
                                   </View>
                                 )) : (
-                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                                    <Text style={{ fontSize: 11.5, color: '#64748B', textAlign: 'center' }}>Strong topics will show after stable evidence.</Text>
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerMutedBorder }}>
+                                    <Text style={{ fontSize: 11.5, color: runnerSecondaryText, textAlign: 'center' }}>Strong topics will show after stable evidence.</Text>
                                   </View>
                                 )}
                               </View>
                             </View>
                           </View>
 
-                          <View style={{ borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                          <View style={{ borderRadius: 18, padding: 10, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder }}>
                             <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <Ionicons name="sparkles-outline" size={15} color="#7C3AED" />
-                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Smart Insights</Text>
+                                <Ionicons name="sparkles-outline" size={15} color={runnerVioletText} />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: runnerPrimaryText }}>Smart Insights</Text>
                               </View>
-                              <Pressable style={({ pressed }) => [{ height: 22, paddingHorizontal: 8, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DBEAFE', opacity: totalSmartInsightEntries > 0 ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={totalSmartInsightEntries <= 0} onPress={toggleSmartInsights}>
-                                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#2563EB' }}>{smartInsightsOpen ? 'Hide' : 'Smart Insights'}</Text>
+                              <Pressable style={({ pressed }) => [{ height: 22, paddingHorizontal: 8, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface, borderWidth: 1, borderColor: runnerAccentBorder, opacity: totalSmartInsightEntries > 0 ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={totalSmartInsightEntries <= 0} onPress={toggleSmartInsights}>
+                                <Text style={{ fontSize: 11.5, fontWeight: '700', color: runnerAccentText }}>{smartInsightsOpen ? 'Hide' : 'Smart Insights'}</Text>
                               </Pressable>
                             </View>
                             {smartInsightsOpen ? (
                               <View style={{ marginTop: 8, gap: 6 }}>
                                 {smartInsightsAnimating ? (
-                                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#7C3AED' }}>Preparing your attempt analysis...</Text>
+                                  <Text style={{ fontSize: 11, fontWeight: '700', color: runnerVioletText }}>Preparing your attempt analysis...</Text>
                                 ) : null}
                                 {(() => {
                                   let revealCursor = 0;
@@ -15793,10 +16381,10 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                                     }
 
                                     return (
-                                      <View key={section.key} style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 9, backgroundColor: '#FCF7FF', borderWidth: 1, borderColor: '#E9D5FF', gap: 8 }}>
+                                      <View key={section.key} style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 9, backgroundColor: runnerVioletSurface, borderWidth: 1, borderColor: runnerVioletBorder, gap: 8 }}>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                                          <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '800', color: '#111827' }}>{section.title}</Text>
-                                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#7C3AED' }}>{visibleCount}/{section.entries.length} ready</Text>
+                                          <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '800', color: runnerPrimaryText }}>{section.title}</Text>
+                                          <Text style={{ fontSize: 10, fontWeight: '700', color: runnerVioletText }}>{visibleCount}/{section.entries.length} ready</Text>
                                         </View>
                                         <View style={{ gap: 8 }}>
                                           {section.entries.slice(0, visibleCount).map((entry) => renderSmartInsightEntry(entry))}
@@ -15807,8 +16395,8 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                                 })()}
                               </View>
                             ) : (
-                              <View style={{ minHeight: 30, marginTop: 8, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                                <Text style={{ fontSize: 11.5, color: '#64748B' }}>Tap Smart Insights to build your attempt analysis.</Text>
+                              <View style={{ minHeight: 30, marginTop: 8, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerMutedBorder }}>
+                                <Text style={{ fontSize: 11.5, color: runnerSecondaryText }}>Tap Smart Insights to build your attempt analysis.</Text>
                               </View>
                             )}
                           </View>
@@ -15816,48 +16404,48 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                       ) : showWeakStrongOnlyLayout ? (
                         <>
                           <View style={{ minHeight: 150, flexDirection: 'row', gap: 8 }}>
-                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder }}>
                               <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <Ionicons name="warning-outline" size={15} color="#DC2626" />
-                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Weak Topics</Text>
+                                <Ionicons name="warning-outline" size={15} color={runnerDangerText} />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: runnerPrimaryText }}>Weak Topics</Text>
                               </View>
                               <View style={{ marginTop: 8, gap: 6 }}>
                                 {visibleWeakTopics.length > 0 ? visibleWeakTopics.map((topic) => (
-                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA' }}>
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: runnerDangerSurface, borderWidth: 1, borderColor: runnerDangerBorder }}>
                                     <View style={{ flex: 1, minWidth: 0 }}>
-                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
-                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: runnerPrimaryText }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: runnerSecondaryText }}>{topic.subject_name || '--'}</Text>
                                     </View>
-                                    <Ionicons name="close-outline" size={12} color="#DC2626" />
+                                    <Ionicons name="close-outline" size={12} color={runnerDangerText} />
                                   </View>
                                 )) : (
-                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                                    <Text style={{ fontSize: 12.5, color: '#64748B' }}>--</Text>
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerMutedBorder }}>
+                                    <Text style={{ fontSize: 12.5, color: runnerSecondaryText }}>--</Text>
                                   </View>
                                 )}
                               </View>
                               <Pressable style={({ pressed }) => [{ marginTop: 8, height: 22, alignItems: 'center', justifyContent: 'center' }, getButtonPressState(pressed)]} onPress={openWeakPractice}>
-                                <Text style={{ fontSize: 10, fontWeight: '700', color: '#DC2626' }}>Practice Weak Areas</Text>
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: runnerDangerText }}>Practice Weak Areas</Text>
                               </Pressable>
                             </View>
 
-                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' }}>
+                            <View style={{ flex: 1, borderRadius: 18, padding: 10, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder }}>
                               <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <Ionicons name="trophy-outline" size={15} color="#16A34A" />
-                                <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827' }}>Strong Topics</Text>
+                                <Ionicons name="trophy-outline" size={15} color={runnerSuccessText} />
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: runnerPrimaryText }}>Strong Topics</Text>
                               </View>
                               <View style={{ marginTop: 8, gap: 6 }}>
                                 {visibleStrongTopics.length > 0 ? visibleStrongTopics.map((topic) => (
-                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#BBF7D0' }}>
+                                  <View key={topic.topic_id} style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: runnerSuccessSurface, borderWidth: 1, borderColor: runnerSuccessBorder }}>
                                     <View style={{ flex: 1, minWidth: 0 }}>
-                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: '#111827' }}>{topic.topic_name || '--'}</Text>
-                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: '#64748B' }}>{topic.subject_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ fontSize: 12.5, fontWeight: '700', color: runnerPrimaryText }}>{topic.topic_name || '--'}</Text>
+                                      <Text numberOfLines={1} style={{ marginTop: 1, fontSize: 10.5, color: runnerSecondaryText }}>{topic.subject_name || '--'}</Text>
                                     </View>
-                                    <Ionicons name="checkmark-outline" size={12} color="#16A34A" />
+                                    <Ionicons name="checkmark-outline" size={12} color={runnerSuccessText} />
                                   </View>
                                 )) : (
-                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
-                                    <Text style={{ fontSize: 11.5, color: '#64748B', textAlign: 'center' }}>Strong topics will show after stable evidence.</Text>
+                                  <View style={{ minHeight: 28, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerMutedBorder }}>
+                                    <Text style={{ fontSize: 11.5, color: runnerSecondaryText, textAlign: 'center' }}>Strong topics will show after stable evidence.</Text>
                                   </View>
                                 )}
                               </View>
@@ -15874,18 +16462,18 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                           </LinearGradient>
                         </Pressable>
                         <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                          <Pressable style={({ pressed }) => [{ flex: 1, height: 36, borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#FFFFFF' }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('explanation')}>
-                            <Ionicons name="document-text-outline" size={14} color="#2563EB" />
-                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#1F2937' }}>View Solutions</Text>
+                          <Pressable style={({ pressed }) => [{ flex: 1, height: 36, borderRadius: 10, borderWidth: 1, borderColor: runnerAccentBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: runnerCardBackground }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('explanation')}>
+                            <Ionicons name="document-text-outline" size={14} color={runnerAccentText} />
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: runnerPrimaryText }}>View Solutions</Text>
                           </Pressable>
-                          <Pressable style={({ pressed }) => [{ flex: 1, height: 36, borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#FFFFFF', opacity: attempt?.can_reattempt === false ? 0.5 : 1 }, getButtonPressState(pressed)]} disabled={attempt?.can_reattempt === false} onPress={onReattempt}>
-                            <Ionicons name="refresh-outline" size={14} color="#2563EB" />
-                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#1F2937' }}>{attempt?.can_reattempt === false ? 'Max Attempts Used' : 'Retry Mock'}</Text>
+                          <Pressable style={({ pressed }) => [{ flex: 1, height: 36, borderRadius: 10, borderWidth: 1, borderColor: runnerAccentBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: runnerCardBackground, opacity: attempt?.can_reattempt === false ? 0.5 : 1 }, getButtonPressState(pressed)]} disabled={attempt?.can_reattempt === false} onPress={onReattempt}>
+                            <Ionicons name="refresh-outline" size={14} color={runnerAccentText} />
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: runnerPrimaryText }}>{attempt?.can_reattempt === false ? 'Max Attempts Used' : 'Retry Mock'}</Text>
                           </Pressable>
                         </View>
-                        <Pressable style={({ pressed }) => [{ marginTop: 8, height: 30, borderRadius: 10, borderWidth: 1, borderColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#FFFFFF' }, getButtonPressState(pressed)]} onPress={onClose}>
-                          <Text style={{ fontSize: 13, fontWeight: '700', color: '#1F2937' }}>Go to Tests</Text>
-                          <Ionicons name="chevron-forward" size={12} color="#2563EB" />
+                        <Pressable style={({ pressed }) => [{ marginTop: 8, height: 30, borderRadius: 10, borderWidth: 1, borderColor: runnerAccentBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: runnerCardBackground }, getButtonPressState(pressed)]} onPress={onClose}>
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: runnerPrimaryText }}>Go to Tests</Text>
+                          <Ionicons name="chevron-forward" size={12} color={runnerAccentText} />
                         </Pressable>
                       </View>
                     </ScrollView>
@@ -22383,7 +22971,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(2,6,23,0.54)',
   },
   communityComposerSheet: {
-    height: '92%',
+    maxHeight: '92%',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderWidth: 1,
@@ -24665,6 +25253,63 @@ const styles = StyleSheet.create({
     marginTop: 8,
     fontSize: 14,
     lineHeight: 20,
+  },
+  appPermissionsCard: {
+    borderRadius: 28,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 18,
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.18,
+    shadowRadius: 34,
+    elevation: 16,
+  },
+  appPermissionsIconWrap: {
+    width: 58,
+    height: 58,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPermissionsStatusList: {
+    marginTop: 18,
+    gap: 10,
+  },
+  appPermissionsStatusRow: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  appPermissionsStatusMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  appPermissionsStatusIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appPermissionsStatusLabel: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  appPermissionsStatusValue: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  appPermissionsFooterActions: {
+    marginTop: 14,
   },
   permissionPromptActions: {
     flexDirection: 'row',

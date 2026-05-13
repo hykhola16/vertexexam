@@ -56,6 +56,9 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'student_active_login_uuid',
+        'student_active_login_platform',
+        'student_active_login_at',
     ];
 
     /**
@@ -74,6 +77,7 @@ class User extends Authenticatable
             'premium_ends_at' => 'datetime',
             'last_seen_at' => 'datetime',
             'onboarding_completed_at' => 'datetime',
+            'student_active_login_at' => 'datetime',
             'vini_credits' => 'integer',
             'password' => 'hashed',
         ];

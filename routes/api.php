@@ -25,11 +25,15 @@ Route::post('/mobile/password/resend', [AuthController::class, 'resendPasswordRe
 Route::post('/mobile/password/verify', [AuthController::class, 'verifyPasswordResetOtp'])->middleware('throttle:10,1');
 Route::post('/mobile/password/reset', [AuthController::class, 'resetPasswordWithOtp'])->middleware('throttle:6,1');
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'single.student.session'])->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);
     Route::get('/mobile/google-play/catalog', [GooglePlayBillingController::class, 'catalog']);
     Route::post('/mobile/google-play/verify', [GooglePlayBillingController::class, 'verify'])->middleware('throttle:12,1');
+    Route::post('/mobile/google-play/finalize', [GooglePlayBillingController::class, 'finalize'])->middleware('throttle:20,1');
     Route::post('/mobile/google-play/sync', [GooglePlayBillingController::class, 'sync'])->middleware('throttle:12,1');
+    Route::post('/play-billing/verify', [GooglePlayBillingController::class, 'verify'])->middleware('throttle:12,1');
+    Route::post('/play-billing/finalize', [GooglePlayBillingController::class, 'finalize'])->middleware('throttle:20,1');
+    Route::post('/play-billing/sync', [GooglePlayBillingController::class, 'sync'])->middleware('throttle:12,1');
     Route::post('/generate-login-token', [UpgradeAccessController::class, 'store']);
     Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
     Route::get('/user/profile', [StudentApiController::class, 'profile']);

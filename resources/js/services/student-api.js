@@ -12,6 +12,44 @@ let bootstrapRequest = null;
 let bootstrapCache = null;
 let viniEcho = null;
 let viniEchoSignature = null;
+let authConflictInterceptorBound = false;
+
+function bindStudentAuthConflictInterceptor() {
+    if (authConflictInterceptorBound) {
+        return;
+    }
+
+    axios.interceptors.response.use(
+        (response) => response,
+        (error) => {
+            if (typeof window !== 'undefined' && error?.response?.status === 401) {
+                const redirectUrl = String(error?.response?.data?.redirect || '/login');
+                window.location.assign(redirectUrl);
+            }
+
+            return Promise.reject(error);
+        }
+    );
+
+    authConflictInterceptorBound = true;
+}
+
+bindStudentAuthConflictInterceptor();
+
+function isPrivateOrLocalHost(host = '') {
+    const normalized = String(host || '').trim().toLowerCase();
+
+    if (!normalized) {
+        return false;
+    }
+
+    return normalized === 'localhost'
+        || normalized === '127.0.0.1'
+        || normalized === '0.0.0.0'
+        || normalized.startsWith('10.')
+        || normalized.startsWith('192.168.')
+        || /^172\.(1[6-9]|2\d|3[0-1])\./.test(normalized);
+}
 
 function normalizeViniRealtimeConfig(config = {}) {
     if (!config?.enabled || !config?.key || !config?.host) {
@@ -25,15 +63,53 @@ function normalizeViniRealtimeConfig(config = {}) {
             ? 'mt1'
             : undefined;
 
+    const browserHost = typeof window !== 'undefined' ? String(window.location.hostname || '').trim() : '';
+    const browserProtocol = typeof window !== 'undefined' ? String(window.location.protocol || '').trim().replace(':', '') : '';
+    const browserPort = typeof window !== 'undefined'
+        ? Number(window.location.port || (window.location.protocol === 'https:' ? 443 : 80))
+        : null;
+    const configuredHost = String(config.host || '').trim();
+    const configuredScheme = String(config.scheme || (Boolean(config.force_tls) ? 'https' : 'http')).trim().toLowerCase() || 'https';
+    const configuredWsPort = Number(config.ws_port || config.wss_port || 6001);
+    const configuredWssPort = Number(config.wss_port || config.ws_port || 6001);
+    const isPrivateRealtimeTarget = isPrivateOrLocalHost(configuredHost);
+
+    if (
+        isPrivateRealtimeTarget
+        && browserPort !== null
+        && configuredWsPort !== browserPort
+        && configuredWssPort !== browserPort
+    ) {
+        return null;
+    }
+
+    const shouldPreferBrowserHost = browserHost
+        && configuredHost
+        && browserHost !== configuredHost
+        && isPrivateRealtimeTarget;
+    const resolvedHost = shouldPreferBrowserHost ? browserHost : configuredHost;
+    const resolvedScheme = browserProtocol === 'https'
+        ? 'https'
+        : configuredScheme;
+    const resolvedForceTls = resolvedScheme === 'https';
+    const defaultPort = resolvedScheme === 'https' ? 443 : 80;
+    const resolvedWsPort = shouldPreferBrowserHost && resolvedScheme === 'https'
+        ? defaultPort
+        : configuredWsPort;
+    const resolvedWssPort = shouldPreferBrowserHost && resolvedScheme === 'https'
+        ? defaultPort
+        : configuredWssPort;
+
     return {
         key: String(config.key),
-        host: String(config.host),
-        wsPort: Number(config.ws_port || config.wss_port || 6001),
-        wssPort: Number(config.wss_port || config.ws_port || 6001),
+        host: resolvedHost,
+        wsPort: resolvedWsPort,
+        wssPort: resolvedWssPort,
         cluster,
-        forceTLS: Boolean(config.force_tls),
+        forceTLS: resolvedForceTls,
         authEndpoint: String(config.auth_endpoint || '/broadcasting/auth'),
         broadcaster,
+        scheme: resolvedScheme,
     };
 }
 
@@ -388,6 +464,7 @@ export function subscribeToUserNotifications({ realtimeConfig, userId, onNotific
     }
 
     const channelName = `App.Models.User.${normalizedUserId}`;
+    const channel = echo.private(channelName);
     const handler = (payload = {}) => {
         const notification = payload?.notification || null;
         if (notification) {
@@ -395,10 +472,31 @@ export function subscribeToUserNotifications({ realtimeConfig, userId, onNotific
         }
     };
 
-    echo.private(channelName).listen('.notification.created', handler);
+    channel.listen('.notification.created', handler);
 
     return () => {
-        echo.leaveChannel(`private-${channelName}`);
+        channel.stopListening('.notification.created');
+    };
+}
+
+export function subscribeToStudentSessionUpdates({ realtimeConfig, userId, onSessionUpdate }) {
+    const echo = ensureViniEcho(realtimeConfig);
+    const normalizedUserId = String(userId || '').trim();
+
+    if (!echo || !normalizedUserId || typeof onSessionUpdate !== 'function') {
+        return () => {};
+    }
+
+    const channelName = `App.Models.User.${normalizedUserId}`;
+    const channel = echo.private(channelName);
+    const handler = (payload = {}) => {
+        onSessionUpdate(payload);
+    };
+
+    channel.listen('.student.session.updated', handler);
+
+    return () => {
+        channel.stopListening('.student.session.updated');
     };
 }
 

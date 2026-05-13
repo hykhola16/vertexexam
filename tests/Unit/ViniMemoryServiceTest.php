@@ -52,4 +52,17 @@ class ViniMemoryServiceTest extends TestCase
         $this->assertStringEndsWith('...[truncated]', $history[0]['user']);
         $this->assertStringEndsWith('...[truncated]', $history[0]['assistant']);
     }
+
+    public function test_it_resolves_follow_up_pronoun_using_previous_subject_context(): void
+    {
+        $service = app(ViniMemoryService::class);
+        $sessionId = 'follow-up-memory-session';
+
+        $service->addTurn($sessionId, 'mera weak subject maths hai', 'Math par zyada focus kariye.');
+
+        $resolved = $service->resolveFollowUpContext($sessionId, 'usko improve kaise karu');
+
+        $this->assertSame('maths improve kaise karu', $resolved['resolved_message']);
+        $this->assertStringContainsString('weak subject maths', (string) $resolved['memory_context']);
+    }
 }

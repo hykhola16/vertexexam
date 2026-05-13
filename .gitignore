@@ -29,3 +29,18 @@
 /tools/data.ms/
 /data.ms/
 /testing-audit
+/docs
+
+# Local QA artifacts and runtime probes
+/artifacts/app-guest.png
+/artifacts/landing-mobile-home*.png
+/artifacts/phase2-*.png
+/artifacts/phase2-*-output.json
+/artifacts/phase2-*-qa.mjs
+/artifacts/vini_*probe.php
+/artifacts/vini_batch_results.json
+/artifacts/vini_manual_qa.php
+/artifacts/vini_manual_qa*.json
+
+# Local temp/cache files
+/bootstrap/cache/*.tmp

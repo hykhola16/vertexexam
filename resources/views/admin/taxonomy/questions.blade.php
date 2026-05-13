@@ -78,9 +78,12 @@
 
             <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-300">
                 <p>Showing {{ $questions->firstItem() ?? 0 }}-{{ $questions->lastItem() ?? 0 }} of <span class="font-semibold text-white">{{ $questions->total() }}</span> questions.</p>
-                @if (!empty(array_filter($filters)))
-                    <p>Active filters/search are applied to this list.</p>
-                @endif
+                <div class="flex flex-wrap items-center gap-3">
+                    @if (!empty(array_filter($filters)))
+                        <p>Active filters/search are applied to this list.</p>
+                    @endif
+                    <a href="{{ route('admin.taxonomy.questions.export.excel', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Export Excel</a>
+                </div>
             </div>
 
             <div class="mt-5 overflow-x-auto">

@@ -3,9 +3,13 @@
 namespace App\Services;
 
 use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockQuestion;
 use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -16,13 +20,29 @@ class TaxonomyBulkQuestionImportService
 {
     /**
      * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    public function preview(string $jsonPayload, array $options = []): array
+    {
+        return $this->previewRows($this->decodeJsonRows($jsonPayload), $options);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    public function previewCsv(string $csvPayload, array $options = []): array
+    {
+        return $this->previewRows($this->decodeCsvRows($csvPayload), $options);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
      * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null}
      */
     public function import(string $jsonPayload, array $options = []): array
     {
-        $decoded = $this->decodeJsonRows($jsonPayload);
-
-        return $this->importRows($decoded, $options);
+        return $this->commitPreview($this->preview($jsonPayload, $options), $options);
     }
 
     /**
@@ -31,154 +51,219 @@ class TaxonomyBulkQuestionImportService
      */
     public function importCsv(string $csvPayload, array $options = []): array
     {
-        $decoded = $this->decodeCsvRows($csvPayload);
-
-        return $this->importRows($decoded, $options);
+        return $this->commitPreview($this->previewCsv($csvPayload, $options), $options);
     }
 
     /**
      * @param  array<int, mixed>  $decoded
      * @param  array<string, mixed>  $options
-     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null}
+     * @return array<string, mixed>
      */
-    protected function importRows(array $decoded, array $options = []): array
+    public function previewRows(array $decoded, array $options = []): array
     {
         if ($decoded === []) {
             throw ValidationException::withMessages([
-                'json_payload' => 'Add at least one question object before importing.',
+                'json_payload' => 'Add at least one question object before previewing the import.',
             ]);
         }
 
-        $normalizedRows = [];
-        $categorySlugs = [];
+        $options = $this->normalizeOptions($options);
+        $rows = [];
 
         foreach ($decoded as $index => $row) {
-            if (! is_array($row)) {
-                throw ValidationException::withMessages([
-                    'json_payload' => 'Each bulk question entry must be a JSON object.',
-                ]);
-            }
+            $rows[] = $this->normalizePreviewRow($row, $index + 1);
+        }
 
-            $validator = Validator::make($row, [
-                'question_uid' => ['nullable', 'string', 'max:255'],
-                'question_text_en' => ['nullable', 'string'],
-                'question_text_hi' => ['nullable', 'string'],
-                'option_a_en' => ['nullable', 'string'],
-                'option_b_en' => ['nullable', 'string'],
-                'option_c_en' => ['nullable', 'string'],
-                'option_d_en' => ['nullable', 'string'],
-                'option_a_hi' => ['nullable', 'string'],
-                'option_b_hi' => ['nullable', 'string'],
-                'option_c_hi' => ['nullable', 'string'],
-                'option_d_hi' => ['nullable', 'string'],
-                'correct_option' => ['required', 'string'],
-                'explanation_en' => ['nullable', 'string'],
-                'explanation_hi' => ['nullable', 'string'],
-                'category_slug' => ['required', 'string'],
-                'difficulty' => ['required', 'string'],
-                'source' => ['required', 'string'],
-                'tag' => ['nullable', 'string'],
-                'is_active' => ['required'],
-            ]);
+        $rowCollection = collect($rows);
+        $questionUids = $rowCollection
+            ->pluck('normalized.question_uid')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
 
-            if ($validator->fails()) {
-                $messages = [];
+        $existingUidMap = TaxonomyQuestion::query()
+            ->when($questionUids !== [], fn ($query) => $query->whereIn('question_uid', $questionUids))
+            ->get(['id', 'question_uid'])
+            ->keyBy('question_uid');
 
-                foreach ($validator->errors()->all() as $message) {
-                    $messages["json_payload"][] = 'Question '.($index + 1).': '.$message;
+        $rows = array_map(function (array $row) use ($existingUidMap) {
+            return $this->hydrateTaxonomyContext($row, $existingUidMap);
+        }, $rows);
+
+        $existingCategoryIds = collect($rows)
+            ->pluck('matched_ids.category_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $existingQuestionsByCategory = TaxonomyQuestion::query()
+            ->when(
+                $existingCategoryIds !== [],
+                fn ($query) => $query->whereIn('taxonomy_category_topic_id', $existingCategoryIds),
+                fn ($query) => $query->whereRaw('1 = 0')
+            )
+            ->get(['id', 'taxonomy_category_topic_id', 'question_uid', 'question_text', 'payload'])
+            ->groupBy('taxonomy_category_topic_id');
+
+        $fingerprints = [];
+
+        foreach ($rows as $index => $row) {
+            if ($row['errors'] === []) {
+                $normalized = $row['normalized'];
+
+                if ($normalized['question_uid'] && $existingUidMap->has($normalized['question_uid'])) {
+                    $rows[$index]['status'] = 'duplicate';
+                    $rows[$index]['duplicate_reason'] = 'question_uid already exists in the taxonomy bank.';
+                } else {
+                    $batchFingerprint = $this->duplicateFingerprint($row);
+
+                    if ($batchFingerprint !== null) {
+                        if (isset($fingerprints[$batchFingerprint])) {
+                            $rows[$index]['status'] = 'duplicate';
+                            $rows[$index]['duplicate_reason'] = 'Same question already exists in this upload preview.';
+                        } else {
+                            $fingerprints[$batchFingerprint] = true;
+                        }
+                    }
                 }
 
-                throw ValidationException::withMessages($messages);
+                if (
+                    $rows[$index]['status'] === 'ready'
+                    && $this->matchesExistingQuestion($row, $existingQuestionsByCategory->get($row['matched_ids']['category_id'] ?? 0, collect()))
+                ) {
+                    $rows[$index]['status'] = 'duplicate';
+                    $rows[$index]['duplicate_reason'] = 'Same question already exists in this category.';
+                }
             }
 
-            $normalized = $validator->validated();
-            $normalized['question_uid'] = $this->normalizeOptionalString($normalized['question_uid'] ?? null);
-            $normalized['category_slug'] = trim((string) $normalized['category_slug']);
-            $normalized['difficulty'] = strtolower(trim((string) $normalized['difficulty']));
-            $normalized['correct_option'] = strtoupper(trim((string) $normalized['correct_option']));
-            $normalized['source'] = trim((string) $normalized['source']);
-            $normalized['tag'] = trim((string) ($normalized['tag'] ?? ''));
-            $normalized['is_active'] = $this->normalizeBoolean($normalized['is_active'], $index + 1);
-            $normalized = $this->normalizeLocalizedFields($normalized);
-
-            $normalizedRows[] = $normalized;
-            $categorySlugs[] = $normalized['category_slug'];
+            if ($rows[$index]['errors'] !== []) {
+                $rows[$index]['status'] = 'error';
+            }
         }
 
-        $slugMap = TaxonomyCategoryTopic::query()
-            ->with('masterTopic.subject.exam')
-            ->whereIn('slug', array_values(array_unique($categorySlugs)))
-            ->get()
-            ->keyBy('slug');
+        $globalErrors = $this->validatePyqPreview($rows, $options);
+        $summary = $this->buildSummary($rows);
 
-        $missingSlugs = array_values(array_diff(array_values(array_unique($categorySlugs)), $slugMap->keys()->all()));
+        return [
+            'rows' => array_values($rows),
+            'raw_rows' => array_values(array_map(fn (array $row) => $row['form'], $rows)),
+            'summary' => $summary,
+            'global_errors' => $globalErrors,
+            'options' => $options,
+            'can_commit' => $summary['ready'] > 0 && $globalErrors === [],
+        ];
+    }
 
-        if ($missingSlugs !== []) {
+    /**
+     * @param  array<string, mixed>  $preview
+     * @param  array<string, mixed>  $fallbackOptions
+     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null, skipped:int, errors:int}
+     */
+    public function commitPreview(array $preview, array $fallbackOptions = []): array
+    {
+        $options = $this->normalizeOptions($preview['options'] ?? $fallbackOptions);
+        $rows = collect($preview['rows'] ?? [])
+            ->filter(fn ($row) => is_array($row) && ($row['status'] ?? null) === 'ready')
+            ->values();
+
+        if ($rows->isEmpty()) {
             throw ValidationException::withMessages([
-                'json_payload' => [
-                    'These category slugs do not exist in Taxonomy V2: '.implode(', ', $missingSlugs),
-                ],
+                'json_payload' => 'There are no valid preview rows ready to import.',
             ]);
         }
 
-        if (($options['create_pyq_mock'] ?? false) === true) {
-            $this->validatePyqImportContext($normalizedRows, $slugMap, $options);
+        if (($preview['global_errors'] ?? []) !== []) {
+            throw ValidationException::withMessages([
+                'json_payload' => $preview['global_errors'],
+            ]);
         }
 
-        [$questionIds, $mockId] = DB::transaction(function () use ($normalizedRows, $slugMap, $options): array {
-            $ids = [];
+        $result = DB::transaction(function () use ($rows, $options): array {
+            $questionIds = [];
+            $categorySlugs = [];
+            $importedRows = [];
+            $createdCounts = [
+                'exams' => 0,
+                'subjects' => 0,
+                'master_topics' => 0,
+                'category_topics' => 0,
+            ];
+            $skipped = 0;
 
-            foreach ($normalizedRows as $row) {
-                $category = $slugMap->get($row['category_slug']);
+            foreach ($rows as $row) {
+                $normalized = $row['normalized'];
+                $context = $this->resolveOrCreateTaxonomyContext($normalized, $createdCounts);
+                $category = $context['category'];
+
+                if ($this->questionExistsAtCommit($normalized, $category)) {
+                    $skipped++;
+
+                    continue;
+                }
 
                 $question = TaxonomyQuestion::query()->create([
                     'taxonomy_category_topic_id' => $category->id,
-                    'question_uid' => $row['question_uid'],
-                    'question_text' => $this->resolveQuestionText($row),
-                    'language' => $this->resolveStoredLanguage($row),
-                    'difficulty' => $row['difficulty'],
-                    'source_name' => $row['source'],
+                    'question_uid' => $normalized['question_uid'],
+                    'question_text' => $this->resolveQuestionText($normalized),
+                    'language' => $this->resolveStoredLanguage($normalized),
+                    'difficulty' => $normalized['difficulty'],
+                    'source_name' => $normalized['source'],
                     'payload' => [
-                        'question_text_en' => $row['question_text_en'],
-                        'question_text_hi' => $row['question_text_hi'],
-                        'option_a_en' => $row['option_a_en'],
-                        'option_b_en' => $row['option_b_en'],
-                        'option_c_en' => $row['option_c_en'],
-                        'option_d_en' => $row['option_d_en'],
-                        'option_a_hi' => $row['option_a_hi'],
-                        'option_b_hi' => $row['option_b_hi'],
-                        'option_c_hi' => $row['option_c_hi'],
-                        'option_d_hi' => $row['option_d_hi'],
-                        'correct_option' => $row['correct_option'],
-                        'explanation_en' => $row['explanation_en'],
-                        'explanation_hi' => $row['explanation_hi'],
-                        'category_slug' => $row['category_slug'],
-                        'difficulty' => $row['difficulty'],
-                        'source' => $row['source'],
-                        'tag' => $row['tag'],
-                        'is_active' => $row['is_active'],
+                        'question_text_en' => $normalized['question_text_en'],
+                        'question_text_hi' => $normalized['question_text_hi'],
+                        'option_a_en' => $normalized['option_a_en'],
+                        'option_b_en' => $normalized['option_b_en'],
+                        'option_c_en' => $normalized['option_c_en'],
+                        'option_d_en' => $normalized['option_d_en'],
+                        'option_a_hi' => $normalized['option_a_hi'],
+                        'option_b_hi' => $normalized['option_b_hi'],
+                        'option_c_hi' => $normalized['option_c_hi'],
+                        'option_d_hi' => $normalized['option_d_hi'],
+                        'correct_option' => $normalized['correct_option'],
+                        'explanation_en' => $normalized['explanation_en'],
+                        'explanation_hi' => $normalized['explanation_hi'],
+                        'exam' => $context['exam']->name,
+                        'subject' => $context['subject']->name,
+                        'master_topic' => $context['master_topic']->name,
+                        'category_topic' => $context['category']->name,
+                        'category_slug' => $context['category']->slug,
+                        'difficulty' => $normalized['difficulty'],
+                        'source' => $normalized['source'],
+                        'tag' => $normalized['tag'],
+                        'is_active' => $normalized['is_active'],
                     ],
-                    'is_active' => $row['is_active'],
+                    'is_active' => $normalized['is_active'],
                 ]);
 
-                $ids[] = $question->id;
+                $questionIds[] = $question->id;
+                $categorySlugs[] = $category->slug;
+                $importedRows[] = [
+                    'normalized' => $normalized,
+                    'category' => $category,
+                    'question_id' => $question->id,
+                ];
             }
 
             $mockId = null;
 
-            if (($options['create_pyq_mock'] ?? false) === true) {
-                $mockId = $this->createPyqMock($normalizedRows, $slugMap, $ids, $options);
+            if (($options['create_pyq_mock'] ?? false) === true && $questionIds !== []) {
+                $mockId = $this->createPyqMock($importedRows, $options);
             }
 
-            return [$ids, $mockId];
+            return [
+                'imported' => count($questionIds),
+                'category_slugs' => array_values(array_unique($categorySlugs)),
+                'question_ids' => $questionIds,
+                'mock_id' => $mockId,
+                'skipped' => $skipped,
+                'errors' => 0,
+                'created_counts' => $createdCounts,
+            ];
         });
 
-        return [
-            'imported' => count($questionIds),
-            'category_slugs' => array_values(array_unique($categorySlugs)),
-            'question_ids' => $questionIds,
-            'mock_id' => $mockId,
-        ];
+        return $result;
     }
 
     /**
@@ -214,7 +299,7 @@ class TaxonomyBulkQuestionImportService
 
         if ($lines === []) {
             throw ValidationException::withMessages([
-                'json_payload' => 'The CSV file is empty. Add at least one question row before importing.',
+                'json_payload' => 'The CSV file is empty. Add at least one question row before previewing.',
             ]);
         }
 
@@ -227,7 +312,30 @@ class TaxonomyBulkQuestionImportService
             ]);
         }
 
-        $requiredHeaders = ['correct_option', 'category_slug', 'difficulty', 'source', 'is_active'];
+        $requiredHeaders = [
+            'exam',
+            'subject',
+            'master_topic',
+            'category_topic',
+            'question_text_en',
+            'question_text_hi',
+            'option_a_en',
+            'option_b_en',
+            'option_c_en',
+            'option_d_en',
+            'option_a_hi',
+            'option_b_hi',
+            'option_c_hi',
+            'option_d_hi',
+            'correct_option',
+            'explanation_en',
+            'explanation_hi',
+            'difficulty',
+            'source',
+            'tag',
+            'is_active',
+        ];
+
         $missingHeaders = array_values(array_diff($requiredHeaders, $headers));
 
         if ($missingHeaders !== []) {
@@ -264,6 +372,693 @@ class TaxonomyBulkQuestionImportService
         return $rows;
     }
 
+    /**
+     * @param  mixed  $row
+     * @return array<string, mixed>
+     */
+    protected function normalizePreviewRow(mixed $row, int $rowNumber): array
+    {
+        $errors = [];
+
+        if (! is_array($row)) {
+            return [
+                'row_number' => $rowNumber,
+                'status' => 'error',
+                'status_label' => 'Error',
+                'errors' => ['Each question row must be a JSON object.'],
+                'duplicate_reason' => null,
+                'language_rule' => 'unknown',
+                'language_label' => 'Unknown',
+                'display_question' => 'Invalid row',
+                'taxonomy_path' => ['exam' => null, 'subject' => null, 'master_topic' => null, 'category_topic' => null],
+                'will_create' => ['exam' => false, 'subject' => false, 'master_topic' => false, 'category_topic' => false],
+                'matched_ids' => [],
+                'normalized' => [],
+                'form' => [],
+            ];
+        }
+
+        $input = $this->normalizeInputRowKeys($row);
+        $validator = Validator::make($input, [
+            'question_uid' => ['nullable', 'string', 'max:255'],
+            'exam' => ['nullable', 'string', 'max:255'],
+            'exam_slug' => ['nullable', 'string', 'max:255'],
+            'subject' => ['nullable', 'string', 'max:255'],
+            'subject_slug' => ['nullable', 'string', 'max:255'],
+            'master_topic' => ['nullable', 'string', 'max:255'],
+            'master_topic_slug' => ['nullable', 'string', 'max:255'],
+            'category_topic' => ['nullable', 'string', 'max:255'],
+            'category_slug' => ['nullable', 'string', 'max:255'],
+            'question_text_en' => ['nullable', 'string'],
+            'question_text_hi' => ['nullable', 'string'],
+            'option_a_en' => ['nullable', 'string'],
+            'option_b_en' => ['nullable', 'string'],
+            'option_c_en' => ['nullable', 'string'],
+            'option_d_en' => ['nullable', 'string'],
+            'option_a_hi' => ['nullable', 'string'],
+            'option_b_hi' => ['nullable', 'string'],
+            'option_c_hi' => ['nullable', 'string'],
+            'option_d_hi' => ['nullable', 'string'],
+            'correct_option' => ['nullable', 'string'],
+            'explanation_en' => ['nullable', 'string'],
+            'explanation_hi' => ['nullable', 'string'],
+            'difficulty' => ['nullable', 'string', 'max:40'],
+            'source' => ['nullable', 'string', 'max:255'],
+            'tag' => ['nullable', 'string', 'max:255'],
+            'is_active' => ['required'],
+        ]);
+
+        if ($validator->fails()) {
+            $errors = array_merge($errors, $validator->errors()->all());
+        }
+
+        $normalized = $validator->validated();
+        $normalized = $this->normalizeLocalizedFields($normalized);
+
+        foreach ([
+            'question_uid',
+            'exam',
+            'exam_slug',
+            'subject',
+            'subject_slug',
+            'master_topic',
+            'master_topic_slug',
+            'category_topic',
+            'category_slug',
+            'source',
+            'tag',
+        ] as $field) {
+            $normalized[$field] = $this->normalizeOptionalString($normalized[$field] ?? null);
+        }
+
+        $normalized['difficulty'] = $this->normalizeOptionalString($normalized['difficulty'] ?? null);
+        $normalized['correct_option'] = $this->normalizeOptionalString($normalized['correct_option'] ?? null);
+
+        if (! $this->hasLegacyCategoryOnlyShape($normalized)) {
+            foreach (['exam', 'subject', 'master_topic', 'category_topic'] as $field) {
+                if (! filled($normalized[$field] ?? null)) {
+                    $errors[] = str_replace('_', ' ', $field).' is required.';
+                }
+            }
+        }
+
+        if (! filled($normalized['correct_option'] ?? null)) {
+            $errors[] = 'correct_option is required.';
+        } else {
+            $normalized['correct_option'] = strtoupper((string) $normalized['correct_option']);
+
+            if (! in_array($normalized['correct_option'], ['A', 'B', 'C', 'D'], true)) {
+                $errors[] = 'correct_option must be one of A, B, C, or D.';
+            }
+        }
+
+        if (! filled($normalized['difficulty'] ?? null)) {
+            $errors[] = 'difficulty is required.';
+        } else {
+            $normalized['difficulty'] = Str::lower((string) $normalized['difficulty']);
+
+            if (! in_array($normalized['difficulty'], ['easy', 'medium', 'hard'], true)) {
+                $errors[] = 'difficulty must be easy, medium, or hard.';
+            }
+        }
+
+        if (! filled($normalized['source'] ?? null)) {
+            $errors[] = 'source is required.';
+        }
+
+        try {
+            $normalized['is_active'] = $this->normalizeBoolean($input['is_active'] ?? null, $rowNumber);
+        } catch (ValidationException $exception) {
+            $errors = array_merge($errors, (array) $exception->errors()['json_payload']);
+            $normalized['is_active'] = true;
+        }
+
+        $languageRule = $this->resolveLanguageRule($normalized['subject'] ?? null, $normalized['subject_slug'] ?? null);
+        $errors = array_merge($errors, $this->validateLanguageFields($normalized, $languageRule));
+
+        $form = $this->prepareFormRow($normalized, $input);
+
+        return [
+            'row_number' => $rowNumber,
+            'status' => $errors === [] ? 'ready' : 'error',
+            'status_label' => $errors === [] ? 'Ready' : 'Error',
+            'errors' => array_values(array_unique($errors)),
+            'duplicate_reason' => null,
+            'language_rule' => $languageRule,
+            'language_label' => $this->languageRuleLabel($languageRule),
+            'display_question' => $normalized['question_text_en'] ?? $normalized['question_text_hi'] ?? 'Untitled question',
+            'taxonomy_path' => [
+                'exam' => $normalized['exam'] ?? null,
+                'subject' => $normalized['subject'] ?? null,
+                'master_topic' => $normalized['master_topic'] ?? null,
+                'category_topic' => $normalized['category_topic'] ?? null,
+            ],
+            'will_create' => ['exam' => false, 'subject' => false, 'master_topic' => false, 'category_topic' => false],
+            'matched_ids' => [],
+            'normalized' => $normalized,
+            'form' => $form,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @param  \Illuminate\Support\Collection<string, TaxonomyQuestion>  $existingUidMap
+     * @return array<string, mixed>
+     */
+    protected function hydrateTaxonomyContext(array $row, Collection $existingUidMap): array
+    {
+        if ($row['errors'] !== []) {
+            return $row;
+        }
+
+        $normalized = $row['normalized'];
+        $taxonomy = $this->matchTaxonomyPath($normalized);
+        $row['errors'] = array_values(array_unique(array_merge($row['errors'], $taxonomy['errors'])));
+        $row['taxonomy_path'] = $taxonomy['path'];
+        $row['will_create'] = $taxonomy['will_create'];
+        $row['matched_ids'] = $taxonomy['matched_ids'];
+        $row['display_question'] = $normalized['question_text_en'] ?? $normalized['question_text_hi'] ?? 'Untitled question';
+
+        if ($normalized['question_uid'] && $existingUidMap->has($normalized['question_uid'])) {
+            $row['matched_ids']['existing_question_id'] = $existingUidMap->get($normalized['question_uid'])?->id;
+        }
+
+        return $row;
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     * @return array<string, mixed>
+     */
+    protected function matchTaxonomyPath(array $normalized): array
+    {
+        $errors = [];
+        $willCreate = [
+            'exam' => false,
+            'subject' => false,
+            'master_topic' => false,
+            'category_topic' => false,
+        ];
+        $matchedIds = [
+            'exam_id' => null,
+            'subject_id' => null,
+            'master_topic_id' => null,
+            'category_id' => null,
+        ];
+
+        $category = null;
+        if (filled($normalized['category_slug'] ?? null)) {
+            $category = TaxonomyCategoryTopic::query()
+                ->with('masterTopic.subject.exam')
+                ->where('slug', (string) $normalized['category_slug'])
+                ->first();
+        }
+
+        if ($category) {
+            $masterTopic = $category->masterTopic;
+            $subject = $masterTopic?->subject;
+            $exam = $subject?->exam;
+
+            $errors = array_merge($errors, $this->ensurePathMatchesExisting($normalized, $exam, $subject, $masterTopic, $category));
+
+            return [
+                'errors' => $errors,
+                'will_create' => $willCreate,
+                'matched_ids' => [
+                    'exam_id' => $exam?->id,
+                    'subject_id' => $subject?->id,
+                    'master_topic_id' => $masterTopic?->id,
+                    'category_id' => $category->id,
+                ],
+                'path' => [
+                    'exam' => $exam?->name,
+                    'subject' => $subject?->name,
+                    'master_topic' => $masterTopic?->name,
+                    'category_topic' => $category->name,
+                ],
+            ];
+        }
+
+        if ($this->hasLegacyCategoryOnlyShape($normalized)) {
+            return [
+                'errors' => ['category_slug does not exist. Provide exam, subject, master_topic, and category_topic to create a new taxonomy path.'],
+                'will_create' => $willCreate,
+                'matched_ids' => $matchedIds,
+                'path' => [
+                    'exam' => $normalized['exam'] ?? null,
+                    'subject' => $normalized['subject'] ?? null,
+                    'master_topic' => $normalized['master_topic'] ?? null,
+                    'category_topic' => $normalized['category_topic'] ?? null,
+                ],
+            ];
+        }
+
+        $exam = $this->findExam($normalized['exam'] ?? null, $normalized['exam_slug'] ?? null);
+        if (! $exam) {
+            $willCreate['exam'] = true;
+        } else {
+            $matchedIds['exam_id'] = $exam->id;
+        }
+
+        $subject = $exam ? $this->findSubject($exam->id, $normalized['subject'] ?? null, $normalized['subject_slug'] ?? null) : null;
+        if (! $subject) {
+            $willCreate['subject'] = true;
+        } else {
+            $matchedIds['subject_id'] = $subject->id;
+        }
+
+        $masterTopic = $subject ? $this->findMasterTopic($subject->id, $normalized['master_topic'] ?? null, $normalized['master_topic_slug'] ?? null) : null;
+        if (! $masterTopic) {
+            $willCreate['master_topic'] = true;
+        } else {
+            $matchedIds['master_topic_id'] = $masterTopic->id;
+        }
+
+        $category = $masterTopic ? $this->findCategoryTopic($masterTopic->id, $normalized['category_topic'] ?? null, $normalized['category_slug'] ?? null) : null;
+        if (! $category) {
+            $willCreate['category_topic'] = true;
+        } else {
+            $matchedIds['category_id'] = $category->id;
+        }
+
+        return [
+            'errors' => $errors,
+            'will_create' => $willCreate,
+            'matched_ids' => $matchedIds,
+            'path' => [
+                'exam' => $exam?->name ?? $normalized['exam'],
+                'subject' => $subject?->name ?? $normalized['subject'],
+                'master_topic' => $masterTopic?->name ?? $normalized['master_topic'],
+                'category_topic' => $category?->name ?? $normalized['category_topic'],
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     * @return array<int, string>
+     */
+    protected function validateLanguageFields(array $normalized, string $languageRule): array
+    {
+        $errors = [];
+        $englishFields = [
+            'question_text_en' => 'question_text_en',
+            'option_a_en' => 'option_a_en',
+            'option_b_en' => 'option_b_en',
+            'option_c_en' => 'option_c_en',
+            'option_d_en' => 'option_d_en',
+            'explanation_en' => 'explanation_en',
+        ];
+        $hindiFields = [
+            'question_text_hi' => 'question_text_hi',
+            'option_a_hi' => 'option_a_hi',
+            'option_b_hi' => 'option_b_hi',
+            'option_c_hi' => 'option_c_hi',
+            'option_d_hi' => 'option_d_hi',
+            'explanation_hi' => 'explanation_hi',
+        ];
+
+        if ($languageRule === 'english_only') {
+            foreach ($englishFields as $field => $label) {
+                if (! filled($normalized[$field] ?? null)) {
+                    $errors[] = $label.' is required for English subject uploads.';
+                }
+            }
+
+            $filledHindi = array_keys(array_filter($hindiFields, fn ($label, $field) => filled($normalized[$field] ?? null), ARRAY_FILTER_USE_BOTH));
+            if ($filledHindi !== []) {
+                $errors[] = 'English subject accepts only English content. Remove Hindi fields: '.implode(', ', $filledHindi).'.';
+            }
+        } elseif ($languageRule === 'hindi_only') {
+            foreach ($hindiFields as $field => $label) {
+                if (! filled($normalized[$field] ?? null)) {
+                    $errors[] = $label.' is required for Hindi subject uploads.';
+                }
+            }
+
+            $filledEnglish = array_keys(array_filter($englishFields, fn ($label, $field) => filled($normalized[$field] ?? null), ARRAY_FILTER_USE_BOTH));
+            if ($filledEnglish !== []) {
+                $errors[] = 'Hindi subject accepts only Hindi content. Remove English fields: '.implode(', ', $filledEnglish).'.';
+            }
+        } else {
+            foreach ($englishFields + $hindiFields as $field => $label) {
+                if (! filled($normalized[$field] ?? null)) {
+                    $errors[] = $label.' is required for bilingual subject uploads.';
+                }
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  array<string, mixed>  $options
+     * @return array<int, string>
+     */
+    protected function validatePyqPreview(array $rows, array $options): array
+    {
+        if (($options['create_pyq_mock'] ?? false) !== true) {
+            return [];
+        }
+
+        $errors = [];
+        $readyRows = collect($rows)->where('status', 'ready')->values();
+
+        if ($readyRows->isEmpty()) {
+            $errors[] = 'PYQ auto mock needs at least one valid question row ready to import.';
+
+            return $errors;
+        }
+
+        $missingUidRows = $readyRows
+            ->filter(fn ($row) => ! filled($row['normalized']['question_uid'] ?? null))
+            ->pluck('row_number')
+            ->all();
+
+        if ($missingUidRows !== []) {
+            $errors[] = 'PYQ auto mock requires question_uid on every valid row. Missing rows: '.implode(', ', $missingUidRows).'.';
+        }
+
+        $examIds = $readyRows
+            ->pluck('matched_ids.exam_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $examNames = $readyRows
+            ->pluck('taxonomy_path.exam')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (count($examNames) !== 1 || count($examIds) > 1) {
+            $errors[] = 'PYQ auto mock can only be created when all valid rows belong to exactly one exam.';
+        }
+
+        return $errors;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array{total:int, ready:int, duplicates:int, errors:int}
+     */
+    protected function buildSummary(array $rows): array
+    {
+        return [
+            'total' => count($rows),
+            'ready' => collect($rows)->where('status', 'ready')->count(),
+            'duplicates' => collect($rows)->where('status', 'duplicate')->count(),
+            'errors' => collect($rows)->where('status', 'error')->count(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    protected function duplicateFingerprint(array $row): ?string
+    {
+        $normalized = $row['normalized'];
+        $path = [
+            $row['taxonomy_path']['exam'] ?? $normalized['exam'] ?? '',
+            $row['taxonomy_path']['subject'] ?? $normalized['subject'] ?? '',
+            $row['taxonomy_path']['master_topic'] ?? $normalized['master_topic'] ?? '',
+            $row['taxonomy_path']['category_topic'] ?? $normalized['category_topic'] ?? '',
+        ];
+        $content = [
+            $normalized['question_text_en'] ?? '',
+            $normalized['question_text_hi'] ?? '',
+            $normalized['correct_option'] ?? '',
+        ];
+
+        if (! filled(implode('', $content))) {
+            return null;
+        }
+
+        return implode('|', array_map(fn ($value) => $this->fingerprintValue($value), array_merge($path, $content)));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @param  \Illuminate\Support\Collection<int, TaxonomyQuestion>  $existingQuestions
+     */
+    protected function matchesExistingQuestion(array $row, Collection $existingQuestions): bool
+    {
+        $normalized = $row['normalized'];
+
+        return $existingQuestions->contains(function (TaxonomyQuestion $question) use ($normalized) {
+            if (filled($normalized['question_uid'] ?? null) && $question->question_uid === $normalized['question_uid']) {
+                return true;
+            }
+
+            $payload = (array) ($question->payload ?? []);
+
+            return $this->fingerprintValue($payload['question_text_en'] ?? $question->question_text) === $this->fingerprintValue($normalized['question_text_en'] ?? '')
+                && $this->fingerprintValue($payload['question_text_hi'] ?? '') === $this->fingerprintValue($normalized['question_text_hi'] ?? '');
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     */
+    protected function questionExistsAtCommit(array $normalized, TaxonomyCategoryTopic $category): bool
+    {
+        if (filled($normalized['question_uid'] ?? null)) {
+            $existsByUid = TaxonomyQuestion::query()
+                ->where('question_uid', $normalized['question_uid'])
+                ->exists();
+
+            if ($existsByUid) {
+                return true;
+            }
+        }
+
+        return TaxonomyQuestion::query()
+            ->where('taxonomy_category_topic_id', $category->id)
+            ->get(['id', 'question_text', 'payload'])
+            ->contains(function (TaxonomyQuestion $question) use ($normalized) {
+                $payload = (array) ($question->payload ?? []);
+
+                return $this->fingerprintValue($payload['question_text_en'] ?? $question->question_text) === $this->fingerprintValue($normalized['question_text_en'] ?? '')
+                    && $this->fingerprintValue($payload['question_text_hi'] ?? '') === $this->fingerprintValue($normalized['question_text_hi'] ?? '');
+            });
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     * @param  array<string, int>  $createdCounts
+     * @return array{exam:TaxonomyExam,subject:TaxonomySubject,master_topic:TaxonomyMasterTopic,category:TaxonomyCategoryTopic}
+     */
+    protected function resolveOrCreateTaxonomyContext(array $normalized, array &$createdCounts): array
+    {
+        $exam = $this->findExam($normalized['exam'] ?? null, $normalized['exam_slug'] ?? null);
+
+        if (! $exam) {
+            $exam = TaxonomyExam::query()->create([
+                'name' => (string) $normalized['exam'],
+                'slug' => $this->uniqueSlug(TaxonomyExam::class, $normalized['exam_slug'] ?: $normalized['exam']),
+                'description' => null,
+                'is_active' => true,
+            ]);
+            $createdCounts['exams']++;
+        }
+
+        $subject = $this->findSubject($exam->id, $normalized['subject'] ?? null, $normalized['subject_slug'] ?? null);
+
+        if (! $subject) {
+            $subject = TaxonomySubject::query()->create([
+                'taxonomy_exam_id' => $exam->id,
+                'name' => (string) $normalized['subject'],
+                'slug' => $this->uniqueScopedSlug(
+                    TaxonomySubject::class,
+                    ['taxonomy_exam_id' => $exam->id],
+                    $normalized['subject_slug'] ?: $normalized['subject']
+                ),
+                'description' => null,
+                'is_active' => true,
+            ]);
+            $createdCounts['subjects']++;
+        }
+
+        $masterTopic = $this->findMasterTopic($subject->id, $normalized['master_topic'] ?? null, $normalized['master_topic_slug'] ?? null);
+
+        if (! $masterTopic) {
+            $masterTopic = TaxonomyMasterTopic::query()->create([
+                'taxonomy_subject_id' => $subject->id,
+                'name' => (string) $normalized['master_topic'],
+                'slug' => $this->uniqueScopedSlug(
+                    TaxonomyMasterTopic::class,
+                    ['taxonomy_subject_id' => $subject->id],
+                    $normalized['master_topic_slug'] ?: $normalized['master_topic']
+                ),
+                'description' => null,
+                'sort_order' => 1,
+                'is_active' => true,
+            ]);
+            $createdCounts['master_topics']++;
+        }
+
+        $category = $this->findCategoryTopic($masterTopic->id, $normalized['category_topic'] ?? null, $normalized['category_slug'] ?? null);
+
+        if (! $category) {
+            $category = TaxonomyCategoryTopic::query()->create([
+                'taxonomy_master_topic_id' => $masterTopic->id,
+                'name' => (string) $normalized['category_topic'],
+                'slug' => $this->uniqueSlug(TaxonomyCategoryTopic::class, $normalized['category_slug'] ?: $normalized['category_topic']),
+                'description' => null,
+                'pattern_description' => null,
+                'sort_order' => 1,
+                'is_uc' => false,
+                'is_active' => true,
+            ]);
+            $createdCounts['category_topics']++;
+        }
+
+        return [
+            'exam' => $exam,
+            'subject' => $subject,
+            'master_topic' => $masterTopic,
+            'category' => $category,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $importedRows
+     */
+    protected function createPyqMock(array $importedRows, array $options): int
+    {
+        $firstCategory = $importedRows[0]['category'];
+        $exam = $firstCategory->masterTopic?->subject?->exam;
+        $markPerQuestion = (float) ($options['mark_per_question'] ?? 1);
+        $negativeMarkEnabled = (bool) ($options['negative_mark_enabled'] ?? false);
+        $negativeMark = $negativeMarkEnabled ? (float) ($options['negative_mark'] ?? 0) : 0.0;
+        $unselectedPenalty = (float) ($options['unselected_penalty'] ?? 0);
+        $comment = $this->normalizeOptionalString($options['comment'] ?? null);
+
+        $mock = TaxonomyMock::query()->create([
+            'taxonomy_exam_id' => $exam?->id,
+            'name' => (string) ($options['mock_title'] ?? 'PYQ Mock'),
+            'slug' => $this->uniqueMockSlug((string) ($options['mock_title'] ?? 'pyq-mock')),
+            'mock_type' => 'pyq',
+            'total_questions' => count($importedRows),
+            'duration_minutes' => (int) ($options['duration_minutes'] ?? 60),
+            'order_mode' => 'fixed',
+            'comment' => $comment,
+            'builder_payload' => [
+                'import_mode' => 'pyq',
+                'question_ids' => array_values(array_map(fn ($row) => $row['question_id'], $importedRows)),
+            ],
+            'summary_payload' => [
+                'is_pyq' => true,
+                'question_count' => count($importedRows),
+                'mark_per_question' => $markPerQuestion,
+                'negative_mark_enabled' => $negativeMarkEnabled,
+                'negative_mark' => $negativeMark,
+                'unselected_penalty' => $unselectedPenalty,
+            ],
+            'created_by' => $options['created_by'] ?? null,
+            'is_active' => true,
+        ]);
+
+        foreach ($importedRows as $index => $row) {
+            TaxonomyMockQuestion::query()->create([
+                'taxonomy_mock_id' => $mock->id,
+                'taxonomy_question_id' => $row['question_id'],
+                'position' => $index + 1,
+                'selection_meta' => [
+                    'source_type' => 'pyq_fixed',
+                    'import_source' => 'taxonomy_bulk_questions',
+                ],
+            ]);
+        }
+
+        return $mock->id;
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    protected function normalizeOptions(array $options): array
+    {
+        return [
+            'create_pyq_mock' => (bool) ($options['create_pyq_mock'] ?? false),
+            'created_by' => $options['created_by'] ?? null,
+            'mock_title' => $this->normalizeOptionalString($options['mock_title'] ?? null),
+            'duration_minutes' => isset($options['duration_minutes']) ? (int) $options['duration_minutes'] : null,
+            'mark_per_question' => isset($options['mark_per_question']) ? (float) $options['mark_per_question'] : null,
+            'negative_mark_enabled' => (bool) ($options['negative_mark_enabled'] ?? false),
+            'negative_mark' => isset($options['negative_mark']) ? (float) $options['negative_mark'] : null,
+            'unselected_penalty' => isset($options['unselected_penalty']) ? (float) $options['unselected_penalty'] : null,
+            'comment' => $this->normalizeOptionalString($options['comment'] ?? null),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    protected function prepareFormRow(array $row, array $input): array
+    {
+        return [
+            'question_uid' => $row['question_uid'] ?? '',
+            'exam' => $row['exam'] ?? '',
+            'exam_slug' => $row['exam_slug'] ?? '',
+            'subject' => $row['subject'] ?? '',
+            'subject_slug' => $row['subject_slug'] ?? '',
+            'master_topic' => $row['master_topic'] ?? '',
+            'master_topic_slug' => $row['master_topic_slug'] ?? '',
+            'category_topic' => $row['category_topic'] ?? '',
+            'category_slug' => $row['category_slug'] ?? '',
+            'question_text_en' => $row['question_text_en'] ?? '',
+            'question_text_hi' => $row['question_text_hi'] ?? '',
+            'option_a_en' => $row['option_a_en'] ?? '',
+            'option_b_en' => $row['option_b_en'] ?? '',
+            'option_c_en' => $row['option_c_en'] ?? '',
+            'option_d_en' => $row['option_d_en'] ?? '',
+            'option_a_hi' => $row['option_a_hi'] ?? '',
+            'option_b_hi' => $row['option_b_hi'] ?? '',
+            'option_c_hi' => $row['option_c_hi'] ?? '',
+            'option_d_hi' => $row['option_d_hi'] ?? '',
+            'correct_option' => $row['correct_option'] ?? '',
+            'explanation_en' => $row['explanation_en'] ?? '',
+            'explanation_hi' => $row['explanation_hi'] ?? '',
+            'difficulty' => $row['difficulty'] ?? '',
+            'source' => $row['source'] ?? '',
+            'tag' => $row['tag'] ?? '',
+            'is_active' => $this->normalizeBooleanForForm($input['is_active'] ?? $row['is_active'] ?? true),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    protected function normalizeInputRowKeys(array $row): array
+    {
+        $normalized = [];
+
+        foreach ($row as $key => $value) {
+            $field = Str::lower(trim((string) $key));
+            $field = str_replace([' ', '-'], '_', $field);
+
+            $mappedField = match ($field) {
+                'exam_name' => 'exam',
+                'subject_name' => 'subject',
+                'master_topic_name', 'topic_name' => 'master_topic',
+                'category_name', 'category_topic_name' => 'category_topic',
+                'answer' => 'correct_option',
+                default => $field,
+            };
+
+            $normalized[$mappedField] = $value;
+        }
+
+        return $normalized;
+    }
+
     protected function normalizeLocalizedFields(array $row): array
     {
         foreach ([
@@ -297,81 +1092,71 @@ class TaxonomyBulkQuestionImportService
         return $normalized === '' ? null : $normalized;
     }
 
-    /**
-     * @param  array<int, array<string, mixed>>  $rows
-     * @param  \Illuminate\Support\Collection<string, TaxonomyCategoryTopic>  $slugMap
-     * @param  array<string, mixed>  $options
-     */
-    protected function validatePyqImportContext(array $rows, Collection $slugMap, array $options): void
+    protected function normalizeBoolean(mixed $value, int $rowNumber): bool
     {
-        $messages = [];
-        $questionUids = collect($rows)
-            ->map(fn (array $row, int $index) => [
-                'row' => $index + 1,
-                'value' => $row['question_uid'] ?? null,
-            ]);
-
-        $missingUidRows = $questionUids
-            ->filter(fn (array $row) => ! filled($row['value']))
-            ->pluck('row')
-            ->values()
-            ->all();
-
-        if ($missingUidRows !== []) {
-            $messages[] = 'PYQ mock import requires question_uid on every row. Missing rows: '.implode(', ', $missingUidRows).'.';
+        if (is_bool($value)) {
+            return $value;
         }
 
-        $duplicateUids = $questionUids
-            ->pluck('value')
-            ->filter()
-            ->duplicates()
-            ->unique()
-            ->values()
-            ->all();
+        $normalized = Str::lower(trim((string) $value));
 
-        if ($duplicateUids !== []) {
-            $messages[] = 'Duplicate question_uid values were found in this PYQ batch: '.implode(', ', $duplicateUids).'.';
+        return match ($normalized) {
+            '1', 'true', 'yes', 'on' => true,
+            '0', 'false', 'no', 'off' => false,
+            default => throw ValidationException::withMessages([
+                'json_payload' => [
+                    'Question '.$rowNumber.': is_active must be true/false, yes/no, or 1/0.',
+                ],
+            ]),
+        };
+    }
+
+    protected function normalizeBooleanForForm(mixed $value): string
+    {
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
         }
 
-        $existingUids = TaxonomyQuestion::query()
-            ->whereIn('question_uid', $questionUids->pluck('value')->filter()->values()->all())
-            ->pluck('question_uid')
-            ->filter()
-            ->values()
-            ->all();
+        $normalized = Str::lower(trim((string) $value));
 
-        if ($existingUids !== []) {
-            $messages[] = 'These question_uid values already exist in Taxonomy V2: '.implode(', ', $existingUids).'.';
+        return in_array($normalized, ['0', 'false', 'no', 'off'], true) ? 'false' : 'true';
+    }
+
+    protected function hasLegacyCategoryOnlyShape(array $normalized): bool
+    {
+        return filled($normalized['category_slug'] ?? null)
+            && ! filled($normalized['exam'] ?? null)
+            && ! filled($normalized['subject'] ?? null)
+            && ! filled($normalized['master_topic'] ?? null)
+            && ! filled($normalized['category_topic'] ?? null);
+    }
+
+    protected function resolveLanguageRule(?string $subject, ?string $subjectSlug = null): string
+    {
+        $subjectText = Str::lower(trim((string) ($subjectSlug ?: $subject ?: '')));
+
+        if ($subjectText === '') {
+            return 'bilingual_required';
         }
 
-        $examIds = collect($rows)
-            ->map(fn (array $row) => $slugMap->get($row['category_slug'])?->masterTopic?->subject?->taxonomy_exam_id)
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
-
-        if (count($examIds) !== 1) {
-            $messages[] = 'All PYQ rows must belong to exactly one exam so one fixed-order mock can be created.';
+        if (Str::contains($subjectText, ['english', 'eng', 'angrezi'])) {
+            return 'english_only';
         }
 
-        if (! filled($options['mock_title'] ?? null)) {
-            $messages[] = 'Mock title is required when PYQ auto mock mode is enabled.';
+        if (Str::contains($subjectText, ['hindi', 'hind', 'hindi-language'])) {
+            return 'hindi_only';
         }
 
-        if (! filled($options['duration_minutes'] ?? null)) {
-            $messages[] = 'Duration minutes is required when PYQ auto mock mode is enabled.';
-        }
+        return 'bilingual_required';
+    }
 
-        if (! filled($options['mark_per_question'] ?? null)) {
-            $messages[] = 'Marks per question is required when PYQ auto mock mode is enabled.';
-        }
-
-        if ($messages !== []) {
-            throw ValidationException::withMessages([
-                'json_payload' => $messages,
-            ]);
-        }
+    protected function languageRuleLabel(string $languageRule): string
+    {
+        return match ($languageRule) {
+            'english_only' => 'English only',
+            'hindi_only' => 'Hindi only',
+            default => 'English + Hindi required',
+        };
     }
 
     protected function resolveQuestionText(array $row): string
@@ -379,134 +1164,141 @@ class TaxonomyBulkQuestionImportService
         return (string) ($row['question_text_en'] ?? $row['question_text_hi'] ?? '');
     }
 
-    /**
-     * @param  array<int, array<string, mixed>>  $rows
-     * @param  \Illuminate\Support\Collection<string, TaxonomyCategoryTopic>  $slugMap
-     * @param  array<int, int>  $questionIds
-     * @param  array<string, mixed>  $options
-     */
-    protected function createPyqMock(array $rows, Collection $slugMap, array $questionIds, array $options): int
-    {
-        $firstCategory = $slugMap->get($rows[0]['category_slug']);
-        $exam = $firstCategory?->masterTopic?->subject?->exam;
-        $markPerQuestion = (float) ($options['mark_per_question'] ?? 1);
-        $negativeMarkEnabled = (bool) ($options['negative_mark_enabled'] ?? false);
-        $negativeMark = $negativeMarkEnabled ? (float) ($options['negative_mark'] ?? 0) : 0.0;
-        $unselectedPenalty = (float) ($options['unselected_penalty'] ?? 0);
-        $comment = $this->normalizeOptionalString($options['comment'] ?? null);
-        $sourceNames = collect($rows)
-            ->pluck('source')
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
-        $categoryPreview = collect($rows)
-            ->map(fn (array $row) => $slugMap->get($row['category_slug']))
-            ->filter()
-            ->map(fn (TaxonomyCategoryTopic $category) => [
-                'category_slug' => $category->slug,
-                'category_name' => $category->name,
-                'master_topic_name' => $category->masterTopic?->name,
-                'subject_name' => $category->masterTopic?->subject?->name,
-            ])
-            ->unique('category_slug')
-            ->values()
-            ->all();
-
-        $mock = TaxonomyMock::query()->create([
-            'taxonomy_exam_id' => $exam?->id,
-            'created_by' => $options['created_by'] ?? null,
-            'name' => trim((string) $options['mock_title']),
-            'slug' => $this->uniqueMockSlug(trim((string) $options['mock_title'])),
-            'mock_type' => 'pyq',
-            'total_questions' => count($questionIds),
-            'duration_minutes' => (int) $options['duration_minutes'],
-            'order_mode' => 'fixed',
-            'comment' => $comment,
-            'builder_payload' => [
-                'import_mode' => 'pyq',
-                'created_from' => 'taxonomy_bulk_questions',
-                'question_uids' => collect($rows)->pluck('question_uid')->values()->all(),
-                'question_ids' => array_values($questionIds),
-                'source_names' => $sourceNames,
-                'category_preview' => $categoryPreview,
-            ],
-            'summary_payload' => [
-                'is_pyq' => true,
-                'question_count' => count($questionIds),
-                'mark_per_question' => $markPerQuestion,
-                'negative_mark_enabled' => $negativeMarkEnabled,
-                'negative_mark' => $negativeMark,
-                'unselected_penalty' => $unselectedPenalty,
-                'scoring_rule' => 'custom_pyq',
-                'source_names' => $sourceNames,
-            ],
-            'is_active' => true,
-        ]);
-
-        foreach ($questionIds as $index => $questionId) {
-            TaxonomyMockQuestion::query()->create([
-                'taxonomy_mock_id' => $mock->id,
-                'taxonomy_question_id' => (int) $questionId,
-                'position' => $index + 1,
-                'selection_meta' => [
-                    'source_type' => 'pyq_fixed',
-                    'import_mode' => 'pyq',
-                ],
-            ]);
-        }
-
-        return (int) $mock->id;
-    }
-
     protected function resolveStoredLanguage(array $row): string
     {
-        $hasEnglish = collect([
-            $row['question_text_en'] ?? null,
-            $row['option_a_en'] ?? null,
-            $row['option_b_en'] ?? null,
-            $row['option_c_en'] ?? null,
-            $row['option_d_en'] ?? null,
-            $row['explanation_en'] ?? null,
-        ])->contains(fn ($value) => filled($value));
-
-        $hasHindi = collect([
-            $row['question_text_hi'] ?? null,
-            $row['option_a_hi'] ?? null,
-            $row['option_b_hi'] ?? null,
-            $row['option_c_hi'] ?? null,
-            $row['option_d_hi'] ?? null,
-            $row['explanation_hi'] ?? null,
-        ])->contains(fn ($value) => filled($value));
+        $hasEnglish = filled($row['question_text_en'] ?? null);
+        $hasHindi = filled($row['question_text_hi'] ?? null);
 
         if ($hasEnglish && $hasHindi) {
             return 'bilingual';
         }
 
-        if ($hasHindi) {
-            return 'hindi';
-        }
-
-        return 'english';
+        return $hasHindi ? 'hindi' : 'english';
     }
 
-    protected function normalizeBoolean(mixed $value, int $rowNumber): bool
+    /**
+     * @param  array<string, mixed>  $normalized
+     * @return array<int, string>
+     */
+    protected function ensurePathMatchesExisting(
+        array $normalized,
+        ?TaxonomyExam $exam,
+        ?TaxonomySubject $subject,
+        ?TaxonomyMasterTopic $masterTopic,
+        ?TaxonomyCategoryTopic $category
+    ): array {
+        $errors = [];
+        $checks = [
+            ['field' => 'exam', 'value' => $exam?->name, 'label' => 'exam'],
+            ['field' => 'subject', 'value' => $subject?->name, 'label' => 'subject'],
+            ['field' => 'master_topic', 'value' => $masterTopic?->name, 'label' => 'master_topic'],
+            ['field' => 'category_topic', 'value' => $category?->name, 'label' => 'category_topic'],
+        ];
+
+        foreach ($checks as $check) {
+            $provided = $normalized[$check['field']] ?? null;
+
+            if (filled($provided) && $this->fingerprintValue($provided) !== $this->fingerprintValue($check['value'])) {
+                $errors[] = $check['label'].' does not match category_slug '.$category?->slug.'. Expected '.$check['value'].'.';
+            }
+        }
+
+        return $errors;
+    }
+
+    protected function findExam(?string $name, ?string $slug = null): ?TaxonomyExam
     {
-        if (is_bool($value)) {
-            return $value;
+        return TaxonomyExam::query()
+            ->when(filled($slug), fn ($query) => $query->orWhere('slug', $slug))
+            ->when(filled($name), fn ($query) => $query->orWhereRaw('LOWER(name) = ?', [Str::lower((string) $name)]))
+            ->first();
+    }
+
+    protected function findSubject(int $examId, ?string $name, ?string $slug = null): ?TaxonomySubject
+    {
+        return TaxonomySubject::query()
+            ->where('taxonomy_exam_id', $examId)
+            ->where(function ($query) use ($name, $slug) {
+                if (filled($slug)) {
+                    $query->orWhere('slug', $slug);
+                }
+
+                if (filled($name)) {
+                    $query->orWhereRaw('LOWER(name) = ?', [Str::lower((string) $name)]);
+                }
+            })
+            ->first();
+    }
+
+    protected function findMasterTopic(int $subjectId, ?string $name, ?string $slug = null): ?TaxonomyMasterTopic
+    {
+        return TaxonomyMasterTopic::query()
+            ->where('taxonomy_subject_id', $subjectId)
+            ->where(function ($query) use ($name, $slug) {
+                if (filled($slug)) {
+                    $query->orWhere('slug', $slug);
+                }
+
+                if (filled($name)) {
+                    $query->orWhereRaw('LOWER(name) = ?', [Str::lower((string) $name)]);
+                }
+            })
+            ->first();
+    }
+
+    protected function findCategoryTopic(int $masterTopicId, ?string $name, ?string $slug = null): ?TaxonomyCategoryTopic
+    {
+        return TaxonomyCategoryTopic::query()
+            ->where('taxonomy_master_topic_id', $masterTopicId)
+            ->where(function ($query) use ($name, $slug) {
+                if (filled($slug)) {
+                    $query->orWhere('slug', $slug);
+                }
+
+                if (filled($name)) {
+                    $query->orWhereRaw('LOWER(name) = ?', [Str::lower((string) $name)]);
+                }
+            })
+            ->first();
+    }
+
+    protected function uniqueSlug(string $modelClass, string $source, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($source) ?: 'item';
+        $slug = $base;
+        $counter = 2;
+
+        while (
+            $modelClass::query()
+                ->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId))
+                ->where('slug', $slug)
+                ->exists()
+        ) {
+            $slug = $base.'-'.$counter;
+            $counter++;
         }
 
-        if (is_string($value) && strtolower(trim($value)) === 'yes') {
-            return true;
+        return $slug;
+    }
+
+    protected function uniqueScopedSlug(string $modelClass, array $scope, string $source, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($source) ?: 'item';
+        $slug = $base;
+        $counter = 2;
+
+        while (
+            $modelClass::query()
+                ->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId))
+                ->where($scope)
+                ->where('slug', $slug)
+                ->exists()
+        ) {
+            $slug = $base.'-'.$counter;
+            $counter++;
         }
 
-        if (! is_bool($value)) {
-            throw ValidationException::withMessages([
-                'json_payload' => [
-                    'Question '.$rowNumber.': is_active must be true/false, or the string "yes" which is auto-converted to true.',
-                ],
-            ]);
-        }
+        return $slug;
     }
 
     protected function uniqueMockSlug(string $name): string
@@ -521,5 +1313,10 @@ class TaxonomyBulkQuestionImportService
         }
 
         return $slug;
+    }
+
+    protected function fingerprintValue(?string $value): string
+    {
+        return preg_replace('/\s+/', ' ', Str::lower(trim((string) $value))) ?? '';
     }
 }

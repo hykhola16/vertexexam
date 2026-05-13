@@ -26,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'force-json' => \App\Http\Middleware\ForceJsonResponse::class,
             'impersonation.context' => \App\Http\Middleware\HandleAdminImpersonation::class,
             'impersonation.protected' => \App\Http\Middleware\BlockImpersonatedStudentSensitiveActions::class,
+            'single.student.session' => \App\Http\Middleware\EnsureSingleStudentSession::class,
             'super_admin' => \App\Http\Middleware\EnsureUserIsSuperAdmin::class,
             'touch-last-seen' => \App\Http\Middleware\TouchAuthenticatedUserLastSeen::class,
         ]);

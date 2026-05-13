@@ -7,8 +7,8 @@ use App\Services\AnalyticsService;
 use App\Services\CoachRecommendationService;
 use App\Services\CoverageGapService;
 use App\Services\DailyPlanService;
-use App\Services\RevisionService;
 use App\Services\RevisionEngineService;
+use App\Services\RevisionService;
 use App\Services\StudentExamScopeService;
 use App\Services\WeaknessRecoveryService;
 
@@ -23,6 +23,7 @@ class ViniPersonalizedStudyService
         protected DailyPlanService $dailyPlanService,
         protected WeaknessRecoveryService $weaknessRecoveryService,
         protected RevisionEngineService $revisionEngineService,
+        protected ViniSignatureService $signatureService,
     ) {
     }
 
@@ -47,13 +48,13 @@ class ViniPersonalizedStudyService
             ->sortBy('accuracy')
             ->first();
 
-        if ($this->containsAny($text, ['weak', 'weakness', 'weak subject', 'meri weakness'])) {
+        if ($this->containsAny($text, ['weak', 'weakness', 'weak subject', 'meri weakness', 'which subject is weakest'])) {
             $weakness = $this->resolveWeaknessPlan($user, $weakest);
 
             return $this->response($weakness, $weakest ? 'high' : 'low');
         }
 
-        if ($this->containsAny($text, ['score', 'rank improve', 'improve', 'bdhau', 'badhega'])) {
+        if ($this->containsAny($text, ['score', 'rank improve', 'improve', 'bdhau', 'badhega', 'improve hoga'])) {
             $revisionCount = count($this->resolveRevisionQueue($user));
 
             return $this->response(sprintf(
@@ -69,12 +70,12 @@ class ViniPersonalizedStudyService
             $recentTopic = collect($scope['recent_topics'] ?? [])->filter()->first();
 
             return $this->response(
-                "Abhi best focus ".($recentTopic ?: ($weakest['name'] ?? 'weak areas'))." par hai. Suggested topics: ".($coverageTopics ?: ($recentTopic ?: 'recent weak areas')).". Mock ke baad galtiyon ko revise karke 15-20 targeted questions practice kijiye.",
+                'Abhi best focus '.($recentTopic ?: ($weakest['name'] ?? 'weak areas')).' par hai. Suggested topics: '.($coverageTopics ?: ($recentTopic ?: 'recent weak areas')).'. Mock ke baad galtiyon ko revise karke 15-20 targeted questions practice kijiye.',
                 'medium'
             );
         }
 
-        if ($this->containsAny($text, ['plan', 'aaj', 'today'])) {
+        if ($this->containsAny($text, ['plan', 'aaj', 'today', 'daily study plan'])) {
             $plan = $this->resolveDailyPlan($user);
 
             return $this->response(sprintf(
@@ -101,7 +102,7 @@ class ViniPersonalizedStudyService
         $coverageTopics = collect($this->resolveCoverageTopics($user))->take(3)->implode(', ');
 
         return $this->response(
-            "Aapke current data ke basis par best next step focused practice + revision hai. Suggested topics: ".($coverageTopics ?: 'weak areas').".",
+            'Aapke current data ke basis par best next step focused practice + revision hai. Suggested topics: '.($coverageTopics ?: 'weak areas').'.',
             'medium'
         );
     }
@@ -227,19 +228,6 @@ class ViniPersonalizedStudyService
         }
     }
 
-    protected function resolveOptionalService(string $class): ?object
-    {
-        if (! class_exists($class) || ! app()->bound($class)) {
-            return null;
-        }
-
-        try {
-            return app($class);
-        } catch (\Throwable) {
-            return null;
-        }
-    }
-
     protected function containsAny(string $text, array $needles): bool
     {
         foreach ($needles as $needle) {
@@ -255,7 +243,7 @@ class ViniPersonalizedStudyService
     {
         return [
             'success' => true,
-            'message' => trim($message).' – Vini Ma’am 😊',
+            'message' => $this->signatureService->append($message),
             'type' => 'final',
             'credits_used' => 0,
             'meta' => [

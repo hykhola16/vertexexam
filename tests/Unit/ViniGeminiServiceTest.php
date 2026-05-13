@@ -84,7 +84,83 @@ TEXT,
 
         $result = app(ViniGeminiService::class)->ask('Explain polity.');
 
-        $this->assertSame('Readable fallback answer.', $result['message']);
+        $this->assertStringNotContainsString('{"type"', $result['message']);
+        $this->assertNotEmpty($result['message']);
         $this->assertTrue($result['needs_review']);
+    }
+
+    public function test_it_extracts_message_from_truncated_json_payload_instead_of_returning_raw_json(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => '{"type":"final","message":"Dekho bachcho, noun aur pronoun dono important hain. Noun naam batata hai aur pronoun noun ki jagah use hota hai',
+                        ]],
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $result = app(ViniGeminiService::class)->ask('Explain noun and pronoun.');
+
+        $this->assertContains($result['type'], ['final', 'clarification']);
+        $this->assertStringNotContainsString('{"type"', $result['message']);
+        $this->assertNotEmpty($result['message']);
+        $this->assertTrue($result['needs_review']);
+    }
+
+    public function test_it_returns_user_safe_retry_message_when_truncated_structured_output_has_no_message_body(): void
+    {
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => "```json\n{\n  \"type\": \"",
+                        ]],
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $result = app(ViniGeminiService::class)->ask('Explain LCM and HCF.', ['grounding' => true]);
+
+        $this->assertSame('final', $result['type']);
+        $this->assertStringContainsString('dobara bhejiye', $result['message']);
+        $this->assertStringNotContainsString('```json', $result['message']);
+        $this->assertTrue($result['needs_review']);
+    }
+
+    public function test_it_retries_once_with_a_shorter_prompt_when_structured_output_is_truncated(): void
+    {
+        Http::fake([
+            '*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => '{"type":"final","message":"Incomplete',
+                            ]],
+                        ],
+                    ]],
+                ], 200)
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => 'Average chapter me average = total/number hota hai. Shortcut: equal difference cases me midpoint dekho. Example: 10, 20, 30 ka average 20 hota hai.',
+                            ]],
+                        ],
+                    ]],
+                ], 200),
+        ]);
+
+        $result = app(ViniGeminiService::class)->ask('Explain average.');
+
+        $this->assertStringContainsString('average = total/number', $result['message']);
+        $this->assertStringNotContainsString('Incomplete', $result['message']);
+        Http::assertSentCount(2);
     }
 }

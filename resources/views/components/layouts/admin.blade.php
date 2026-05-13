@@ -36,6 +36,7 @@
                 ['route' => 'admin.taxonomy.mocks.registry', 'active' => 'admin.taxonomy.mocks.registry|admin.taxonomy.mocks.show', 'label' => 'Mock List'],
                 ['route' => 'admin.footer-section.index', 'active' => 'admin.footer-section.*', 'label' => 'Footer Section'],
                 ['route' => 'admin.students.index', 'active' => 'admin.students.*', 'label' => 'Students'],
+                ['route' => 'admin.orders.index', 'active' => 'admin.orders.*', 'label' => 'Orders'],
                 ['route' => 'admin.account-deletions.index', 'active' => 'admin.account-deletions.*', 'label' => 'Account Deletions', 'badge' => $pendingAccountDeletionCount > 0 ? $pendingAccountDeletionCount : null],
                 ['route' => 'admin.mail.index', 'active' => 'admin.mail.*', 'label' => 'Mail'],
                 ['route' => 'admin.notifications.index', 'active' => 'admin.notifications.*', 'label' => 'Notifications'],

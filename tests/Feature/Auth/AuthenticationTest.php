@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Services\Auth\StudentSingleSessionService;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -83,5 +84,25 @@ class AuthenticationTest extends TestCase
 
         $this->assertGuest();
         $response->assertRedirect('/');
+    }
+
+    public function test_students_are_logged_out_when_their_web_session_uuid_is_stale(): void
+    {
+        $user = User::factory()->create([
+            'student_active_login_uuid' => 'expected-login-uuid',
+        ]);
+
+        $response = $this
+            ->actingAs($user)
+            ->withSession([
+                StudentSingleSessionService::WEB_SESSION_KEY => 'stale-login-uuid',
+            ])
+            ->get('/app');
+
+        $response->assertRedirect(route('login', absolute: false));
+        $response->assertSessionHasErrors([
+            'email' => 'Your account was signed in on another device. Please log in again.',
+        ]);
+        $this->assertGuest();
     }
 }

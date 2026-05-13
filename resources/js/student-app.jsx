@@ -93,6 +93,7 @@ import {
     pauseMock,
     registerMockViolation,
     resumeMock,
+    subscribeToStudentSessionUpdates,
     subscribeToUserNotifications,
     subscribeToViniResponses,
     startMock,
@@ -1724,6 +1725,27 @@ function AppScaffold(props) {
             },
         });
     }, [bootstrap?.platform?.realtime?.vini, bootstrap?.user?.id, notificationsVisible]);
+
+    useEffect(() => {
+        const currentSessionUuid = String(bootstrap?.auth?.session_uuid || '').trim();
+        if (!bootstrap?.user?.id || !currentSessionUuid) {
+            return undefined;
+        }
+
+        return subscribeToStudentSessionUpdates({
+            realtimeConfig: bootstrap?.platform?.realtime?.vini,
+            userId: bootstrap.user.id,
+            onSessionUpdate: (payload = {}) => {
+                const activeLoginUuid = String(payload?.active_login_uuid || '').trim();
+                if (!activeLoginUuid || activeLoginUuid === currentSessionUuid) {
+                    return;
+                }
+
+                clearBootstrapCache();
+                window.location.assign(String(payload?.redirect || '/login'));
+            },
+        });
+    }, [bootstrap?.auth?.session_uuid, bootstrap?.platform?.realtime?.vini, bootstrap?.user?.id]);
 
     useEffect(() => {
         if (notificationsVisible) {
@@ -6090,6 +6112,33 @@ function getPerformance(scorePercent) {
     return { label: 'Poor', tone: 'poor' };
 }
 
+function formatCompactNumber(value) {
+    if (value === null || typeof value === 'undefined' || value === '') return '--';
+    const numeric = Number(value);
+    if (! Number.isFinite(numeric)) return '--';
+    return numeric.toLocaleString('en-IN');
+}
+
+function getMockCompletedStats(item) {
+    const totalMarks = Number(
+        item?.total_marks
+        || (Number(item?.instruction_snapshot?.mark_per_question || 0) * Number(item?.question_count || item?.total_questions || item?.instruction_snapshot?.question_count || 0))
+        || 0
+    );
+    const score = Number(item?.score ?? item?.marks_obtained ?? 0);
+    const percentage = totalMarks > 0
+        ? (score / totalMarks) * 100
+        : Number(item?.accuracy || 0);
+
+    return {
+        score,
+        totalMarks,
+        percentage: clampPercent(percentage),
+        rank: item?.rank,
+        totalCandidates: item?.total_candidates,
+    };
+}
+
 function getMockLibraryStatus(item) {
     if (item?.is_dead) {
         return { label: 'Locked', tone: 'locked', filterKey: 'locked' };
@@ -9038,7 +9087,6 @@ function PracticePlayer({ session, busy, onClose, onAnswer, onComplete, theme = 
     const current = session.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped) || session.session_questions?.[0];
     const index = session.session_questions?.findIndex((item) => item.id === current?.id) ?? 0;
     const answered = session.answered_count + session.skipped_count;
-    const isLightTheme = theme === 'light';
 
     if (! current) return null;
 
@@ -9295,15 +9343,20 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
 
 function QuestionView({ item, index, total, onAnswer, onSkip, onBookmark, theme = 'light' }) {
     const question = item.question;
-    const isLightTheme = theme === 'light';
     return (
         <div className="space-y-4">
-            <div className={clsx('rounded-full border px-4 py-2 text-xs uppercase tracking-[0.25em]', isLightTheme ? 'border-slate-200 bg-slate-50 text-slate-500' : 'border-white/8 bg-white/5 text-slate-300')}>
+            <div
+                className="rounded-full border px-4 py-2 text-xs uppercase tracking-[0.25em]"
+                style={{ borderColor: 'var(--border)', background: 'var(--surface-soft)', color: 'var(--text-soft)' }}
+            >
                 Question {index + 1} of {total}
             </div>
-            <div className={clsx('rounded-3xl border p-5', isLightTheme ? 'border-slate-200 bg-white shadow-[0_8px_24px_rgba(15,23,42,0.06)]' : 'border-white/8 bg-slate-950/45')}>
-                <p className="text-xs uppercase tracking-[0.2em] text-orange-200/70">{question.subject?.name || 'Subject'} • {question.topic?.name || 'Topic'}</p>
-                <h3 className={clsx('mt-3 text-lg font-semibold leading-8', isLightTheme ? 'text-slate-900' : 'text-white')}>{question.question_text}</h3>
+            <div
+                className="rounded-3xl border p-5"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
+            >
+                <p className="text-xs uppercase tracking-[0.2em]" style={{ color: 'var(--warning)' }}>{question.subject?.name || 'Subject'} • {question.topic?.name || 'Topic'}</p>
+                <h3 className="mt-3 text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{question.question_text}</h3>
                 <div className="mt-5 space-y-3">
                     {question.options.map((option) => (
                         <button key={option.id} type="button" onClick={() => onAnswer(option.id)} className="option-card">
@@ -9895,61 +9948,61 @@ function getResultScoreV2(result) {
     };
 }
 
-function getMockResultPerformanceMetaV2(scorePercent) {
+function getMockResultPerformanceMetaV2(scorePercent, isLightTheme = true) {
     const safePercent = clampPercent(scorePercent);
 
     if (safePercent >= 80) {
         return {
             label: 'Excellent',
-            textColor: '#166534',
-            badgeText: '#16A34A',
-            badgeBg: '#DCFCE7',
-            badgeBorder: '#BBF7D0',
-            heroGradient: ['#ECFDF5', '#DCFCE7'],
-            heroBorder: '#BBF7D0',
-            ringColor: '#16A34A',
-            iconColor: '#16A34A',
+            textColor: isLightTheme ? '#166534' : '#DCFCE7',
+            badgeText: isLightTheme ? '#16A34A' : '#DCFCE7',
+            badgeBg: isLightTheme ? '#DCFCE7' : 'rgba(34,197,94,0.16)',
+            badgeBorder: isLightTheme ? '#BBF7D0' : 'rgba(34,197,94,0.3)',
+            heroGradient: isLightTheme ? ['#ECFDF5', '#DCFCE7'] : ['#052e2b', '#14532d'],
+            heroBorder: isLightTheme ? '#BBF7D0' : 'rgba(34,197,94,0.3)',
+            ringColor: isLightTheme ? '#16A34A' : '#4ADE80',
+            iconColor: isLightTheme ? '#16A34A' : '#86EFAC',
         };
     }
 
     if (safePercent >= 60) {
         return {
             label: 'Good',
-            textColor: '#1D4ED8',
-            badgeText: '#2563EB',
-            badgeBg: '#DBEAFE',
-            badgeBorder: '#BFDBFE',
-            heroGradient: ['#EFF6FF', '#DBEAFE'],
-            heroBorder: '#BFDBFE',
-            ringColor: '#2563EB',
-            iconColor: '#2563EB',
+            textColor: isLightTheme ? '#1D4ED8' : '#DBEAFE',
+            badgeText: isLightTheme ? '#2563EB' : '#DBEAFE',
+            badgeBg: isLightTheme ? '#DBEAFE' : 'rgba(37,99,235,0.16)',
+            badgeBorder: isLightTheme ? '#BFDBFE' : 'rgba(59,130,246,0.3)',
+            heroGradient: isLightTheme ? ['#EFF6FF', '#DBEAFE'] : ['#172554', '#1d4ed8'],
+            heroBorder: isLightTheme ? '#BFDBFE' : 'rgba(59,130,246,0.3)',
+            ringColor: isLightTheme ? '#2563EB' : '#93C5FD',
+            iconColor: isLightTheme ? '#2563EB' : '#BFDBFE',
         };
     }
 
     if (safePercent >= 40) {
         return {
             label: 'Average',
-            textColor: '#92400E',
-            badgeText: '#D97706',
-            badgeBg: '#FEF3C7',
-            badgeBorder: '#FDE68A',
-            heroGradient: ['#FFFBEB', '#FEF3C7'],
-            heroBorder: '#FDE68A',
-            ringColor: '#F59E0B',
-            iconColor: '#D97706',
+            textColor: isLightTheme ? '#92400E' : '#FDE68A',
+            badgeText: isLightTheme ? '#D97706' : '#FDE68A',
+            badgeBg: isLightTheme ? '#FEF3C7' : 'rgba(245,158,11,0.16)',
+            badgeBorder: isLightTheme ? '#FDE68A' : 'rgba(245,158,11,0.3)',
+            heroGradient: isLightTheme ? ['#FFFBEB', '#FEF3C7'] : ['#451a03', '#78350f'],
+            heroBorder: isLightTheme ? '#FDE68A' : 'rgba(245,158,11,0.3)',
+            ringColor: isLightTheme ? '#F59E0B' : '#FBBF24',
+            iconColor: isLightTheme ? '#D97706' : '#FCD34D',
         };
     }
 
     return {
         label: 'Poor',
-        textColor: '#991B1B',
-        badgeText: '#DC2626',
-        badgeBg: '#FEE2E2',
-        badgeBorder: '#FECACA',
-        heroGradient: ['#FFF7ED', '#FEE2E2'],
-        heroBorder: '#FED7AA',
-        ringColor: '#EF4444',
-        iconColor: '#DC2626',
+        textColor: isLightTheme ? '#991B1B' : '#FECACA',
+        badgeText: isLightTheme ? '#DC2626' : '#FECACA',
+        badgeBg: isLightTheme ? '#FEE2E2' : 'rgba(239,68,68,0.16)',
+        badgeBorder: isLightTheme ? '#FECACA' : 'rgba(239,68,68,0.3)',
+        heroGradient: isLightTheme ? ['#FFF7ED', '#FEE2E2'] : ['#450a0a', '#7f1d1d'],
+        heroBorder: isLightTheme ? '#FED7AA' : 'rgba(239,68,68,0.3)',
+        ringColor: isLightTheme ? '#EF4444' : '#F87171',
+        iconColor: isLightTheme ? '#DC2626' : '#FCA5A5',
     };
 }
 
@@ -10075,6 +10128,7 @@ function buildMockResultSummaryV2(attempt) {
         scoreText: `${scorePair.obtained} / ${scorePair.total}`,
         scoreObtained: scorePair.obtained,
         scoreTotal: scorePair.total,
+        scorePercent,
         rankText: toFiniteNumber(attempt?.rank, null) !== null
             ? `${clampNumber(attempt.rank)}/${toFiniteNumber(attempt?.total_candidates ?? attempt?.analysis?.ui?.total_candidates, null) !== null ? clampNumber(attempt?.total_candidates ?? attempt?.analysis?.ui?.total_candidates, 1) : '--'}`
             : 'Not published',
@@ -10877,7 +10931,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             smartInsightsTimerRef.current = null;
         }
     }, []);
-    const submittedPerformanceMeta = submittedResultSummary?.performanceMeta || getMockResultPerformanceMetaV2(0);
+    const submittedPerformanceMeta = getMockResultPerformanceMetaV2(submittedResultSummary?.scorePercent || 0, isLightTheme);
     const submittedAttemptSwitcher = Array.isArray(attempt?.attempt_switcher) ? attempt.attempt_switcher : [];
     const resultMockType = `${submittedResultSummary?.mockType || attempt?.mock_test?.mock_type || ''}`.trim().toLowerCase();
     const showSmartInsightsLayout = ['full', 'pyq'].includes(resultMockType);
@@ -11392,7 +11446,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                             </div>
                                             <div className="ve-mock-result-stack">
                                                 {(submittedResultSummary?.strongTopics || []).slice(0, 3).length ? (submittedResultSummary?.strongTopics || []).slice(0, 3).map((topic) => (
-                                                    <div key={topic.topic_id} className="ve-mock-result-topic" style={{ alignItems: 'center', background: '#ecfdf5', borderColor: '#bbf7d0', color: '#15803d' }}>
+                                                    <div key={topic.topic_id} className="ve-mock-result-topic" style={{ alignItems: 'center', background: 'color-mix(in srgb, var(--success-soft) 72%, var(--surface-soft))', borderColor: 'color-mix(in srgb, var(--success) 24%, var(--border-strong))', color: 'var(--success)' }}>
                                                         <div>
                                                             <strong>{topic.topic_name || '--'}</strong>
                                                             <small>{topic.subject_name || 'Community'}</small>
@@ -11485,7 +11539,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                         </div>
                                         <div className="ve-mock-result-stack">
                                             {(submittedResultSummary?.strongTopics || []).slice(0, 3).length ? (submittedResultSummary?.strongTopics || []).slice(0, 3).map((topic) => (
-                                                <div key={topic.topic_id} className="ve-mock-result-topic" style={{ alignItems: 'center', background: '#ecfdf5', borderColor: '#bbf7d0', color: '#15803d' }}>
+                                                <div key={topic.topic_id} className="ve-mock-result-topic" style={{ alignItems: 'center', background: 'color-mix(in srgb, var(--success-soft) 72%, var(--surface-soft))', borderColor: 'color-mix(in srgb, var(--success) 24%, var(--border-strong))', color: 'var(--success)' }}>
                                                     <div>
                                                         <strong>{topic.topic_name || '--'}</strong>
                                                         <small>{topic.subject_name || 'Community'}</small>

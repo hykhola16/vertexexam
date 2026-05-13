@@ -180,3 +180,24 @@ export function subscribeToViniRealtime({ realtimeConfig, userId, sessionId, aut
     echo.leaveChannel(`private-${channelName}`);
   };
 }
+
+export function subscribeToStudentSessionUpdates({ realtimeConfig, userId, authToken, onSessionUpdate }) {
+  const echo = ensureEcho(realtimeConfig, authToken);
+  const normalizedUserId = String(userId || '').trim();
+
+  if (!echo || !normalizedUserId || typeof onSessionUpdate !== 'function') {
+    return () => {};
+  }
+
+  const channelName = `App.Models.User.${normalizedUserId}`;
+  const channel = echo.private(channelName);
+  const handler = (payload = {}) => {
+    onSessionUpdate(payload);
+  };
+
+  channel.listen('.student.session.updated', handler);
+
+  return () => {
+    channel.stopListening('.student.session.updated');
+  };
+}

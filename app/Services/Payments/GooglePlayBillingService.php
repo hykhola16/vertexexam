@@ -4,6 +4,7 @@ namespace App\Services\Payments;
 
 use App\Models\AiCoinPack;
 use App\Models\AiCoinTransaction;
+use App\Models\PlayPurchase;
 use App\Models\PricingPlan;
 use App\Models\PurchaseTransaction;
 use App\Models\Subscription;
@@ -19,6 +20,7 @@ use Google\Service\AndroidPublisher\SubscriptionPurchaseLineItem;
 use Google\Service\AndroidPublisher\SubscriptionPurchaseV2;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -44,8 +46,55 @@ class GooglePlayBillingService
     {
         $productId = trim((string) ($payload['product_id'] ?? ''));
         $purchaseToken = trim((string) ($payload['purchase_token'] ?? ''));
-        $packageName = $this->publisherService->packageName();
-        $orderId = trim((string) ($payload['order_id'] ?? ''));
+        $packageName = trim((string) ($payload['package_name'] ?? '')) ?: $this->publisherService->packageName();
+        $expectedPackageName = $this->publisherService->packageName();
+        $orderId = trim((string) ($payload['transaction_id'] ?? $payload['order_id'] ?? ''));
+        $productConfig = $this->productConfig($productId);
+        $requestedPurchaseType = $this->normalizeRequestedPurchaseType((string) ($payload['purchase_type'] ?? ''));
+
+        if (! $productConfig) {
+            throw ValidationException::withMessages([
+                'product_id' => 'This Google Play product is not configured on the server.',
+            ]);
+        }
+
+        if ($purchaseToken === '') {
+            throw ValidationException::withMessages([
+                'purchase_token' => 'Purchase token is required.',
+            ]);
+        }
+
+        if ($packageName !== $expectedPackageName) {
+            throw ValidationException::withMessages([
+                'package_name' => sprintf('Google Play package name mismatch. Expected %s.', $expectedPackageName),
+            ]);
+        }
+
+        if ($requestedPurchaseType !== null && $requestedPurchaseType !== $productConfig['type']) {
+            throw ValidationException::withMessages([
+                'purchase_type' => 'Purchase type does not match the configured Google Play product.',
+            ]);
+        }
+
+        Log::info('google_play.verify.start', [
+            'user_id' => $user->id,
+            'product_id' => $productId,
+            'purchase_type' => $productConfig['type'],
+            'package_name' => $packageName,
+            'purchase_token' => $this->maskPurchaseToken($purchaseToken),
+        ]);
+
+        return $productConfig['type'] === 'subscription'
+            ? $this->verifySubscriptionPurchase($user, $productId, $purchaseToken, $orderId, $packageName, $productConfig)
+            : $this->verifyConsumablePurchase($user, $productId, $purchaseToken, $orderId, $packageName, $productConfig);
+    }
+
+    public function markClientFinalize(User $user, array $payload): array
+    {
+        $productId = trim((string) ($payload['product_id'] ?? ''));
+        $purchaseToken = trim((string) ($payload['purchase_token'] ?? ''));
+        $packageName = trim((string) ($payload['package_name'] ?? '')) ?: $this->publisherService->packageName();
+        $expectedPackageName = $this->publisherService->packageName();
         $productConfig = $this->productConfig($productId);
 
         if (! $productConfig) {
@@ -60,9 +109,79 @@ class GooglePlayBillingService
             ]);
         }
 
-        return $productConfig['type'] === 'subscription'
-            ? $this->verifySubscriptionPurchase($user, $productId, $purchaseToken, $orderId, $packageName, $productConfig)
-            : $this->verifyConsumablePurchase($user, $productId, $purchaseToken, $orderId, $packageName, $productConfig);
+        if ($packageName !== $expectedPackageName) {
+            throw ValidationException::withMessages([
+                'package_name' => sprintf('Google Play package name mismatch. Expected %s.', $expectedPackageName),
+            ]);
+        }
+
+        $acknowledged = (bool) ($payload['acknowledged'] ?? false);
+        $consumed = (bool) ($payload['consumed'] ?? false);
+
+        $transaction = DB::transaction(function () use ($user, $productId, $purchaseToken, $acknowledged, $consumed) {
+            $transaction = PurchaseTransaction::query()
+                ->where('purchase_token', $purchaseToken)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $transaction || $transaction->user_id !== $user->id) {
+                throw ValidationException::withMessages([
+                    'purchase_token' => 'No matching Google Play purchase was found for this account.',
+                ]);
+            }
+
+            if ($transaction->product_id !== $productId) {
+                throw ValidationException::withMessages([
+                    'product_id' => 'Purchase product does not match the stored Google Play transaction.',
+                ]);
+            }
+
+            $transaction->forceFill([
+                'acknowledgement_state' => $transaction->acknowledgement_state || $acknowledged,
+                'consumed_state' => $transaction->consumed_state || ($transaction->purchase_type === 'consumable' && $consumed),
+                'last_verified_at' => now(),
+            ])->save();
+
+            if ($transaction->purchase_type === 'consumable') {
+                $coinTransaction = $transaction->aiCoinTransaction()->first();
+                if ($coinTransaction) {
+                    $coinTransaction->forceFill([
+                        'acknowledged_at' => $acknowledged ? ($coinTransaction->acknowledged_at ?: now()) : $coinTransaction->acknowledged_at,
+                        'consumed_at' => $consumed ? ($coinTransaction->consumed_at ?: now()) : $coinTransaction->consumed_at,
+                    ])->save();
+                }
+            }
+
+            $this->syncPlayPurchaseLedger(
+                $user,
+                $transaction,
+                amount: (int) ($this->productConfig($transaction->product_id)['price'] ?? 0),
+                coinsAdded: (int) optional($transaction->aiCoinTransaction()->first())->coins ?: null,
+                googleResponse: null,
+                acknowledgedAt: $transaction->acknowledgement_state ? now() : null,
+                consumedAt: $transaction->consumed_state ? now() : null,
+            );
+
+            return $transaction->fresh(['aiCoinTransaction']);
+        });
+
+        Log::info('google_play.finalize.client', [
+            'user_id' => $user->id,
+            'product_id' => $productId,
+            'purchase_type' => $transaction->purchase_type,
+            'purchase_token' => $this->maskPurchaseToken($purchaseToken),
+            'acknowledged' => (bool) $transaction->acknowledgement_state,
+            'consumed' => (bool) $transaction->consumed_state,
+        ]);
+
+        return [
+            'success' => true,
+            'type' => $transaction->purchase_type === 'subscription' ? 'subscription' : 'consumable',
+            'product_id' => $transaction->product_id,
+            'purchase_token' => $transaction->purchase_token,
+            'acknowledged' => (bool) $transaction->acknowledgement_state,
+            'consumed' => (bool) $transaction->consumed_state,
+        ];
     }
 
     public function syncPurchases(User $user, array $purchases): array
@@ -165,11 +284,6 @@ class GooglePlayBillingService
         $shouldGrant = $expiryAt && $expiryAt->isFuture() && ! in_array($status, ['pending', 'expired', 'suspended'], true);
         $purchasedAt = $this->resolveSubscriptionPurchasedAt($legacyPurchase, $v2Purchase);
 
-        if ($shouldGrant && ! $acknowledged) {
-            $this->publisherService->acknowledgeSubscription($packageName, $productId, $purchaseToken);
-            $acknowledged = true;
-        }
-
         $transaction = DB::transaction(function () use (
             $user,
             $plan,
@@ -188,10 +302,16 @@ class GooglePlayBillingService
             $legacyPurchase,
             $v2Purchase
         ) {
-            $transaction = PurchaseTransaction::query()
+            $existingTransaction = PurchaseTransaction::query()
                 ->where('purchase_token', $purchaseToken)
                 ->lockForUpdate()
                 ->first();
+
+            $alreadyProcessed = $existingTransaction
+                && $existingTransaction->user_id === $user->id
+                && in_array($existingTransaction->status, ['active', 'in_grace_period', 'cancelled_pending_expiry'], true);
+
+            $transaction = $existingTransaction;
 
             if ($transaction && $transaction->user_id !== $user->id) {
                 throw ValidationException::withMessages([
@@ -235,19 +355,48 @@ class GooglePlayBillingService
 
             $this->syncSubscriptionEntitlement($user, $plan, $transaction, $status, $expiryAt, $shouldGrant);
             $this->grantSubscriptionBonusCoins($user, $transaction, $productConfig, $status, $resolvedOrderId, $expiryAt);
+            $this->syncPlayPurchaseLedger(
+                $user,
+                $transaction,
+                amount: (int) ($productConfig['price'] ?? $plan->discount_price ?? $plan->price ?? 0),
+                coinsAdded: null,
+                googleResponse: [
+                    'subscription_get' => json_decode(json_encode($legacyPurchase), true),
+                    'subscription_v2' => json_decode(json_encode($v2Purchase), true),
+                ],
+                acknowledgedAt: $acknowledged ? now() : null,
+                consumedAt: null,
+            );
 
-            return $transaction->fresh();
+            return [
+                'transaction' => $transaction->fresh(),
+                'already_processed' => (bool) $alreadyProcessed,
+            ];
         });
 
+        Log::info('google_play.verify.subscription', [
+            'user_id' => $user->id,
+            'product_id' => $productId,
+            'purchase_token' => $this->maskPurchaseToken($purchaseToken),
+            'status' => $transaction['transaction']->status,
+            'premium_active' => $shouldGrant,
+            'acknowledged' => $acknowledged,
+            'already_processed' => $transaction['already_processed'],
+        ]);
+
         return [
-            'status' => $transaction->status,
+            'success' => true,
+            'status' => $transaction['transaction']->status,
+            'type' => 'subscription',
             'purchase_type' => 'subscription',
-            'product_id' => $transaction->product_id,
-            'order_id' => $transaction->order_id,
-            'purchase_token' => $transaction->purchase_token,
+            'product_id' => $transaction['transaction']->product_id,
+            'order_id' => $transaction['transaction']->order_id,
+            'purchase_token' => $transaction['transaction']->purchase_token,
             'premium_active' => $shouldGrant,
             'premium_ends_at' => optional($expiryAt)->toIso8601String(),
+            'should_consume' => false,
             'acknowledged' => $acknowledged,
+            'already_processed' => (bool) $transaction['already_processed'],
         ];
     }
 
@@ -292,11 +441,6 @@ class GooglePlayBillingService
         $acknowledged = (int) ($productPurchase->getAcknowledgementState() ?? 0) === 1;
         $consumed = (int) ($productPurchase->getConsumptionState() ?? 0) === 1;
 
-        if ($purchaseStatus === 'verified' && ! $acknowledged) {
-            $this->publisherService->acknowledgeProduct($packageName, $productId, $purchaseToken);
-            $acknowledged = true;
-        }
-
         $result = DB::transaction(function () use (
             $user,
             $pack,
@@ -309,12 +453,16 @@ class GooglePlayBillingService
             $consumed,
             $providedOrderId,
             $clientOrderIdMismatch,
-            $productPurchase
+            $productPurchase,
+            $productConfig
         ) {
-            $transaction = PurchaseTransaction::query()
+            $existingTransaction = PurchaseTransaction::query()
                 ->where('purchase_token', $purchaseToken)
                 ->lockForUpdate()
                 ->first();
+
+            $alreadyProcessed = false;
+            $transaction = $existingTransaction;
 
             if ($transaction && $transaction->user_id !== $user->id) {
                 throw ValidationException::withMessages([
@@ -358,8 +506,12 @@ class GooglePlayBillingService
                 ->lockForUpdate()
                 ->first();
 
+            $alreadyProcessed = (bool) $coinTransaction;
+            $coinsAdded = 0;
+
             if (! $coinTransaction && $purchaseStatus === 'verified') {
                 $walletTransaction = $this->coinWalletService->creditGooglePlayPurchase($user, $pack, $transaction);
+                $coinsAdded = (int) $pack->totalCoins();
 
                 $coinTransaction = AiCoinTransaction::query()->create([
                     'user_id' => $user->id,
@@ -384,35 +536,51 @@ class GooglePlayBillingService
                 ])->save();
             }
 
+            $this->syncPlayPurchaseLedger(
+                $user,
+                $transaction,
+                amount: (int) ($productConfig['price'] ?? $pack->price ?? 0),
+                coinsAdded: $coinsAdded > 0 ? $coinsAdded : (int) ($coinTransaction?->coins ?? 0),
+                googleResponse: [
+                    'product_get' => json_decode(json_encode($productPurchase), true),
+                ],
+                acknowledgedAt: $acknowledged ? now() : null,
+                consumedAt: $consumed ? now() : null,
+            );
+
             return [
                 'transaction' => $transaction->fresh(),
                 'coin_transaction' => $coinTransaction?->fresh(),
+                'already_processed' => $alreadyProcessed,
+                'coins_added' => $coinsAdded,
             ];
         });
 
-        if ($purchaseStatus === 'verified' && ! $result['transaction']->consumed_state) {
-            try {
-                $this->publisherService->consumeProduct($packageName, $productId, $purchaseToken);
-                $result['transaction']->forceFill(['consumed_state' => true])->save();
-
-                if ($result['coin_transaction']) {
-                    $result['coin_transaction']->forceFill([
-                        'consumed_at' => $result['coin_transaction']->consumed_at ?: now(),
-                    ])->save();
-                }
-            } catch (\Throwable) {
-            }
-        }
+        Log::info('google_play.verify.consumable', [
+            'user_id' => $user->id,
+            'product_id' => $productId,
+            'purchase_token' => $this->maskPurchaseToken($purchaseToken),
+            'status' => $result['transaction']->status,
+            'acknowledged' => (bool) $result['transaction']->acknowledgement_state,
+            'consumed' => (bool) $result['transaction']->consumed_state,
+            'should_consume' => $purchaseStatus === 'verified' && ! $consumed,
+            'already_processed' => $result['already_processed'],
+            'coins_added' => $result['coins_added'],
+        ]);
 
         return [
+            'success' => true,
             'status' => $result['transaction']->status,
+            'type' => 'consumable',
             'purchase_type' => 'consumable',
             'product_id' => $result['transaction']->product_id,
             'order_id' => $result['transaction']->order_id,
             'purchase_token' => $result['transaction']->purchase_token,
-            'coins_added' => (int) ($result['coin_transaction']->coins ?? 0),
+            'coins_added' => (int) $result['coins_added'],
+            'should_consume' => $purchaseStatus === 'verified' && ! $consumed,
             'acknowledged' => (bool) $result['transaction']->acknowledgement_state,
             'consumed' => (bool) $result['transaction']->consumed_state,
+            'already_processed' => (bool) $result['already_processed'],
         ];
     }
 
@@ -553,7 +721,81 @@ class GooglePlayBillingService
     {
         $products = (array) config('google_play.products', []);
 
-        return $products[$productId] ?? null;
+        if (isset($products[$productId])) {
+            return $products[$productId];
+        }
+
+        foreach ($products as $configuredProductId => $config) {
+            $aliases = collect((array) ($config['aliases'] ?? []))
+                ->map(fn ($value) => trim((string) $value))
+                ->filter();
+
+            if ($aliases->contains($productId)) {
+                $config['canonical_product_id'] = $configuredProductId;
+
+                return $config;
+            }
+        }
+
+        return null;
+    }
+
+    protected function normalizeRequestedPurchaseType(string $purchaseType): ?string
+    {
+        $normalized = strtolower(trim($purchaseType));
+
+        return match ($normalized) {
+            '', null => null,
+            'subscription', 'subs' => 'subscription',
+            'consumable', 'inapp', 'in-app' => 'consumable',
+            default => $normalized,
+        };
+    }
+
+    protected function syncPlayPurchaseLedger(
+        User $user,
+        PurchaseTransaction $transaction,
+        int $amount,
+        ?int $coinsAdded,
+        ?array $googleResponse,
+        ?Carbon $acknowledgedAt,
+        ?Carbon $consumedAt,
+    ): void {
+        $ledger = PlayPurchase::query()
+            ->where('purchase_token', $transaction->purchase_token)
+            ->lockForUpdate()
+            ->first();
+
+        $ledger ??= new PlayPurchase([
+            'purchase_token' => $transaction->purchase_token,
+        ]);
+
+        $ledger->fill([
+            'user_id' => $user->id,
+            'product_id' => $transaction->product_id,
+            'purchase_type' => $transaction->purchase_type,
+            'amount' => $amount > 0 ? $amount : null,
+            'coins_added' => $coinsAdded > 0 ? $coinsAdded : $ledger->coins_added,
+            'status' => $transaction->status,
+            'google_response' => $googleResponse ?: $ledger->google_response,
+            'acknowledged_at' => $acknowledgedAt ?: $ledger->acknowledged_at,
+            'consumed_at' => $consumedAt ?: $ledger->consumed_at,
+        ]);
+        $ledger->save();
+    }
+
+    protected function maskPurchaseToken(string $purchaseToken): string
+    {
+        $normalized = trim($purchaseToken);
+        if ($normalized === '') {
+            return '';
+        }
+
+        if (strlen($normalized) <= 10) {
+            return $normalized;
+        }
+
+        return substr($normalized, 0, 4).'...'.substr($normalized, -4);
     }
 
     protected function subscriptionAcknowledged(SubscriptionPurchase $legacyPurchase, SubscriptionPurchaseV2 $v2Purchase): bool

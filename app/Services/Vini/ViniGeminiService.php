@@ -28,7 +28,49 @@ class ViniGeminiService
         $temperature = (float) ($options['temperature'] ?? config('vini.gemini.temperature', 0.3));
         $endpoint = rtrim((string) config('vini.gemini.endpoint', 'https://generativelanguage.googleapis.com/v1beta/models'), '/')
             .'/'.$model.':generateContent';
+        $retries = (int) config('vini.gemini.max_retries', 2);
 
+        $attempt = $this->sendStructuredRequest($endpoint, $apiKey, $timeout, $prompt, $temperature, $grounding, $retries);
+
+        if ($this->shouldAttemptRepairForDelivery($attempt['message'], $attempt['raw_text'], $attempt['parse_failed'])) {
+            $attempt = $this->sendPlainTextRepairRequest(
+                $endpoint,
+                $apiKey,
+                $timeout,
+                $this->buildRepairPrompt($prompt, $grounding),
+                min($temperature, 0.2),
+                $grounding,
+                $retries
+            );
+        }
+
+        if ($this->shouldForceSafeClarificationForDelivery($attempt['message'], $attempt['raw_text'], $attempt['parse_failed'])) {
+            $attempt['parsed']['type'] = 'final';
+            $attempt['parsed']['confidence'] = 'low';
+            $attempt['parsed']['needs_review'] = true;
+            $attempt['message'] = 'Abhi Vini answer ko complete format me laane me issue aa gaya. Kripya wahi sawaal dobara bhejiye.';
+        }
+
+        return [
+            'type' => $attempt['parsed']['type'] ?? 'final',
+            'message' => $attempt['message'],
+            'confidence' => $attempt['parsed']['confidence'] ?? 'low',
+            'needs_review' => (bool) ($attempt['parsed']['needs_review'] ?? $attempt['parse_failed']),
+            'sources' => $attempt['sources'],
+            'raw' => $attempt['json'],
+            'debug' => $attempt['debug'] ?? [],
+        ];
+    }
+
+    protected function sendStructuredRequest(
+        string $endpoint,
+        string $apiKey,
+        int $timeout,
+        string $prompt,
+        float $temperature,
+        bool $grounding,
+        int $retries
+    ): array {
         $payload = [
             'contents' => [[
                 'parts' => [[
@@ -37,30 +79,156 @@ class ViniGeminiService
             ]],
             'generationConfig' => [
                 'temperature' => $temperature,
-                'maxOutputTokens' => (int) config('vini.gemini.max_output_tokens', 640),
+                'maxOutputTokens' => (int) config('vini.gemini.max_output_tokens', 900),
+                'responseMimeType' => 'application/json',
             ],
         ];
 
         if ($grounding) {
             $payload['tools'] = $this->groundingTools();
-        } else {
-            $payload['generationConfig']['responseMimeType'] = 'application/json';
         }
 
-        $response = $this->request($endpoint, $apiKey, $timeout, $payload, (int) config('vini.gemini.max_retries', 2));
+        [$response, $debug] = $grounding
+            ? $this->requestWithGroundingFallbacks($endpoint, $apiKey, $timeout, $payload, $retries)
+            : [$this->request($endpoint, $apiKey, $timeout, $payload, $retries), []];
         $json = $response->json();
         $rawText = $this->extractText($json);
         [$parsed, $parseFailed] = $this->extractStructuredResponse($rawText);
         $sources = $this->extractSources($json, $parsed['sources'] ?? []);
+        $message = $this->normalizeUserMessage((string) ($parsed['message'] ?? trim($rawText)));
 
         return [
-            'type' => $parsed['type'] ?? 'final',
-            'message' => $parsed['message'] ?? trim($rawText),
-            'confidence' => $parsed['confidence'] ?? 'low',
-            'needs_review' => (bool) ($parsed['needs_review'] ?? $parseFailed),
+            'json' => $json,
+            'raw_text' => $rawText,
+            'parsed' => $parsed,
+            'parse_failed' => $parseFailed,
+            'message' => $message,
             'sources' => $sources,
-            'raw' => $json,
+            'debug' => $debug,
         ];
+    }
+
+    protected function sendPlainTextRepairRequest(
+        string $endpoint,
+        string $apiKey,
+        int $timeout,
+        string $prompt,
+        float $temperature,
+        bool $grounding,
+        int $retries
+    ): array {
+        $payload = [
+            'contents' => [[
+                'parts' => [[
+                    'text' => $this->safetyService->redactPII($prompt),
+                ]],
+            ]],
+            'generationConfig' => [
+                'temperature' => $temperature,
+                'maxOutputTokens' => min((int) config('vini.gemini.max_output_tokens', 900), 320),
+            ],
+        ];
+
+        if ($grounding) {
+            $payload['tools'] = $this->groundingTools();
+        }
+
+        $response = $this->request($endpoint, $apiKey, $timeout, $payload, $retries);
+        $json = $response->json();
+        $rawText = $this->extractText($json);
+        $message = $this->normalizeUserMessage($this->stripCodeFences($rawText));
+        $sources = $this->extractSources($json, []);
+
+        return [
+            'json' => $json,
+            'raw_text' => $rawText,
+            'parsed' => [
+                'type' => 'final',
+                'message' => $message,
+                'confidence' => 'low',
+                'needs_review' => true,
+                'sources' => $sources,
+            ],
+            'parse_failed' => $this->looksLikeStructuredOutput($rawText),
+            'message' => $message,
+            'sources' => $sources,
+            'debug' => [],
+        ];
+    }
+
+    protected function requestWithGroundingFallbacks(
+        string $endpoint,
+        string $apiKey,
+        int $timeout,
+        array $payload,
+        int $retries
+    ): array {
+        $attempts = $this->groundingPayloadVariants($payload);
+        $errors = [];
+
+        foreach ($attempts as $index => $variant) {
+            try {
+                $response = $this->request($endpoint, $apiKey, $timeout, $variant, $retries);
+
+                return [$response, [
+                    'grounding_variant' => $index + 1,
+                    'grounding_error_code' => $errors[0]['code'] ?? null,
+                    'grounding_error_message' => $errors[0]['message'] ?? null,
+                ]];
+            } catch (\Throwable $thrown) {
+                $errors[] = $this->groundingDebugFromThrowable($thrown);
+            }
+        }
+
+        $last = end($errors) ?: ['code' => 'grounding_request_failed', 'message' => 'Grounding request failed.'];
+
+        throw new RuntimeException((string) ($last['message'] ?? 'Grounding request failed.'), 0);
+    }
+
+    protected function buildRepairPrompt(string $prompt, bool $grounding): string
+    {
+        $studentQuestion = $this->extractStudentQuestion($prompt);
+        $groundingLine = $grounding
+            ? 'If the question needs a current fact and you are unsure, say that clearly in one line.'
+            : 'Answer from standard exam knowledge in a safe, simple way.';
+
+        return trim(<<<PROMPT
+You are Vini Ma'am, an exam-prep teacher.
+
+Student question:
+{$studentQuestion}
+
+Rules:
+- Respond in simple Hinglish.
+- Plain text only.
+- No JSON.
+- No markdown headings.
+- No bullet lists.
+- Use 2 to 4 complete sentences.
+- Keep the answer under 90 words.
+- {$groundingLine}
+PROMPT);
+    }
+
+    protected function extractStudentQuestion(string $prompt): string
+    {
+        $taggedMatch = [];
+        if (preg_match('/<student_question>\s*(?:<!\[CDATA\[)?\s*([\s\S]*?)\s*(?:\]\]>)?\s*<\/student_question>/i', $prompt, $taggedMatch) === 1) {
+            $question = trim((string) ($taggedMatch[1] ?? ''));
+            if ($question !== '') {
+                return $question;
+            }
+        }
+
+        $studentAskedMatch = [];
+        if (preg_match('/Student asked:\s*([\s\S]*?)\s*Rules:/i', $prompt, $studentAskedMatch) === 1) {
+            $question = trim((string) ($studentAskedMatch[1] ?? ''));
+            if ($question !== '') {
+                return $question;
+            }
+        }
+
+        return trim($prompt);
     }
 
     protected function request(string $endpoint, string $apiKey, int $timeout, array $payload, int $retries)
@@ -124,9 +292,30 @@ class ViniGeminiService
             }
         }
 
+        $partialMessage = $this->extractMessageFromJsonLikeText($rawText);
+        if ($partialMessage !== null) {
+            return [[
+                'type' => 'final',
+                'message' => $partialMessage,
+                'confidence' => 'low',
+                'needs_review' => true,
+                'sources' => [],
+            ], true];
+        }
+
+        if ($this->looksLikeStructuredOutput($rawText)) {
+            return [[
+                'type' => 'final',
+                'message' => 'Abhi Vini answer ko complete format me laane me issue aa gaya. Kripya wahi sawaal dobara bhejiye.',
+                'confidence' => 'low',
+                'needs_review' => true,
+                'sources' => [],
+            ], true];
+        }
+
         return [[
             'type' => 'final',
-            'message' => $this->extractMessageFromJsonLikeText($rawText) ?? $this->stripCodeFences($rawText),
+            'message' => $this->stripCodeFences($rawText),
             'confidence' => 'low',
             'needs_review' => true,
             'sources' => [],
@@ -267,7 +456,7 @@ class ViniGeminiService
 
     protected function groundingTools(): array
     {
-        $configured = config('vini.gemini.grounding_tools', ['google_search', 'googleSearch']);
+        $configured = config('vini.gemini.grounding_tools', ['google_search']);
         $tools = collect(is_array($configured) ? $configured : [$configured])
             ->map(fn ($tool) => $this->groundingToolPayload($tool))
             ->filter()
@@ -283,9 +472,43 @@ class ViniGeminiService
 
         return match ($name) {
             'googleSearch' => ['googleSearch' => new \stdClass()],
+            'google_search_retrieval' => [
+                'google_search_retrieval' => [
+                    'dynamic_retrieval_config' => [
+                        'mode' => 'MODE_DYNAMIC',
+                        'dynamic_threshold' => 0.7,
+                    ],
+                ],
+            ],
             'google_search', '' => ['google_search' => new \stdClass()],
             default => null,
         };
+    }
+
+    protected function groundingPayloadVariants(array $payload): array
+    {
+        $variants = [];
+
+        $variants[] = $payload;
+
+        $withoutResponseMime = $payload;
+        unset($withoutResponseMime['generationConfig']['responseMimeType']);
+        $variants[] = $withoutResponseMime;
+
+        return $variants;
+    }
+
+    protected function groundingDebugFromThrowable(\Throwable $thrown): array
+    {
+        $message = trim($thrown->getMessage());
+        if ($message === '') {
+            $message = 'Grounding request failed.';
+        }
+
+        return [
+            'code' => 'grounding_request_failed',
+            'message' => $message,
+        ];
     }
 
     protected function normalizeParsedPayload(array $payload): array
@@ -343,19 +566,195 @@ class ViniGeminiService
         return trim(is_string($stripped) ? $stripped : $text);
     }
 
+    protected function looksLikeStructuredOutput(string $text): bool
+    {
+        $trimmed = ltrim($text);
+
+        return str_starts_with($trimmed, '{')
+            || str_starts_with($trimmed, '[')
+            || str_starts_with(strtolower($trimmed), '```json')
+            || preg_match('/"(type|message|confidence|sources)"\s*:/', $trimmed) === 1;
+    }
+
+    protected function shouldAttemptRepair(string $message, string $rawText, bool $parseFailed): bool
+    {
+        $trimmed = trim($message);
+        if ($trimmed === '') {
+            return true;
+        }
+
+        if ($parseFailed && $this->looksLikeStructuredOutput($rawText)) {
+            return true;
+        }
+
+        if (preg_match('/^[\-\s]*Vini Ma\'?am$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        if (mb_strlen($trimmed) < 24) {
+            return true;
+        }
+
+        if ($parseFailed && preg_match('/[.!?।]\s*$/u', $trimmed) !== 1) {
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function shouldForceSafeClarification(string $message, string $rawText, bool $parseFailed): bool
+    {
+        $trimmed = trim($message);
+
+        if ($trimmed === '') {
+            return true;
+        }
+
+        if (preg_match('/^[\-\s]*Vini Ma\'?am$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        return $parseFailed && $this->looksLikeStructuredOutput($rawText) && mb_strlen($trimmed) < 24;
+    }
+
+    protected function shouldAttemptRepairForDelivery(string $message, string $rawText, bool $parseFailed): bool
+    {
+        $trimmed = trim($message);
+        if ($trimmed === '') {
+            return true;
+        }
+
+        if ($parseFailed && $this->looksLikeStructuredOutput($rawText)) {
+            return true;
+        }
+
+        if (preg_match('/^[\-\s]*Vini Ma\'?am$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function shouldForceSafeClarificationForDelivery(string $message, string $rawText, bool $parseFailed): bool
+    {
+        $trimmed = trim($message);
+        if ($trimmed === '') {
+            return true;
+        }
+
+        if (preg_match('/^[\-\s]*Vini Ma\'?am$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        if ($this->looksLikeStructuredOutput($trimmed)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function normalizeUserMessage(string $message): string
+    {
+        $normalized = trim($message);
+        if ($normalized === '') {
+            return '';
+        }
+
+        $normalized = preg_replace('/\s+-\s+Vini Ma\'?am$/u', '', $normalized) ?? $normalized;
+        $normalized = trim($normalized);
+
+        if (preg_match('/[.!?।]\s*$/u', $normalized) === 1) {
+            return $normalized;
+        }
+
+        $lastSentenceOffset = $this->lastSentenceBoundaryOffset($normalized);
+        if ($lastSentenceOffset !== null) {
+            $candidate = trim(mb_substr($normalized, 0, $lastSentenceOffset + 1));
+            if ($candidate !== '') {
+                return $candidate;
+            }
+        }
+
+        return $normalized;
+    }
+
+    protected function lastSentenceBoundaryOffset(string $text): ?int
+    {
+        $offsets = [];
+        foreach (['.', '!', '?', '।'] as $mark) {
+            $position = mb_strrpos($text, $mark);
+            if ($position !== false) {
+                $offsets[] = (int) $position;
+            }
+        }
+
+        if (empty($offsets)) {
+            return null;
+        }
+
+        $lastOffset = max($offsets);
+
+        return $lastOffset >= (int) floor(mb_strlen($text) * 0.35) ? $lastOffset : null;
+    }
+
     protected function extractMessageFromJsonLikeText(string $text): ?string
     {
-        $messageMatch = [];
-        if (! preg_match('/"message"\s*:\s*"((?:\\\\.|[^"\\\\])*)"/s', $text, $messageMatch)) {
+        $messageKeyOffset = stripos($text, '"message"');
+        if ($messageKeyOffset === false) {
             return null;
         }
 
-        $decoded = json_decode('"'.$messageMatch[1].'"');
+        $colonOffset = strpos($text, ':', $messageKeyOffset);
+        if ($colonOffset === false) {
+            return null;
+        }
+
+        $openingQuoteOffset = strpos($text, '"', $colonOffset + 1);
+        if ($openingQuoteOffset === false) {
+            return null;
+        }
+
+        $buffer = '';
+        $escape = false;
+        $length = strlen($text);
+
+        for ($index = $openingQuoteOffset + 1; $index < $length; $index++) {
+            $char = $text[$index];
+
+            if ($escape) {
+                $buffer .= '\\'.$char;
+                $escape = false;
+                continue;
+            }
+
+            if ($char === '\\') {
+                $escape = true;
+                continue;
+            }
+
+            if ($char === '"') {
+                $remainder = substr($text, $index + 1);
+                if (preg_match('/^\s*[,}]/', $remainder) === 1) {
+                    break;
+                }
+            }
+
+            $buffer .= $char;
+        }
+
+        $normalized = preg_replace('/\\\\u[0-9a-fA-F]{0,3}$/', '', $buffer) ?? $buffer;
+        $normalized = preg_replace('/\\\\$/', '', $normalized) ?? $normalized;
+        $normalized = trim($normalized);
+        if ($normalized === '') {
+            return null;
+        }
+
+        $decoded = json_decode('"'.$normalized.'"');
         if (! is_string($decoded)) {
-            return null;
+            $decoded = stripcslashes($normalized);
         }
 
-        $decoded = trim($decoded);
+        $decoded = trim((string) $decoded);
 
         return $decoded !== '' ? $decoded : null;
     }

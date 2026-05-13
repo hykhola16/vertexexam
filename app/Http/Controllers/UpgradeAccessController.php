@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\StudentSingleSessionService;
 use App\Services\UpgradeLoginTokenService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -11,7 +12,11 @@ use Symfony\Component\HttpFoundation\Response;
 
 class UpgradeAccessController extends Controller
 {
-    public function __invoke(Request $request, UpgradeLoginTokenService $upgradeLoginTokenService): RedirectResponse|View|Response
+    public function __invoke(
+        Request $request,
+        UpgradeLoginTokenService $upgradeLoginTokenService,
+        StudentSingleSessionService $studentSingleSessionService,
+    ): RedirectResponse|View|Response
     {
         if ($request->user()) {
             return redirect()->route('billing.plans');
@@ -33,6 +38,7 @@ class UpgradeAccessController extends Controller
 
         Auth::login($loginToken->user);
         $request->session()->regenerate();
+        $studentSingleSessionService->activateWebSession($loginToken->user, $request, 'student_upgrade_web');
         $request->session()->put('upgrade.return_url', $loginToken->return_url);
         $request->session()->put('upgrade.source', $loginToken->source);
         $request->session()->put('upgrade.token_id', $loginToken->id);
