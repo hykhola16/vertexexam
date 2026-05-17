@@ -42,6 +42,7 @@ import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Pat
 import mentorTargetSvg from './assets/mentor-target-svg';
 import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
 import { getOneSignalClient, supportsNativePushPermissions } from './src/services/oneSignal';
+const bundledAppConfig = require('./app.json');
 
 const isNewArchitectureEnabled = typeof global?.nativeFabricUIManager !== 'undefined';
 
@@ -77,6 +78,8 @@ const normalizedMentorTargetSvg = mentorTargetSvg
 const localAppLogo = require('./assets/app-icon-20260511.png');
 const localLandingMascot = require('./assets/ai_robot_mascot.png');
 const localReferralPoster = require('./assets/referral-poster.png');
+const MOBILE_APP_VERSION = `${bundledAppConfig?.expo?.version || ''}`.trim();
+const MOBILE_APP_BUILD = `${bundledAppConfig?.expo?.android?.versionCode || ''}`.trim();
 const expoIapNativeModule = (() => {
   try {
     return typeof requireOptionalNativeModule === 'function'
@@ -313,7 +316,7 @@ const communityFilterOptions = [
   ['hindi', 'Hindi'],
   ['biology', 'Biology'],
 ];
-const profileVersion = '1.0.0';
+const profileVersion = MOBILE_APP_VERSION || '1.0.0';
 const profileStateDistricts = {
   Haryana: [
     'Ambala',
@@ -457,6 +460,10 @@ function resolveMediaPermissionStatus(permission) {
   }
 
   return 'idle';
+}
+
+function usesAndroidSystemPhotoPicker() {
+  return Platform.OS === 'android' && Number(Platform.Version || 0) >= 33;
 }
 
 function resolveNotificationPermissionStatus(granted, canAskAgain) {
@@ -1181,6 +1188,26 @@ function getAuthStatusBarConfig(authMode = 'login', onboardingIndex = 0) {
 
 function buildLoginAlert(title, body = '') {
   return { title, body };
+}
+
+function describePasswordResetChannels(verification = {}) {
+  const channels = Array.isArray(verification?.channels)
+    ? verification.channels.filter((channel) => channel === 'whatsapp' || channel === 'email')
+    : [];
+
+  if (channels.length === 2) {
+    return 'your WhatsApp number and email address';
+  }
+
+  if (channels[0] === 'whatsapp') {
+    return 'your WhatsApp number';
+  }
+
+  if (channels[0] === 'email') {
+    return 'your email address';
+  }
+
+  return 'your registered contact channel';
 }
 
 function createViniSessionId() {
@@ -2114,6 +2141,8 @@ export default function App() {
   const [bootstrap, setBootstrap] = useState(null);
   const [publicBranding, setPublicBranding] = useState(defaultPlatformBranding);
   const [screen, setScreen] = useState('home');
+  const screenRef = useRef('home');
+  const bootstrapRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [loginAlert, setLoginAlert] = useState(null);
@@ -2234,12 +2263,91 @@ export default function App() {
     permissionListener: null,
     clickListener: null,
   });
+  const recentRuntimeReportsRef = useRef(new Map());
+  const reportMobileRuntimeIssueRef = useRef(async () => {});
 
   const palette = palettes[theme];
   const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
   const currentBranding = bootstrap?.platform?.branding || publicBranding;
   const viniUserId = bootstrap?.user?.id ? String(bootstrap.user.id) : '';
   const notificationFeatureEnabled = Platform.OS === 'web' || notificationPermissionStatus === 'granted';
+  const normalizeRuntimeIssueValue = (value, fallback = '') => {
+    const normalized = `${value || ''}`.trim();
+    return normalized || fallback;
+  };
+  const pruneRecentRuntimeReports = () => {
+    while (recentRuntimeReportsRef.current.size > 50) {
+      const oldestKey = recentRuntimeReportsRef.current.keys().next().value;
+      if (!oldestKey) {
+        break;
+      }
+      recentRuntimeReportsRef.current.delete(oldestKey);
+    }
+  };
+  reportMobileRuntimeIssueRef.current = async (payload = {}) => {
+    if (Platform.OS === 'web') {
+      return;
+    }
+
+    const category = normalizeRuntimeIssueValue(payload.category, 'runtime_error');
+    const message = normalizeRuntimeIssueValue(payload.message, 'Unknown mobile app error');
+    const issueKey = [
+      category,
+      message,
+      normalizeRuntimeIssueValue(payload.screen, screenRef.current),
+      normalizeRuntimeIssueValue(payload.action),
+      normalizeRuntimeIssueValue(payload.error_class),
+    ].join('|');
+    const now = Date.now();
+    const lastReportedAt = recentRuntimeReportsRef.current.get(issueKey);
+
+    if (lastReportedAt && (now - lastReportedAt) < 30000) {
+      return;
+    }
+
+    recentRuntimeReportsRef.current.set(issueKey, now);
+    pruneRecentRuntimeReports();
+
+    const bearerToken = `${tokenRef.current || ''}`.trim();
+    const stackTrace = normalizeRuntimeIssueValue(payload.stack_trace);
+
+    try {
+      await fetch(buildApiUrl('/api/mobile/runtime-errors'), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
+          'X-Client-Platform': 'app',
+        },
+        body: JSON.stringify({
+          platform: Platform.OS,
+          severity: normalizeRuntimeIssueValue(payload.severity, 'error'),
+          category,
+          screen: normalizeRuntimeIssueValue(payload.screen, screenRef.current || 'home'),
+          action: normalizeRuntimeIssueValue(payload.action),
+          app_version: MOBILE_APP_VERSION || null,
+          app_build: MOBILE_APP_BUILD || null,
+          release_channel: __DEV__ ? 'development' : 'production',
+          error_class: normalizeRuntimeIssueValue(payload.error_class),
+          message,
+          stack_trace: stackTrace || null,
+          context: {
+            ...(payload.context && typeof payload.context === 'object' ? payload.context : {}),
+            auth_state: bearerToken ? 'authenticated' : 'guest',
+            current_screen: screenRef.current || 'home',
+            has_bootstrap: !!bootstrapRef.current,
+            user_id: bootstrapRef.current?.user?.id || null,
+          },
+          device: {
+            os: Platform.OS,
+            os_version: `${Platform.Version ?? ''}`.trim() || null,
+            is_dev: !!__DEV__,
+          },
+        }),
+      });
+    } catch {}
+  };
   const themeValue = useMemo(() => ({
     theme,
     palette,
@@ -2260,8 +2368,50 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+
+  useEffect(() => {
+    bootstrapRef.current = bootstrap;
+  }, [bootstrap]);
+
+  useEffect(() => {
     appPermissionsStateRef.current = appPermissionsState;
   }, [appPermissionsState]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return undefined;
+    }
+
+    const errorUtils = global?.ErrorUtils;
+    if (!errorUtils?.getGlobalHandler || !errorUtils?.setGlobalHandler) {
+      return undefined;
+    }
+
+    const previousHandler = errorUtils.getGlobalHandler();
+
+    errorUtils.setGlobalHandler((error, isFatal) => {
+      reportMobileRuntimeIssueRef.current({
+        severity: isFatal ? 'fatal' : 'error',
+        category: isFatal ? 'js_fatal_error' : 'js_unhandled_error',
+        action: 'global_error_handler',
+        error_class: normalizeRuntimeIssueValue(error?.name, 'Error'),
+        message: normalizeRuntimeIssueValue(error?.message || error, 'Unhandled mobile runtime error'),
+        stack_trace: normalizeRuntimeIssueValue(error?.stack),
+      });
+
+      if (typeof previousHandler === 'function') {
+        previousHandler(error, isFatal);
+      }
+    });
+
+    return () => {
+      if (typeof previousHandler === 'function') {
+        errorUtils.setGlobalHandler(previousHandler);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -2518,6 +2668,7 @@ export default function App() {
   async function fetchJson(path, options = {}, authToken = token) {
     const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
     const targetUrl = buildApiUrl(path);
+    const requestMethod = `${options?.method || 'GET'}`.toUpperCase();
     let response;
 
     try {
@@ -2531,6 +2682,17 @@ export default function App() {
         ...options,
       });
     } catch (error) {
+      reportMobileRuntimeIssueRef.current({
+        severity: 'error',
+        category: 'api_connection_error',
+        action: `${requestMethod} ${path}`,
+        error_class: normalizeRuntimeIssueValue(error?.name, 'NetworkError'),
+        message: `API connection failed for ${path}`,
+        stack_trace: normalizeRuntimeIssueValue(error?.stack),
+        context: {
+          target_url: targetUrl,
+        },
+      });
       throw new Error(`API connection failed. Verify backend is reachable at ${API_ROOT_URL}`);
     }
 
@@ -2546,6 +2708,21 @@ export default function App() {
     }
 
     if (!response.ok) {
+      if (response.status >= 500) {
+        reportMobileRuntimeIssueRef.current({
+          severity: response.status >= 500 ? 'error' : 'warning',
+          category: 'api_server_error',
+          action: `${requestMethod} ${path}`,
+          error_class: 'HttpError',
+          message: normalizeRuntimeIssueValue(data?.message, `Server error ${response.status} for ${path}`),
+          context: {
+            status: response.status,
+            target_url: targetUrl,
+            response_preview: `${responseText || ''}`.slice(0, 1000),
+          },
+        });
+      }
+
       if (response.status === 401 && authToken) {
         await clearAuthenticatedLocalState({
           nextMessage: data?.message || 'Your account was signed in on another device. Please log in again.',
@@ -2873,6 +3050,7 @@ export default function App() {
     }
 
     const isCamera = source === 'camera';
+    const usesSystemPhotoPicker = !isCamera && usesAndroidSystemPhotoPicker();
     const getPermission = isCamera
       ? ImagePicker.getCameraPermissionsAsync
       : ImagePicker.getMediaLibraryPermissionsAsync;
@@ -2880,13 +3058,19 @@ export default function App() {
       ? ImagePicker.requestCameraPermissionsAsync
       : ImagePicker.requestMediaLibraryPermissionsAsync;
 
-    const currentPermission = await getPermission();
+    const currentPermission = usesSystemPhotoPicker ? { granted: true, canAskAgain: false } : await getPermission();
     let granted = Boolean(currentPermission?.granted);
+    let finalPermission = currentPermission;
 
     if (!granted && currentPermission?.canAskAgain !== false) {
       const requestedPermission = await requestPermission();
+      finalPermission = requestedPermission;
       granted = Boolean(requestedPermission?.granted);
     }
+
+    await persistAppPermissionsState({
+      [isCamera ? 'camera' : 'gallery']: granted ? 'granted' : resolveMediaPermissionStatus(finalPermission),
+    });
 
     if (!granted) {
       setMessage(isCamera ? 'Camera access was denied.' : 'Photo access was denied.');
@@ -2946,7 +3130,9 @@ export default function App() {
       oneSignal.initialize(appId);
 
       const permissionListener = (granted) => {
-        setNotificationPermissionStatus(granted ? 'granted' : 'denied');
+        applyNotificationPermissionStatus(granted ? 'granted' : 'denied').catch(() => {
+          setNotificationPermissionStatus(granted ? 'granted' : 'denied');
+        });
       };
       const clickListener = (event) => {
         const notification = event?.notification;
@@ -2993,11 +3179,32 @@ export default function App() {
     oneSignal.setConsentGiven(false);
   }
 
+  async function applyNotificationPermissionStatus(status, options = {}) {
+    const normalizedStatus = `${status || 'idle'}`.trim().toLowerCase() || 'idle';
+
+    setNotificationPermissionStatus(normalizedStatus);
+
+    if (options.persist === false) {
+      return normalizedStatus;
+    }
+
+    await persistAppPermissionsState(
+      { notification: normalizedStatus },
+      { skipStorage: options.skipStorage === true },
+    );
+
+    return normalizedStatus;
+  }
+
   async function syncNotificationPermissionState(options = {}) {
-    const { applyUserSubscription = true } = options;
+    const {
+      applyUserSubscription = true,
+      persist = false,
+      skipStorage = false,
+    } = options;
 
     if (Platform.OS === 'web') {
-      setNotificationPermissionStatus('granted');
+      await applyNotificationPermissionStatus('granted', { persist, skipStorage });
       return { supported: true, status: 'granted', granted: true, canAskAgain: true };
     }
 
@@ -3005,7 +3212,7 @@ export default function App() {
 
     if (!prepared.supported) {
       const fallbackStatus = prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported';
-      setNotificationPermissionStatus(fallbackStatus);
+      await applyNotificationPermissionStatus(fallbackStatus, { persist, skipStorage });
       return { supported: false, status: fallbackStatus, granted: false, canAskAgain: false };
     }
 
@@ -3021,7 +3228,7 @@ export default function App() {
       }
     }
 
-    setNotificationPermissionStatus(status);
+    await applyNotificationPermissionStatus(status, { persist, skipStorage });
 
     return {
       supported: true,
@@ -3046,9 +3253,28 @@ export default function App() {
       const prepared = await ensureOneSignalReady();
 
       if (!prepared.supported) {
-        setNotificationPermissionStatus(prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported');
+        await applyNotificationPermissionStatus(
+          prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported',
+          { persist: true },
+        );
         if (showFailureMessage) {
           setMessage('Notifications are not available on this device right now.');
+        }
+        return false;
+      }
+
+      const currentState = await syncNotificationPermissionState({
+        applyUserSubscription: true,
+        persist: true,
+      });
+
+      if (currentState.granted) {
+        return true;
+      }
+
+      if (currentState.canAskAgain === false) {
+        if (showFailureMessage) {
+          setMessage('Notifications are blocked in system settings. Tap Open Settings to enable them.');
         }
         return false;
       }
@@ -3061,18 +3287,25 @@ export default function App() {
         disableNativeNotificationDelivery(prepared.client);
       }
 
-      await syncNotificationPermissionState({ applyUserSubscription: granted });
+      const nextState = await syncNotificationPermissionState({
+        applyUserSubscription: granted,
+        persist: true,
+      });
 
-      if (!granted && showFailureMessage) {
-        setMessage('Notifications were not enabled.');
+      if (!nextState.granted && showFailureMessage) {
+        setMessage(
+          nextState.canAskAgain === false
+            ? 'Notifications are blocked in system settings. Tap Open Settings to enable them.'
+            : 'Notifications were not enabled.',
+        );
       }
 
-      return granted;
+      return Boolean(nextState.granted);
     } catch (error) {
       if (showFailureMessage) {
         setMessage(error.message || 'Notifications could not be enabled.');
       }
-      setNotificationPermissionStatus('denied');
+      await applyNotificationPermissionStatus('denied', { persist: true });
       return false;
     } finally {
       if (managedByPermissionPrompt) {
@@ -3112,6 +3345,10 @@ export default function App() {
   }
 
   async function syncGalleryPermissionStatus() {
+    if (usesAndroidSystemPhotoPicker()) {
+      return 'granted';
+    }
+
     if (Platform.OS === 'web' || typeof ImagePicker?.getMediaLibraryPermissionsAsync !== 'function') {
       return Platform.OS === 'web' ? 'granted' : 'unsupported';
     }
@@ -3160,6 +3397,11 @@ export default function App() {
   }
 
   async function requestGalleryPermissionForApp() {
+    if (usesAndroidSystemPhotoPicker()) {
+      await persistAppPermissionsState({ gallery: 'granted' });
+      return 'granted';
+    }
+
     if (Platform.OS === 'web' || typeof ImagePicker?.requestMediaLibraryPermissionsAsync !== 'function') {
       const status = Platform.OS === 'web' ? 'granted' : 'unsupported';
       await persistAppPermissionsState({ gallery: status });
@@ -3193,12 +3435,9 @@ export default function App() {
 
     try {
       await persistAppPermissionsState({ promptShown: true });
-      const notificationGranted = await requestNotificationPermission({
+      await requestNotificationPermission({
         managedByPermissionPrompt: false,
         showFailureMessage: false,
-      });
-      await persistAppPermissionsState({
-        notification: notificationGranted ? 'granted' : (appPermissionsStateRef.current.notification || 'denied'),
       });
       await requestCameraPermissionForApp();
       await requestGalleryPermissionForApp();
@@ -3628,7 +3867,7 @@ export default function App() {
       }));
       setAuthMode('forgot-verify');
       setLoginAlert(null);
-      setMessage('OTP sent to your WhatsApp number and email address.');
+      setMessage(`OTP sent to ${describePasswordResetChannels(data.verification)}.`);
     } catch (error) {
       if (__DEV__) {
         debugLog('Password reset request error:', error);
@@ -3655,7 +3894,7 @@ export default function App() {
       }, '');
       setPasswordResetVerification(data.verification);
       setLoginAlert(null);
-      setMessage('OTP sent again to your WhatsApp number and email address.');
+      setMessage(`OTP sent again to ${describePasswordResetChannels(data.verification)}.`);
     } catch (error) {
       if (__DEV__) {
         debugLog('Password reset resend error:', error);
@@ -4189,6 +4428,19 @@ export default function App() {
         await delay(nextDelay);
       }
     } catch (error) {
+      reportMobileRuntimeIssueRef.current({
+        severity: 'error',
+        category: 'vini_chat_error',
+        action: 'send_vini_message',
+        error_class: normalizeRuntimeIssueValue(error?.name, 'Error'),
+        message: normalizeRuntimeIssueValue(error?.message, 'Vini is unavailable right now. Please try again.'),
+        stack_trace: normalizeRuntimeIssueValue(error?.stack),
+        context: {
+          session_id: viniSessionId || null,
+          draft_length: text.length,
+          message_count: Array.isArray(viniMessages) ? viniMessages.length : 0,
+        },
+      });
       setViniMessages((current) => [
         ...current,
         {
@@ -4950,9 +5202,12 @@ export default function App() {
     appPermissionsModalVisible,
     appPermissionsState,
     appPermissionsBusy,
+    setAppPermissionsState,
+    setAppPermissionsModalVisible,
     handleAppPermissionsAllow,
     handleAppPermissionsNotNow,
     openAppPermissionsManager,
+    syncAppPermissionStatuses,
     openDeviceSettings,
     requestNotificationPermission,
     syncNotificationPermissionState,
@@ -5123,9 +5378,12 @@ function AppBody({
   appPermissionsModalVisible,
   appPermissionsState,
   appPermissionsBusy,
+  setAppPermissionsState,
+  setAppPermissionsModalVisible,
   handleAppPermissionsAllow,
   handleAppPermissionsNotNow,
   openAppPermissionsManager,
+  syncAppPermissionStatuses,
   openDeviceSettings,
   requestNotificationPermission,
   syncNotificationPermissionState,
@@ -5201,6 +5459,8 @@ function AppBody({
   const tokenRef = useRef(token);
   const notificationPollTimerRef = useRef(null);
   const appStateRef = useRef(AppState.currentState);
+  const appPermissionsStateRef = useRef(appPermissionsState);
+  const appPermissionsHydratedUserRef = useRef('');
   const statusBarConfig = getScreenStatusBarConfig(screen);
   const authStatusBarConfig = getAuthStatusBarConfig(authMode, authLandingPage);
   const showAndroidAuthLanding = supportsAndroidAuthLanding && authMode === 'landing';
@@ -5235,6 +5495,10 @@ function AppBody({
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+
+  useEffect(() => {
+    appPermissionsStateRef.current = appPermissionsState;
+  }, [appPermissionsState]);
 
   useEffect(() => {
     billingProcessingProductIdRef.current = billingProcessingProductId;
@@ -6381,13 +6645,21 @@ function AppBody({
   }, [notificationFeatureEnabled, notificationsVisible, notificationUnreadCount]);
 
   useEffect(() => {
-    const refreshForegroundNotifications = () => {
+    const refreshForegroundNotifications = (options = {}) => {
       if (!tokenRef.current || appStateRef.current !== 'active') {
         return;
       }
 
       if (notificationFeatureEnabled) {
         loadNotificationsFeed(tokenRef.current).catch(() => null);
+      }
+
+      if (options.fullPermissionRefresh) {
+        syncAppPermissionStatuses({
+          promptShown: appPermissionsStateRef.current.promptShown,
+          applyUserSubscription: true,
+        }).catch(() => null);
+        return;
       }
 
       syncNotificationPermissionState().catch(() => null);
@@ -6402,7 +6674,7 @@ function AppBody({
       appStateRef.current = nextState;
 
       if (nextState === 'active') {
-        refreshForegroundNotifications();
+        refreshForegroundNotifications({ fullPermissionRefresh: true });
       }
     };
 
@@ -6994,11 +7266,13 @@ function AppBody({
                   <>
                     <View style={[styles.authDeliveryCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}>
                       <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 6 }]}>
-                        OTP sent to your WhatsApp number and email address
+                        {`OTP sent to ${describePasswordResetChannels(passwordResetVerification)}`}
                       </Text>
-                      <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '800' }}>
-                        {passwordResetVerification?.destinations?.whatsapp || 'WhatsApp unavailable'}
-                      </Text>
+                      {passwordResetVerification?.destinations?.whatsapp ? (
+                        <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '800' }}>
+                          {passwordResetVerification.destinations.whatsapp}
+                        </Text>
+                      ) : null}
                       <Text style={{ color: palette.textSoft, fontSize: 13, marginTop: 4 }}>
                         {passwordResetVerification?.destinations?.email || passwordResetForm.email}
                       </Text>
@@ -7969,6 +8243,7 @@ function AppBody({
             onToast={setToastMessage}
             onShowPermissionPrompt={openPermissionPrompt}
             onOpenAppPermissions={openAppPermissionsManager}
+            onSyncAppPermissions={syncAppPermissionStatuses}
             branding={currentBranding}
           />
         )}
@@ -8101,16 +8376,17 @@ function AppBody({
                 <View style={{ flex: 1, marginTop: 0, borderRadius: 24, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
                   <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
                     <View style={{ gap: 0 }}>
-                      {getBilingualTextLines(
-                        currentQuestion.question.question_text,
-                        currentQuestion.question.question_text_en,
-                        currentQuestion.question.question_text_hi,
-                      ).map((line, lineIndex) => (
-                        <Text key={`practice-question-line-${lineIndex}`} style={[styles.questionText, themeStyles.questionText, lineIndex > 0 ? { fontSize: 16, lineHeight: 24, color: palette.textSoft, marginTop: 0 } : { marginTop: 0 }]}>{line}</Text>
-                      ))}
-                    </View>
-                    <View style={{ marginTop: 16, gap: 12 }}>
-                      {(currentQuestion.question.options || []).map((option) => {
+                    {getBilingualTextLines(
+                      currentQuestion.question.question_text,
+                      currentQuestion.question.question_text_en,
+                      currentQuestion.question.question_text_hi,
+                    ).map((line, lineIndex) => (
+                      <Text key={`practice-question-line-${lineIndex}`} style={[styles.questionText, themeStyles.questionText, lineIndex > 0 ? { fontSize: 16, lineHeight: 24, color: palette.textSoft, marginTop: 0 } : { marginTop: 0 }]}>{line}</Text>
+                    ))}
+                  </View>
+                  {renderQuestionDiagramNative(currentQuestion.question.diagram, palette, 'practice-question-diagram')}
+                  <View style={{ marginTop: 16, gap: 12 }}>
+                    {(currentQuestion.question.options || []).map((option) => {
                         const tone = getPracticeOptionToneNative(currentQuestion, option, palette);
                         return (
                           <Pressable
@@ -8778,6 +9054,10 @@ function AppPermissionsModalNative({
     switch (`${status || ''}`.toLowerCase()) {
       case 'granted':
         return 'Granted';
+      case 'promptable':
+        return 'Can enable';
+      case 'idle':
+        return 'Not asked yet';
       case 'denied':
         return 'Denied';
       case 'unsupported':
@@ -9607,17 +9887,18 @@ function CommunityScreen({
 
 function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coinsBalance = 0, messages, draft, onDraftChange, onClose, onSend, sending }) {
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const [inputHeight, setInputHeight] = useState(48);
+  const [composerHeight, setComposerHeight] = useState(84);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollRef = useRef(null);
-  const baselineWindowHeightRef = useRef(windowHeight);
   const normalizedCoinsBalance = Math.max(0, Number(coinsBalance || 0));
   const signalPulse = useRef(new Animated.Value(0)).current;
-  const resizedWindowKeyboardHeight = Math.max(0, baselineWindowHeightRef.current - windowHeight);
-  const effectiveKeyboardHeight = Math.max(keyboardHeight, resizedWindowKeyboardHeight);
-  const keyboardVisible = isKeyboardVisible || effectiveKeyboardHeight > 40;
+  const keyboardVisible = isKeyboardVisible || keyboardHeight > 40;
+  const composerDockBottom = 0;
+  const composerBottomInset = Math.max(insets.bottom, 8);
+  const composerBottomPadding = keyboardVisible ? 8 : composerBottomInset;
+  const messagesBottomPadding = composerHeight + 12;
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -9641,18 +9922,24 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
   }, []);
 
   useEffect(() => {
-    if (!keyboardVisible) {
-      baselineWindowHeightRef.current = windowHeight;
-    }
-  }, [keyboardVisible, windowHeight]);
-
-  useEffect(() => {
     const timeout = setTimeout(() => {
       scrollRef.current?.scrollToEnd({ animated: true });
     }, 30);
 
     return () => clearTimeout(timeout);
   }, [messages]);
+
+  useEffect(() => {
+    if (!visible || !keyboardVisible) {
+      return undefined;
+    }
+
+    const timeout = setTimeout(() => {
+      scrollRef.current?.scrollToEnd({ animated: true });
+    }, 40);
+
+    return () => clearTimeout(timeout);
+  }, [inputHeight, keyboardVisible, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -9714,8 +10001,8 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <SafeAreaView edges={['top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={Platform.OS === 'android' ? 0 : insets.top}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
           style={styles.viniSheetWrap}
         >
           <View
@@ -9784,7 +10071,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
               contentContainerStyle={[
                 styles.viniMessagesContent,
                 {
-                  paddingBottom: 8,
+                  paddingBottom: messagesBottomPadding,
                 },
               ]}
               showsVerticalScrollIndicator={false}
@@ -9826,54 +10113,67 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
 
             <View
               style={[
-                styles.viniComposer,
+                styles.viniComposerDock,
                 {
-                  borderTopColor: palette.borderStrong,
-                  paddingBottom: keyboardVisible ? 6 : Math.max(insets.bottom, 8),
+                  bottom: composerDockBottom,
                 },
               ]}
             >
-              <TextInput
+              <View
+                onLayout={(event) => {
+                  const nextHeight = Math.max(72, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
+                  setComposerHeight((current) => current === nextHeight ? current : nextHeight);
+                }}
                 style={[
-                  styles.viniInput,
+                  styles.viniComposer,
                   {
-                    height: inputHeight,
-                    color: palette.textStrong,
-                    backgroundColor: palette.accentSoft,
-                    borderColor: palette.borderStrong,
+                    backgroundColor: palette.panel,
+                    borderTopColor: palette.borderStrong,
+                    paddingBottom: composerBottomPadding,
                   },
                 ]}
-                placeholder="Ask Vini about a topic, current affairs, ya mock mistake..."
-                placeholderTextColor={palette.muted}
-                multiline
-                blurOnSubmit={false}
-                scrollEnabled={inputHeight >= 120}
-                textAlignVertical="top"
-                value={draft}
-                onChangeText={onDraftChange}
-                onFocus={() => {
-                  setIsKeyboardVisible(true);
-                  requestAnimationFrame(() => {
-                    scrollRef.current?.scrollToEnd({ animated: true });
-                  });
-                }}
-                onBlur={() => {
-                  setIsKeyboardVisible(false);
-                  setKeyboardHeight(0);
-                }}
-                onContentSizeChange={(event) => {
-                  const measured = Number(event?.nativeEvent?.contentSize?.height || 48);
-                  const nextHeight = Math.max(48, Math.min(120, Math.ceil(measured) + 12));
-                  setInputHeight((current) => current === nextHeight ? current : nextHeight);
-                }}
-              />
-              <Pressable
-                style={({ pressed }) => [styles.viniSendButton, { backgroundColor: palette.accent, opacity: sending || !draft.trim() ? 0.55 : 1 }, getButtonPressState(pressed)]}
-                disabled={sending || !draft.trim()}
-                onPress={onSend}
               >
-                <Ionicons name="send-outline" size={18} color="#ffffff" />
-              </Pressable>
+                <TextInput
+                  style={[
+                    styles.viniInput,
+                    {
+                      height: inputHeight,
+                      color: palette.textStrong,
+                      backgroundColor: palette.accentSoft,
+                      borderColor: palette.borderStrong,
+                    },
+                  ]}
+                  placeholder="Ask Vini about a topic, current affairs, ya mock mistake..."
+                  placeholderTextColor={palette.muted}
+                  multiline
+                  blurOnSubmit={false}
+                  scrollEnabled={inputHeight >= 120}
+                  textAlignVertical="top"
+                  value={draft}
+                  onChangeText={onDraftChange}
+                  onFocus={() => {
+                    setIsKeyboardVisible(true);
+                    requestAnimationFrame(() => {
+                      scrollRef.current?.scrollToEnd({ animated: true });
+                    });
+                  }}
+                  onBlur={() => {
+                    setIsKeyboardVisible(false);
+                  }}
+                  onContentSizeChange={(event) => {
+                    const measured = Number(event?.nativeEvent?.contentSize?.height || 48);
+                    const nextHeight = Math.max(48, Math.min(120, Math.ceil(measured) + 12));
+                    setInputHeight((current) => current === nextHeight ? current : nextHeight);
+                  }}
+                />
+                <Pressable
+                  style={({ pressed }) => [styles.viniSendButton, { backgroundColor: palette.accent, opacity: sending || !draft.trim() ? 0.55 : 1 }, getButtonPressState(pressed)]}
+                  disabled={sending || !draft.trim()}
+                  onPress={onSend}
+                >
+                  <Ionicons name="send-outline" size={18} color="#ffffff" />
+                </Pressable>
+              </View>
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -9971,6 +10271,40 @@ function resolveApiAssetUrl(path) {
   }
 }
 
+function renderQuestionDiagramNative(diagram, palette, keyPrefix = 'question-diagram') {
+  const uri = resolveApiAssetUrl(diagram?.url || '');
+  if (!uri) {
+    return null;
+  }
+  const width = Number(diagram?.width || 0);
+  const height = Number(diagram?.height || 0);
+  const displayHeight = height > width * 1.05 ? 280 : width > height * 1.1 ? 220 : 244;
+
+  const meta = [];
+  if (diagram?.width && diagram?.height) {
+    meta.push(`${diagram.width} x ${diagram.height}px`);
+  }
+  if (diagram?.size_bytes) {
+    meta.push(`${(Number(diagram.size_bytes) / 1024).toFixed(1)} KB`);
+  }
+
+  return (
+    <View key={keyPrefix} style={{ marginTop: 14, borderRadius: 18, padding: 12, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.border }}>
+      <View style={{ marginBottom: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text style={{ color: palette.textSoft, fontSize: 11, letterSpacing: 1.6, textTransform: 'uppercase' }}>Diagram</Text>
+        {meta.length > 0 ? (
+          <Text style={{ marginLeft: 12, flexShrink: 1, color: palette.textSoft, fontSize: 11, lineHeight: 15, textAlign: 'right' }}>{meta.join(' | ')}</Text>
+        ) : null}
+      </View>
+      <Image
+        source={{ uri }}
+        style={{ width: '100%', height: displayHeight, borderRadius: 14, backgroundColor: '#ffffff' }}
+        resizeMode="contain"
+      />
+    </View>
+  );
+}
+
 function appendClientAssetVersion(url, version = Date.now()) {
   if (!url) {
     return '';
@@ -10044,6 +10378,7 @@ function ProfileScreen({
   onToast,
   onShowPermissionPrompt,
   onOpenAppPermissions,
+  onSyncAppPermissions,
   branding = null,
 }) {
   const { width: screenWidth } = useWindowDimensions();
@@ -10369,9 +10704,12 @@ function ProfileScreen({
     }
 
     const isCamera = source === 'camera';
-    const currentPermission = isCamera
-      ? await ImagePicker.getCameraPermissionsAsync()
-      : await ImagePicker.getMediaLibraryPermissionsAsync();
+    const usesSystemPhotoPicker = !isCamera && usesAndroidSystemPhotoPicker();
+    const currentPermission = usesSystemPhotoPicker
+      ? { granted: true, canAskAgain: false }
+      : (isCamera
+        ? await ImagePicker.getCameraPermissionsAsync()
+        : await ImagePicker.getMediaLibraryPermissionsAsync());
 
     let granted = Boolean(currentPermission?.granted);
 
@@ -10381,6 +10719,8 @@ function ProfileScreen({
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
       granted = Boolean(requestedPermission?.granted);
     }
+
+    await onSyncAppPermissions?.();
 
     if (!granted) {
       onToast(isCamera ? 'Camera access was denied.' : 'Photo access was denied.');
@@ -16058,6 +16398,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                       <Text key={`review-question-line-${lineIndex}`} style={{ color: lineIndex === 0 ? palette.textStrong : palette.textSoft, fontSize: lineIndex === 0 ? 18 : 16, lineHeight: lineIndex === 0 ? 28 : 24, fontWeight: lineIndex === 0 ? '700' : '500' }}>{line}</Text>
                     ))}
                   </View>
+                  {renderQuestionDiagramNative(reviewCurrent.question.diagram, palette, 'review-question-diagram')}
                   <View style={{ marginTop: 16, gap: 12 }}>
                     {(reviewCurrent.question.options || []).map((option) => {
                       const tone = getReviewOptionToneNative(option, reviewCurrent, palette);
@@ -16582,6 +16923,7 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
                     <Text key={`mock-question-line-${lineIndex}`} style={{ color: lineIndex === 0 ? palette.textStrong : palette.textSoft, fontSize: lineIndex === 0 ? 18 : 16, lineHeight: lineIndex === 0 ? 28 : 24, fontWeight: lineIndex === 0 ? '700' : '500' }}>{line}</Text>
                   ))}
                 </View>
+                {renderQuestionDiagramNative(current?.question?.diagram, palette, 'mock-question-diagram')}
                 <View style={{ marginTop: 16, gap: 12 }}>
                   {(current?.question?.options || []).map((option) => {
                     const selected = isMockOptionSelectedNative(draftSelections[current?.id] ?? current?.selected_option_id ?? null, option.id);
@@ -23559,6 +23901,12 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 10,
     backgroundColor: 'transparent',
+  },
+  viniComposerDock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   viniInput: {
     flex: 1,

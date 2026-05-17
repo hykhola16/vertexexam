@@ -3,7 +3,7 @@
     "name": "Vertex Exam",
     "slug": "vertex-exam",
     "scheme": "vertexexam",
-    "version": "1.0.2",
+    "version": "1.0.4",
     "jsEngine": "hermes",
     "orientation": "portrait",
     "icon": "./assets/app-icon-20260511.png",
@@ -20,7 +20,8 @@
     },
     "android": {
       "package": "in.vertexexam.app",
-      "versionCode": 3,
+      "versionCode": 5,
+      "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "com.android.vending.BILLING",
         "android.permission.POST_NOTIFICATIONS"
@@ -51,7 +52,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Vertex Exam ko gallery access chahiye taaki aap photos select aur upload kar saken.",
-          "cameraPermission": "Vertex Exam ko camera access chahiye taaki aap photo le kar upload kar saken."
+          "cameraPermission": "Vertex Exam ko camera access chahiye taaki aap photo le kar upload kar saken.",
+          "microphonePermission": false
         }
       ],
       "expo-secure-store",

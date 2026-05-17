@@ -41,3 +41,4 @@ yarn-error.*
 /ios
 /android
 /storage/app/google-play/credentials.json
+artifacts/generated

@@ -1153,16 +1153,15 @@
             }
 
             .landing-float-scroll {
-                display: flex;
+                display: grid;
                 gap: 14px;
                 width: 100%;
-                overflow-x: auto;
                 padding-bottom: 6px;
-                scroll-snap-type: x proximity;
             }
 
             .landing-float-card {
-                min-width: min(78vw, 280px);
+                min-width: 0;
+                width: 100%;
                 border-radius: 28px;
                 padding: 18px;
                 background: rgba(255, 255, 255, 0.1);
@@ -1170,7 +1169,6 @@
                 box-shadow: 0 26px 60px rgba(4, 8, 27, 0.22);
                 backdrop-filter: blur(20px);
                 color: #ffffff;
-                scroll-snap-align: start;
             }
 
             .landing-float-card-kicker {
@@ -1247,6 +1245,27 @@
                 font-weight: 800;
             }
 
+            @media (max-width: 379px) {
+                .landing-header-row {
+                    gap: 10px;
+                }
+
+                .landing-brand-sub {
+                    display: none;
+                }
+
+                .landing-header-text {
+                    font-size: 16px !important;
+                }
+
+                .landing-mobile-nav-cta {
+                    min-height: 40px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    font-size: 13px;
+                }
+            }
+
             @media (min-width: 481px) {
                 .landing-sticky-header .landing-container,
                 .landing-hero .landing-container {
@@ -1287,8 +1306,17 @@
                     min-height: 500px;
                 }
 
+                .landing-float-scroll {
+                    display: flex;
+                    gap: 14px;
+                    overflow-x: auto;
+                    scroll-snap-type: x proximity;
+                }
+
                 .landing-float-card {
+                    width: auto;
                     min-width: 220px;
+                    scroll-snap-align: start;
                 }
             }
 

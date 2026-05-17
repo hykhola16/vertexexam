@@ -162,6 +162,41 @@ class PlatformSettingsTest extends TestCase
         $this->assertSame('ssl', data_get($record->value, 'imap_encryption'));
     }
 
+    public function test_legacy_default_from_address_falls_back_to_smtp_username(): void
+    {
+        SystemSetting::query()->create([
+            'group' => 'platform_settings',
+            'key' => 'platform_settings.smtp',
+            'value' => [
+                'enabled' => true,
+                'host' => 'smtp.vesbuzz.com',
+                'port' => 587,
+                'encryption' => 'tls',
+                'username' => 'support@vertexexam.in',
+                'password' => Crypt::encryptString('smtp-secret'),
+                'from_name' => 'Vertex Exam',
+                'from_address' => 'noreply@vertexexam.ai',
+                'timeout' => 15,
+                'imap_enabled' => false,
+                'imap_host' => '',
+                'imap_port' => 993,
+                'imap_encryption' => 'ssl',
+                'imap_username' => '',
+                'imap_password' => '',
+                'imap_timeout' => 15,
+            ],
+        ]);
+
+        $service = app(\App\Services\PlatformSettingsService::class);
+        $smtp = $service->section('smtp');
+
+        $this->assertSame('support@vertexexam.in', $smtp['from_address']);
+
+        $service->applyRuntimeConfig();
+
+        $this->assertSame('support@vertexexam.in', config('mail.from.address'));
+    }
+
     public function test_admin_can_save_vini_mock_insight_timing_settings(): void
     {
         $admin = User::factory()->create([

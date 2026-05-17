@@ -12,6 +12,7 @@ class TaxonomyQuestionViewService
         $payload = $question->payload ?? [];
         $masterTopic = $question->categoryTopic?->masterTopic;
         $subject = $masterTopic?->subject;
+        $diagram = $this->resolveDiagram($payload);
 
         return [
             'id' => $question->id,
@@ -37,6 +38,8 @@ class TaxonomyQuestionViewService
                 'id' => $masterTopic?->id,
                 'name' => $masterTopic?->name,
             ],
+            'diagram_url' => $diagram['url'] ?? null,
+            'diagram' => $diagram,
             'options' => $this->buildOptions($question, $preferredLanguage, $includeReviewFields),
             'explanation' => $includeReviewFields
                 ? $this->resolveExplanation($payload, $preferredLanguage)
@@ -165,5 +168,21 @@ class TaxonomyQuestionViewService
         $suffix = strtolower($optionKey);
 
         return trim((string) ($payload["option_{$suffix}_{$languageSuffix}"] ?? ''));
+    }
+
+    protected function resolveDiagram(array $payload): ?array
+    {
+        $path = trim((string) ($payload['diagram_path'] ?? ''));
+        if ($path === '') {
+            return null;
+        }
+
+        return [
+            'url' => app(TaxonomyQuestionDiagramService::class)->publicUrl($path),
+            'width' => (int) ($payload['diagram_width'] ?? 0),
+            'height' => (int) ($payload['diagram_height'] ?? 0),
+            'size_bytes' => (int) ($payload['diagram_size_bytes'] ?? 0),
+            'mime_type' => (string) ($payload['diagram_mime_type'] ?? 'image/webp'),
+        ];
     }
 }

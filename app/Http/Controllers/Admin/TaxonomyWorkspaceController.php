@@ -10,15 +10,19 @@ use App\Models\TaxonomyMock;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomySubject;
 use App\Services\TaxonomyBulkQuestionImportService;
+use App\Services\TaxonomyQuestionDiagramService;
 use App\Services\TaxonomyMockBuilderService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class TaxonomyWorkspaceController extends Controller
 {
@@ -814,54 +818,116 @@ class TaxonomyWorkspaceController extends Controller
             ->with('status', 'Preview row deleted.');
     }
 
-    public function storeQuestion(Request $request): RedirectResponse
+    public function storeQuestion(Request $request, TaxonomyQuestionDiagramService $diagramService): RedirectResponse
     {
         $data = $this->validateQuestion($request);
+        $payload = $this->prepareQuestionPayload($request, null, $diagramService, $data['payload'] ?? null);
 
-        TaxonomyQuestion::query()->create([
-            'taxonomy_category_topic_id' => (int) $data['taxonomy_category_topic_id'],
-            'question_uid' => $data['question_uid'] ?: null,
-            'question_text' => $data['question_text'],
-            'language' => $data['language'],
-            'difficulty' => $data['difficulty'] ?: null,
-            'source_name' => $data['source_name'] ?: null,
-            'payload' => $this->decodeJsonPayload($data['payload']),
-            'is_active' => $request->boolean('is_active', true),
-        ]);
+        $question = TaxonomyQuestion::withoutSyncingToSearch(function () use ($data, $payload, $request) {
+            return TaxonomyQuestion::query()->create([
+                'taxonomy_category_topic_id' => (int) $data['taxonomy_category_topic_id'],
+                'question_uid' => $data['question_uid'] ?: null,
+                'question_text' => $data['question_text'],
+                'language' => $data['language'],
+                'difficulty' => $data['difficulty'] ?: null,
+                'source_name' => $data['source_name'] ?: null,
+                'payload' => $payload,
+                'is_active' => $request->boolean('is_active', true),
+            ]);
+        });
+
+        $status = $this->syncQuestionSearchState($question, 'created');
 
         return redirect()->route('admin.taxonomy.questions.index', [
             'category_topic_id' => $data['taxonomy_category_topic_id'],
-        ])->with('status', 'New taxonomy question created.');
+        ])->with('status', $status ?? 'New taxonomy question created.');
     }
 
-    public function updateQuestion(Request $request, TaxonomyQuestion $taxonomyQuestion): RedirectResponse
+    public function updateQuestion(Request $request, TaxonomyQuestion $taxonomyQuestion, TaxonomyQuestionDiagramService $diagramService): RedirectResponse
     {
         $data = $this->validateQuestion($request, $taxonomyQuestion);
+        $payload = $this->prepareQuestionPayload($request, $taxonomyQuestion, $diagramService, $data['payload'] ?? null);
 
-        $taxonomyQuestion->update([
-            'taxonomy_category_topic_id' => (int) $data['taxonomy_category_topic_id'],
-            'question_uid' => $data['question_uid'] ?: null,
-            'question_text' => $data['question_text'],
-            'language' => $data['language'],
-            'difficulty' => $data['difficulty'] ?: null,
-            'source_name' => $data['source_name'] ?: null,
-            'payload' => $this->decodeJsonPayload($data['payload']),
-            'is_active' => $request->boolean('is_active', true),
-        ]);
+        TaxonomyQuestion::withoutSyncingToSearch(function () use ($taxonomyQuestion, $data, $payload, $request) {
+            $taxonomyQuestion->update([
+                'taxonomy_category_topic_id' => (int) $data['taxonomy_category_topic_id'],
+                'question_uid' => $data['question_uid'] ?: null,
+                'question_text' => $data['question_text'],
+                'language' => $data['language'],
+                'difficulty' => $data['difficulty'] ?: null,
+                'source_name' => $data['source_name'] ?: null,
+                'payload' => $payload,
+                'is_active' => $request->boolean('is_active', true),
+            ]);
+        });
+
+        $taxonomyQuestion->refresh();
+        $status = $this->syncQuestionSearchState($taxonomyQuestion, 'updated');
 
         return redirect()->route('admin.taxonomy.questions.index', [
             'category_topic_id' => $taxonomyQuestion->taxonomy_category_topic_id,
-        ])->with('status', 'New taxonomy question updated.');
+        ])->with('status', $status ?? 'New taxonomy question updated.');
     }
 
-    public function destroyQuestion(TaxonomyQuestion $taxonomyQuestion): RedirectResponse
+    public function destroyQuestion(TaxonomyQuestion $taxonomyQuestion, TaxonomyQuestionDiagramService $diagramService): RedirectResponse
     {
         $categoryTopicId = $taxonomyQuestion->taxonomy_category_topic_id;
-        $taxonomyQuestion->delete();
+        $diagramService->deleteStoredDiagram(data_get($taxonomyQuestion->payload, 'diagram_path'));
+        TaxonomyQuestion::withoutSyncingToSearch(function () use ($taxonomyQuestion) {
+            $taxonomyQuestion->delete();
+        });
+        $status = $this->removeQuestionFromSearchIndex($taxonomyQuestion);
 
         return redirect()->route('admin.taxonomy.questions.index', [
             'category_topic_id' => $categoryTopicId,
-        ])->with('status', 'New taxonomy question removed.');
+        ])->with('status', $status ?? 'New taxonomy question removed.');
+    }
+
+    protected function syncQuestionSearchState(TaxonomyQuestion $question, string $action): ?string
+    {
+        try {
+            $question->loadMissing(['categoryTopic.masterTopic.subject.exam']);
+
+            if ($question->shouldBeSearchable()) {
+                $question->searchable();
+            } else {
+                $question->unsearchable();
+            }
+
+            return null;
+        } catch (Throwable $exception) {
+            Log::warning('Taxonomy question search sync failed after admin save.', [
+                'action' => $action,
+                'question_id' => $question->id,
+                'search_index' => $question->searchableAs(),
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return sprintf(
+                'New taxonomy question %s, but search index sync is unavailable right now. Question save is safe; search results may lag until Meilisearch is back.',
+                $action
+            );
+        }
+    }
+
+    protected function removeQuestionFromSearchIndex(TaxonomyQuestion $question): ?string
+    {
+        try {
+            $question->unsearchable();
+
+            return null;
+        } catch (Throwable $exception) {
+            Log::warning('Taxonomy question search removal failed after admin delete.', [
+                'action' => 'deleted',
+                'question_id' => $question->id,
+                'search_index' => $question->searchableAs(),
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return 'New taxonomy question removed, but search index cleanup is unavailable right now. The question is deleted; search results may lag until Meilisearch is back.';
+        }
     }
 
     protected function validateExam(Request $request, ?TaxonomyExam $exam = null): array
@@ -926,6 +992,7 @@ class TaxonomyWorkspaceController extends Controller
             'difficulty' => ['nullable', 'string', 'max:40'],
             'source_name' => ['nullable', 'string', 'max:255'],
             'payload' => ['nullable', 'string'],
+            'diagram' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,gif', 'max:12288'],
             'is_active' => ['nullable', 'boolean'],
         ]);
     }
@@ -1203,6 +1270,31 @@ class TaxonomyWorkspaceController extends Controller
         $decoded = json_decode($payload, true);
 
         return json_last_error() === JSON_ERROR_NONE ? $decoded : ['raw' => $payload];
+    }
+
+    protected function prepareQuestionPayload(
+        Request $request,
+        ?TaxonomyQuestion $question,
+        TaxonomyQuestionDiagramService $diagramService,
+        ?string $rawPayload
+    ): ?array {
+        $payload = $this->decodeJsonPayload($rawPayload) ?? [];
+        $existingPayload = (array) ($question?->payload ?? []);
+        $existingDiagram = Arr::only($existingPayload, TaxonomyQuestionDiagramService::payloadKeys());
+
+        if ($request->hasFile('diagram')) {
+            $payload = array_merge(
+                $payload,
+                $diagramService->storeUploadedDiagram(
+                    $request->file('diagram'),
+                    data_get($existingPayload, 'diagram_path')
+                )
+            );
+        } elseif ($existingDiagram !== []) {
+            $payload = array_merge($payload, $existingDiagram);
+        }
+
+        return $payload !== [] ? $payload : null;
     }
 
     protected function bulkQuestionSchemaTemplate(): string

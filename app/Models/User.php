@@ -198,6 +198,11 @@ class User extends Authenticatable
         return $this->hasMany(AppNotification::class);
     }
 
+    public function mobileAppErrorReports(): HasMany
+    {
+        return $this->hasMany(MobileAppErrorReport::class);
+    }
+
     public function accountDeletionRequests(): HasMany
     {
         return $this->hasMany(AccountDeletionRequest::class);

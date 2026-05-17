@@ -433,6 +433,8 @@
                     <div class="mt-4 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-4 py-4 text-sm text-amber-100">
                         Quick rule: if your provider certificate says something like <strong>*.stackmail.com</strong>, do not use a custom SMTP host like <strong>smtp.vertexexam.in</strong> on SSL 465. Use the provider host that matches the certificate, or switch to TLS on port 587 if your provider supports it.
                     </div>
+
+                    <p class="mt-4 text-sm text-slate-300">Most SMTP providers also require the <strong>From Email</strong> to be an authorized sender, and many only allow the same mailbox you authenticate with in <strong>Username</strong>.</p>
                 </div>
 
                 <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">

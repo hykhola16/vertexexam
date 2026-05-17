@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AccountDeletionRequestController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminMailController;
 use App\Http\Controllers\Admin\AdminNotificationController;
+use App\Http\Controllers\Admin\AndroidErrorReportController;
 use App\Http\Controllers\Admin\CommunityController as AdminCommunityController;
 use App\Http\Controllers\Admin\FooterSectionController;
 use App\Http\Controllers\Admin\HomeBannerController;
@@ -183,6 +184,8 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::delete('/home-banners/{marketingAsset}', [HomeBannerController::class, 'destroy'])->name('home-banners.destroy');
 
     Route::get('/settings/weakness-system', [SettingsController::class, 'weaknessSystem'])->name('settings.weakness-system');
+    Route::get('/android-errors', [AndroidErrorReportController::class, 'index'])->name('android-errors.index');
+    Route::post('/android-errors/{mobileAppErrorReport}/review', [AndroidErrorReportController::class, 'review'])->name('android-errors.review');
     Route::get('/community', [AdminCommunityController::class, 'index'])->name('community.index');
     Route::post('/community', [AdminCommunityController::class, 'store'])->name('community.store');
     Route::post('/community/{doubt}/pin', [AdminCommunityController::class, 'pin'])->name('community.pin');

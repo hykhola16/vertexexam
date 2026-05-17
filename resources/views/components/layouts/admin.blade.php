@@ -23,6 +23,15 @@
                 0,
                 report: false,
             );
+            $openAndroidErrorCount = rescue(
+                fn () => \Illuminate\Support\Facades\Schema::hasTable('mobile_app_error_reports')
+                    ? \App\Models\MobileAppErrorReport::query()
+                        ->whereNull('reviewed_at')
+                        ->count()
+                    : 0,
+                0,
+                report: false,
+            );
             $items = [
                 ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
                 ['route' => 'admin.taxonomy.dashboard', 'active' => 'admin.taxonomy.*', 'label' => 'Content Taxonomy'],
@@ -41,6 +50,7 @@
                 ['route' => 'admin.mail.index', 'active' => 'admin.mail.*', 'label' => 'Mail'],
                 ['route' => 'admin.notifications.index', 'active' => 'admin.notifications.*', 'label' => 'Notifications'],
                 ['route' => 'admin.home-banners.index', 'active' => 'admin.home-banners.*', 'label' => 'Home Banners'],
+                ['route' => 'admin.android-errors.index', 'active' => 'admin.android-errors.*', 'label' => 'Android Errors', 'badge' => $openAndroidErrorCount > 0 ? $openAndroidErrorCount : null],
                 ['route' => 'admin.community.index', 'active' => 'admin.community.*', 'label' => 'Community'],
                 ['route' => 'admin.pricing.index', 'active' => 'admin.pricing.*', 'label' => 'Pricing'],
                 ['route' => 'admin.referrals.index', 'active' => 'admin.referrals.*', 'label' => 'Referrals'],

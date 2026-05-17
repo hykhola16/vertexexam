@@ -49,6 +49,40 @@ class MobilePasswordResetTest extends TestCase
         ]);
     }
 
+    public function test_mobile_password_reset_continues_when_email_delivery_fails_but_whatsapp_succeeds(): void
+    {
+        Http::fake([
+            'https://graph.facebook.com/*' => Http::response([
+                'messages' => [
+                    ['id' => 'wamid.PASSWORDRESET2'],
+                ],
+            ], 200),
+        ]);
+        $this->configureMetaWhatsapp();
+
+        Mail::shouldReceive('to')->once()->andReturnSelf();
+        Mail::shouldReceive('send')->once()->andThrow(new \RuntimeException('SMTP offline'));
+
+        $user = User::factory()->create([
+            'phone' => '9876543210',
+        ]);
+
+        $response = $this->postJson('/api/mobile/password/forgot', [
+            'identifier' => $user->phone,
+        ]);
+
+        $response
+            ->assertStatus(202)
+            ->assertJsonPath('status', 'otp_sent')
+            ->assertJsonPath('verification.destinations.whatsapp', '+91 9876543210')
+            ->assertJsonPath('verification.destinations.email', null);
+
+        $this->assertDatabaseHas('password_reset_verifications', [
+            'user_id' => $user->id,
+            'status' => 'pending',
+        ]);
+    }
+
     protected function configureMetaWhatsapp(): void
     {
         SystemSetting::query()->create([

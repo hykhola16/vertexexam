@@ -170,13 +170,21 @@ class PasswordResetVerificationService
 
     public function payload(PasswordResetVerification $verification): array
     {
+        $successfulChannels = collect(data_get($verification->meta ?? [], 'successful_channels', []))
+            ->filter(fn ($channel) => in_array($channel, ['whatsapp', 'email'], true))
+            ->values()
+            ->all();
+        $displayPhone = $this->phoneNumberFormatter->display($verification->phone, $verification->phone_country_code) ?: $verification->phone;
+
         return [
             'verification_token' => $verification->public_token,
+            'channels' => $successfulChannels,
+            'primary_channel' => $successfulChannels[0] ?? null,
             'resend_available_in_seconds' => $this->remainingWholeSeconds($verification->resend_available_at),
             'expires_in_seconds' => $this->remainingWholeSeconds($verification->otp_expires_at),
             'destinations' => [
-                'whatsapp' => $this->phoneNumberFormatter->display($verification->phone, $verification->phone_country_code) ?: $verification->phone,
-                'email' => $verification->email,
+                'whatsapp' => in_array('whatsapp', $successfulChannels, true) ? $displayPhone : null,
+                'email' => in_array('email', $successfulChannels, true) ? $verification->email : null,
             ],
         ];
     }
@@ -184,40 +192,49 @@ class PasswordResetVerificationService
     protected function dispatchOtp(PasswordResetVerification $verification, User $user): void
     {
         $otp = $this->generateOtp();
-
-        if (! filled($user->phone)) {
-            throw ValidationException::withMessages([
-                'email' => 'A WhatsApp number is not available for this account.',
-            ]);
-        }
-
+        $successfulChannels = [];
+        $failedChannels = [];
         $displayPhone = $this->phoneNumberFormatter->display($user->phone, $user->phone_country_code) ?: $user->phone;
-        $whatsAppLog = $this->whatsAppManager->sendRegistrationOtp(
-            $displayPhone,
-            $otp,
-            [
-                'event' => 'password_reset_otp',
-                'verification_token' => $verification->public_token,
-            ],
-            $user,
-        );
 
-        if ($whatsAppLog->status !== 'sent') {
-            throw ValidationException::withMessages([
-                'email' => 'Unable to send password reset OTP right now. Please try again shortly.',
-            ]);
+        if (filled($user->phone)) {
+            $whatsAppLog = $this->whatsAppManager->sendRegistrationOtp(
+                $displayPhone,
+                $otp,
+                [
+                    'event' => 'password_reset_otp',
+                    'verification_token' => $verification->public_token,
+                ],
+                $user,
+            );
+
+            if ($whatsAppLog->status === 'sent') {
+                $successfulChannels[] = 'whatsapp';
+            } else {
+                $failedChannels['whatsapp'] = $whatsAppLog->error_message ?: 'WhatsApp OTP delivery failed.';
+            }
+        } else {
+            $failedChannels['whatsapp'] = 'A WhatsApp number is not available for this account.';
         }
 
-        try {
-            $this->platformSettings->applyRuntimeConfig();
-            Mail::to($verification->email)->send(new PasswordResetOtpMail(
-                $this->platformSettings->publicBranding(),
-                $otp,
-                $user->name,
-            ));
-        } catch (\Throwable $exception) {
+        if (filled($verification->email)) {
+            try {
+                $this->platformSettings->applyRuntimeConfig();
+                Mail::to($verification->email)->send(new PasswordResetOtpMail(
+                    $this->platformSettings->publicBranding(),
+                    $otp,
+                    $user->name,
+                ));
+                $successfulChannels[] = 'email';
+            } catch (\Throwable $exception) {
+                $failedChannels['email'] = 'Email OTP delivery failed.';
+            }
+        } else {
+            $failedChannels['email'] = 'An email address is not available for this account.';
+        }
+
+        if ($successfulChannels === []) {
             throw ValidationException::withMessages([
-                'email' => 'Unable to send password reset OTP right now. Please try again shortly.',
+                'identifier' => 'Unable to send password reset OTP right now. Please try again shortly.',
             ]);
         }
 
@@ -228,8 +245,10 @@ class PasswordResetVerificationService
             'resend_available_at' => now()->addSeconds(self::RESEND_COOLDOWN_SECONDS),
             'send_count' => (int) $verification->send_count + 1,
             'meta' => [
-                'whatsapp_destination' => $displayPhone,
-                'email_destination' => $verification->email,
+                'successful_channels' => $successfulChannels,
+                'failed_channels' => $failedChannels,
+                'whatsapp_destination' => in_array('whatsapp', $successfulChannels, true) ? $displayPhone : null,
+                'email_destination' => in_array('email', $successfulChannels, true) ? $verification->email : null,
             ],
         ])->save();
     }

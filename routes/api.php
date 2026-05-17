@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AiMockController;
 use App\Http\Controllers\Api\AppNotificationController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\GooglePlayBillingController;
+use App\Http\Controllers\Api\MobileRuntimeErrorReportController;
 use App\Http\Controllers\Api\MockAttemptController;
 use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
@@ -24,6 +25,7 @@ Route::post('/mobile/password/forgot', [AuthController::class, 'requestPasswordR
 Route::post('/mobile/password/resend', [AuthController::class, 'resendPasswordResetOtp'])->middleware('throttle:6,1');
 Route::post('/mobile/password/verify', [AuthController::class, 'verifyPasswordResetOtp'])->middleware('throttle:10,1');
 Route::post('/mobile/password/reset', [AuthController::class, 'resetPasswordWithOtp'])->middleware('throttle:6,1');
+Route::post('/mobile/runtime-errors', [MobileRuntimeErrorReportController::class, 'store'])->middleware('throttle:30,1');
 
 Route::middleware(['auth:sanctum', 'single.student.session'])->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);

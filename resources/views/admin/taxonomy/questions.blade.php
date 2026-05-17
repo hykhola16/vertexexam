@@ -1,6 +1,12 @@
 <x-layouts.admin title="Taxonomy Questions" eyebrow="Content System" heading="Questions" subheading="Store live questions against the taxonomy category-topic tree so mocks, practice, and analytics stay on the same content graph.">
     @php
         $showQuestionForm = $editingQuestion || $errors->any();
+        $editingPayload = $editingQuestion?->payload ?? [];
+        $editingDiagramPath = data_get($editingPayload, 'diagram_path');
+        $editingDiagramUrl = $editingDiagramPath ? \Illuminate\Support\Facades\Storage::disk('public')->url($editingDiagramPath) : null;
+        $editingDiagramSizeBytes = (int) data_get($editingPayload, 'diagram_size_bytes', 0);
+        $editingDiagramWidth = (int) data_get($editingPayload, 'diagram_width', 0);
+        $editingDiagramHeight = (int) data_get($editingPayload, 'diagram_height', 0);
     @endphp
 
     <div class="space-y-6">
@@ -151,7 +157,7 @@
                 </button>
             </div>
 
-            <form method="POST" action="{{ $editingQuestion ? route('admin.taxonomy.questions.update', $editingQuestion) : route('admin.taxonomy.questions.store') }}" class="mt-5 space-y-4">
+            <form method="POST" action="{{ $editingQuestion ? route('admin.taxonomy.questions.update', $editingQuestion) : route('admin.taxonomy.questions.store') }}" enctype="multipart/form-data" class="mt-5 space-y-4">
                 @csrf
                 @if ($editingQuestion)
                     @method('PUT')
@@ -192,6 +198,40 @@
                     <span>Source</span>
                     <input class="admin-input mt-2 w-full" type="text" name="source_name" value="{{ old('source_name', $editingQuestion?->source_name) }}">
                 </label>
+
+                <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">
+                    <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                        <div>
+                            <p class="text-sm font-semibold text-white">Question Diagram</p>
+                            <p class="mt-1 text-sm text-slate-300">Accepted formats: PNG, JPG, JPEG, GIF, WEBP. Best upload size is <code>1200 x 800 px</code> for landscape diagrams or <code>900 x 1200 px</code> for portrait diagrams, with a minimum readable size around <code>800 x 600 px</code>. Keep labels large, use high contrast, and avoid extra empty margins. Upload file size can be up to 12 MB, and the server converts every diagram to <code>.webp</code>, keeps the long side at or below <code>2000px</code>, and compresses the final file below <code>50 KB</code>.</p>
+                        </div>
+                        <div class="rounded-2xl border border-emerald-400/20 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
+                            Best results: clean high-contrast diagrams with readable labels and minimal empty space.
+                        </div>
+                    </div>
+
+                    <label class="mt-4 block text-sm text-slate-200">
+                        <span>Upload Diagram</span>
+                        <input class="admin-input mt-2 w-full" type="file" name="diagram" accept=".png,.jpg,.jpeg,.gif,.webp" data-diagram-input>
+                    </label>
+                    <p class="mt-2 text-xs text-slate-400" data-diagram-file-meta>No file selected yet.</p>
+
+                    @if ($editingDiagramUrl)
+                        <div class="mt-4 rounded-2xl border border-white/8 bg-slate-950/60 p-4">
+                            <p class="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Current Diagram</p>
+                            <img src="{{ $editingDiagramUrl }}" alt="Current question diagram" class="mt-3 max-h-64 rounded-xl border border-white/10 bg-white object-contain p-2">
+                            <p class="mt-3 text-xs text-slate-400">
+                                Stored as WEBP
+                                @if ($editingDiagramWidth > 0 && $editingDiagramHeight > 0)
+                                    · {{ $editingDiagramWidth }} x {{ $editingDiagramHeight }} px
+                                @endif
+                                @if ($editingDiagramSizeBytes > 0)
+                                    · {{ number_format($editingDiagramSizeBytes / 1024, 1) }} KB
+                                @endif
+                            </p>
+                        </div>
+                    @endif
+                </div>
 
                 <label class="block text-sm text-slate-200">
                     <span>Payload JSON</span>
@@ -240,6 +280,24 @@
                     });
                 });
             });
+
+            const diagramInput = document.querySelector('[data-diagram-input]');
+            const diagramMeta = document.querySelector('[data-diagram-file-meta]');
+            if (diagramInput && diagramMeta) {
+                diagramInput.addEventListener('change', () => {
+                    const file = diagramInput.files && diagramInput.files[0] ? diagramInput.files[0] : null;
+                    if (!file) {
+                        diagramMeta.textContent = 'No file selected yet.';
+
+                        return;
+                    }
+
+                    const kb = file.size / 1024;
+                    const mb = kb / 1024;
+                    const sizeText = mb >= 1 ? `${mb.toFixed(2)} MB` : `${kb.toFixed(1)} KB`;
+                    diagramMeta.textContent = `Selected: ${file.name} (${sizeText}). It will be converted to .webp and compressed below 50 KB after upload.`;
+                });
+            }
         })();
     </script>
 </x-layouts.admin>

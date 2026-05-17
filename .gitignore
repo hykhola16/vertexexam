@@ -33,10 +33,15 @@
 
 # Local QA artifacts and runtime probes
 /artifacts/app-guest.png
+/artifacts/bulk-questions-page.png
+/artifacts/bulk-questions-qa.mjs
 /artifacts/landing-mobile-home*.png
 /artifacts/phase2-*.png
 /artifacts/phase2-*-output.json
 /artifacts/phase2-*-qa.mjs
+/artifacts/vini_live_probe.php
+/artifacts/vini_queue_probe.php
+/artifacts/vini_runtime_probe.php
 /artifacts/vini_*probe.php
 /artifacts/vini_batch_results.json
 /artifacts/vini_manual_qa.php

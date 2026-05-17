@@ -5067,27 +5067,34 @@
         display: flex;
         flex-direction: column;
         gap: 10px;
+        min-width: 0;
     }
 
     .ve-home-hero-shell {
         display: flex;
         flex-direction: column;
         gap: 2px;
+        min-width: 0;
     }
 
     .ve-home-hero-viewport {
+        width: 100%;
+        min-width: 0;
         overflow: hidden;
         border-radius: 22px;
     }
 
     .ve-home-hero-track {
         display: flex;
+        width: 100%;
+        min-width: 0;
     }
 
     .ve-home-hero-card {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
         gap: 10px 12px;
+        width: 100%;
         min-width: 100%;
         min-height: 200px;
         padding: 14px;
@@ -5725,10 +5732,59 @@
             padding: env(safe-area-inset-top) 16px 16px;
         }
 
+        .ve-home-header__brand {
+            flex: 1;
+            gap: 10px;
+        }
+
+        .ve-home-header__logo {
+            width: 30px;
+            height: 30px;
+            border-radius: 10px;
+        }
+
         .ve-home-header__copy {
             display: flex;
-            flex-direction: column;
+            flex: 1;
+            min-width: 0;
+            flex-direction: row;
+            align-items: baseline;
             justify-content: center;
+            gap: 6px;
+        }
+
+        .ve-home-header__greeting {
+            flex-shrink: 0;
+            font-size: 15px;
+            line-height: 1.1;
+        }
+
+        .ve-home-header__name {
+            margin-top: 0;
+            min-width: 0;
+            overflow: hidden;
+            font-size: 17px;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .ve-home-header__actions {
+            gap: 6px;
+        }
+
+        .ve-home-header__action {
+            width: 34px;
+            height: 34px;
+            border-radius: 12px;
+        }
+
+        .ve-home-header__dot {
+            top: -3px;
+            right: -3px;
+            min-width: 16px;
+            height: 16px;
+            padding: 0 4px;
+            font-size: 8px;
         }
     }
 

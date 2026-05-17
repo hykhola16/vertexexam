@@ -190,6 +190,16 @@ const communityFilterOptions = [
     ['biology', 'Biology'],
 ];
 const profileVersion = '1.0.3';
+const studentAppBaseName = (() => {
+    if (typeof window === 'undefined') {
+        return '/app';
+    }
+
+    const currentPath = `${window.location.pathname || '/app'}`;
+    const match = currentPath.match(/^(.*\/app)(?:\/.*)?$/);
+
+    return match?.[1] || '/app';
+})();
 const profileStateDistricts = {
     Haryana: [
         'Ambala',
@@ -688,7 +698,7 @@ function StudentApp() {
     }
 
     return (
-        <BrowserRouter basename="/app">
+        <BrowserRouter basename={studentAppBaseName}>
             <AppScaffold
                 bootstrap={bootstrap}
                 busy={busy}
@@ -9002,6 +9012,80 @@ function buildProfileWebsiteUrl(path) {
     }
 }
 
+function resolveQuestionDiagramUrl(diagram) {
+    const raw = `${diagram?.url || ''}`.trim();
+    if (!raw) {
+        return null;
+    }
+
+    if (typeof window === 'undefined' || !window.location?.origin) {
+        return raw;
+    }
+
+    try {
+        return new URL(raw, window.location.origin).toString();
+    } catch {
+        return raw;
+    }
+}
+
+function getQuestionDiagramDisplayMeta(diagram) {
+    const width = Number(diagram?.width || 0);
+    const height = Number(diagram?.height || 0);
+
+    if (width > 0 && height > width * 1.05) {
+        return {
+            displayHeightClass: 'max-h-[22rem]',
+            framePaddingClass: 'p-3',
+        };
+    }
+
+    if (width > height * 1.1) {
+        return {
+            displayHeightClass: 'max-h-[17rem]',
+            framePaddingClass: 'p-2.5',
+        };
+    }
+
+    return {
+        displayHeightClass: 'max-h-[19.5rem]',
+        framePaddingClass: 'p-3',
+    };
+}
+
+function QuestionDiagram({ diagram, className = 'mt-4' }) {
+    const url = resolveQuestionDiagramUrl(diagram);
+    if (!url) {
+        return null;
+    }
+    const { displayHeightClass, framePaddingClass } = getQuestionDiagramDisplayMeta(diagram);
+
+    const meta = [];
+    if (diagram?.width && diagram?.height) {
+        meta.push(`${diagram.width} x ${diagram.height}px`);
+    }
+    if (diagram?.size_bytes) {
+        meta.push(`${(Number(diagram.size_bytes) / 1024).toFixed(1)} KB`);
+    }
+
+    return (
+        <div className={className}>
+            <div className="overflow-hidden rounded-[24px] border p-3" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3 text-[11px] uppercase tracking-[0.24em]" style={{ color: 'var(--text-soft)' }}>
+                    <span>Diagram</span>
+                    {meta.length > 0 ? <span className="text-right">{meta.join(' | ')}</span> : null}
+                </div>
+                <div className={`overflow-hidden rounded-[20px] border bg-white ${framePaddingClass}`} style={{ borderColor: 'rgba(148, 163, 184, 0.18)' }}>
+                    <img src={url} alt="Question diagram" className={`${displayHeightClass} w-full object-contain`} />
+                </div>
+                {false ? (
+                    <p className="mt-3 text-xs" style={{ color: 'var(--text-soft)' }}>{meta.join(' · ')}</p>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
 function buildReferralInvitePayload(user = {}, branding = null) {
     const referralCode = `${user?.referral_code || ''}`.trim();
     const brandName = `${branding?.website_name || branding?.app_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
@@ -9121,6 +9205,7 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
                     </div>
                     <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
                         <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{reviewCurrent.question.question_text}</h3>
+                        <QuestionDiagram diagram={reviewCurrent.question.diagram} />
                         <div className="mt-5 space-y-3">
                             {reviewCurrent.question.options.map((option) => {
                                 const tone = getReviewOptionTone(option, reviewCurrent);
@@ -9357,6 +9442,7 @@ function QuestionView({ item, index, total, onAnswer, onSkip, onBookmark, theme 
             >
                 <p className="text-xs uppercase tracking-[0.2em]" style={{ color: 'var(--warning)' }}>{question.subject?.name || 'Subject'} • {question.topic?.name || 'Topic'}</p>
                 <h3 className="mt-3 text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{question.question_text}</h3>
+                <QuestionDiagram diagram={question.diagram} />
                 <div className="mt-5 space-y-3">
                     {question.options.map((option) => (
                         <button key={option.id} type="button" onClick={() => onAnswer(option.id)} className="option-card">
@@ -11127,6 +11213,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                         </div>
                         <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
                             <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{reviewCurrent.question.question_text}</h3>
+                            <QuestionDiagram diagram={reviewCurrent.question.diagram} />
                             <div className="mt-5 space-y-3">
                                 {reviewCurrent.question.options.map((option) => {
                                     const tone = getReviewOptionTone(option, reviewCurrent, isLightTheme);
@@ -11671,6 +11758,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                             </div>
                             <div className="rounded-[28px] border p-4" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border)' }}>
                                 <h3 className="text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{current.question.question_text}</h3>
+                                <QuestionDiagram diagram={current.question.diagram} />
                                 <div className="mt-5 space-y-3">
                                     {current.question.options.map((option) => {
                                         const selected = (draftSelections[current.id] ?? current.selected_option_id ?? null) === option.id;

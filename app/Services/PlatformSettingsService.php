@@ -13,6 +13,8 @@ use Throwable;
 class PlatformSettingsService
 {
     protected const GROUP = 'platform_settings';
+    protected const DEFAULT_SUPPORT_EMAIL = 'support@vertexexam.in';
+    protected const LEGACY_FROM_ADDRESS = 'noreply@vertexexam.ai';
 
     protected const DEFAULTS = [
         'branding' => [
@@ -56,7 +58,7 @@ class PlatformSettingsService
             'username' => '',
             'password' => '',
             'from_name' => 'Vertex Exam',
-            'from_address' => 'noreply@vertexexam.ai',
+            'from_address' => self::DEFAULT_SUPPORT_EMAIL,
             'timeout' => 15,
             'imap_enabled' => false,
             'imap_host' => '',
@@ -249,6 +251,7 @@ class PlatformSettingsService
         $branding = $this->publicBranding();
         $ai = $this->section('ai');
         $smtp = $this->section('smtp');
+        $smtpFromAddress = $this->resolveSmtpFromAddress($smtp);
         $whatsapp = $this->section('whatsapp');
         $payments = $this->section('payments');
         $onesignal = $this->section('onesignal');
@@ -360,7 +363,7 @@ class PlatformSettingsService
                     'password' => $smtp['password'] ?: null,
                     'timeout' => (int) $smtp['timeout'],
                     'from_name' => $smtp['from_name'] ?: $branding['website_name'],
-                    'from_address' => $smtp['from_address'] ?: 'noreply@vertexexam.ai',
+                    'from_address' => $smtpFromAddress,
                 ],
             ],
         ]);
@@ -379,7 +382,7 @@ class PlatformSettingsService
             'mail.mailers.smtp.username' => $smtp['username'] ?: null,
             'mail.mailers.smtp.password' => $smtp['password'] ?: null,
             'mail.mailers.smtp.timeout' => (int) $smtp['timeout'],
-            'mail.from.address' => $smtp['from_address'] ?: 'noreply@vertexexam.ai',
+            'mail.from.address' => $smtpFromAddress,
             'mail.from.name' => $smtp['from_name'] ?: $branding['website_name'],
         ]);
     }
@@ -478,6 +481,12 @@ class PlatformSettingsService
 
     protected function normalizeSection(string $section, array $resolved): array
     {
+        if ($section === 'smtp') {
+            $resolved['from_address'] = $this->resolveSmtpFromAddress($resolved);
+
+            return $resolved;
+        }
+
         if ($section === 'vini') {
             $resolved['daily_api_limit'] = max(1, (int) ($resolved['daily_api_limit'] ?? 5));
             $resolved['daily_free_clarifications'] = max(0, (int) ($resolved['daily_free_clarifications'] ?? 1));
@@ -511,6 +520,22 @@ class PlatformSettingsService
         $resolved['msg91_template_ids'] = $templateIds;
 
         return $resolved;
+    }
+
+    protected function resolveSmtpFromAddress(array $smtp): string
+    {
+        $configured = trim((string) ($smtp['from_address'] ?? ''));
+        $username = trim((string) ($smtp['username'] ?? ''));
+
+        if ($configured !== '' && ! ($configured === self::LEGACY_FROM_ADDRESS && filter_var($username, FILTER_VALIDATE_EMAIL))) {
+            return $configured;
+        }
+
+        if (filter_var($username, FILTER_VALIDATE_EMAIL)) {
+            return $username;
+        }
+
+        return self::DEFAULT_SUPPORT_EMAIL;
     }
 
     protected function normalizeMockSubjectTimeProfiles(array $profiles, bool $allowReservedKeys): array

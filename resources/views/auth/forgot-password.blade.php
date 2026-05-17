@@ -1,6 +1,6 @@
 <x-guest-layout>
     <div class="mb-4 text-sm text-gray-600">
-        {{ __('Forgot your password? Enter your registered email address or mobile number. We will send the password reset link to the email address attached to that account.') }}
+        {{ __('Forgot your password? Enter your registered email address or mobile number. We will send a 6-digit OTP to the available contact channel on that account.') }}
     </div>
 
     <!-- Session Status -->
@@ -18,7 +18,7 @@
 
         <div class="flex items-center justify-end mt-4">
             <x-primary-button>
-                {{ __('Send Password Reset Link') }}
+                {{ __('Send Reset OTP') }}
             </x-primary-button>
         </div>
     </form>

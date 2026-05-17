@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Services\PasswordResetVerificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -21,7 +20,7 @@ class PasswordResetLinkController extends Controller
     }
 
     /**
-     * Handle an incoming password reset link request.
+     * Handle an incoming password reset OTP request.
      *
      * @throws ValidationException
      */
@@ -31,18 +30,33 @@ class PasswordResetLinkController extends Controller
             'identifier' => ['required', 'string', 'max:255'],
         ]);
 
-        $user = $passwordResetVerificationService->userForIdentifier($data['identifier']);
+        $verification = $passwordResetVerificationService->start($data['identifier']);
+        $channels = collect($verification['channels'] ?? [])->filter()->values();
+        $status = $channels->count() > 1
+            ? 'OTP sent to your available WhatsApp and email channels.'
+            : 'OTP sent to your available '.($channels->first() === 'whatsapp' ? 'WhatsApp number.' : 'email address.');
 
-        // We will send the password reset link to this user. Once we have attempted
-        // to send the link, we will examine the response then see the message we
-        // need to show to the user. Finally, we'll send out a proper response.
-        $status = Password::sendResetLink(
-            ['email' => $user->email]
+        return redirect()
+            ->route('password.reset', $verification['verification_token'])
+            ->with('status', $status);
+    }
+
+    public function resend(Request $request, PasswordResetVerificationService $passwordResetVerificationService): RedirectResponse
+    {
+        $data = $request->validate([
+            'verification_token' => ['required', 'string', 'exists:password_reset_verifications,public_token'],
+        ]);
+
+        $verification = $passwordResetVerificationService->resend(
+            $passwordResetVerificationService->fromToken($data['verification_token'])
         );
+        $channels = collect($verification['channels'] ?? [])->filter()->values();
+        $status = $channels->count() > 1
+            ? 'OTP sent again to your available WhatsApp and email channels.'
+            : 'OTP sent again to your available '.($channels->first() === 'whatsapp' ? 'WhatsApp number.' : 'email address.');
 
-        return $status == Password::RESET_LINK_SENT
-                    ? back()->with('status', __($status))
-                    : back()->withInput($request->only('identifier'))
-                        ->withErrors(['identifier' => __($status)]);
+        return redirect()
+            ->route('password.reset', $verification['verification_token'])
+            ->with('status', $status);
     }
 }
