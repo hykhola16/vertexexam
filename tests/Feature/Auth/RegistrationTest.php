@@ -121,6 +121,34 @@ class RegistrationTest extends TestCase
         );
     }
 
+    public function test_registration_rejects_a_phone_number_that_is_already_registered(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+        User::query()->create([
+            'name' => 'Existing Student',
+            'email' => 'existing@example.com',
+            'phone' => '9876543210',
+            'phone_country_code' => '+91',
+            'password' => 'Password@123',
+        ]);
+
+        $response = $this->from('/register')->post('/register', [
+            'name' => 'Test User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '+91 9876543210',
+            'email' => 'test@example.com',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => '1',
+        ]);
+
+        $response->assertRedirect('/register');
+        $response->assertSessionHasErrors('phone');
+        $this->assertDatabaseCount('registration_verifications', 0);
+        Mail::assertNothingSent();
+    }
+
     protected function createExam(): TaxonomyExam
     {
         return TaxonomyExam::query()->create([

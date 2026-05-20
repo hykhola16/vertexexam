@@ -549,6 +549,7 @@ class TaxonomyWorkspaceController extends Controller
             'categoryTopics' => $categoryTopics,
             'questions' => $questions,
             'editingQuestion' => $editingQuestion,
+            'questionTypes' => $this->questionTypeFilters(),
         ]);
     }
 
@@ -588,10 +589,12 @@ class TaxonomyWorkspaceController extends Controller
                 'Explanation Hindi',
                 'Language',
                 'Difficulty',
-                'Source',
-                'Tag',
-                'Is Active',
-                'Created At',
+                  'Source',
+                  'Is PYQ',
+                  'PYQ Year',
+                  'Tag',
+                  'Is Active',
+                  'Created At',
                 'Updated At',
             ] as $heading) {
                 echo '<th>'.e($heading).'</th>';
@@ -623,11 +626,13 @@ class TaxonomyWorkspaceController extends Controller
                     $payload['correct_option'] ?? '',
                     $payload['explanation_en'] ?? '',
                     $payload['explanation_hi'] ?? '',
-                    $question->language,
-                    $question->difficulty,
-                    $question->source_name,
-                    $payload['tag'] ?? '',
-                    $question->is_active ? 'Yes' : 'No',
+                      $question->language,
+                      $question->difficulty,
+                      $question->source_name,
+                      $question->is_pyq ? 'Yes' : 'No',
+                      $question->pyq_year,
+                      $payload['tag'] ?? '',
+                      $question->is_active ? 'Yes' : 'No',
                     optional($question->created_at)->format('Y-m-d H:i:s'),
                     optional($question->updated_at)->format('Y-m-d H:i:s'),
                 ] as $value) {
@@ -831,6 +836,8 @@ class TaxonomyWorkspaceController extends Controller
                 'language' => $data['language'],
                 'difficulty' => $data['difficulty'] ?: null,
                 'source_name' => $data['source_name'] ?: null,
+                'is_pyq' => $request->boolean('is_pyq'),
+                'pyq_year' => $this->resolvedPyqYear($request, $data),
                 'payload' => $payload,
                 'is_active' => $request->boolean('is_active', true),
             ]);
@@ -856,6 +863,8 @@ class TaxonomyWorkspaceController extends Controller
                 'language' => $data['language'],
                 'difficulty' => $data['difficulty'] ?: null,
                 'source_name' => $data['source_name'] ?: null,
+                'is_pyq' => $request->boolean('is_pyq'),
+                'pyq_year' => $this->resolvedPyqYear($request, $data),
                 'payload' => $payload,
                 'is_active' => $request->boolean('is_active', true),
             ]);
@@ -991,10 +1000,28 @@ class TaxonomyWorkspaceController extends Controller
             'language' => ['required', 'string', 'max:40'],
             'difficulty' => ['nullable', 'string', 'max:40'],
             'source_name' => ['nullable', 'string', 'max:255'],
+            'is_pyq' => ['nullable', 'boolean'],
+            'pyq_year' => [
+                Rule::requiredIf(fn () => $request->boolean('is_pyq')),
+                'nullable',
+                'integer',
+                'digits:4',
+                'min:1990',
+                'max:'.((int) now()->format('Y') + 1),
+            ],
             'payload' => ['nullable', 'string'],
             'diagram' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,gif', 'max:12288'],
             'is_active' => ['nullable', 'boolean'],
         ]);
+    }
+
+    protected function resolvedPyqYear(Request $request, array $data): ?int
+    {
+        if (! $request->boolean('is_pyq')) {
+            return null;
+        }
+
+        return isset($data['pyq_year']) ? (int) $data['pyq_year'] : null;
     }
 
     protected function validateMockRequest(Request $request): array
@@ -1381,6 +1408,7 @@ JSON;
             'subject_id' => ['nullable', 'integer', 'exists:taxonomy_subjects,id'],
             'master_topic_id' => ['nullable', 'integer', 'exists:taxonomy_master_topics,id'],
             'category_topic_id' => ['nullable', 'integer', 'exists:taxonomy_category_topics,id'],
+            'question_type' => ['nullable', Rule::in(['all', 'pyq', 'regular'])],
             'search' => ['nullable', 'string', 'max:255'],
             'edit' => ['nullable', 'integer'],
         ]);
@@ -1403,6 +1431,8 @@ JSON;
                 ($filters['exam_id'] ?? null) && ! ($filters['subject_id'] ?? null),
                 fn ($query) => $query->whereHas('categoryTopic.masterTopic.subject', fn ($subjectQuery) => $subjectQuery->where('taxonomy_exam_id', $filters['exam_id']))
             )
+            ->when(($filters['question_type'] ?? 'all') === 'pyq', fn ($query) => $query->where('is_pyq', true))
+            ->when(($filters['question_type'] ?? 'all') === 'regular', fn ($query) => $query->where('is_pyq', false))
             ->when($filters['search'] ?? null, function ($query, $search) {
                 $like = '%'.$search.'%';
 
@@ -1410,10 +1440,11 @@ JSON;
                     $searchQuery
                         ->where('id', $search)
                         ->orWhere('question_uid', 'like', $like)
-                        ->orWhere('question_text', 'like', $like)
-                        ->orWhere('source_name', 'like', $like)
-                        ->orWhere('language', 'like', $like)
-                        ->orWhere('difficulty', 'like', $like)
+                          ->orWhere('question_text', 'like', $like)
+                          ->orWhere('source_name', 'like', $like)
+                          ->orWhere('pyq_year', 'like', $like)
+                          ->orWhere('language', 'like', $like)
+                          ->orWhere('difficulty', 'like', $like)
                         ->orWhereHas('categoryTopic', function ($categoryQuery) use ($like) {
                             $categoryQuery
                                 ->where('name', 'like', $like)
@@ -1429,7 +1460,16 @@ JSON;
                                         });
                                 });
                         });
-                });
-            });
+                  });
+              });
+    }
+
+    protected function questionTypeFilters(): array
+    {
+        return [
+            ['value' => 'all', 'label' => 'All Questions'],
+            ['value' => 'pyq', 'label' => 'PYQ Only'],
+            ['value' => 'regular', 'label' => 'Regular Only'],
+        ];
     }
 }

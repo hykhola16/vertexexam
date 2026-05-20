@@ -1082,7 +1082,26 @@ class CommunityService
             return $path;
         }
 
-        $baseUrl = request()?->getSchemeAndHttpHost() ?: rtrim((string) config('app.url'), '/');
+        $request = request();
+        $baseUrl = null;
+
+        if ($request) {
+            $requestRoot = trim((string) $request->root());
+            if ($requestRoot !== '') {
+                $baseUrl = rtrim($requestRoot, '/');
+            }
+        }
+
+        if (! $baseUrl) {
+            $configuredAppUrl = trim((string) config('app.url'));
+            if ($configuredAppUrl !== '') {
+                $baseUrl = rtrim($configuredAppUrl, '/');
+            }
+        }
+
+        if (! $baseUrl) {
+            return '/'.ltrim($path, '/');
+        }
 
         return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
     }

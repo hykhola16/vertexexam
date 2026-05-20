@@ -15,6 +15,15 @@ class TaxonomyQuestionExportTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set('app.url', 'http://localhost');
+        config()->set('scout.driver', null);
+        url()->forceRootUrl('http://localhost');
+    }
+
     public function test_admin_can_export_filtered_questions_as_excel_readable_file(): void
     {
         $admin = User::factory()->create([

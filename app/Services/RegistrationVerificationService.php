@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Database\QueryException;
 use Illuminate\Validation\ValidationException;
 
 class RegistrationVerificationService
@@ -53,7 +54,7 @@ class RegistrationVerificationService
             ]);
         }
 
-        $this->ensureDestinationAvailable($data['email'], $normalizedPhone, $verification);
+        $this->ensureDestinationAvailable($data['email'], $localPhone, $countryCode, $normalizedPhone, $verification);
 
         $verification ??= new RegistrationVerification([
             'public_token' => (string) Str::uuid(),
@@ -134,33 +135,35 @@ class RegistrationVerificationService
             ]);
         }
 
-        return DB::transaction(function () use ($verification) {
-            if (User::query()->where('email', $verification->email)->exists()) {
-                throw ValidationException::withMessages([
-                    'email' => 'This email is already registered.',
+        try {
+            return DB::transaction(function () use ($verification) {
+                $this->ensureVerificationDestinationsRemainAvailable($verification);
+
+                $user = User::create([
+                    'name' => $verification->name,
+                    'email' => $verification->email,
+                    'phone' => $verification->phone,
+                    'phone_country_code' => $verification->phone_country_code,
+                    'selected_exam_id' => $this->examCatalogBridge->prepareStoredSelectedExamId(
+                        $this->selectedTaxonomyExamId($verification) ?? $verification->selected_exam_id,
+                        'users'
+                    ),
+                    'referred_by_code' => $verification->referral_code,
+                    'password' => $verification->password_hash,
                 ]);
-            }
 
-            $user = User::create([
-                'name' => $verification->name,
-                'email' => $verification->email,
-                'phone' => $verification->phone,
-                'phone_country_code' => $verification->phone_country_code,
-                'selected_exam_id' => $this->examCatalogBridge->prepareStoredSelectedExamId(
-                    $this->selectedTaxonomyExamId($verification) ?? $verification->selected_exam_id,
-                    'users'
-                ),
-                'referred_by_code' => $verification->referral_code,
-                'password' => $verification->password_hash,
-            ]);
+                $verification->forceFill([
+                    'status' => 'verified',
+                    'verified_at' => now(),
+                ])->save();
 
-            $verification->forceFill([
-                'status' => 'verified',
-                'verified_at' => now(),
-            ])->save();
+                return $user;
+            });
+        } catch (QueryException $exception) {
+            $this->ensureVerificationDestinationsRemainAvailable($verification);
 
-            return $user;
-        });
+            throw $exception;
+        }
     }
 
     public function fromToken(string $token): RegistrationVerification
@@ -263,11 +266,23 @@ class RegistrationVerificationService
         }
     }
 
-    protected function ensureDestinationAvailable(string $email, string $normalizedPhone, ?RegistrationVerification $current = null): void
+    protected function ensureDestinationAvailable(
+        string $email,
+        string $localPhone,
+        string $countryCode,
+        string $normalizedPhone,
+        ?RegistrationVerification $current = null
+    ): void
     {
         if (User::query()->where('email', Str::lower(trim($email)))->exists()) {
             throw ValidationException::withMessages([
                 'email' => 'This email is already registered.',
+            ]);
+        }
+
+        if ($this->findExistingUserByPhone($localPhone, $countryCode, $normalizedPhone)) {
+            throw ValidationException::withMessages([
+                'phone' => 'This phone number is already registered.',
             ]);
         }
 
@@ -341,6 +356,57 @@ class RegistrationVerificationService
     protected function shortToken(RegistrationVerification $verification): ?string
     {
         return data_get($verification->meta ?? [], 'short_token');
+    }
+
+    protected function ensureVerificationDestinationsRemainAvailable(RegistrationVerification $verification): void
+    {
+        if (User::query()->where('email', $verification->email)->exists()) {
+            throw ValidationException::withMessages([
+                'email' => 'This email is already registered.',
+            ]);
+        }
+
+        if ($this->findExistingUserByPhone(
+            (string) $verification->phone,
+            (string) $verification->phone_country_code,
+            (string) $verification->normalized_phone
+        )) {
+            throw ValidationException::withMessages([
+                'phone' => 'This phone number is already registered.',
+            ]);
+        }
+    }
+
+    protected function findExistingUserByPhone(string $localPhone, string $countryCode, string $normalizedPhone): ?User
+    {
+        $localDigits = ltrim(preg_replace('/\D+/', '', $localPhone), '0');
+
+        if ($normalizedPhone === '' && $localDigits === '') {
+            return null;
+        }
+
+        return User::query()
+            ->whereNotNull('phone')
+            ->where(function ($query) use ($localDigits, $normalizedPhone) {
+                if ($localDigits !== '') {
+                    $query->where('phone', $localDigits);
+                }
+
+                if ($normalizedPhone !== '') {
+                    if ($localDigits !== '') {
+                        $query->orWhere('phone', $normalizedPhone);
+                    } else {
+                        $query->where('phone', $normalizedPhone);
+                    }
+                }
+            })
+            ->orderBy('id')
+            ->get()
+            ->first(function (User $user) use ($countryCode, $normalizedPhone) {
+                $userCountryCode = $user->phone_country_code ?: $countryCode;
+
+                return $this->phoneNumberFormatter->normalize($user->phone, $userCountryCode) === $normalizedPhone;
+            });
     }
 
     protected function setSelectedTaxonomyExamId(RegistrationVerification $verification, int|string|null $selectedExamId): void

@@ -210,6 +210,8 @@ class TaxonomyBulkQuestionImportService
                     'language' => $this->resolveStoredLanguage($normalized),
                     'difficulty' => $normalized['difficulty'],
                     'source_name' => $normalized['source'],
+                    'is_pyq' => (bool) ($options['create_pyq_mock'] ?? false),
+                    'pyq_year' => null,
                     'payload' => [
                         'question_text_en' => $normalized['question_text_en'],
                         'question_text_hi' => $normalized['question_text_hi'],

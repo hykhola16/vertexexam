@@ -2,7 +2,7 @@
     $brandName = data_get($platformBranding ?? [], 'website_name', 'Vertex Exam');
     $brandTitle = data_get($platformBranding ?? [], 'website_title', 'Vertex Exam | AI Guided Exam Prep');
     $logoUrl = data_get($platformBranding ?? [], 'website_logo_url');
-    $posterUrl = $posterUrl ?? asset('images/referrals/refer-and-earn-poster.png');
+    $posterUrl = $posterUrl ?? asset('images/referrals/refer-and-earn-poster.webp');
     $registerUrl = $registerUrl ?? route('register', ['ref' => $referralCode]);
     $pageTitle = "Refer & Earn | {$brandName}";
     $pageDescription = "{$referrer->name} invited you to join {$brandName}. Use referral code {$referralCode} to get started and unlock rewards.";

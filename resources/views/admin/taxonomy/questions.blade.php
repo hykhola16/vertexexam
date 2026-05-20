@@ -28,14 +28,14 @@
                         {{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}
                     </button>
                     @if ($editingQuestion)
-                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '']) }}" class="primary-cta">Close Edit</a>
+                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '']) }}" class="primary-cta">Close Edit</a>
                     @endif
                 </div>
             </div>
         </section>
 
         <section class="admin-card">
-            <form method="GET" action="{{ route('admin.taxonomy.questions.index') }}" class="grid gap-4 md:grid-cols-6">
+            <form method="GET" action="{{ route('admin.taxonomy.questions.index') }}" class="grid gap-4 md:grid-cols-7">
                 <label class="block text-sm text-slate-200">
                     <span>Exam</span>
                     <select class="admin-input mt-2 w-full" name="exam_id">
@@ -73,6 +73,14 @@
                     </select>
                 </label>
                 <label class="block text-sm text-slate-200">
+                    <span>Question Type</span>
+                    <select class="admin-input mt-2 w-full" name="question_type">
+                        @foreach ($questionTypes as $type)
+                            <option value="{{ $type['value'] }}" @selected(($filters['question_type'] ?? 'all') === $type['value'])>{{ $type['label'] }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="block text-sm text-slate-200">
                     <span>Search</span>
                     <input class="admin-input mt-2 w-full" type="text" name="search" value="{{ $filters['search'] ?? '' }}" placeholder="ID, UID, question, category">
                 </label>
@@ -88,7 +96,7 @@
                     @if (!empty(array_filter($filters)))
                         <p>Active filters/search are applied to this list.</p>
                     @endif
-                    <a href="{{ route('admin.taxonomy.questions.export.excel', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Export Excel</a>
+                    <a href="{{ route('admin.taxonomy.questions.export.excel', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Export Excel</a>
                 </div>
             </div>
 
@@ -100,6 +108,7 @@
                             <th class="px-4 py-3">UID</th>
                             <th class="px-4 py-3">Category</th>
                             <th class="px-4 py-3">Master Topic</th>
+                            <th class="px-4 py-3">Type</th>
                             <th class="px-4 py-3">Question</th>
                             <th class="px-4 py-3">Status</th>
                             <th class="px-4 py-3">Actions</th>
@@ -112,11 +121,29 @@
                                 <td class="px-4 py-3 font-mono text-xs text-orange-200">{{ $question->question_uid ?: 'Auto only' }}</td>
                                 <td class="px-4 py-3">{{ $question->categoryTopic?->name }}</td>
                                 <td class="px-4 py-3">{{ $question->categoryTopic?->masterTopic?->name }}</td>
-                                <td class="px-4 py-3">{{ \Illuminate\Support\Str::limit($question->question_text, 110) }}</td>
+                                <td class="px-4 py-3">
+                                    @if ($question->is_pyq)
+                                        <span class="inline-flex items-center rounded-full border border-orange-400/30 bg-orange-500/10 px-3 py-1 text-xs font-semibold text-orange-100">
+                                            PYQ{{ $question->pyq_year ? ' · '.$question->pyq_year : '' }}
+                                        </span>
+                                    @else
+                                        <span class="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-semibold text-slate-300">
+                                            Regular
+                                        </span>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-3">
+                                    <div class="space-y-1">
+                                        <p>{{ \Illuminate\Support\Str::limit($question->question_text, 110) }}</p>
+                                        @if ($question->source_name)
+                                            <p class="text-xs text-slate-400">{{ $question->source_name }}</p>
+                                        @endif
+                                    </div>
+                                </td>
                                 <td class="px-4 py-3">{{ $question->is_active ? 'Active' : 'Inactive' }}</td>
                                 <td class="px-4 py-3">
                                     <div class="flex flex-wrap gap-2">
-                                        <a class="secondary-cta" href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '', 'edit' => $question->id]) }}">Edit</a>
+                                        <a class="secondary-cta" href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '', 'edit' => $question->id]) }}">Edit</a>
                                         <form method="POST" action="{{ route('admin.taxonomy.questions.destroy', $question) }}">
                                             @csrf
                                             @method('DELETE')
@@ -127,7 +154,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="7" class="px-4 py-6 text-center text-slate-300">No questions matched this filter or search.</td>
+                                <td colspan="8" class="px-4 py-6 text-center text-slate-300">No questions matched this filter or search.</td>
                             </tr>
                         @endforelse
                     </tbody>
@@ -199,6 +226,26 @@
                     <input class="admin-input mt-2 w-full" type="text" name="source_name" value="{{ old('source_name', $editingQuestion?->source_name) }}">
                 </label>
 
+                <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_220px]">
+                    <label class="inline-flex items-center gap-3 rounded-[20px] border border-orange-400/20 bg-orange-500/5 px-4 py-4 text-sm text-slate-100">
+                        <input type="checkbox" name="is_pyq" value="1" data-pyq-toggle @checked(old('is_pyq', $editingQuestion?->is_pyq ?? false))>
+                        <span>Mark this question as PYQ</span>
+                    </label>
+                    <label class="block text-sm text-slate-200">
+                        <span>PYQ Year</span>
+                        <input
+                            class="admin-input mt-2 w-full"
+                            type="number"
+                            name="pyq_year"
+                            min="1990"
+                            max="{{ now()->year + 1 }}"
+                            value="{{ old('pyq_year', $editingQuestion?->pyq_year) }}"
+                            placeholder="e.g. 2023"
+                            data-pyq-year
+                        >
+                    </label>
+                </div>
+
                 <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">
                     <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                         <div>
@@ -246,7 +293,7 @@
                 <div class="flex flex-wrap gap-3">
                     <button type="submit" class="primary-cta">{{ $editingQuestion ? 'Update Question' : 'Create Question' }}</button>
                     @if ($editingQuestion)
-                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Clear</a>
+                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Clear</a>
                     @endif
                 </div>
             </form>
@@ -297,6 +344,25 @@
                     const sizeText = mb >= 1 ? `${mb.toFixed(2)} MB` : `${kb.toFixed(1)} KB`;
                     diagramMeta.textContent = `Selected: ${file.name} (${sizeText}). It will be converted to .webp and compressed below 50 KB after upload.`;
                 });
+            }
+
+            const pyqToggle = document.querySelector('[data-pyq-toggle]');
+            const pyqYearInput = document.querySelector('[data-pyq-year]');
+            const syncPyqYearState = () => {
+                if (!pyqToggle || !pyqYearInput) {
+                    return;
+                }
+
+                pyqYearInput.disabled = !pyqToggle.checked;
+                pyqYearInput.required = pyqToggle.checked;
+                if (!pyqToggle.checked) {
+                    pyqYearInput.value = '';
+                }
+            };
+
+            if (pyqToggle && pyqYearInput) {
+                syncPyqYearState();
+                pyqToggle.addEventListener('change', syncPyqYearState);
             }
         })();
     </script>

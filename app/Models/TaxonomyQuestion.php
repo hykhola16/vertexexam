@@ -19,6 +19,8 @@ class TaxonomyQuestion extends Model
         'language',
         'difficulty',
         'source_name',
+        'is_pyq',
+        'pyq_year',
         'payload',
         'is_active',
     ];
@@ -26,6 +28,8 @@ class TaxonomyQuestion extends Model
     protected function casts(): array
     {
         return [
+            'is_pyq' => 'boolean',
+            'pyq_year' => 'integer',
             'payload' => 'array',
             'is_active' => 'boolean',
         ];
@@ -87,6 +91,8 @@ class TaxonomyQuestion extends Model
             'language' => $this->language,
             'difficulty' => $this->difficulty,
             'source_name' => $this->source_name,
+            'is_pyq' => (bool) $this->is_pyq,
+            'pyq_year' => $this->pyq_year,
             'payload' => $payload,
             'explanation' => (string) ($payload['explanation'] ?? ''),
             'answer' => $answer,

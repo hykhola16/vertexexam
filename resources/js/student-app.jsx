@@ -1775,7 +1775,7 @@ function AppScaffold(props) {
             }
 
             refreshNotifications().catch(() => null);
-        }, 15000);
+        }, 60000);
 
         return () => {
             if (notificationPollTimerRef.current) {
@@ -9090,7 +9090,7 @@ function buildReferralInvitePayload(user = {}, branding = null) {
     const referralCode = `${user?.referral_code || ''}`.trim();
     const brandName = `${branding?.website_name || branding?.app_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
     const inviteUrl = referralCode ? buildProfileWebsiteUrl(`/refer/${encodeURIComponent(referralCode)}`) : null;
-    const posterUrl = buildProfileWebsiteUrl('/images/referrals/refer-and-earn-poster.png');
+    const posterUrl = buildProfileWebsiteUrl('/images/referrals/refer-and-earn-poster.webp');
     const inviteMessage = referralCode
         ? `Join ${brandName} with my referral code ${referralCode}. Open my invite here: ${inviteUrl || buildProfileWebsiteUrl('/') || ''}`
         : '';
@@ -9117,7 +9117,7 @@ async function shareReferralInvite(invite) {
 
                 if (response.ok) {
                     const blob = await response.blob();
-                    const file = new File([blob], 'vertex-referral-poster.png', { type: blob.type || 'image/png' });
+                    const file = new File([blob], 'vertex-referral-poster.webp', { type: blob.type || 'image/webp' });
 
                     if (navigator.canShare({ files: [file] })) {
                         await navigator.share({

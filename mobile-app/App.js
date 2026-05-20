@@ -9,6 +9,7 @@ import {
   Easing,
   FlatList,
   Image,
+  InteractionManager,
   Keyboard,
   KeyboardAvoidingView,
   LayoutAnimation,
@@ -29,7 +30,7 @@ import {
 } from 'react-native';
 import { GestureHandlerRootView, Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Asset } from 'expo-asset';
 import { BlurView } from 'expo-blur';
@@ -76,8 +77,8 @@ const normalizedMentorTargetSvg = mentorTargetSvg
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid meet">',
   );
 const localAppLogo = require('./assets/app-icon-20260511.png');
-const localLandingMascot = require('./assets/ai_robot_mascot.png');
-const localReferralPoster = require('./assets/referral-poster.png');
+const localLandingMascot = require('./assets/ai_robot_mascot.webp');
+const localReferralPoster = require('./assets/referral-poster.webp');
 const MOBILE_APP_VERSION = `${bundledAppConfig?.expo?.version || ''}`.trim();
 const MOBILE_APP_BUILD = `${bundledAppConfig?.expo?.android?.versionCode || ''}`.trim();
 const expoIapNativeModule = (() => {
@@ -2147,10 +2148,24 @@ export default function App() {
   const [message, setMessage] = useState('');
   const [loginAlert, setLoginAlert] = useState(null);
   const [practiceSession, setPracticeSession] = useState(null);
+  const [practiceSessionVisible, setPracticeSessionVisible] = useState(false);
+  const [practiceSessionLoading, setPracticeSessionLoading] = useState(false);
+  const [practiceSessionError, setPracticeSessionError] = useState('');
+  const [practicePendingPayload, setPracticePendingPayload] = useState(null);
   const [mockAttempt, setMockAttempt] = useState(null);
+  const [mockModalVisible, setMockModalVisible] = useState(false);
+  const [mockAttemptLoading, setMockAttemptLoading] = useState(false);
+  const [mockAttemptError, setMockAttemptError] = useState('');
+  const [mockModalMode, setMockModalMode] = useState('live');
+  const [mockPendingAction, setMockPendingAction] = useState(null);
   const [mockSubmittedView, setMockSubmittedView] = useState('result');
   const practiceSessionRef = useRef(null);
   const mockAttemptRef = useRef(null);
+  const practiceOpenRequestRef = useRef(0);
+  const practiceOpenInFlightRef = useRef(false);
+  const mockShellRequestRef = useRef(0);
+  const mockLaunchInFlightRef = useRef(false);
+  const submittedAttemptOpenInFlightRef = useRef('');
   const mockSaveQueueRef = useRef(Promise.resolve());
   const [theme, setTheme] = useState('light');
   const [form, setForm] = useState({
@@ -2263,6 +2278,8 @@ export default function App() {
     permissionListener: null,
     clickListener: null,
   });
+  const notificationActionHandlerRef = useRef(null);
+  const pendingNotificationActionRef = useRef(null);
   const recentRuntimeReportsRef = useRef(new Map());
   const reportMobileRuntimeIssueRef = useRef(async () => {});
 
@@ -2360,7 +2377,24 @@ export default function App() {
   }, [practiceSession]);
 
   useEffect(() => {
+    if (practiceSession) {
+      setPracticeSessionVisible(true);
+      setPracticeSessionLoading(false);
+      setPracticeSessionError('');
+    }
+  }, [practiceSession]);
+
+  useEffect(() => {
     mockAttemptRef.current = mockAttempt;
+  }, [mockAttempt]);
+
+  useEffect(() => {
+    if (mockAttempt) {
+      setMockModalVisible(true);
+      setMockAttemptLoading(false);
+      setMockAttemptError('');
+      setMockModalMode(mockAttempt?.status === 'submitted' ? 'submitted' : 'live');
+    }
   }, [mockAttempt]);
 
   useEffect(() => {
@@ -2378,6 +2412,70 @@ export default function App() {
   useEffect(() => {
     appPermissionsStateRef.current = appPermissionsState;
   }, [appPermissionsState]);
+
+  function flushPendingNotificationAction() {
+    const handler = notificationActionHandlerRef.current;
+    const pendingAction = pendingNotificationActionRef.current;
+
+    if (typeof handler !== 'function' || !pendingAction) {
+      return;
+    }
+
+    pendingNotificationActionRef.current = null;
+    Promise.resolve(handler(pendingAction.actionUrl, pendingAction.fallbackBody)).catch((error) => {
+      reportMobileRuntimeIssueRef.current({
+        severity: 'error',
+        category: 'notification_action_error',
+        action: 'flush_pending_notification_action',
+        error_class: error?.name || 'Error',
+        message: error?.message || 'Notification action could not be completed.',
+        stack_trace: error?.stack || '',
+        context: {
+          action_url: pendingAction.actionUrl,
+        },
+      });
+    });
+  }
+
+  function registerNotificationActionHandler(handler) {
+    notificationActionHandlerRef.current = typeof handler === 'function' ? handler : null;
+
+    if (notificationActionHandlerRef.current) {
+      flushPendingNotificationAction();
+    }
+  }
+
+  function dispatchNotificationAction(actionUrl, fallbackBody = '') {
+    const normalizedActionUrl = `${actionUrl || ''}`.trim();
+
+    if (!normalizedActionUrl) {
+      return;
+    }
+
+    const handler = notificationActionHandlerRef.current;
+
+    if (typeof handler === 'function') {
+      Promise.resolve(handler(normalizedActionUrl, fallbackBody)).catch((error) => {
+        reportMobileRuntimeIssueRef.current({
+          severity: 'error',
+          category: 'notification_action_error',
+          action: 'dispatch_notification_action',
+          error_class: error?.name || 'Error',
+          message: error?.message || 'Notification action could not be opened.',
+          stack_trace: error?.stack || '',
+          context: {
+            action_url: normalizedActionUrl,
+          },
+        });
+      });
+      return;
+    }
+
+    pendingNotificationActionRef.current = {
+      actionUrl: normalizedActionUrl,
+      fallbackBody,
+    };
+  }
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -2941,6 +3039,63 @@ export default function App() {
     return request;
   }
 
+  function closePracticeSessionShell() {
+    practiceOpenRequestRef.current += 1;
+    practiceOpenInFlightRef.current = false;
+    setPracticeSessionVisible(false);
+    setPracticeSessionLoading(false);
+    setPracticeSessionError('');
+    setPracticePendingPayload(null);
+    setPracticeSession(null);
+  }
+
+  function retryStartPractice() {
+    if (!practicePendingPayload) {
+      return;
+    }
+
+    startPractice(practicePendingPayload);
+  }
+
+  function closeMockAttemptShell(options = {}) {
+    const { clearAttempt = true, clearPendingAction = true } = options;
+
+    mockShellRequestRef.current += 1;
+    mockLaunchInFlightRef.current = false;
+    submittedAttemptOpenInFlightRef.current = '';
+    setMockModalVisible(false);
+    setMockAttemptLoading(false);
+    setMockAttemptError('');
+    setMockModalMode('live');
+    if (clearPendingAction) {
+      setMockPendingAction(null);
+    }
+    if (clearAttempt) {
+      setMockAttempt(null);
+    }
+    setMockSubmittedView('result');
+  }
+
+  function retryMockAttemptOpen() {
+    if (!mockPendingAction) {
+      return;
+    }
+
+    if (mockPendingAction.type === 'submitted') {
+      openSubmittedMockAttempt(mockPendingAction.view, mockPendingAction.attemptId);
+      return;
+    }
+
+    if (mockPendingAction.type === 'resume') {
+      resumeMockAttempt(mockPendingAction.attemptId);
+      return;
+    }
+
+    if (mockPendingAction.type === 'start') {
+      startMock(mockPendingAction.mockId);
+    }
+  }
+
   function closePermissionPrompt() {
     permissionPromptActionRef.current = null;
     setPermissionPrompt(null);
@@ -3140,7 +3295,7 @@ export default function App() {
         if (!launchUrl) {
           return;
         }
-        handleNotificationActionUrl(launchUrl, notification?.body || '');
+        dispatchNotificationAction(launchUrl, notification?.body || '');
       };
 
       oneSignal.Notifications.addEventListener('permissionChange', permissionListener);
@@ -3991,17 +4146,40 @@ export default function App() {
   }
 
   async function startPractice(payload) {
-    setBusy(true);
+    if (!payload || practiceOpenInFlightRef.current) {
+      return;
+    }
+
+    practiceOpenInFlightRef.current = true;
+    const requestId = practiceOpenRequestRef.current + 1;
+    practiceOpenRequestRef.current = requestId;
+    setPracticePendingPayload(payload);
+    setPracticeSessionVisible(true);
+    setPracticeSessionLoading(true);
+    setPracticeSessionError('');
+    setPracticeSession(null);
+
     try {
       const data = await fetchJson('/api/practice-sessions', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      if (requestId !== practiceOpenRequestRef.current) {
+        return;
+      }
       setPracticeSession(data);
+      setPracticeSessionLoading(false);
     } catch (error) {
-      setMessage(error.message);
+      if (requestId !== practiceOpenRequestRef.current) {
+        return;
+      }
+      setPracticeSession(null);
+      setPracticeSessionLoading(false);
+      setPracticeSessionError(error?.message || 'Practice session could not be started.');
     } finally {
-      setBusy(false);
+      if (requestId === practiceOpenRequestRef.current) {
+        practiceOpenInFlightRef.current = false;
+      }
     }
   }
 
@@ -4033,7 +4211,7 @@ export default function App() {
       const data = await fetchJson(`/api/practice-sessions/${practiceSession.id}/complete`, { method: 'POST' });
       const impact = data?.meta?.practice_impact || null;
       const nextActionLabel = `${impact?.next_action?.label || ''}`.trim();
-      setPracticeSession(null);
+      closePracticeSessionShell();
       await refreshBootstrap();
       if (impact?.summary_text) {
         setMessage(impact.summary_text);
@@ -4052,14 +4230,39 @@ export default function App() {
   }
 
   async function startMock(mockId) {
-    setBusy(true);
+    if (!mockId || mockLaunchInFlightRef.current) {
+      return;
+    }
+
+    mockLaunchInFlightRef.current = true;
+    const requestId = mockShellRequestRef.current + 1;
+    mockShellRequestRef.current = requestId;
+    setMockModalMode('live');
+    setMockPendingAction({ type: 'start', mockId });
+    setMockSubmittedView('result');
+    setMockModalVisible(true);
+    setMockAttemptLoading(true);
+    setMockAttemptError('');
+    setMockAttempt(null);
+
     try {
       const data = await fetchJson(`/api/mock-tests/${mockId}/start`, { method: 'POST' });
+      if (requestId !== mockShellRequestRef.current) {
+        return;
+      }
       setMockAttempt(data);
+      setMockAttemptLoading(false);
     } catch (error) {
-      setMessage(error.message);
+      if (requestId !== mockShellRequestRef.current) {
+        return;
+      }
+      setMockAttempt(null);
+      setMockAttemptLoading(false);
+      setMockAttemptError(error?.message || 'Mock could not be started.');
     } finally {
-      setBusy(false);
+      if (requestId === mockShellRequestRef.current) {
+        mockLaunchInFlightRef.current = false;
+      }
     }
   }
 
@@ -4077,14 +4280,39 @@ export default function App() {
   }
 
   async function resumeMockAttempt(attemptId) {
-    setBusy(true);
+    if (!attemptId || mockLaunchInFlightRef.current) {
+      return;
+    }
+
+    mockLaunchInFlightRef.current = true;
+    const requestId = mockShellRequestRef.current + 1;
+    mockShellRequestRef.current = requestId;
+    setMockModalMode('live');
+    setMockPendingAction({ type: 'resume', attemptId });
+    setMockSubmittedView('result');
+    setMockModalVisible(true);
+    setMockAttemptLoading(true);
+    setMockAttemptError('');
+    setMockAttempt(null);
+
     try {
       const data = await fetchJson(`/api/mock-attempts/${attemptId}/resume`, { method: 'POST' });
+      if (requestId !== mockShellRequestRef.current) {
+        return;
+      }
       setMockAttempt(data);
+      setMockAttemptLoading(false);
     } catch (error) {
-      setMessage(error.message);
+      if (requestId !== mockShellRequestRef.current) {
+        return;
+      }
+      setMockAttempt(null);
+      setMockAttemptLoading(false);
+      setMockAttemptError(error?.message || 'Mock could not be resumed.');
     } finally {
-      setBusy(false);
+      if (requestId === mockShellRequestRef.current) {
+        mockLaunchInFlightRef.current = false;
+      }
     }
   }
 
@@ -4092,7 +4320,7 @@ export default function App() {
     setBusy(true);
     try {
       await fetchJson(`/api/mock-attempts/${attemptId}/pause`, { method: 'POST' });
-      setMockAttempt(null);
+      closeMockAttemptShell();
       await refreshBootstrap();
       setMessage('Mock paused. You can resume it from the mock page.');
     } catch (error) {
@@ -4189,23 +4417,42 @@ export default function App() {
 
   async function openSubmittedMockAttempt(view, attemptId) {
     if (!attemptId) return;
-    setBusy(true);
-    try {
-      setMockSubmittedView(view || 'result');
-      const cachedAttempt = mockAttemptRef.current?.attempt_switch_payloads?.[String(attemptId)] || null;
-      if (cachedAttempt) {
-        setMockAttempt({
-          ...cachedAttempt,
-          attempt_switch_payloads: mockAttemptRef.current?.attempt_switch_payloads || cachedAttempt.attempt_switch_payloads || {},
-        });
-      }
+    const nextView = view === 'explanation' ? 'explanation' : 'result';
+    const duplicateKey = `${attemptId}:${nextView}`;
 
+    if (submittedAttemptOpenInFlightRef.current === duplicateKey) {
+      return;
+    }
+
+    submittedAttemptOpenInFlightRef.current = duplicateKey;
+    const requestId = mockShellRequestRef.current + 1;
+    mockShellRequestRef.current = requestId;
+    setMockModalMode('submitted');
+    setMockPendingAction({ type: 'submitted', attemptId, view: nextView });
+    setMockSubmittedView(nextView);
+    setMockModalVisible(true);
+    setMockAttemptLoading(true);
+    setMockAttemptError('');
+    setMockAttempt(null);
+
+    try {
       const data = await fetchJson(`/api/mock-attempts/${attemptId}`);
+      if (requestId !== mockShellRequestRef.current) {
+        return;
+      }
       setMockAttempt(data);
+      setMockAttemptLoading(false);
     } catch (error) {
-      setMessage(error.message || 'Completed mock could not be opened.');
+      if (requestId !== mockShellRequestRef.current) {
+        return;
+      }
+      setMockAttempt(null);
+      setMockAttemptLoading(false);
+      setMockAttemptError(error?.message || 'Completed mock could not be opened.');
     } finally {
-      setBusy(false);
+      if (requestId === mockShellRequestRef.current) {
+        submittedAttemptOpenInFlightRef.current = '';
+      }
     }
   }
 
@@ -4319,9 +4566,8 @@ export default function App() {
     setViniMessages([]);
     setViniSessionId(createViniSessionId());
     setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
-    setPracticeSession(null);
-    setMockAttempt(null);
-    setMockSubmittedView('result');
+    closePracticeSessionShell();
+    closeMockAttemptShell();
     setToken('');
     setBootstrap(null);
     setScreen('home');
@@ -5095,20 +5341,31 @@ export default function App() {
     setLoginAlert,
     practiceSession,
     setPracticeSession,
+    practiceSessionVisible,
+    practiceSessionLoading,
+    practiceSessionError,
     mockAttempt,
     setMockAttempt,
+    mockModalVisible,
+    mockAttemptLoading,
+    mockAttemptError,
+    mockModalMode,
     mockSubmittedView,
     setMockSubmittedView,
     login,
     fetchJson,
     refreshBootstrap,
     startPractice,
+    retryStartPractice,
+    closePracticeSessionShell,
     answerPractice,
     finishPractice,
     startMock,
     generateAiMock,
     resumeMockAttempt,
     openSubmittedMockAttempt,
+    retryMockAttemptOpen,
+    closeMockAttemptShell,
     pauseMockAttempt,
     registerMockViolation,
     answerMock,
@@ -5199,6 +5456,7 @@ export default function App() {
     handlePermissionPromptAllow,
     handlePermissionPromptDeny,
     openPermissionPrompt,
+    registerNotificationActionHandler,
     appPermissionsModalVisible,
     appPermissionsState,
     appPermissionsBusy,
@@ -5269,20 +5527,31 @@ function AppBody({
   setLoginAlert,
   practiceSession,
   setPracticeSession,
+  practiceSessionVisible,
+  practiceSessionLoading,
+  practiceSessionError,
   mockAttempt,
   setMockAttempt,
+  mockModalVisible,
+  mockAttemptLoading,
+  mockAttemptError,
+  mockModalMode,
   mockSubmittedView,
   setMockSubmittedView,
   login,
   fetchJson,
   refreshBootstrap,
   startPractice,
+  retryStartPractice,
+  closePracticeSessionShell,
   answerPractice,
   finishPractice,
   startMock,
   generateAiMock,
   resumeMockAttempt,
   openSubmittedMockAttempt,
+  retryMockAttemptOpen,
+  closeMockAttemptShell,
   pauseMockAttempt,
   registerMockViolation,
   answerMock,
@@ -5375,6 +5644,7 @@ function AppBody({
   handlePermissionPromptAllow,
   handlePermissionPromptDeny,
   openPermissionPrompt,
+  registerNotificationActionHandler,
   appPermissionsModalVisible,
   appPermissionsState,
   appPermissionsBusy,
@@ -5461,6 +5731,7 @@ function AppBody({
   const appStateRef = useRef(AppState.currentState);
   const appPermissionsStateRef = useRef(appPermissionsState);
   const appPermissionsHydratedUserRef = useRef('');
+  const notificationActionUrlHandlerRef = useRef(null);
   const statusBarConfig = getScreenStatusBarConfig(screen);
   const authStatusBarConfig = getAuthStatusBarConfig(authMode, authLandingPage);
   const showAndroidAuthLanding = supportsAndroidAuthLanding && authMode === 'landing';
@@ -5475,6 +5746,7 @@ function AppBody({
   const [practiceQuestionId, setPracticeQuestionId] = useState(null);
   const [practiceAiThinking, setPracticeAiThinking] = useState(false);
   const [practiceAiTypedText, setPracticeAiTypedText] = useState('');
+  const [deferredHomeReady, setDeferredHomeReady] = useState(false);
   const [homeBannerIndex, setHomeBannerIndex] = useState(0);
   const [homeBannerPaused, setHomeBannerPaused] = useState(false);
   const scrollRef = useRef(null);
@@ -5495,6 +5767,25 @@ function AppBody({
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+
+  useEffect(() => {
+    if (!token || !bootstrap) {
+      setDeferredHomeReady(false);
+      return undefined;
+    }
+
+    let active = true;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (active) {
+        setDeferredHomeReady(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      task.cancel?.();
+    };
+  }, [bootstrap, token]);
 
   useEffect(() => {
     appPermissionsStateRef.current = appPermissionsState;
@@ -6403,6 +6694,18 @@ function AppBody({
     }
   }
 
+  notificationActionUrlHandlerRef.current = handleNotificationActionUrl;
+
+  useEffect(() => {
+    registerNotificationActionHandler((actionUrl, fallbackBody = '') => (
+      notificationActionUrlHandlerRef.current?.(actionUrl, fallbackBody)
+    ));
+
+    return () => {
+      registerNotificationActionHandler(null);
+    };
+  }, [registerNotificationActionHandler]);
+
   async function handleNotificationPress(notification) {
     closeNotifications();
     await handleNotificationActionUrl(notification?.action_url || '', notification?.body || '');
@@ -6561,7 +6864,7 @@ function AppBody({
         }
         if (item.payload?.mock_id) {
           setMockSubmittedView('result');
-          setMockAttempt(null);
+          closeMockAttemptShell();
           setMockIntro({
             ...item,
             action_type: 'mock',
@@ -6594,7 +6897,7 @@ function AppBody({
   }, [message, setMessage]);
 
   useEffect(() => {
-    if (!token || !bootstrap?.user?.id) {
+    if (!deferredHomeReady || !token || !bootstrap?.user?.id) {
       return;
     }
 
@@ -6632,7 +6935,7 @@ function AppBody({
     return () => {
       active = false;
     };
-  }, [token, bootstrap?.user?.id, bootstrap?.platform?.onesignal?.app_id]);
+  }, [deferredHomeReady, token, bootstrap?.user?.id, bootstrap?.platform?.onesignal?.app_id]);
 
   useEffect(() => {
     if (!notificationFeatureEnabled || !notificationsVisible || notificationUnreadCount <= 0) {
@@ -6645,6 +6948,15 @@ function AppBody({
   }, [notificationFeatureEnabled, notificationsVisible, notificationUnreadCount]);
 
   useEffect(() => {
+    if (!deferredHomeReady) {
+      if (notificationPollTimerRef.current) {
+        clearInterval(notificationPollTimerRef.current);
+        notificationPollTimerRef.current = null;
+      }
+
+      return undefined;
+    }
+
     const refreshForegroundNotifications = (options = {}) => {
       if (!tokenRef.current || appStateRef.current !== 'active') {
         return;
@@ -6679,7 +6991,7 @@ function AppBody({
     };
 
     if (tokenRef.current && notificationFeatureEnabled) {
-      notificationPollTimerRef.current = setInterval(refreshForegroundNotifications, 6000);
+      notificationPollTimerRef.current = setInterval(refreshForegroundNotifications, 60000);
     }
 
     const subscription = AppState.addEventListener('change', handleAppStateChange);
@@ -6691,7 +7003,7 @@ function AppBody({
         notificationPollTimerRef.current = null;
       }
     };
-  }, [notificationFeatureEnabled, token]);
+  }, [deferredHomeReady, notificationFeatureEnabled, token]);
 
   useEffect(() => {
     if (screen !== 'practice') {
@@ -8347,11 +8659,21 @@ function AppBody({
         </Animated.View>
       )}
 
-      <Modal visible={!!practiceSession} animationType="slide" onRequestClose={() => setPracticeSession(null)}>
+      <Modal visible={practiceSessionVisible} animationType="slide" onRequestClose={closePracticeSessionShell}>
         <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
           <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 0, paddingBottom: 0, justifyContent: 'flex-start' }}>
             <View style={[styles.questionCard, themeStyles.questionCard, { paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16, borderRadius: 20 }]}>
-              {currentQuestion ? (
+              {practiceSessionLoading ? (
+                <>
+                  <Text style={[styles.title, themeStyles.title, { marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
+                  <Text style={[styles.copy, themeStyles.copy, { marginTop: 6 }]}>Your practice set is opening.</Text>
+                </>
+              ) : practiceSessionError ? (
+                <>
+                  <Text style={[styles.title, themeStyles.title, { marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
+                  <Text style={[styles.copy, themeStyles.copy, { marginTop: 6 }]}>Practice session could not be opened.</Text>
+                </>
+              ) : currentQuestion ? (
                 <>
                   <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
                     <Text style={[styles.title, themeStyles.title, { flex: 1, marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
@@ -8371,7 +8693,39 @@ function AppBody({
               )}
             </View>
 
-            {currentQuestion ? (
+            {practiceSessionLoading ? (
+              <View style={{ flex: 1, marginTop: 0, borderRadius: 24, paddingHorizontal: 20, paddingVertical: 24, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong, justifyContent: 'center', alignItems: 'center', gap: 12 }}>
+                <ActivityIndicator size="large" color={palette.accent} />
+                <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>Preparing Practice Session</Text>
+                <Text style={{ color: palette.textSoft, fontSize: 13.5, lineHeight: 20, textAlign: 'center' }}>Questions load ho rahe hain. Aap is screen ko band bhi kar sakte hain.</Text>
+                <Pressable
+                  style={({ pressed }) => [{ marginTop: 8, minWidth: 120, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]}
+                  onPress={closePracticeSessionShell}
+                >
+                  <Text style={{ color: palette.textStrong, fontSize: 13, fontWeight: '700' }}>Cancel</Text>
+                </Pressable>
+              </View>
+            ) : practiceSessionError ? (
+              <View style={{ flex: 1, marginTop: 0, borderRadius: 24, paddingHorizontal: 20, paddingVertical: 24, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong, justifyContent: 'center', alignItems: 'center', gap: 12 }}>
+                <Ionicons name="alert-circle-outline" size={34} color="#ef4444" />
+                <Text style={{ color: palette.textStrong, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>Practice Session could not open</Text>
+                <Text style={{ color: palette.textSoft, fontSize: 13.5, lineHeight: 20, textAlign: 'center' }}>{practiceSessionError}</Text>
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                  <Pressable
+                    style={({ pressed }) => [{ minWidth: 104, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]}
+                    onPress={closePracticeSessionShell}
+                  >
+                    <Text style={{ color: palette.textStrong, fontSize: 13, fontWeight: '700' }}>Close</Text>
+                  </Pressable>
+                  <Pressable
+                    style={({ pressed }) => [{ minWidth: 104, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent }, getButtonPressState(pressed)]}
+                    onPress={retryStartPractice}
+                  >
+                    <Text style={{ color: palette.inverse, fontSize: 13, fontWeight: '700' }}>Retry</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : currentQuestion ? (
               <>
                 <View style={{ flex: 1, marginTop: 0, borderRadius: 24, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
                   <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
@@ -8595,16 +8949,17 @@ function AppBody({
       />
 
       <MockExamModalNative
-        visible={!!mockAttempt}
+        visible={mockModalVisible}
         attempt={mockAttempt}
+        loading={mockAttemptLoading}
+        errorMessage={mockAttemptError}
+        mode={mockModalMode}
         busy={busy}
         submittedView={mockSubmittedView}
         palette={palette}
         themeStyles={themeStyles}
-        onClose={() => {
-          setMockSubmittedView('result');
-          setMockAttempt(null);
-        }}
+        onRetry={retryMockAttemptOpen}
+        onClose={closeMockAttemptShell}
         onAnswer={(answerId, payload) => answerMock(answerId, payload)}
         onSubmit={submitCurrentMock}
         onReattempt={() => {
@@ -8617,7 +8972,7 @@ function AppBody({
           if (!introItem) {
             return;
           }
-          setMockAttempt(null);
+          closeMockAttemptShell();
           setMockIntro(introItem);
         }}
         onPause={() => {
@@ -8627,8 +8982,7 @@ function AppBody({
         onRegisterViolation={() => mockAttempt?.id && registerMockViolation(mockAttempt.id)}
         onSwitchSubmittedAttempt={openSubmittedMockAttempt}
         onOpenMentor={() => {
-          setMockSubmittedView('result');
-          setMockAttempt(null);
+          closeMockAttemptShell();
           setScreen('practice');
         }}
       />
@@ -9343,21 +9697,30 @@ function CommunityScreen({
   const feedListRef = useRef(null);
   const previousTopItemRef = useRef(null);
   const baselineWindowHeightRef = useRef(windowHeight);
+  const replyStableViewportHeightRef = useRef(0);
   const [isReplyKeyboardVisible, setIsReplyKeyboardVisible] = useState(false);
   const [replyKeyboardHeight, setReplyKeyboardHeight] = useState(0);
+  const [replyViewportHeight, setReplyViewportHeight] = useState(0);
   const [replyInputHeight, setReplyInputHeight] = useState(replyInputMinHeight);
   const [communityImageViewerUri, setCommunityImageViewerUri] = useState('');
   const resizedWindowKeyboardHeight = Math.max(0, baselineWindowHeightRef.current - windowHeight);
-  const effectiveKeyboardHeight = Math.max(replyKeyboardHeight, resizedWindowKeyboardHeight);
+  const layoutKeyboardHeight = replyStableViewportHeightRef.current > 0 && replyViewportHeight > 0
+    ? Math.max(0, replyStableViewportHeightRef.current - replyViewportHeight)
+    : 0;
+  const communityUsesViewportResize = Platform.OS === 'android' && layoutKeyboardHeight > 40;
+  const effectiveKeyboardHeight = communityUsesViewportResize
+    ? layoutKeyboardHeight
+    : Math.max(replyKeyboardHeight, resizedWindowKeyboardHeight);
   const keyboardInsetOffset = Math.max(0, effectiveKeyboardHeight - insets.bottom);
   const keyboardVisible = isReplyKeyboardVisible || effectiveKeyboardHeight > 40;
-  const keyboardDockOffset = resizedWindowKeyboardHeight > 40
+  const keyboardDockOffset = communityUsesViewportResize
     ? 8
-    : Math.max(8, keyboardInsetOffset + 8);
+    : resizedWindowKeyboardHeight > 40
+      ? 8
+      : Math.max(8, keyboardInsetOffset + 8);
   const communityReplyDockBottom = keyboardVisible ? keyboardDockOffset : bottomDockOffset;
   const communityReplyBarHeight = writeLocked ? 58 : Math.max(56, replyInputHeight + 16);
-  const communityReplyPreviewBottom = communityReplyDockBottom + communityReplyBarHeight + 8;
-  const communityThreadBottomPadding = communityReplyDockBottom + communityReplyBarHeight + (replyDraft.imagePreview ? 168 : 20);
+  const communityThreadBottomPadding = 20;
   const communityReplySideBleed = Math.max(0, contentPadding - 6);
   const closeCommunityThread = () => {
     setThread(null);
@@ -9394,8 +9757,20 @@ function CommunityScreen({
   useEffect(() => {
     if (!keyboardVisible) {
       baselineWindowHeightRef.current = windowHeight;
+      if (replyViewportHeight > 0) {
+        replyStableViewportHeightRef.current = replyViewportHeight;
+      }
     }
-  }, [keyboardVisible, windowHeight]);
+  }, [keyboardVisible, replyViewportHeight, windowHeight]);
+
+  useEffect(() => {
+    if (thread) {
+      return;
+    }
+
+    setReplyViewportHeight(0);
+    replyStableViewportHeightRef.current = 0;
+  }, [thread]);
 
   useEffect(() => {
     if (thread || !visibleCommunityItems.length) return;
@@ -9480,9 +9855,13 @@ function CommunityScreen({
 
       {thread ? (
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 8) : 0}
           style={styles.communityThreadContainer}
+          onLayout={(event) => {
+            const nextHeight = Math.max(0, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
+            setReplyViewportHeight((current) => current === nextHeight ? current : nextHeight);
+          }}
         >
           {threadLoading ? (
             <View style={styles.communityLoadingWrap}>
@@ -9542,58 +9921,56 @@ function CommunityScreen({
                 ) : null}
               />
 
-              {!writeLocked && replyDraft.imagePreview ? (
-                <View style={[styles.communityReplyPreview, { left: -communityReplySideBleed, right: -communityReplySideBleed, bottom: communityReplyPreviewBottom, backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
-                  <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
-                  <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '', existingImageUrl: '', removeImage: true }))}>
-                    <Ionicons name="close" size={14} color={palette.textStrong} />
-                  </Pressable>
-                </View>
-              ) : null}
+              <View style={[styles.communityReplyFooter, { marginHorizontal: -communityReplySideBleed, paddingBottom: communityReplyDockBottom }]}>
+                {!writeLocked && replyDraft.imagePreview ? (
+                  <View style={[styles.communityReplyPreviewInline, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+                    <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
+                    <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '', existingImageUrl: '', removeImage: true }))}>
+                      <Ionicons name="close" size={14} color={palette.textStrong} />
+                    </Pressable>
+                  </View>
+                ) : null}
 
-              <View style={[styles.communityReplyDock, { left: -communityReplySideBleed, right: -communityReplySideBleed, bottom: communityReplyDockBottom }]}>
-                {writeLocked ? (
-                  <View style={[styles.communityReplyBar, styles.communityReplyLockBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-                    <Pressable style={[styles.communityReplyLockButton, { backgroundColor: palette.accent }]} onPress={onRequestWriteAccess}>
-                      <Text style={[styles.communityReplyLockButtonText, { color: palette.inverse }]}>Answer</Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <View style={[styles.communityReplyBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-                    <TextInput
-                      style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
-                      placeholder={editingReplyId ? 'Edit your reply' : 'Write a reply'}
-                      placeholderTextColor={palette.muted}
-                      multiline
-                      blurOnSubmit={false}
-                      textAlignVertical="top"
-                      scrollEnabled={replyInputHeight >= replyInputMaxHeight}
-                      value={replyDraft.text}
-                      onFocus={() => setIsReplyKeyboardVisible(true)}
-                      onBlur={() => {
-                        setIsReplyKeyboardVisible(false);
-                        setReplyKeyboardHeight(0);
-                      }}
-                      onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
-                      onContentSizeChange={(event) => {
-                        const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
-                        const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
-                        setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
-                      }}
-                    />
-                    <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
-                      <Ionicons name="image-outline" size={20} color={palette.textStrong} />
-                    </Pressable>
-                    <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
-                      <Ionicons name="send" size={16} color={palette.inverse} />
-                    </Pressable>
-                    {editingReplyId ? (
-                      <Pressable style={[styles.communityReplyCancel, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCancelReplyEdit}>
-                        <Text style={[styles.communityReplyCancelText, { color: palette.textStrong }]}>Cancel</Text>
+                <View style={styles.communityReplyDock}>
+                  {writeLocked ? (
+                    <View style={[styles.communityReplyBar, styles.communityReplyLockBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                      <Pressable style={[styles.communityReplyLockButton, { backgroundColor: palette.accent }]} onPress={onRequestWriteAccess}>
+                        <Text style={[styles.communityReplyLockButtonText, { color: palette.inverse }]}>Answer</Text>
                       </Pressable>
-                    ) : null}
-                  </View>
-                )}
+                    </View>
+                  ) : (
+                    <View style={[styles.communityReplyBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+                      <TextInput
+                        style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+                        placeholder={editingReplyId ? 'Edit your reply' : 'Write a reply'}
+                        placeholderTextColor={palette.muted}
+                        multiline
+                        blurOnSubmit={false}
+                        textAlignVertical="top"
+                        scrollEnabled={replyInputHeight >= replyInputMaxHeight}
+                        value={replyDraft.text}
+                        onFocus={() => setIsReplyKeyboardVisible(true)}
+                        onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
+                        onContentSizeChange={(event) => {
+                          const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
+                          const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
+                          setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
+                        }}
+                      />
+                      <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
+                        <Ionicons name="image-outline" size={20} color={palette.textStrong} />
+                      </Pressable>
+                      <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
+                        <Ionicons name="send" size={16} color={palette.inverse} />
+                      </Pressable>
+                      {editingReplyId ? (
+                        <Pressable style={[styles.communityReplyCancel, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCancelReplyEdit}>
+                          <Text style={[styles.communityReplyCancelText, { color: palette.textStrong }]}>Cancel</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  )}
+                </View>
               </View>
             </View>
           )}
@@ -9889,30 +10266,43 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
   const insets = useSafeAreaInsets();
   const [inputHeight, setInputHeight] = useState(48);
   const [composerHeight, setComposerHeight] = useState(84);
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [viniKeyboardVisible, setViniKeyboardVisible] = useState(false);
+  const [viniKeyboardHeight, setViniKeyboardHeight] = useState(0);
+  const [viniViewportHeight, setViniViewportHeight] = useState(0);
   const scrollRef = useRef(null);
+  const viniStableViewportHeightRef = useRef(0);
   const normalizedCoinsBalance = Math.max(0, Number(coinsBalance || 0));
   const signalPulse = useRef(new Animated.Value(0)).current;
-  const keyboardVisible = isKeyboardVisible || keyboardHeight > 40;
-  const composerDockBottom = 0;
+  const viniLayoutKeyboardInset = viniStableViewportHeightRef.current > 0 && viniViewportHeight > 0
+    ? Math.max(0, viniStableViewportHeightRef.current - viniViewportHeight)
+    : 0;
+  const viniEventKeyboardInset = Math.max(0, viniKeyboardHeight - insets.bottom);
+  const viniUsesViewportResize = Platform.OS === 'android' && viniLayoutKeyboardInset > 40;
+  const viniKeyboardInset = viniKeyboardVisible
+    ? (viniUsesViewportResize ? viniLayoutKeyboardInset : viniEventKeyboardInset)
+    : 0;
+  const composerDockBottom = viniKeyboardVisible
+    ? (viniUsesViewportResize ? 0 : viniKeyboardInset)
+    : 0;
   const composerBottomInset = Math.max(insets.bottom, 8);
-  const composerBottomPadding = keyboardVisible ? 8 : composerBottomInset;
-  const messagesBottomPadding = composerHeight + 12;
+  const composerBottomPadding = viniKeyboardVisible
+    ? (viniUsesViewportResize ? composerBottomInset : 8)
+    : composerBottomInset;
+  const messagesBottomPadding = composerHeight + composerDockBottom + 12;
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSubscription = Keyboard.addListener(showEvent, (event) => {
-      setIsKeyboardVisible(true);
-      setKeyboardHeight(Math.max(0, Number(event?.endCoordinates?.height || 0)));
+      setViniKeyboardVisible(true);
+      setViniKeyboardHeight(Math.max(0, Number(event?.endCoordinates?.height || 0)));
       requestAnimationFrame(() => {
         scrollRef.current?.scrollToEnd({ animated: true });
       });
     });
     const hideSubscription = Keyboard.addListener(hideEvent, () => {
-      setIsKeyboardVisible(false);
-      setKeyboardHeight(0);
+      setViniKeyboardVisible(false);
+      setViniKeyboardHeight(0);
     });
 
     return () => {
@@ -9920,6 +10310,24 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
       hideSubscription.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (visible && !viniKeyboardVisible && viniViewportHeight > 0) {
+      viniStableViewportHeightRef.current = viniViewportHeight;
+    }
+  }, [viniKeyboardVisible, viniViewportHeight, visible]);
+
+  useEffect(() => {
+    if (visible) {
+      return;
+    }
+
+    setViniKeyboardVisible(false);
+    setViniKeyboardHeight(0);
+    setViniViewportHeight(0);
+    viniStableViewportHeightRef.current = 0;
+    setInputHeight(48);
+  }, [visible]);
 
   useEffect(() => {
     const timeout = setTimeout(() => {
@@ -9930,7 +10338,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
   }, [messages]);
 
   useEffect(() => {
-    if (!visible || !keyboardVisible) {
+    if (!visible || !viniKeyboardVisible) {
       return undefined;
     }
 
@@ -9939,7 +10347,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
     }, 40);
 
     return () => clearTimeout(timeout);
-  }, [inputHeight, keyboardVisible, visible]);
+  }, [inputHeight, viniKeyboardVisible, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -10004,6 +10412,10 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
           style={styles.viniSheetWrap}
+          onLayout={(event) => {
+            const nextHeight = Math.max(0, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
+            setViniViewportHeight((current) => current === nextHeight ? current : nextHeight);
+          }}
         >
           <View
             style={[
@@ -10152,13 +10564,9 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                   value={draft}
                   onChangeText={onDraftChange}
                   onFocus={() => {
-                    setIsKeyboardVisible(true);
                     requestAnimationFrame(() => {
                       scrollRef.current?.scrollToEnd({ animated: true });
                     });
-                  }}
-                  onBlur={() => {
-                    setIsKeyboardVisible(false);
                   }}
                   onContentSizeChange={(event) => {
                     const measured = Number(event?.nativeEvent?.contentSize?.height || 48);
@@ -15685,7 +16093,7 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   );
 }
 
-function MockExamModalNative({ visible, attempt, busy, submittedView = 'result', palette, onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
+function MockExamModalNative({ visible, attempt, loading = false, errorMessage = '', mode = 'live', busy, submittedView = 'result', palette, onClose, onRetry, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = screenWidth >= 768;
@@ -15978,7 +16386,59 @@ function MockExamModalNative({ visible, attempt, busy, submittedView = 'result',
     }
   }, []);
 
-  if (!visible || !attempt) return null;
+  if (!visible) return null;
+
+  if (loading || !attempt || errorMessage) {
+    const openingExplanation = mode === 'submitted' && submittedView === 'explanation';
+    const title = loading
+      ? (mode === 'submitted'
+        ? (openingExplanation ? 'Opening Explanation Review' : 'Opening Result')
+        : 'Preparing Mock')
+      : (mode === 'submitted'
+        ? 'Mock result could not open'
+        : 'Mock could not start');
+    const body = loading
+      ? (mode === 'submitted'
+        ? 'Completed mock details load ho rahe hain.'
+        : 'Mock questions load ho rahe hain.')
+      : (errorMessage || (mode === 'submitted'
+        ? 'Completed mock could not be opened.'
+        : 'Mock could not be started.'));
+
+    return (
+      <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: palette.overlay }}>
+          <View style={{ flex: 1, paddingHorizontal: 16, justifyContent: 'center' }}>
+            <View style={{ borderRadius: 24, paddingHorizontal: 22, paddingVertical: 24, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong, alignItems: 'center', gap: 12 }}>
+              {loading ? (
+                <ActivityIndicator size="large" color={palette.accent} />
+              ) : (
+                <Ionicons name="alert-circle-outline" size={34} color="#ef4444" />
+              )}
+              <Text style={{ color: palette.textStrong, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
+              <Text style={{ color: palette.textSoft, fontSize: 13.5, lineHeight: 20, textAlign: 'center' }}>{body}</Text>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                <Pressable
+                  style={({ pressed }) => [{ minWidth: 104, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]}
+                  onPress={onClose}
+                >
+                  <Text style={{ color: palette.textStrong, fontSize: 13, fontWeight: '700' }}>{loading ? 'Cancel' : 'Close'}</Text>
+                </Pressable>
+                {!loading ? (
+                  <Pressable
+                    style={({ pressed }) => [{ minWidth: 104, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent }, getButtonPressState(pressed)]}
+                    onPress={onRetry}
+                  >
+                    <Text style={{ color: palette.inverse, fontSize: 13, fontWeight: '700' }}>Retry</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          </View>
+        </SafeAreaView>
+      </Modal>
+    );
+  }
 
   const current = attempt.answers?.find((item) => item.id === currentAnswerId) || attempt.answers?.[0];
   const index = attempt.answers?.findIndex((item) => item.id === current?.id) ?? 0;
@@ -22899,12 +23359,15 @@ const styles = StyleSheet.create({
   },
   communityThreadContainer: {
     flex: 1,
+    minHeight: 0,
   },
   communityThreadShell: {
     flex: 1,
+    minHeight: 0,
   },
   communityThreadListView: {
     flex: 1,
+    minHeight: 0,
   },
   communityThreadList: {
     paddingTop: 0,
@@ -23007,9 +23470,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   communityReplyDock: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
+    width: '100%',
   },
   communityDebugOverlay: {
     position: 'absolute',
@@ -23101,10 +23562,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  communityReplyPreview: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
+  communityReplyFooter: {
+    width: '100%',
+    flexShrink: 0,
+  },
+  communityReplyPreviewInline: {
+    width: '100%',
+    marginBottom: 8,
     borderRadius: 12,
     borderWidth: 1,
     padding: 8,

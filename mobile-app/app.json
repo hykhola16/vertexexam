@@ -3,7 +3,7 @@
     "name": "Vertex Exam",
     "slug": "vertex-exam",
     "scheme": "vertexexam",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "jsEngine": "hermes",
     "orientation": "portrait",
     "icon": "./assets/app-icon-20260511.png",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "in.vertexexam.app",
-      "versionCode": 5,
+      "versionCode": 6,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "com.android.vending.BILLING",

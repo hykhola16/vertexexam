@@ -8,6 +8,18 @@ const netInfoCompiledEntry = path.resolve(
   'node_modules/@react-native-community/netinfo/lib/commonjs/index.js',
 );
 
+config.transformer = {
+  ...config.transformer,
+  async getTransformOptions() {
+    return {
+      transform: {
+        experimentalImportSupport: false,
+        inlineRequires: true,
+      },
+    };
+  },
+};
+
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (moduleName === '@react-native-community/netinfo') {
     return resolve(

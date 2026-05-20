@@ -29,6 +29,8 @@ class TaxonomyQuestionViewService
                 'master_topic_id' => $masterTopic?->id,
                 'master_topic_name' => $masterTopic?->name,
                 'source_name' => $question->source_name,
+                'is_pyq' => (bool) $question->is_pyq,
+                'pyq_year' => $question->pyq_year,
             ],
             'subject' => [
                 'id' => $subject?->id,

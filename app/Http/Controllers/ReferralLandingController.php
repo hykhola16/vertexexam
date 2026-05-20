@@ -18,7 +18,7 @@ class ReferralLandingController extends Controller
         return view('referrals.show', [
             'referrer' => $referrer,
             'referralCode' => $normalizedCode,
-            'posterUrl' => asset('images/referrals/refer-and-earn-poster.png'),
+            'posterUrl' => asset('images/referrals/refer-and-earn-poster.webp'),
             'registerUrl' => route('register', ['ref' => $normalizedCode]),
         ]);
     }

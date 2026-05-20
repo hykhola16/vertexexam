@@ -1910,7 +1910,26 @@ class StudentDashboardService
             return $this->appendAssetVersion($path, $version);
         }
 
-        $baseUrl = request()?->getSchemeAndHttpHost() ?: rtrim((string) config('app.url'), '/');
+        $request = request();
+        $baseUrl = null;
+
+        if ($request) {
+            $requestRoot = trim((string) $request->root());
+            if ($requestRoot !== '') {
+                $baseUrl = rtrim($requestRoot, '/');
+            }
+        }
+
+        if (! $baseUrl) {
+            $configuredAppUrl = trim((string) config('app.url'));
+            if ($configuredAppUrl !== '') {
+                $baseUrl = rtrim($configuredAppUrl, '/');
+            }
+        }
+
+        if (! $baseUrl) {
+            return $this->appendAssetVersion('/'.ltrim($path, '/'), $version);
+        }
 
         return $this->appendAssetVersion(rtrim($baseUrl, '/').'/'.ltrim($path, '/'), $version);
     }

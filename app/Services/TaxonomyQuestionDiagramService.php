@@ -91,7 +91,41 @@ class TaxonomyQuestionDiagramService
     {
         $relativePath = $this->normalizeStoredPath($storedPath);
 
-        return $relativePath ? Storage::disk('public')->url($relativePath) : null;
+        if (! $relativePath) {
+            return null;
+        }
+
+        $storageUrl = Storage::disk('public')->url($relativePath);
+        if ($storageUrl === '') {
+            return null;
+        }
+
+        if (Str::startsWith($storageUrl, ['http://', 'https://'])) {
+            return $storageUrl;
+        }
+
+        $request = request();
+        $baseUrl = null;
+
+        if ($request) {
+            $requestRoot = trim((string) $request->root());
+            if ($requestRoot !== '') {
+                $baseUrl = rtrim($requestRoot, '/');
+            }
+        }
+
+        if (! $baseUrl) {
+            $configuredAppUrl = trim((string) config('app.url'));
+            if ($configuredAppUrl !== '') {
+                $baseUrl = rtrim($configuredAppUrl, '/');
+            }
+        }
+
+        if (! $baseUrl) {
+            return '/'.ltrim($storageUrl, '/');
+        }
+
+        return rtrim($baseUrl, '/').'/'.ltrim($storageUrl, '/');
     }
 
     public function deleteStoredDiagram(?string $storedPath, ?string $skipPath = null): void

@@ -5,6 +5,7 @@ namespace Tests\Feature\Api;
 use App\Mail\RegistrationOtpMail;
 use App\Models\RegistrationVerification;
 use App\Models\TaxonomyExam;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
@@ -77,6 +78,71 @@ class MobileRegistrationTest extends TestCase
         $this->assertDatabaseHas('personal_access_tokens', [
             'tokenable_type' => 'App\\Models\\User',
         ]);
+    }
+
+    public function test_mobile_registration_rejects_a_phone_number_that_is_already_registered(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+        User::query()->create([
+            'name' => 'Existing Student',
+            'email' => 'existing@example.com',
+            'phone' => '9876543210',
+            'phone_country_code' => '+91',
+            'password' => 'Password@123',
+        ]);
+
+        $this->postJson('/api/mobile/register', [
+            'name' => 'Mobile User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '+91 9876543210',
+            'email' => 'mobile@example.com',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => true,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors('phone');
+
+        $this->assertDatabaseCount('registration_verifications', 0);
+        Mail::assertNothingSent();
+    }
+
+    public function test_mobile_registration_verify_returns_validation_error_when_phone_becomes_taken(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+
+        $startResponse = $this->postJson('/api/mobile/register', [
+            'name' => 'Mobile User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543210',
+            'email' => 'mobile@example.com',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => true,
+        ]);
+
+        $verificationToken = $startResponse->json('verification.verification_token');
+        $verification = RegistrationVerification::query()->where('public_token', $verificationToken)->firstOrFail();
+
+        $verification->forceFill([
+            'otp_hash' => Hash::make('654321'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        User::query()->create([
+            'name' => 'Existing Student',
+            'email' => 'existing@example.com',
+            'phone' => '9876543210',
+            'phone_country_code' => '+91',
+            'password' => 'Password@123',
+        ]);
+
+        $this->postJson('/api/mobile/register/verify', [
+            'verification_token' => $verificationToken,
+            'otp' => '654321',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors('phone');
     }
 
     protected function createExam(): TaxonomyExam

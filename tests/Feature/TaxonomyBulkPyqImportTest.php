@@ -20,7 +20,9 @@ class TaxonomyBulkPyqImportTest extends TestCase
     {
         parent::setUp();
 
+        config()->set('app.url', 'http://localhost');
         config()->set('scout.driver', null);
+        url()->forceRootUrl('http://localhost');
     }
 
     public function test_admin_can_preview_and_commit_pyq_import_with_fixed_order_mock(): void
@@ -160,6 +162,7 @@ class TaxonomyBulkPyqImportTest extends TestCase
             ->all();
 
         $this->assertSame(['PYQ-001', 'PYQ-002'], $orderedUids);
+        $this->assertSame(2, TaxonomyQuestion::query()->where('is_pyq', true)->count());
     }
 
     public function test_pyq_preview_blocks_commit_when_valid_rows_are_missing_question_uid(): void

@@ -10,6 +10,14 @@ class ReferralLandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set('app.url', 'http://localhost');
+        url()->forceRootUrl('http://localhost');
+    }
+
     public function test_referral_landing_page_renders_for_valid_code(): void
     {
         $referrer = User::factory()->create([
@@ -23,7 +31,7 @@ class ReferralLandingPageTest extends TestCase
         $response->assertSee('Register With This Code');
         $response->assertSee($referrer->referral_code);
         $response->assertSee(route('register', ['ref' => $referrer->referral_code]), false);
-        $response->assertSee('refer-and-earn-poster.png');
+        $response->assertSee('refer-and-earn-poster.webp');
     }
 
     public function test_referral_landing_page_returns_not_found_for_unknown_code(): void
