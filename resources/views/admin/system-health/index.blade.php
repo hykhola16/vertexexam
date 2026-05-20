@@ -7,7 +7,9 @@
     @php
         $snapshot = $latestSnapshot;
         $healthCards = [
-            ['label' => 'CPU Usage', 'value' => $snapshot?->cpu_usage !== null ? number_format($snapshot->cpu_usage, 2).'%' : 'n/a'],
+            ['label' => 'Current CPU', 'value' => $snapshot?->current_cpu !== null ? number_format($snapshot->current_cpu, 2).'%' : 'n/a'],
+            ['label' => 'CPU 1 Min Avg', 'value' => $snapshot?->cpu_1min_avg !== null ? number_format($snapshot->cpu_1min_avg, 2).'%' : 'n/a'],
+            ['label' => 'Load Average (1m)', 'value' => $snapshot?->load_average_1min !== null ? number_format($snapshot->load_average_1min, 2) : 'n/a'],
             ['label' => 'RAM Usage', 'value' => $snapshot?->ram_usage !== null ? number_format($snapshot->ram_usage, 2).'%' : 'n/a'],
             ['label' => 'Disk Usage', 'value' => $snapshot?->disk_usage !== null ? number_format($snapshot->disk_usage, 2).'%' : 'n/a'],
             ['label' => 'DB Status', 'value' => strtoupper($snapshot?->db_status ?? 'unknown')],

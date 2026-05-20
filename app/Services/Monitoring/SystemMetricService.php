@@ -18,7 +18,7 @@ class SystemMetricService
     {
         $checkedAt ??= now();
 
-        $cpuUsage = $this->cpuUsage();
+        $cpuMetrics = $this->cpuMetrics();
         $ramUsage = $this->ramUsage();
         $diskUsage = $this->diskUsage();
         $queue = $this->queueStatus($checkedAt);
@@ -28,7 +28,9 @@ class SystemMetricService
         $aiFailures = $this->recentAiFailures($checkedAt);
 
         return [
-            'cpu_usage' => $cpuUsage,
+            'current_cpu' => $cpuMetrics['current_cpu'],
+            'cpu_usage' => $cpuMetrics['current_cpu'],
+            'load_average_1min' => $cpuMetrics['load_average_1min'],
             'ram_usage' => $ramUsage,
             'disk_usage' => $diskUsage,
             'queue_status' => $queue['status'],
@@ -43,31 +45,33 @@ class SystemMetricService
 
     public function cpuUsage(): ?float
     {
+        return $this->cpuMetrics()['current_cpu'];
+    }
+
+    public function cpuMetrics(): array
+    {
         try {
             if (! $this->isLinux()) {
-                return null;
+                return [
+                    'current_cpu' => null,
+                    'load_average_1min' => null,
+                ];
             }
 
-            $loadAverages = sys_getloadavg();
-            $oneMinuteLoad = is_array($loadAverages) ? (float) ($loadAverages[0] ?? 0.0) : 0.0;
-            if ($oneMinuteLoad <= 0) {
-                $raw = @file_get_contents('/proc/loadavg');
-                $oneMinuteLoad = $raw !== false ? (float) explode(' ', trim($raw))[0] : 0.0;
-            }
-
-            $cores = $this->cpuCoreCount();
-            if ($cores <= 0) {
-                return null;
-            }
-
-            return round(min(100, ($oneMinuteLoad / $cores) * 100), 2);
+            return [
+                'current_cpu' => $this->currentCpuUsageFromProcStat(),
+                'load_average_1min' => $this->loadAverageOneMinute(),
+            ];
         } catch (Throwable $exception) {
             Log::warning('System monitoring could not determine CPU usage.', [
                 'exception' => $exception::class,
                 'message' => $exception->getMessage(),
             ]);
 
-            return null;
+            return [
+                'current_cpu' => null,
+                'load_average_1min' => null,
+            ];
         }
     }
 
@@ -324,16 +328,87 @@ class SystemMetricService
         return $paths[0] ?? null;
     }
 
-    protected function cpuCoreCount(): int
+    protected function currentCpuUsageFromProcStat(): ?float
     {
-        if (! function_exists('shell_exec')) {
-            return 1;
+        $firstSample = $this->readProcStatSnapshot();
+        if ($firstSample === null) {
+            return null;
         }
 
-        $output = @shell_exec('nproc 2>/dev/null');
-        $cores = (int) trim((string) $output);
+        $this->pauseForCpuSample();
 
-        return $cores > 0 ? $cores : 1;
+        $secondSample = $this->readProcStatSnapshot();
+        if ($secondSample === null) {
+            return null;
+        }
+
+        $deltaTotal = $secondSample['total'] - $firstSample['total'];
+        $deltaIdle = $secondSample['idle'] - $firstSample['idle'];
+
+        if ($deltaTotal <= 0) {
+            return null;
+        }
+
+        $idlePercentage = ($deltaIdle / $deltaTotal) * 100;
+        $calculatedCpu = round(max(0, min(100, 100 - $idlePercentage)), 2);
+
+        Log::debug('System monitoring CPU sample calculated.', [
+            'raw_idle_start' => $firstSample['idle'],
+            'raw_total_start' => $firstSample['total'],
+            'raw_idle_end' => $secondSample['idle'],
+            'raw_total_end' => $secondSample['total'],
+            'deltaIdle' => $deltaIdle,
+            'deltaTotal' => $deltaTotal,
+            'calculatedCpu' => $calculatedCpu,
+        ]);
+
+        return $calculatedCpu;
+    }
+
+    protected function readProcStatSnapshot(): ?array
+    {
+        $raw = @file('/proc/stat', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (! is_array($raw) || $raw === []) {
+            return null;
+        }
+
+        $cpuLine = collect($raw)->first(fn (string $line) => str_starts_with($line, 'cpu '));
+        if (! is_string($cpuLine)) {
+            return null;
+        }
+
+        $parts = preg_split('/\s+/', trim($cpuLine)) ?: [];
+        $values = array_map('intval', array_slice($parts, 1));
+
+        if (count($values) < 4) {
+            return null;
+        }
+
+        return [
+            'idle' => $values[3],
+            'total' => array_sum($values),
+        ];
+    }
+
+    protected function pauseForCpuSample(): void
+    {
+        usleep(1000000);
+    }
+
+    protected function loadAverageOneMinute(): ?float
+    {
+        $loadAverages = sys_getloadavg();
+        $oneMinuteLoad = is_array($loadAverages) ? (float) ($loadAverages[0] ?? 0.0) : 0.0;
+        if ($oneMinuteLoad > 0) {
+            return round($oneMinuteLoad, 2);
+        }
+
+        $raw = @file_get_contents('/proc/loadavg');
+        if ($raw === false) {
+            return null;
+        }
+
+        return round((float) explode(' ', trim($raw))[0], 2);
     }
 
     protected function isLinux(): bool

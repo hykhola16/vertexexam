@@ -18,9 +18,11 @@ class CheckSystemHealthCommand extends Command
             $snapshot = $healthService->runCheck();
 
             $this->info(sprintf(
-                'System health checked at %s | CPU: %s | RAM: %s | Disk: %s | Queue: %s | DB: %s',
+                'System health checked at %s | Current CPU: %s | CPU 1m Avg: %s | Load Avg: %s | RAM: %s | Disk: %s | Queue: %s | DB: %s',
                 $snapshot->checked_at?->toDateTimeString() ?? now()->toDateTimeString(),
-                $snapshot->cpu_usage !== null ? $snapshot->cpu_usage.'%' : 'n/a',
+                $snapshot->current_cpu !== null ? $snapshot->current_cpu.'%' : 'n/a',
+                $snapshot->cpu_1min_avg !== null ? $snapshot->cpu_1min_avg.'%' : 'n/a',
+                $snapshot->load_average_1min !== null ? $snapshot->load_average_1min : 'n/a',
                 $snapshot->ram_usage !== null ? $snapshot->ram_usage.'%' : 'n/a',
                 $snapshot->disk_usage !== null ? $snapshot->disk_usage.'%' : 'n/a',
                 $snapshot->queue_status,

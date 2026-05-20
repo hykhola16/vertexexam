@@ -5966,7 +5966,21 @@ function AppBody({
     : (homePrimaryMockActionType === 'resume_mock'
       ? 'Resume Test'
       : (homePrimaryMockActionType === 'submitted_mock' ? 'Analyse Result' : 'Start Mock Test'));
-  const homePrimaryExamCategory = resolvedExamCategories[0] || null;
+  const normalizedExamCategories = resolvedExamCategories.map((category) => {
+    const categoryExamId = Number(category?.id || category?.payload?.exam_id || 0);
+    const selectedExamId = Number(catalog?.exam_id || 0);
+    const isCurrent = Boolean(
+      category?.is_current
+      || `${category?.status || ''}`.trim().toLowerCase() === 'current exam'
+      || (selectedExamId > 0 && categoryExamId === selectedExamId)
+    );
+
+    return {
+      ...category,
+      is_current: isCurrent,
+    };
+  });
+  const homePrimaryExamCategory = normalizedExamCategories.find((category) => category?.is_current) || normalizedExamCategories[0] || null;
   const homeMockQuestionCount = Number(homePrimaryMock?.question_count || homePrimaryMock?.payload?.question_count || 0);
   const homeMockDurationMinutes = Number(homePrimaryMock?.duration || homePrimaryMock?.duration_minutes || homePrimaryMock?.payload?.duration_minutes || 0);
   const homePrimaryMockMeta = homePrimaryMock?.meta
@@ -8160,7 +8174,7 @@ function AppBody({
 
             <View style={[styles.homePremiumSectionHeader, { marginTop: 0, marginBottom: 0, height: SECTION_HEADER_H }]}>
               <Text style={[styles.homePremiumSectionTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 22 }]}>Exam Categories</Text>
-              {resolvedExamCategories.length > 1 ? (
+              {normalizedExamCategories.length > 1 ? (
                 <Pressable onPress={openHomeMock}>
                   <Text style={[styles.homePremiumViewAll, { color: palette.accent, fontSize: 13 }]}>View All</Text>
                 </Pressable>
@@ -8178,7 +8192,7 @@ function AppBody({
                 <View style={{ flex: 1 }}>
                   <Text numberOfLines={1} style={[styles.homePremiumExamTitle, homeStrongTextColor, { fontSize: 15 }]}>{homePrimaryExamCategory.title}</Text>
                   <Text numberOfLines={1} style={[styles.homePremiumMuted, homeMutedTextColor, { fontSize: 11, lineHeight: 13, marginTop: 1 }]}>{homePrimaryExamCategory.status || 'Exam category available'}</Text>
-                  {homePrimaryExamCategory.active ? (
+                  {homePrimaryExamCategory.is_current ? (
                     <View style={[styles.homePremiumCurrentBadge, { backgroundColor: palette.accentSoft, marginTop: 4, height: 18, paddingHorizontal: 7, paddingVertical: 0, justifyContent: 'center' }]}>
                       <Text style={[styles.homePremiumCurrentBadgeText, { color: palette.accent, fontSize: 9 }]}>Current Exam</Text>
                     </View>
@@ -10265,67 +10279,15 @@ function CommunityScreen({
 function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coinsBalance = 0, messages, draft, onDraftChange, onClose, onSend, sending }) {
   const insets = useSafeAreaInsets();
   const [inputHeight, setInputHeight] = useState(48);
-  const [composerHeight, setComposerHeight] = useState(84);
-  const [viniKeyboardVisible, setViniKeyboardVisible] = useState(false);
-  const [viniKeyboardHeight, setViniKeyboardHeight] = useState(0);
-  const [viniViewportHeight, setViniViewportHeight] = useState(0);
   const scrollRef = useRef(null);
-  const viniStableViewportHeightRef = useRef(0);
   const normalizedCoinsBalance = Math.max(0, Number(coinsBalance || 0));
   const signalPulse = useRef(new Animated.Value(0)).current;
-  const viniLayoutKeyboardInset = viniStableViewportHeightRef.current > 0 && viniViewportHeight > 0
-    ? Math.max(0, viniStableViewportHeightRef.current - viniViewportHeight)
-    : 0;
-  const viniEventKeyboardInset = Math.max(0, viniKeyboardHeight - insets.bottom);
-  const viniUsesViewportResize = Platform.OS === 'android' && viniLayoutKeyboardInset > 40;
-  const viniKeyboardInset = viniKeyboardVisible
-    ? (viniUsesViewportResize ? viniLayoutKeyboardInset : viniEventKeyboardInset)
-    : 0;
-  const composerDockBottom = viniKeyboardVisible
-    ? (viniUsesViewportResize ? 0 : viniKeyboardInset)
-    : 0;
-  const composerBottomInset = Math.max(insets.bottom, 8);
-  const composerBottomPadding = viniKeyboardVisible
-    ? (viniUsesViewportResize ? composerBottomInset : 8)
-    : composerBottomInset;
-  const messagesBottomPadding = composerHeight + composerDockBottom + 12;
-
-  useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSubscription = Keyboard.addListener(showEvent, (event) => {
-      setViniKeyboardVisible(true);
-      setViniKeyboardHeight(Math.max(0, Number(event?.endCoordinates?.height || 0)));
-      requestAnimationFrame(() => {
-        scrollRef.current?.scrollToEnd({ animated: true });
-      });
-    });
-    const hideSubscription = Keyboard.addListener(hideEvent, () => {
-      setViniKeyboardVisible(false);
-      setViniKeyboardHeight(0);
-    });
-
-    return () => {
-      showSubscription.remove();
-      hideSubscription.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (visible && !viniKeyboardVisible && viniViewportHeight > 0) {
-      viniStableViewportHeightRef.current = viniViewportHeight;
-    }
-  }, [viniKeyboardVisible, viniViewportHeight, visible]);
 
   useEffect(() => {
     if (visible) {
       return;
     }
 
-    setViniKeyboardVisible(false);
-    setViniKeyboardHeight(0);
-    setViniViewportHeight(0);
-    viniStableViewportHeightRef.current = 0;
     setInputHeight(48);
   }, [visible]);
 
@@ -10338,7 +10300,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
   }, [messages]);
 
   useEffect(() => {
-    if (!visible || !viniKeyboardVisible) {
+    if (!visible) {
       return undefined;
     }
 
@@ -10347,7 +10309,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
     }, 40);
 
     return () => clearTimeout(timeout);
-  }, [inputHeight, viniKeyboardVisible, visible]);
+  }, [inputHeight, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -10412,10 +10374,6 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
           style={styles.viniSheetWrap}
-          onLayout={(event) => {
-            const nextHeight = Math.max(0, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
-            setViniViewportHeight((current) => current === nextHeight ? current : nextHeight);
-          }}
         >
           <View
             style={[
@@ -10477,71 +10435,57 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
               </Text>
             </View>
 
-            <ScrollView
-              ref={scrollRef}
-              style={styles.viniMessages}
-              contentContainerStyle={[
-                styles.viniMessagesContent,
-                {
-                  paddingBottom: messagesBottomPadding,
-                },
-              ]}
-              showsVerticalScrollIndicator={false}
-              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-              keyboardShouldPersistTaps="handled"
-              onContentSizeChange={() => {
-                scrollRef.current?.scrollToEnd({ animated: true });
-              }}
-            >
-              {!messages.length ? (
-                <View style={[styles.viniIntroCard, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-                  <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>Poocho jo bhi exam, topic, mock mistake, formula, ya current affairs se related ho.</Text>
-                  {!!coachPrompt && <Text style={[styles.viniIntroSubtext, { color: palette.textSoft }]}>{coachPrompt}</Text>}
-                </View>
-              ) : null}
-
-              {messages.map((item) => (
-                <View key={item.id} style={[styles.viniBubbleRow, item.role === 'user' ? styles.viniBubbleRowUser : styles.viniBubbleRowAssistant]}>
-                  <View style={[
-                    styles.viniBubble,
-                    item.role === 'user'
-                      ? [styles.viniBubbleUser, { backgroundColor: palette.accent }]
-                      : [styles.viniBubbleAssistant, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }],
-                  ]}>
-                    <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
-                  </View>
-                </View>
-              ))}
-
-              {sending ? (
-                <View style={[styles.viniBubbleRow, styles.viniBubbleRowAssistant]}>
-                  <View style={[styles.viniBubble, styles.viniThinkingBubble, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-                    <ActivityIndicator color={palette.accent} size="small" />
-                    <Text style={[styles.viniThinkingText, { color: palette.textSoft }]}>Vini is Thinking...</Text>
-                  </View>
-                </View>
-              ) : null}
-            </ScrollView>
-
-            <View
-              style={[
-                styles.viniComposerDock,
-                {
-                  bottom: composerDockBottom,
-                },
-              ]}
-            >
-              <View
-                onLayout={(event) => {
-                  const nextHeight = Math.max(72, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
-                  setComposerHeight((current) => current === nextHeight ? current : nextHeight);
+            <View style={styles.viniMessagesContainer}>
+              <ScrollView
+                ref={scrollRef}
+                style={styles.viniMessages}
+                contentContainerStyle={styles.viniMessagesContent}
+                showsVerticalScrollIndicator={false}
+                keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+                keyboardShouldPersistTaps="handled"
+                onContentSizeChange={() => {
+                  scrollRef.current?.scrollToEnd({ animated: true });
                 }}
+              >
+                {!messages.length ? (
+                  <View style={[styles.viniIntroCard, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                    <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>Poocho jo bhi exam, topic, mock mistake, formula, ya current affairs se related ho.</Text>
+                    {!!coachPrompt && <Text style={[styles.viniIntroSubtext, { color: palette.textSoft }]}>{coachPrompt}</Text>}
+                  </View>
+                ) : null}
+
+                {messages.map((item) => (
+                  <View key={item.id} style={[styles.viniBubbleRow, item.role === 'user' ? styles.viniBubbleRowUser : styles.viniBubbleRowAssistant]}>
+                    <View style={[
+                      styles.viniBubble,
+                      item.role === 'user'
+                        ? [styles.viniBubbleUser, { backgroundColor: palette.accent }]
+                        : [styles.viniBubbleAssistant, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }],
+                    ]}>
+                      <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
+                    </View>
+                  </View>
+                ))}
+
+                {sending ? (
+                  <View style={[styles.viniBubbleRow, styles.viniBubbleRowAssistant]}>
+                    <View style={[styles.viniBubble, styles.viniThinkingBubble, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                      <ActivityIndicator color={palette.accent} size="small" />
+                      <Text style={[styles.viniThinkingText, { color: palette.textSoft }]}>Vini is Thinking...</Text>
+                    </View>
+                  </View>
+                ) : null}
+              </ScrollView>
+            </View>
+
+            <View style={styles.viniComposerDock}>
+              <View
                 style={[
                   styles.viniComposer,
                   {
                     backgroundColor: palette.panel,
                     borderTopColor: palette.borderStrong,
-                    paddingBottom: composerBottomPadding,
+                    paddingBottom: Math.max(insets.bottom, 10),
                   },
                 ]}
               >
@@ -24284,6 +24228,11 @@ const styles = StyleSheet.create({
   },
   viniMessages: {
     flex: 1,
+    minHeight: 0,
+  },
+  viniMessagesContainer: {
+    flex: 1,
+    minHeight: 0,
   },
   viniMessagesContent: {
     paddingHorizontal: 14,
@@ -24367,10 +24316,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   viniComposerDock: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    width: '100%',
   },
   viniInput: {
     flex: 1,

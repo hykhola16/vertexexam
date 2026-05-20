@@ -1318,16 +1318,24 @@ class StudentDashboardService
 
     protected function buildExamCategories(Collection $exams, ?int $selectedExamId): array
     {
-        return $exams
+        $orderedExams = $selectedExamId
+            ? $exams
+                ->filter(fn (TaxonomyExam $exam) => (int) $exam->id === (int) $selectedExamId)
+                ->concat($exams->reject(fn (TaxonomyExam $exam) => (int) $exam->id === (int) $selectedExamId))
+            : $exams;
+
+        return $orderedExams
             ->take(4)
             ->map(function (TaxonomyExam $exam) use ($selectedExamId) {
                 $active = (int) ($exam->subjects_count ?? 0) > 0;
+                $isCurrent = (int) $selectedExamId === (int) $exam->id;
 
                 return [
                     'id' => $exam->id,
                     'title' => $exam->name,
-                    'status' => $active ? ((int) $selectedExamId === (int) $exam->id ? 'Current Exam' : 'Active') : 'Coming Soon',
+                    'status' => $active ? ($isCurrent ? 'Current Exam' : 'Active') : 'Coming Soon',
                     'active' => $active,
+                    'is_current' => $isCurrent,
                     'subject_count' => (int) ($exam->subjects_count ?? 0),
                     'question_count' => 0,
                     'action_type' => $active ? 'mock_center' : 'none',

@@ -4,6 +4,7 @@ namespace App\Services\Monitoring;
 
 use App\Models\SystemAlert;
 use App\Models\SystemAlertSetting;
+use App\Models\SystemHealthSnapshot;
 use App\Notifications\SystemAlertNotification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -177,14 +178,20 @@ class SystemAlertService
     {
         $definitions = [];
 
-        if (($metrics['cpu_usage'] ?? null) !== null && $metrics['cpu_usage'] >= $settings->cpu_threshold) {
+        if ($this->shouldTriggerCpuAlert($metrics, $settings)) {
+            $cpuAverage = (float) ($metrics['cpu_1min_avg'] ?? 0);
+            $currentCpu = $metrics['current_cpu'] ?? $metrics['cpu_usage'] ?? null;
             $definitions[] = [
                 'alert_key' => 'cpu_high',
                 'title' => 'CPU usage is high',
-                'message' => 'CPU usage crossed the configured warning threshold.',
+                'message' => 'CPU 1-minute average stayed above threshold for 3 consecutive checks.',
                 'severity' => 'warning',
                 'source' => 'server',
-                'metric_value' => number_format((float) $metrics['cpu_usage'], 2).'%',
+                'metric_value' => sprintf(
+                    'avg=%s | current=%s',
+                    number_format($cpuAverage, 2).'%',
+                    $currentCpu !== null ? number_format((float) $currentCpu, 2).'%' : 'n/a'
+                ),
             ];
         }
 
@@ -295,5 +302,23 @@ class SystemAlertService
             ?: config('mail.from.address')
             ?: 'admin@example.com'
         );
+    }
+
+    protected function shouldTriggerCpuAlert(array $metrics, SystemAlertSetting $settings): bool
+    {
+        $cpuAverage = $metrics['cpu_1min_avg'] ?? null;
+        if ($cpuAverage === null || $cpuAverage < $settings->cpu_threshold) {
+            return false;
+        }
+
+        $recentAverages = SystemHealthSnapshot::query()
+            ->whereNotNull('cpu_1min_avg')
+            ->latest('checked_at')
+            ->limit(3)
+            ->pluck('cpu_1min_avg')
+            ->all();
+
+        return count($recentAverages) === 3
+            && collect($recentAverages)->every(fn ($value) => (float) $value >= $settings->cpu_threshold);
     }
 }

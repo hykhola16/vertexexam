@@ -2811,7 +2811,22 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         });
     }
 
-    const displayExamCategories = resolvedExamCategories.length ? resolvedExamCategories : derivedCategories;
+    const displayExamCategories = (resolvedExamCategories.length ? resolvedExamCategories : derivedCategories)
+        .map((category) => {
+            const categoryExamId = Number(category?.id || category?.payload?.exam_id || 0);
+            const selectedExamId = Number(catalog.exam_id || 0);
+            const isCurrent = Boolean(
+                category?.is_current
+                || `${category?.status || ''}`.trim().toLowerCase() === 'current exam'
+                || (selectedExamId > 0 && categoryExamId === selectedExamId)
+            );
+
+            return {
+                ...category,
+                is_current: isCurrent,
+            };
+        })
+        .sort((left, right) => Number(Boolean(right?.is_current)) - Number(Boolean(left?.is_current)));
     const readinessScore = Math.round(Number(readiness.score || 0));
     const referralCoins = Number(bootstrap.referral?.coins || 0);
     const referralSubtitle = referralCoins > 0
@@ -3229,7 +3244,9 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                         : normalized.includes('exam')
                                             ? ClipboardList
                                             : [ClipboardList, BookOpen, Layers3, Gauge][index % 4];
-                                    const badgeText = category.active ? (category.status || 'Current Exam') : (category.badge || category.status || '');
+                                    const badgeText = category.is_current
+                                        ? 'Current Exam'
+                                        : (category.active ? (category.status || 'Active') : (category.badge || category.status || ''));
 
                                     return (
                                         <button
@@ -3244,7 +3261,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                             <span className="ve-home-category-card__copy">
                                                 <span className="ve-home-category-card__title">{category.title || 'Current Exam'}</span>
                                                 <span className="ve-home-category-card__subtitle">
-                                                    {category.subtitle || category.description || (category.active ? 'Current Exam' : 'Practice specific subjects to improve your score')}
+                                                    {category.subtitle || category.description || (category.is_current ? 'Current Exam' : 'Practice specific subjects to improve your score')}
                                                 </span>
                                                 {badgeText ? (
                                                     <span className="ve-home-category-card__badge">{badgeText}</span>
