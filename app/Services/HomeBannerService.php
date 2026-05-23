@@ -10,6 +10,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 class HomeBannerService
@@ -230,6 +231,8 @@ class HomeBannerService
     {
         $currentPayload = is_array($asset->payload) ? $asset->payload : [];
         $imagePath = (string) ($currentPayload['image_path'] ?? '');
+        $title = trim((string) ($data['title'] ?? ''));
+        $slug = trim((string) ($data['slug'] ?? ''));
 
         if (! empty($data['remove_image']) && $imagePath !== '') {
             Storage::disk('public')->delete($imagePath);
@@ -240,15 +243,16 @@ class HomeBannerService
             if ($imagePath !== '') {
                 Storage::disk('public')->delete($imagePath);
             }
-            $imagePath = $this->platformSettings->storeImage($image, 'home-banner');
+            $imagePath = $this->storeBannerImage($image);
         }
 
         $asset->fill([
-            'title' => trim((string) ($data['title'] ?? '')),
-            'slug' => trim((string) ($data['slug'] ?? '')) ?: Str::slug((string) ($data['title'] ?? 'banner')).'-'.Str::lower(Str::random(6)),
+            'title' => $title !== '' ? $title : 'Image Banner',
+            'slug' => $slug !== '' ? $slug : Str::slug((string) ($title !== '' ? $title : 'banner')).'-'.Str::lower(Str::random(6)),
             'subtitle' => trim((string) ($data['subtitle'] ?? '')),
             'is_active' => (bool) ($data['is_active'] ?? false),
             'payload' => [
+                'image_only' => (bool) ($data['image_only'] ?? false),
                 'eyebrow' => trim((string) ($data['eyebrow'] ?? '')),
                 'cta_label' => trim((string) ($data['cta_label'] ?? 'Explore')),
                 'action_type' => trim((string) ($data['action_type'] ?? 'mock_center')),
@@ -283,6 +287,7 @@ class HomeBannerService
             'slug' => $asset->slug,
             'subtitle' => $asset->subtitle,
             'is_active' => (bool) $asset->is_active,
+            'image_only' => (bool) ($payload['image_only'] ?? false),
             'eyebrow' => (string) ($payload['eyebrow'] ?? ''),
             'cta_label' => (string) ($payload['cta_label'] ?? 'Explore'),
             'action_type' => (string) ($payload['action_type'] ?? 'mock_center'),
@@ -308,6 +313,7 @@ class HomeBannerService
 
         return [
             'id' => $asset->slug ?: 'banner-'.$asset->id,
+            'image_only' => (bool) ($payload['image_only'] ?? false),
             'eyebrow' => trim((string) ($payload['eyebrow'] ?? '')) ?: 'Featured',
             'title' => $asset->title,
             'subtitle' => $asset->subtitle,
@@ -343,5 +349,53 @@ class HomeBannerService
         }
 
         return Storage::disk('public')->url($path);
+    }
+
+    protected function storeBannerImage(UploadedFile $file): string
+    {
+        if (! function_exists('imagecreatefromstring') || ! function_exists('imagepng')) {
+            return $this->platformSettings->storeImage($file, 'home-banner');
+        }
+
+        $realPath = $file->getRealPath();
+        if (! $realPath) {
+            throw ValidationException::withMessages([
+                'image' => 'Banner image could not be read. Please upload it again.',
+            ]);
+        }
+
+        $binary = @file_get_contents($realPath);
+        if ($binary === false || $binary === '') {
+            throw ValidationException::withMessages([
+                'image' => 'Banner image could not be read. Please upload it again.',
+            ]);
+        }
+
+        $image = @imagecreatefromstring($binary);
+        if (! $image) {
+            throw ValidationException::withMessages([
+                'image' => 'Banner image file is invalid or corrupted. Please re-export or upload it again.',
+            ]);
+        }
+
+        imagepalettetotruecolor($image);
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+
+        ob_start();
+        imagepng($image, null, 6);
+        $encoded = ob_get_clean();
+        imagedestroy($image);
+
+        if (! is_string($encoded) || $encoded === '') {
+            throw ValidationException::withMessages([
+                'image' => 'Banner image could not be processed. Please upload it again.',
+            ]);
+        }
+
+        $relativePath = 'platform-settings/home-banner-'.time().'-'.Str::lower(Str::random(6)).'.png';
+        Storage::disk('public')->put($relativePath, $encoded);
+
+        return $relativePath;
     }
 }

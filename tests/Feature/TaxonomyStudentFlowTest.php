@@ -2438,14 +2438,15 @@ class TaxonomyStudentFlowTest extends TestCase
         $this->assertFalse($smartInsights->pluck('key')->contains('hard_question_time'));
 
         $pace = $smartInsights->firstWhere('key', 'pace_timeline');
-        $paceItems = collect($pace['items'] ?? [])->keyBy('checkpoint');
-
-        $this->assertSame(2, (int) data_get($paceItems->get('first_20_min'), 'actual_questions'));
-        $this->assertSame(3, (int) data_get($paceItems->get('first_60_min'), 'actual_questions'));
-        $this->assertSame(2, (int) data_get($paceItems->get('last_10_min_remaining'), 'actual_pending_questions'));
-        $this->assertSame(1800, (int) data_get($paceItems->get('first_60_min'), 'actual_time_seconds'));
+        $this->assertSame('single_summary', $pace['variant'] ?? null);
+        $this->assertCount(2, $pace['items'] ?? []);
+        $this->assertSame('20 min', data_get($pace, 'items.0.label'));
+        $this->assertSame(2, (int) data_get($pace, 'items.0.actual_questions'));
+        $this->assertSame('30 min', data_get($pace, 'items.1.label'));
+        $this->assertSame(3, (int) data_get($pace, 'items.1.actual_questions'));
 
         $subjectInsight = $smartInsights->firstWhere('key', 'subject_percentiles');
+        $this->assertSame('trial_showcase', $subjectInsight['variant'] ?? null);
         $mathStanding = collect($subjectInsight['items'] ?? [])->firstWhere('subject_name', $mathSubject->name);
         $scienceStanding = collect($subjectInsight['items'] ?? [])->firstWhere('subject_name', $scienceSubject->name);
 
@@ -2453,6 +2454,265 @@ class TaxonomyStudentFlowTest extends TestCase
         $this->assertSame($mathSubject->name.' me tum currently 1st ho.', $mathStanding['line'] ?? null);
         $this->assertSame('rank', $scienceStanding['display_mode'] ?? null);
         $this->assertSame('Science me tum currently 2nd ho.', $scienceStanding['line'] ?? null);
+    }
+
+    public function test_hssc_group_d_full_mock_one_uses_single_summary_pace_timeline(): void
+    {
+        [$exam, $subject, $masterTopic, , $category] = $this->buildSingleMasterTaxonomy();
+
+        $questions = [
+            $this->createTaxonomyQuestion($category, 'Question 1', 'A', 'easy'),
+            $this->createTaxonomyQuestion($category, 'Question 2', 'A', 'medium'),
+            $this->createTaxonomyQuestion($category, 'Question 3', 'A', 'medium'),
+            $this->createTaxonomyQuestion($category, 'Question 4', 'A', 'hard'),
+        ];
+
+        $mock = $this->createTaxonomyMock($exam, 'HSSC GROUP D FULL MOCK 1', 'full', $questions, [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterTopic->id,
+        ]);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+        ]);
+
+        $attempt = $this->createSubmittedMockAttempt(
+            $mock,
+            $user,
+            now()->subDay(),
+            now()->subDay()->addMinutes(35),
+            35 * 60
+        );
+
+        $this->seedSubmittedAttemptAnswers($attempt, [
+            [$questions[0], 'A', true, 45, false],
+            [$questions[1], 'A', true, 45, false],
+            [$questions[2], 'A', true, 45, false],
+            [$questions[3], 'A', true, 45, false],
+        ]);
+
+        $this->attachInsightTracking($attempt, [
+            1 => [['elapsed' => 600, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 45]],
+            2 => [['elapsed' => 1200, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 45]],
+            3 => [['elapsed' => 1800, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 45]],
+            4 => [['elapsed' => 2100, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 45]],
+        ]);
+
+        $payload = app(\App\Services\MockService::class)->load($attempt->fresh());
+        $pace = collect($payload['analysis']['ui']['smart_insights'] ?? [])->firstWhere('key', 'pace_timeline');
+
+        $this->assertNotNull($pace);
+        $this->assertSame('single_summary', $pace['variant'] ?? null);
+        $this->assertSame(105 * 60, (int) ($pace['total_duration_seconds'] ?? 0));
+        $this->assertCount(2, $pace['items'] ?? []);
+        $this->assertSame('20 min', data_get($pace, 'items.0.label'));
+        $this->assertSame(20 * 60, (int) data_get($pace, 'items.0.checkpoint_seconds'));
+        $this->assertSame(2, (int) data_get($pace, 'items.0.actual_questions'));
+        $this->assertSame('35 min', data_get($pace, 'items.1.label'));
+        $this->assertSame(35 * 60, (int) data_get($pace, 'items.1.checkpoint_seconds'));
+        $this->assertSame(4, (int) data_get($pace, 'items.1.actual_questions'));
+        $this->assertSame([
+            '20 min tak 2 questions hue.',
+            '35 min tak 4 questions hue.',
+        ], data_get($pace, 'lines'));
+    }
+
+    public function test_hssc_group_d_full_mock_one_uses_trial_subject_standing_showcase_with_real_subject_metrics(): void
+    {
+        [$exam, $mathSubject, $mathMaster, , $mathCategory] = $this->buildSingleMasterTaxonomy();
+
+        $scienceSubject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => 'Science',
+            'slug' => 'science',
+            'is_active' => true,
+        ]);
+
+        $scienceMaster = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $scienceSubject->id,
+            'name' => 'Biology',
+            'slug' => 'biology',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $scienceCategory = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $scienceMaster->id,
+            'name' => 'Cell Biology',
+            'slug' => 'cell-biology',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $q1 = $this->createTaxonomyQuestion($mathCategory, 'Math 1', 'A', 'easy');
+        $q2 = $this->createTaxonomyQuestion($mathCategory, 'Math 2', 'A', 'medium');
+        $q3 = $this->createTaxonomyQuestion($scienceCategory, 'Science 1', 'A', 'medium');
+        $q4 = $this->createTaxonomyQuestion($scienceCategory, 'Science 2', 'A', 'hard');
+
+        $mock = $this->createTaxonomyMock($exam, 'HSSC GROUP D FULL MOCK 1', 'full', [$q1, $q2, $q3, $q4], [
+            'primary_subject_id' => $mathSubject->id,
+            'primary_master_topic_id' => $mathMaster->id,
+        ]);
+
+        $currentUser = User::factory()->create(['role' => 'student', 'status' => 'active', 'plan_type' => 'premium']);
+        $peerUser = User::factory()->create(['role' => 'student', 'status' => 'active', 'plan_type' => 'premium']);
+
+        $currentAttempt = $this->createSubmittedMockAttempt($mock, $currentUser, now()->subDay(), now()->subDay()->addMinutes(35), 35 * 60);
+        $peerAttempt = $this->createSubmittedMockAttempt($mock, $peerUser, now()->subHours(20), now()->subHours(20)->addMinutes(40), 40 * 60);
+
+        $this->seedSubmittedAttemptAnswers($currentAttempt, [
+            [$q1, 'A', true, 60, false],
+            [$q2, 'A', true, 70, false],
+            [$q3, 'A', true, 80, false],
+            [$q4, 'B', false, 90, false],
+        ]);
+
+        $this->seedSubmittedAttemptAnswers($peerAttempt, [
+            [$q1, 'A', true, 50, false],
+            [$q2, 'B', false, 55, false],
+            [$q3, 'A', true, 85, false],
+            [$q4, 'A', true, 95, false],
+        ]);
+
+        $payload = app(\App\Services\MockService::class)->load($currentAttempt->fresh());
+        $subjectStanding = collect($payload['analysis']['ui']['smart_insights'] ?? [])->firstWhere('key', 'subject_percentiles');
+
+        $this->assertNotNull($subjectStanding);
+        $this->assertSame('trial_showcase', $subjectStanding['variant'] ?? null);
+        $this->assertSame('Your performance by subject in this mock', $subjectStanding['subtitle'] ?? null);
+        $this->assertSame('2/2 ready', $subjectStanding['badge_text'] ?? null);
+        $this->assertSame(1, (int) data_get($subjectStanding, 'summary.first_place_count'));
+
+        $mathStanding = collect($subjectStanding['items'] ?? [])->firstWhere('subject_name', $mathSubject->name);
+        $scienceStanding = collect($subjectStanding['items'] ?? [])->firstWhere('subject_name', $scienceSubject->name);
+
+        $this->assertSame(2, (int) ($mathStanding['correct_questions'] ?? 0));
+        $this->assertSame(2, (int) ($mathStanding['total_questions'] ?? 0));
+        $this->assertSame(2.0, (float) ($mathStanding['correct_marks'] ?? 0));
+        $this->assertSame(2.0, (float) ($mathStanding['total_marks'] ?? 0));
+        $this->assertSame(130, (int) ($mathStanding['time_spent_seconds'] ?? 0));
+        $this->assertSame(1, (int) ($mathStanding['rank'] ?? 0));
+        $this->assertSame(2, (int) ($mathStanding['cohort_size'] ?? 0));
+
+        $this->assertSame(1, (int) ($scienceStanding['correct_questions'] ?? 0));
+        $this->assertSame(2, (int) ($scienceStanding['total_questions'] ?? 0));
+        $this->assertSame(1.0, (float) ($scienceStanding['correct_marks'] ?? 0));
+        $this->assertSame(2.0, (float) ($scienceStanding['total_marks'] ?? 0));
+        $this->assertSame(170, (int) ($scienceStanding['time_spent_seconds'] ?? 0));
+        $this->assertSame(2, (int) ($scienceStanding['rank'] ?? 0));
+        $this->assertSame(2, (int) ($scienceStanding['cohort_size'] ?? 0));
+    }
+
+    public function test_pyq_mock_result_uses_expanded_pace_and_subject_showcase_variants(): void
+    {
+        [$exam, $subject, $masterTopic, , $category] = $this->buildSingleMasterTaxonomy();
+
+        $questions = [
+            $this->createTaxonomyQuestion($category, 'PYQ Question 1', 'A', 'easy'),
+            $this->createTaxonomyQuestion($category, 'PYQ Question 2', 'A', 'medium'),
+            $this->createTaxonomyQuestion($category, 'PYQ Question 3', 'A', 'hard'),
+        ];
+
+        $mock = $this->createTaxonomyMock($exam, 'Historic PYQ Mock', 'pyq', $questions, [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterTopic->id,
+        ]);
+
+        $currentUser = User::factory()->create(['role' => 'student', 'status' => 'active', 'plan_type' => 'premium']);
+        $peerUser = User::factory()->create(['role' => 'student', 'status' => 'active', 'plan_type' => 'premium']);
+
+        $currentAttempt = $this->createSubmittedMockAttempt($mock, $currentUser, now()->subDay(), now()->subDay()->addMinutes(18), 18 * 60);
+        $peerAttempt = $this->createSubmittedMockAttempt($mock, $peerUser, now()->subHours(12), now()->subHours(12)->addMinutes(26), 26 * 60);
+
+        $this->seedSubmittedAttemptAnswers($currentAttempt, [
+            [$questions[0], 'A', true, 40, false],
+            [$questions[1], 'A', true, 45, false],
+            [$questions[2], 'B', false, 50, false],
+        ]);
+
+        $this->seedSubmittedAttemptAnswers($peerAttempt, [
+            [$questions[0], 'A', true, 35, false],
+            [$questions[1], 'B', false, 42, false],
+            [$questions[2], 'B', false, 55, false],
+        ]);
+
+        $this->attachInsightTracking($currentAttempt, [
+            1 => [['elapsed' => 300, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 40]],
+            2 => [['elapsed' => 720, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 45]],
+            3 => [['elapsed' => 1080, 'selected_option_key' => 'B', 'marked_for_review' => false, 'time_spent_seconds' => 50]],
+        ]);
+
+        $payload = app(\App\Services\MockService::class)->load($currentAttempt->fresh());
+        $smartInsights = collect($payload['analysis']['ui']['smart_insights'] ?? []);
+
+        $pace = $smartInsights->firstWhere('key', 'pace_timeline');
+        $subjectStanding = $smartInsights->firstWhere('key', 'subject_percentiles');
+
+        $this->assertSame('single_summary', $pace['variant'] ?? null);
+        $this->assertCount(1, $pace['items'] ?? []);
+        $this->assertSame('10 min', data_get($pace, 'items.0.label'));
+        $this->assertSame(1, (int) data_get($pace, 'items.0.actual_questions'));
+
+        $this->assertSame('trial_showcase', $subjectStanding['variant'] ?? null);
+        $this->assertSame(2.0, (float) data_get($subjectStanding, 'items.0.correct_marks'));
+        $this->assertSame(3.0, (float) data_get($subjectStanding, 'items.0.total_marks'));
+    }
+
+    public function test_regular_full_mock_result_uses_expanded_pace_and_subject_showcase_variants(): void
+    {
+        [$exam, $subject, $masterTopic, , $category] = $this->buildSingleMasterTaxonomy();
+
+        $questions = [
+            $this->createTaxonomyQuestion($category, 'Full Question 1', 'A', 'easy'),
+            $this->createTaxonomyQuestion($category, 'Full Question 2', 'A', 'medium'),
+            $this->createTaxonomyQuestion($category, 'Full Question 3', 'A', 'hard'),
+        ];
+
+        $mock = $this->createTaxonomyMock($exam, 'Regular Full Mock', 'full', $questions, [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterTopic->id,
+        ]);
+
+        $currentUser = User::factory()->create(['role' => 'student', 'status' => 'active', 'plan_type' => 'premium']);
+        $peerUser = User::factory()->create(['role' => 'student', 'status' => 'active', 'plan_type' => 'premium']);
+
+        $currentAttempt = $this->createSubmittedMockAttempt($mock, $currentUser, now()->subDay(), now()->subDay()->addMinutes(32), 32 * 60);
+        $peerAttempt = $this->createSubmittedMockAttempt($mock, $peerUser, now()->subHours(10), now()->subHours(10)->addMinutes(41), 41 * 60);
+
+        $this->seedSubmittedAttemptAnswers($currentAttempt, [
+            [$questions[0], 'A', true, 50, false],
+            [$questions[1], 'A', true, 55, false],
+            [$questions[2], 'B', false, 60, false],
+        ]);
+
+        $this->seedSubmittedAttemptAnswers($peerAttempt, [
+            [$questions[0], 'A', true, 44, false],
+            [$questions[1], 'B', false, 48, false],
+            [$questions[2], 'B', false, 70, false],
+        ]);
+
+        $this->attachInsightTracking($currentAttempt, [
+            1 => [['elapsed' => 600, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 50]],
+            2 => [['elapsed' => 1200, 'selected_option_key' => 'A', 'marked_for_review' => false, 'time_spent_seconds' => 55]],
+            3 => [['elapsed' => 1920, 'selected_option_key' => 'B', 'marked_for_review' => false, 'time_spent_seconds' => 60]],
+        ]);
+
+        $payload = app(\App\Services\MockService::class)->load($currentAttempt->fresh());
+        $smartInsights = collect($payload['analysis']['ui']['smart_insights'] ?? []);
+
+        $pace = $smartInsights->firstWhere('key', 'pace_timeline');
+        $subjectStanding = $smartInsights->firstWhere('key', 'subject_percentiles');
+
+        $this->assertSame('single_summary', $pace['variant'] ?? null);
+        $this->assertCount(2, $pace['items'] ?? []);
+        $this->assertSame('20 min', data_get($pace, 'items.0.label'));
+        $this->assertSame('32 min', data_get($pace, 'items.1.label'));
+
+        $this->assertSame('trial_showcase', $subjectStanding['variant'] ?? null);
+        $this->assertSame(2.0, (float) data_get($subjectStanding, 'items.0.correct_marks'));
+        $this->assertSame(3.0, (float) data_get($subjectStanding, 'items.0.total_marks'));
     }
 
     protected function buildBasicTaxonomy(): array

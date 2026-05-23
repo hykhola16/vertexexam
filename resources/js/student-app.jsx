@@ -3133,47 +3133,64 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                 }}
                             >
                                 {displayHomeBanners.map((banner, index) => {
+                                    const isImageOnlyBanner = Boolean(banner?.image_only && banner?.image_url);
                                     const heroTitle = banner.title || selectedExamName;
                                     const heroSubtitle = banner.subtitle
                                         || (subjectCount > 0 ? `${subjectCount} subjects mapped and ready for study.` : coachSummary);
                                     const heroFocusValue = banner.focus_value || banner.focus || focusLabel;
                                     const heroTrendValue = banner.trend_value || banner.trend || trendLabel;
 
+                                    const heroCardStyle = isImageOnlyBanner
+                                        ? {
+                                            backgroundImage: `url(${banner.image_url})`,
+                                            backgroundSize: 'cover',
+                                            backgroundPosition: 'center',
+                                            backgroundRepeat: 'no-repeat',
+                                        }
+                                        : (banner.image_url ? {
+                                            backgroundImage: `linear-gradient(135deg, rgba(15,23,42,0.78), rgba(76,29,149,0.62)), url(${banner.image_url})`,
+                                            backgroundSize: 'cover',
+                                            backgroundPosition: 'center',
+                                        } : undefined);
+
                                     return (
                                         <article
                                             key={banner.id || `${heroTitle}-${index}`}
-                                            className="ve-home-hero-card"
-                                            style={banner.image_url ? {
-                                                backgroundImage: `linear-gradient(135deg, rgba(15,23,42,0.78), rgba(76,29,149,0.62)), url(${banner.image_url})`,
-                                                backgroundSize: 'cover',
-                                                backgroundPosition: 'center',
-                                            } : undefined}
+                                            className={clsx('ve-home-hero-card', isImageOnlyBanner && 've-home-hero-card--image-only')}
+                                            style={heroCardStyle}
+                                            aria-label={isImageOnlyBanner ? heroTitle : undefined}
                                         >
-                                            <div className="ve-home-hero-card__copy">
-                                                <p className="ve-home-hero-card__eyebrow">{banner.eyebrow || 'Active Exam'}</p>
-                                                <h2 className="ve-home-hero-card__title">{heroTitle}</h2>
-                                                <p className="ve-home-hero-card__subtitle">{heroSubtitle}</p>
-                                            </div>
+                                            {isImageOnlyBanner ? (
+                                                null
+                                            ) : (
+                                                <>
+                                                    <div className="ve-home-hero-card__copy">
+                                                        <p className="ve-home-hero-card__eyebrow">{banner.eyebrow || 'Active Exam'}</p>
+                                                        <h2 className="ve-home-hero-card__title">{heroTitle}</h2>
+                                                        <p className="ve-home-hero-card__subtitle">{heroSubtitle}</p>
+                                                    </div>
 
-                                            <div className="ve-home-hero-card__art">
-                                                <HomeHeroTargetArtWeb className="h-full w-full" />
-                                            </div>
+                                                    <div className="ve-home-hero-card__art">
+                                                        <HomeHeroTargetArtWeb className="h-full w-full" />
+                                                    </div>
 
-                                            <div className="ve-home-hero-card__badges">
-                                                <span className="ve-home-hero-card__badge">
-                                                    Focus:
-                                                    <strong>{heroFocusValue}</strong>
-                                                </span>
-                                                <span className="ve-home-hero-card__badge">
-                                                    Trend:
-                                                    <strong className="is-success">{heroTrendValue}</strong>
-                                                </span>
-                                            </div>
+                                                    <div className="ve-home-hero-card__badges">
+                                                        <span className="ve-home-hero-card__badge">
+                                                            Focus:
+                                                            <strong>{heroFocusValue}</strong>
+                                                        </span>
+                                                        <span className="ve-home-hero-card__badge">
+                                                            Trend:
+                                                            <strong className="is-success">{heroTrendValue}</strong>
+                                                        </span>
+                                                    </div>
 
-                                            <button type="button" className="ve-home-hero-card__cta" onClick={() => handleBannerPress(banner)}>
-                                                {banner.cta || 'Explore'}
-                                                <ArrowRight className="h-4 w-4" />
-                                            </button>
+                                                    <button type="button" className="ve-home-hero-card__cta" onClick={() => handleBannerPress(banner)}>
+                                                        {banner.cta || 'Explore'}
+                                                        <ArrowRight className="h-4 w-4" />
+                                                    </button>
+                                                </>
+                                            )}
                                         </article>
                                     );
                                 })}
@@ -3387,7 +3404,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const ThemeIcon = theme === 'light' ? Moon : Sun;
 
     const discoveryCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('new coverage')) || {};
-    const coverageCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('coverage gap')) || {};
+    const coverageCard = resolvedMentorMiniCards.find((card) => isRevisionGapLabel(card?.title)) || {};
     const smartCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('smart')) || {};
     const smartMeta = smartCard?.payload?.smart_practice || {};
 
@@ -3397,8 +3414,8 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const smartCoverageCount = Number(smartMeta?.coverage_topic_count || smartCard?.payload?.mentor?.coverage_topics?.length || discoveryCard?.payload?.topic_ids?.length || 0);
     const smartWeakCount = Number(smartMeta?.weak_topic_count || smartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
     const smartQuestionCount = mentorQuestionCount(smartCard.payload, smartCard.meta, 0);
-    const smartDisplayMeta = `${smartCard?.meta || smartMeta?.display_meta || 'How it works'}`.trim() || 'How it works';
-    const smartDescription = `${smartCard?.description || smartMeta?.description || 'Focused practice on what matters most right now.'}`.trim();
+    const smartDisplayMeta = formatTopicDisplayText(`${smartCard?.meta || smartMeta?.display_meta || 'How it works'}`.trim() || 'How it works');
+    const smartDescription = formatTopicDisplayText(`${smartCard?.description || smartMeta?.description || 'Focused practice on what matters most right now.'}`.trim());
     const smartCta = `${smartCard?.cta || smartMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice';
     const coverageQuestionCount = mentorQuestionCount(coverageCard.payload, coverageCard.meta, 0);
     const showCoverageGapSuccess = coverageTopics.length === 0 && coverageQuestionCount === 0;
@@ -3428,7 +3445,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
         || recommendation.topic
         || recommendation.action_label
         || 'Next Weak Area';
-    const heroFocusText = resolvedMentorHero.focus_text || resolvedMentorHero.reason || resolveCoachWhySummary(bootstrap) || resolveCoachSummary(bootstrap) || 'Target your weak area with guided practice.';
+    const heroFocusText = formatTopicDisplayText(resolvedMentorHero.focus_text || resolvedMentorHero.reason || resolveCoachWhySummary(bootstrap) || resolveCoachSummary(bootstrap) || 'Target your weak area with guided practice.');
     const heroProgress = Math.max(0, Math.min(100, Number(resolvedMentorHero.progress || overview.accuracy || 0)));
     const heroPayload = resolvedMentorHero.payload || smartCard.payload || discoveryCard.payload || null;
     const heroSubtitle = resolvedMentorHero.series || resolvedMentorHero.subtitle || resolvedMentorHero.meta_label || heroTopic || 'Series';
@@ -3680,7 +3697,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                             const cardQuestionPill = cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : null;
                                             const cardProgress = Math.max(0, Math.min(100, Number(card?.progress ?? heroProgress ?? 0)));
                                             const cardPayload = card?.payload || null;
-                                            const cardReason = card?.reason || heroFocusText;
+                                            const cardReason = formatTopicDisplayText(card?.reason || heroFocusText);
                                             const cardCta = `${card?.progress_state || card?.state || ''}` === 'in_progress_session' ? 'Resume Practice' : 'Start Practice';
 
                                             return (
@@ -3804,13 +3821,13 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                 <MentorRecommendationCardWeb
                                     tone="orange"
                                     eyebrow="Suggested by AI"
-                                    title="Review Gaps"
+                                    title="Revision Gaps"
                                     topics={coverageTopics.slice(0, 2)}
                                     questionCount={mentorData.coverageGap.totalQuestions}
                                     secondaryCount={mentorData.coverageGap.topicsToReview}
                                     secondaryLabel="Topics"
-                                    cta={showCoverageGapSuccess ? '' : 'Review Gaps'}
-                                    onClick={() => openMentorAction(coverageCard.payload, 'No review gaps are available right now.')}
+                                    cta={showCoverageGapSuccess ? '' : 'Revision Gaps'}
+                                    onClick={() => openMentorAction(coverageCard.payload, 'No revision gaps are available right now.')}
                                     disabled={busy || !coverageCard.payload || showCoverageGapSuccess}
                                     hasEmptyState={showCoverageGapSuccess}
                                     emptyTitle={mentorData.coverageGap.title}
@@ -3855,13 +3872,13 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                 <MentorRecommendationCardWeb
                                     tone="orange"
                                     eyebrow="Suggested by AI"
-                                    title="Review Gaps"
+                                    title="Revision Gaps"
                                     topics={coverageTopics.slice(0, 3)}
                                     questionCount={mentorData.coverageGap.totalQuestions}
                                     secondaryCount={mentorData.coverageGap.topicsToReview}
                                     secondaryLabel="Topics to Review"
-                                    cta={showCoverageGapSuccess ? '' : 'Review Gaps'}
-                                    onClick={() => openMentorAction(coverageCard.payload, 'No review gaps are available right now.')}
+                                    cta={showCoverageGapSuccess ? '' : 'Revision Gaps'}
+                                    onClick={() => openMentorAction(coverageCard.payload, 'No revision gaps are available right now.')}
                                     disabled={busy || !coverageCard.payload || showCoverageGapSuccess}
                                     hasEmptyState={showCoverageGapSuccess}
                                     emptyTitle={mentorData.coverageGap.title}
@@ -4201,6 +4218,32 @@ function buildMentorDisplaySubjectCards(cards = []) {
     return [...ordered, ...remaining];
 }
 
+function isRevisionGapLabel(text = '') {
+    const normalized = String(text || '').trim().toLowerCase();
+    return normalized.includes('coverage gap') || normalized.includes('review gaps') || normalized.includes('revision gaps');
+}
+
+function formatRevisionGapLabel(text = '', fallback = 'Revision Gaps') {
+    const raw = String(text || '').trim();
+
+    if (!raw) {
+        return fallback;
+    }
+
+    return raw
+        .replace(/coverage gap/gi, 'Revision Gaps')
+        .replace(/review gaps/gi, 'Revision Gaps');
+}
+
+function formatTopicDisplayText(text = '') {
+    return String(text || '')
+        .replace(/Master Topics/g, 'Topics')
+        .replace(/master topics/g, 'topics')
+        .replace(/Master Topic/g, 'Topic')
+        .replace(/master topic/g, 'topic')
+        .replace(/master-topic/g, 'topic');
+}
+
 function buildSubjectMentorHeroConfig(detail = {}) {
     const improvementMeta = detail?.improvement_payload?.smart_practice || {};
     const subjectName = String(detail?.title || 'Recommended Practice').trim() || 'Recommended Practice';
@@ -4218,9 +4261,9 @@ function buildSubjectMentorHeroConfig(detail = {}) {
             key: 'weak_focus',
             payload: detail.hero_payload,
             title: subjectName,
-            subtitle: focusTopic || 'Weak topic focus',
+            subtitle: formatTopicDisplayText(focusTopic || 'Weak topic focus'),
             tag: 'Weak topic focus',
-            questionLabel: heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : (detail?.heroMeta || ''),
+            questionLabel: heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : formatTopicDisplayText(detail?.heroMeta || ''),
             description: `This is the strongest next practice step inside ${subjectName} right now.`,
             cta: 'Start Practice',
         } : null,
@@ -4230,29 +4273,29 @@ function buildSubjectMentorHeroConfig(detail = {}) {
             title: subjectName,
             subtitle: improvementMeta?.variant ? 'Smart Practice Set' : 'Improvement mix',
             tag: 'Improvement mix',
-            questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : (detail?.fullMeta || improvementMeta?.display_meta || ''),
-            description: String(improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.').trim(),
+            questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : formatTopicDisplayText(detail?.fullMeta || improvementMeta?.display_meta || ''),
+            description: formatTopicDisplayText(String(improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.').trim()),
             cta: String(improvementMeta?.cta || 'Start Practice').trim() || 'Start Practice',
         } : null,
         detail?.discovery_payload ? {
             key: 'new_coverage',
             payload: detail.discovery_payload,
             title: subjectName,
-            subtitle: String(detail?.discovery_label || 'New coverage').trim(),
+            subtitle: formatTopicDisplayText(String(detail?.discovery_label || 'New coverage').trim()),
             tag: 'New coverage',
-            questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : (detail?.discovery_meta || ''),
-            description: String(detail?.discoverySystem || 'Start with the topics you have not covered enough yet.').trim(),
+            questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : formatTopicDisplayText(detail?.discovery_meta || ''),
+            description: formatTopicDisplayText(String(detail?.discoverySystem || 'Start with the topics you have not covered enough yet.').trim()),
             cta: 'Start New Topics',
         } : null,
         detail?.coverage_payload ? {
             key: 'coverage_gap',
             payload: detail.coverage_payload,
             title: subjectName,
-            subtitle: String(detail?.coverage_label || 'Coverage gap').trim(),
-            tag: 'Coverage gap',
-            questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : (detail?.coverage_meta || ''),
-            description: String(detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.').trim(),
-            cta: 'Review Gaps',
+            subtitle: formatRevisionGapLabel(detail?.coverage_label, 'Revision Gaps'),
+            tag: 'Revision Gaps',
+            questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : formatTopicDisplayText(detail?.coverage_meta || ''),
+            description: formatTopicDisplayText(String(detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.').trim()),
+            cta: 'Revision Gaps',
         } : null,
     ].filter(Boolean);
 
@@ -4272,8 +4315,8 @@ function buildSubjectMentorHeroConfig(detail = {}) {
         title: selected.title,
         subtitle: selected.subtitle,
         tag: selected.tag,
-        questionLabel: String(selected.questionLabel || '').trim(),
-        description: selected.description,
+        questionLabel: formatTopicDisplayText(String(selected.questionLabel || '').trim()),
+        description: formatTopicDisplayText(selected.description),
         progressValue: baseProgress,
         progressDisplay,
         progressCaption,
@@ -4291,10 +4334,10 @@ function buildSubjectMentorHeroCards(detail = {}) {
             eyebrow: 'AI Recommended',
             subject: resolvedSubjectName,
             subject_name: resolvedSubjectName,
-            topic: detail?.topic_name || 'Focused practice',
-            topic_name: detail?.topic_name || 'Focused practice',
+            topic: formatTopicDisplayText(detail?.topic_name || 'Focused practice'),
+            topic_name: formatTopicDisplayText(detail?.topic_name || 'Focused practice'),
             tag: 'Next Best Step',
-            meta: detail?.heroMeta || 'Not enough data yet',
+            meta: formatTopicDisplayText(detail?.heroMeta || 'Not enough data yet'),
             progress: detail?.hero_progress ?? detail?.readiness ?? 0,
             progress_display: detail?.hero_progress_display || `${Math.max(0, Math.min(100, Number(detail?.hero_progress ?? detail?.readiness ?? 0)))}%`,
             progress_caption: detail?.hero_progress_caption || 'Not enough data',
@@ -4303,7 +4346,7 @@ function buildSubjectMentorHeroCards(detail = {}) {
         }];
 
     return rawCards.map((card, index) => {
-        const cardTopic = card?.payload?.mentor?.master_topic_name || card?.topic || card?.topic_name || detail?.topic_name || 'Focused practice';
+        const cardTopic = formatTopicDisplayText(card?.payload?.mentor?.master_topic_name || card?.topic || card?.topic_name || detail?.topic_name || 'Focused practice');
         const cardSubject = card?.subject || card?.subject_name || card?.title || resolvedSubjectName;
         const cardQuestionCount = mentorQuestionCount(card?.payload, card?.meta, 0);
         const cardProgress = Math.max(0, Math.min(100, Number(card?.progress ?? detail?.hero_progress ?? detail?.readiness ?? 0)));
@@ -4313,12 +4356,12 @@ function buildSubjectMentorHeroCards(detail = {}) {
             eyebrow: card?.eyebrow || (index === 0 ? 'AI Recommended' : 'Next Weak Area'),
             title: cardSubject,
             subtitle: cardTopic,
-            tag: card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area',
+            tag: formatTopicDisplayText(card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area'),
             questionLabel: cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : '',
-            description: card?.reason || 'Target your weak area with guided practice.',
+            description: formatTopicDisplayText(card?.reason || 'Target your weak area with guided practice.'),
             progressValue: cardProgress,
             progressDisplay: card?.progress_display || `${cardProgress}%`,
-            progressCaption: card?.progress_caption || 'Start your recovery',
+            progressCaption: formatTopicDisplayText(card?.progress_caption || 'Start your recovery'),
             progressState: card?.progress_state || card?.state || 'identified',
             cta: (card?.progress_state || card?.state) === 'in_progress_session' ? 'Resume Practice' : 'Start Practice',
             payload: card?.payload || null,
@@ -4374,8 +4417,8 @@ function buildSubjectMentorHeroCards(detail = {}) {
             id: 'coverage_gap',
             eyebrow: 'Gap Review',
             title: subjectName,
-            subtitle: String(detail?.coverage_label || 'Coverage gap').trim(),
-            tag: 'Coverage gap',
+            subtitle: formatRevisionGapLabel(detail?.coverage_label, 'Revision Gaps'),
+            tag: 'Revision Gaps',
             questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : String(detail?.coverage_meta || '').trim(),
             description: String(detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.').trim(),
             progressValue: primary.progressValue,
@@ -4383,7 +4426,7 @@ function buildSubjectMentorHeroCards(detail = {}) {
             progressCaption: primary.progressCaption,
             trendLabel: detail?.trendLabel || 'Building',
             studyTime: detail?.studyTime || '0 hrs',
-            cta: 'Review Gaps',
+            cta: 'Revision Gaps',
             payload: detail.coverage_payload,
         } : null,
     ].filter(Boolean);
@@ -4469,9 +4512,9 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
     const [subjectHeroPaused, setSubjectHeroPaused] = useState(false);
     const improvementMeta = detail.improvement_payload?.smart_practice || {};
     const improvementTitle = improvementMeta?.variant ? 'Smart Practice Set' : 'Full Improvement';
-    const improvementDesc = detail.fullMeta || improvementMeta?.display_meta || 'Focused practice on what matters most right now.';
+    const improvementDesc = formatTopicDisplayText(detail.fullMeta || improvementMeta?.display_meta || 'Focused practice on what matters most right now.');
     const improvementMetaLine = improvementMeta?.lane_breakdown_label || 'Why this?';
-    const improvementNote = improvementMeta?.description || 'Mix of weak and forgotten topics';
+    const improvementNote = formatTopicDisplayText(improvementMeta?.description || 'Mix of weak and forgotten topics');
     const improvementCta = improvementMeta?.cta || 'Start Practice';
 
     useEffect(() => {
@@ -4590,7 +4633,6 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                                                 ) : null}
                                             </div>
 
-                                            <p className="ve-mentor-hero__description">{subjectHero.description}</p>
                                         </div>
 
                                         <div className="ve-mentor-hero__side">
@@ -4646,7 +4688,6 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                 <div className="subject-mentor__action-head">
                     <div>
                         <h3 className="subject-mentor__action-title">New Coverage</h3>
-                        <p className="subject-mentor__action-desc">{detail.discovery_label || 'New or lightly covered topics'}</p>
                     </div>
                     <div className="subject-mentor__action-icon">
                         <Sparkles className="h-4 w-4" />
@@ -4656,7 +4697,6 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                     <span>Suggested by AI</span>
                     <span>{detail.discovery_meta || 'Start new or lightly covered topics'}</span>
                 </div>
-                <p className="subject-mentor__action-note">{detail.discoverySystem || 'Start with the topics you have not covered enough yet.'}</p>
                 <button
                     type="button"
                     disabled={busy || !detail.discovery_payload}
@@ -4670,8 +4710,7 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
             <article className="subject-mentor__action subject-mentor__action--coverage">
                 <div className="subject-mentor__action-head">
                     <div>
-                        <h3 className="subject-mentor__action-title">Coverage Gap</h3>
-                        <p className="subject-mentor__action-desc">{detail.coverage_label || 'Mixed forgotten topics'}</p>
+                        <h3 className="subject-mentor__action-title">Revision Gaps</h3>
                     </div>
                     <div className="subject-mentor__action-icon">
                         <CircleAlert className="h-4 w-4" />
@@ -4681,14 +4720,13 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                     <span>Suggested by AI</span>
                     <span>{detail.coverage_meta || 'Why this?'}</span>
                 </div>
-                <p className="subject-mentor__action-note">{detail.coverageSystem}</p>
                 <button
                     type="button"
                     disabled={busy || !detail.coverage_payload}
                     onClick={() => detail.coverage_payload && onStart(detail.coverage_payload)}
                     className="subject-mentor__action-button subject-mentor__action-button--coverage"
                 >
-                    Review Gaps
+                    Revision Gaps
                 </button>
             </article>
 
@@ -4696,7 +4734,6 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                 <div className="subject-mentor__action-head">
                     <div>
                         <h3 className="subject-mentor__action-title">{improvementTitle}</h3>
-                        <p className="subject-mentor__action-desc">{improvementDesc}</p>
                     </div>
                     <div className="subject-mentor__action-icon">
                         <TrendingUp className="h-4 w-4" />
@@ -4706,7 +4743,6 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
                     <span>Suggested by AI</span>
                     <span>{improvementMetaLine}</span>
                 </div>
-                <p className="subject-mentor__action-note">{improvementNote}</p>
                 <button
                     type="button"
                     disabled={busy}
@@ -10206,9 +10242,20 @@ function buildMockResultSummaryV2(attempt) {
     const smartInsights = (analysisUi.smart_insights || []).map((section, sectionIndex) => ({
         key: section.key ?? `smart-${sectionIndex + 1}`,
         title: section.title ?? 'Smart Insight',
+        variant: section.variant ?? null,
+        subtitle: section.subtitle ?? '',
+        badge_text: section.badge_text ?? '',
+        summary: section.summary && typeof section.summary === 'object' ? section.summary : {},
+        total_duration_seconds: Number(section.total_duration_seconds || 0),
         items: Array.isArray(section.items) ? section.items : [],
         lines: (section.lines || []).filter((line) => String(line || '').trim().length > 0),
-    })).filter((section) => section.lines.length > 0);
+    })).filter((section) => {
+        if (section.key === 'pace_timeline' && section.variant === 'single_summary') {
+            return section.items.length > 0;
+        }
+
+        return section.lines.length > 0;
+    });
     const cutoffAvailable = Boolean(cutoff.available);
     const cutoffMin = toFiniteNumber(cutoff.range_min ?? cutoff.cutoff, null);
     const cutoffMax = toFiniteNumber(cutoff.range_max ?? cutoff.cutoff, null);
@@ -10347,6 +10394,56 @@ function formatOrdinalRankLabel(rank) {
     }
 }
 
+function getPaceTimelineAnchor(positionPercent) {
+    if (positionPercent <= 10) {
+        return 'start';
+    }
+
+    if (positionPercent >= 90) {
+        return 'end';
+    }
+
+    return 'center';
+}
+
+function buildPaceTimelineAxisLabel(seconds) {
+    const safeSeconds = Math.max(0, Number(seconds) || 0);
+    const minutes = safeSeconds > 0 ? Math.ceil(safeSeconds / 60) : 0;
+
+    return `${minutes} min`;
+}
+
+function formatSubjectStandingMinutes(seconds) {
+    const safeSeconds = Math.max(0, Number(seconds) || 0);
+    const minutes = safeSeconds > 0 ? Math.ceil(safeSeconds / 60) : 0;
+
+    return `${minutes} min`;
+}
+
+function getSubjectStandingBadge(subjectName) {
+    const normalized = String(subjectName || '').trim().toLowerCase();
+    const presets = {
+        english: { label: 'ABC', tone: 'violet' },
+        'general awareness': { label: 'GA', tone: 'blue' },
+        'general science': { label: 'GS', tone: 'cyan' },
+        'haryana gk': { label: 'HG', tone: 'orange' },
+        hindi: { label: 'अ', tone: 'pink' },
+        'logical reasoning': { label: 'LR', tone: 'purple' },
+        mathematics: { label: 'M', tone: 'green' },
+    };
+
+    if (presets[normalized]) {
+        return presets[normalized];
+    }
+
+    const words = String(subjectName || 'Subject')
+        .split(/\s+/)
+        .filter(Boolean);
+    const label = words.slice(0, 2).map((word) => word[0]).join('').toUpperCase() || 'S';
+
+    return { label, tone: 'slate' };
+}
+
 function formatSmartInsightSections(smartInsights) {
     return (Array.isArray(smartInsights) ? smartInsights : []).map((section) => {
         const items = Array.isArray(section?.items) ? section.items : [];
@@ -10355,30 +10452,95 @@ function formatSmartInsightSections(smartInsights) {
 
         switch (section?.key) {
             case 'pace_timeline':
-                entries = items.map((item, index) => ({
-                    key: `${section.key}-${item?.checkpoint || index}`,
-                    type: 'pace',
-                    label: item?.label || `Checkpoint ${index + 1}`,
-                    status: String(item?.status || 'on time'),
-                    statusTone: getSmartInsightStatusTone(item?.status),
-                    primaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Pending' : 'Covered',
-                    primaryValue: `${clampNumber(item?.actual_pending_questions ?? item?.actual_questions ?? 0, 0)}`,
-                    primaryMeta: `Ideal ${clampNumber(item?.expected_pending_questions ?? item?.expected_questions ?? 0, 0)}`,
-                    secondaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Time left' : 'Time used',
-                    secondaryValue: formatSmartInsightDuration(item?.actual_time_seconds || 0),
-                    secondaryMeta: `Expected ${formatSmartInsightDuration(item?.expected_time_seconds || 0)}`,
-                }));
+                if (section?.variant === 'single_summary') {
+                    const totalDurationSeconds = Math.max(1, Number(section?.total_duration_seconds || 105 * 60));
+                    const checkpoints = items.map((item, index) => {
+                        const checkpointSeconds = Math.max(0, Number(item?.checkpoint_seconds || 0));
+                        const positionPercent = Math.max(0, Math.min(100, (checkpointSeconds / totalDurationSeconds) * 100));
+
+                        return {
+                            key: `${section.key}-${item?.checkpoint || index}`,
+                            label: item?.label || `Checkpoint ${index + 1}`,
+                            checkpointSeconds,
+                            completedLabel: `${clampNumber(item?.actual_questions ?? 0, 0)}Q completed`,
+                            positionPercent,
+                            anchor: getPaceTimelineAnchor(positionPercent),
+                        };
+                    });
+                    const finalCheckpointSeconds = checkpoints.length > 0
+                        ? checkpoints[checkpoints.length - 1].checkpointSeconds
+                        : 0;
+                    entries = [{
+                        key: `${section.key}-summary`,
+                        type: 'pace_summary',
+                        checkpoints,
+                        progressPercent: Math.max(0, Math.min(100, (finalCheckpointSeconds / totalDurationSeconds) * 100)),
+                        axisLabels: [
+                            {
+                                key: `${section.key}-axis-start`,
+                                label: '0 min',
+                                positionPercent: 0,
+                                anchor: 'start',
+                            },
+                            {
+                                key: `${section.key}-axis-end`,
+                                label: buildPaceTimelineAxisLabel(totalDurationSeconds),
+                                positionPercent: 100,
+                                anchor: 'end',
+                            },
+                        ],
+                    }];
+                } else {
+                    entries = items.map((item, index) => ({
+                        key: `${section.key}-${item?.checkpoint || index}`,
+                        type: 'pace',
+                        label: item?.label || `Checkpoint ${index + 1}`,
+                        status: String(item?.status || 'on time'),
+                        statusTone: getSmartInsightStatusTone(item?.status),
+                        primaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Pending' : 'Covered',
+                        primaryValue: `${clampNumber(item?.actual_pending_questions ?? item?.actual_questions ?? 0, 0)}`,
+                        primaryMeta: `Ideal ${clampNumber(item?.expected_pending_questions ?? item?.expected_questions ?? 0, 0)}`,
+                        secondaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Time left' : 'Time used',
+                        secondaryValue: formatSmartInsightDuration(item?.actual_time_seconds || 0),
+                        secondaryMeta: `Expected ${formatSmartInsightDuration(item?.expected_time_seconds || 0)}`,
+                    }));
+                }
                 break;
             case 'subject_percentiles':
-                entries = items.map((item, index) => ({
-                    key: `${section.key}-${item?.subject_id || index}`,
-                    type: 'subject',
-                    subjectName: item?.subject_name || 'Subject',
-                    displayText: item?.display_mode === 'percentile'
-                        ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
-                        : `Currently ${formatOrdinalRankLabel(item?.rank || 0)}`,
-                    supportText: `${clampNumber(item?.cohort_size || 0, 0)} attempts in same mock`,
-                }));
+                if (section?.variant === 'trial_showcase') {
+                    const rows = items.map((item, index) => ({
+                        key: `${section.key}-${item?.subject_id || index}`,
+                        subjectName: item?.subject_name || 'Subject',
+                        correctMarks: Number(item?.correct_marks || 0),
+                        totalMarks: Number(item?.total_marks || 0),
+                        marksTone: Number(item?.total_marks || 0) > 0 && (Number(item?.correct_marks || 0) / Number(item?.total_marks || 0)) >= 0.5 ? 'success' : 'danger',
+                        timeLabel: formatSubjectStandingMinutes(item?.time_spent_seconds || 0),
+                        rank: clampNumber(item?.rank || 0, 0),
+                        cohortSize: clampNumber(item?.cohort_size || 0, 0),
+                        standingLabel: item?.display_mode === 'percentile'
+                            ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
+                            : formatOrdinalRankLabel(item?.rank || 0),
+                        standingSubLabel: item?.display_mode === 'percentile'
+                            ? `${clampNumber(item?.cohort_size || 0, 0)} attempts`
+                            : `${clampNumber(item?.rank || 0, 0)} / ${clampNumber(item?.cohort_size || 0, 0)}`,
+                        badge: getSubjectStandingBadge(item?.subject_name || 'Subject'),
+                    }));
+                    entries = [{
+                        key: `${section.key}-summary`,
+                        type: 'subject_standing_summary',
+                        rows,
+                    }];
+                } else {
+                    entries = items.map((item, index) => ({
+                        key: `${section.key}-${item?.subject_id || index}`,
+                        type: 'subject',
+                        subjectName: item?.subject_name || 'Subject',
+                        displayText: item?.display_mode === 'percentile'
+                            ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
+                            : `Currently ${formatOrdinalRankLabel(item?.rank || 0)}`,
+                        supportText: `${clampNumber(item?.cohort_size || 0, 0)} attempts in same mock`,
+                    }));
+                }
                 break;
             case 'marked_questions':
                 entries = items.map((item, index) => ({
@@ -10419,6 +10581,8 @@ function formatSmartInsightSections(smartInsights) {
         return {
             key: section?.key || 'smart',
             title: section?.title || 'Smart Insight',
+            variant: section?.variant || null,
+            badgeText: section?.badge_text || '',
             entries: entries.filter((entry) => {
                 if (entry.type === 'hard') {
                     return entry.questionLabels.length > 0;
@@ -11084,6 +11248,53 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             );
         }
 
+        if (entry.type === 'pace_summary') {
+            return (
+                <div key={entry.key} className="ve-mock-result-pace-summary">
+                    <div className="ve-mock-result-pace-summary__track">
+                        <div className="ve-mock-result-pace-summary__track-base" />
+                        <div
+                            className="ve-mock-result-pace-summary__track-fill"
+                            style={{ width: `${entry.progressPercent || 0}%` }}
+                        />
+                        {(entry.checkpoints || []).map((checkpoint) => (
+                            <div
+                                key={checkpoint.key}
+                                className="ve-mock-result-pace-summary__checkpoint"
+                                style={{ left: `${checkpoint.positionPercent || 0}%` }}
+                            >
+                                <div
+                                    className={clsx(
+                                        've-mock-result-pace-summary__checkpoint-label',
+                                        `is-${checkpoint.anchor || 'center'}`
+                                    )}
+                                >
+                                    <strong>{checkpoint.label}</strong>
+                                    <span>{checkpoint.completedLabel}</span>
+                                </div>
+                                <div className="ve-mock-result-pace-summary__checkpoint-stem" />
+                                <div className="ve-mock-result-pace-summary__checkpoint-dot" />
+                            </div>
+                        ))}
+                    </div>
+                    <div className="ve-mock-result-pace-summary__axis">
+                        {(entry.axisLabels || []).map((axisLabel) => (
+                            <span
+                                key={axisLabel.key}
+                                className={clsx(
+                                    've-mock-result-pace-summary__axis-label',
+                                    `is-${axisLabel.anchor || 'center'}`
+                                )}
+                                style={{ left: `${axisLabel.positionPercent || 0}%` }}
+                            >
+                                {axisLabel.label}
+                            </span>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
         if (entry.type === 'subject') {
             return (
                 <div key={entry.key} className="ve-mock-result-insight__entry ve-mock-result-insight__entry--subject">
@@ -11092,6 +11303,37 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                         <small>{entry.supportText}</small>
                     </div>
                     <span className="ve-mock-result-insight__pill">{entry.displayText}</span>
+                </div>
+            );
+        }
+
+        if (entry.type === 'subject_standing_summary') {
+            return (
+                <div key={entry.key} className="ve-subject-standing">
+                    <div className="ve-subject-standing__grid">
+                        {entry.rows.map((row) => (
+                            <article key={row.key} className="ve-subject-card">
+                                <div className="ve-subject-card__row">
+                                    <div className="ve-subject-card__subject">
+                                        <div className={clsx('ve-subject-card__badge', `is-${row.badge.tone}`)}>{row.badge.label}</div>
+                                        <div className="ve-subject-card__subject-copy">
+                                            <strong>{row.subjectName}</strong>
+                                            <small className={clsx(`is-${row.marksTone || 'danger'}`)}>{row.correctMarks} / {row.totalMarks}</small>
+                                        </div>
+                                    </div>
+                                    <div className="ve-subject-card__detail">
+                                        <span>Time Taken</span>
+                                        <strong>{row.timeLabel}</strong>
+                                    </div>
+                                    <div className="ve-subject-card__detail ve-subject-card__detail--standing">
+                                        <span>Standing</span>
+                                        <strong>{row.standingLabel}</strong>
+                                        <small>{row.standingSubLabel}</small>
+                                    </div>
+                                </div>
+                            </article>
+                        ))}
+                    </div>
                 </div>
             );
         }
@@ -11561,25 +11803,27 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                                     <div className="ve-mock-result-empty">Strong topics will show after stable evidence.</div>
                                                 )}
                                             </div>
-                                        </section>
-                                    </div>
+                                    </section>
+                                </div>
 
-                                    <section className="ve-mock-result-card ve-mock-result-card--split">
-                                        <div className="ve-mock-result-card__header ve-mock-result-card__header--spread">
-                                            <h2><Sparkles className="h-4 w-4" /> Smart Insights</h2>
-                                            <button
+                                {totalSmartInsightEntries > 0 ? (
+                                <section className="ve-mock-result-card ve-mock-result-card--split">
+                                    <div className="ve-mock-result-card__header ve-mock-result-card__header--smart">
+                                        <h2><Sparkles className="h-4 w-4" /> Smart Insights</h2>
+                                        <button
                                                 type="button"
-                                                className="ve-mock-result-chip"
+                                                className="ve-mock-result-smart-trigger"
                                                 onClick={toggleSmartInsights}
                                                 disabled={!totalSmartInsightEntries}
                                             >
-                                                {smartInsightsOpen ? 'Hide' : 'Smart Insights'}
+                                                <span>{smartInsightsOpen ? 'Hide Insights' : 'Get Insights'}</span>
+                                                <ArrowRight className="h-3.5 w-3.5" />
                                             </button>
                                         </div>
-                                        {smartInsightsOpen ? (
-                                            <div className="ve-mock-result-smart">
-                                                {smartInsightsAnimating ? (
-                                                    <div className="ve-mock-result-smart__intro">Preparing your attempt analysis...</div>
+                                    {smartInsightsOpen ? (
+                                        <div className="ve-mock-result-smart">
+                                            {smartInsightsAnimating ? (
+                                                <div className="ve-mock-result-smart__intro">Preparing your attempt analysis...</div>
                                                 ) : null}
                                                 {(() => {
                                                     let revealCursor = 0;
@@ -11595,10 +11839,14 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                                         }
 
                                                         return (
-                                                            <div key={section.key} className="ve-mock-result-insight">
+                                                            <div key={section.key} className={clsx('ve-mock-result-insight', section.variant === 'trial_showcase' && 've-mock-result-insight--subject-showcase')}>
                                                                 <div className="ve-mock-result-insight__header">
                                                                     <strong>{section.title || 'Smart Insight'}</strong>
-                                                                    <small>{visibleCount}/{section.entries.length} insights ready</small>
+                                                                    {section.variant === 'trial_showcase' ? (
+                                                                        <small>{section.badgeText || ''}</small>
+                                                                    ) : section.variant === 'single_summary' ? null : (
+                                                                        <small>{visibleCount}/{section.entries.length} insights ready</small>
+                                                                    )}
                                                                 </div>
                                                                 <div className="ve-mock-result-insight__body">
                                                                     {section.entries.slice(0, visibleCount).map((entry) => renderSmartInsightEntry(entry))}
@@ -11608,12 +11856,11 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                                     });
                                                 })()}
                                             </div>
-                                        ) : (
-                                            <div className="ve-mock-result-empty">Tap Smart Insights to build your attempt analysis.</div>
-                                        )}
-                                    </section>
-                                </>
-                            ) : showWeakStrongOnlyLayout ? (
+                                    ) : null}
+                                </section>
+                                ) : null}
+                            </>
+                        ) : showWeakStrongOnlyLayout ? (
                                 <>
                                     <section className="ve-mock-result-card ve-mock-result-card--split">
                                         <div className="ve-mock-result-card__header">

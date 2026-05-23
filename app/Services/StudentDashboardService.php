@@ -1235,6 +1235,7 @@ class StudentDashboardService
 
         return [
             'id' => trim((string) ($banner['id'] ?? Str::slug($title))),
+            'image_only' => (bool) ($banner['image_only'] ?? false),
             'eyebrow' => trim((string) ($banner['eyebrow'] ?? 'Active Exam')) ?: 'Active Exam',
             'title' => $title,
             'subtitle' => trim((string) ($banner['subtitle'] ?? '')) ?: 'Keep moving with the next best action for your prep.',

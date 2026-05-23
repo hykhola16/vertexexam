@@ -3,7 +3,7 @@ function trimTrailingSlash(value = '') {
 }
 
 const PROD_API_ROOT_FALLBACK = 'https://vertexexam.in';
-const DEV_API_ROOT_FALLBACK = 'http://192.168.31.128/vertexexamai/public';
+const DEV_API_ROOT_FALLBACK = 'http://192.168.1.9/vertexexamai/public';
 
 function normalizeApiRootUrl(value = '') {
   return trimTrailingSlash(value).replace(/\/student-api$/i, '');

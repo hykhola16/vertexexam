@@ -9,6 +9,7 @@ use App\Support\Taxonomy\StrongTopicIndex;
 use App\Support\Mocks\MockExamRules;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 
 class TaxonomyWeaknessDetectionService
 {
@@ -670,6 +671,10 @@ class TaxonomyWeaknessDetectionService
         $firstSixtyExpectedSeconds = $expectedTimeForCount($firstSixtyCovered);
         $lastTenExpectedRemainingSeconds = min(10 * 60, $durationSeconds);
 
+        if ($this->shouldUseSingleCheckpointPaceTimeline($attempt)) {
+            return $this->buildSingleCheckpointPaceInsight($finalElapsed, $durationSeconds, $resolveCoveredAt);
+        }
+
         return [
             'key' => 'pace_timeline',
             'title' => 'Pace Timeline',
@@ -710,6 +715,58 @@ class TaxonomyWeaknessDetectionService
                 "60 min tak tum {$firstSixtyCovered} questions tak pahuche. Ideal pace par {$firstSixtyExpected} hone chahiye the. In {$firstSixtyCovered} questions ka expected time {$this->formatInsightDuration($firstSixtyExpectedSeconds)} tha, tumne {$this->formatInsightDuration($firstSixtyActualSeconds)} liye. Status: {$firstSixtyStatus}.",
                 "Last phase me {$pendingBeforeLastTen} questions unattempted the. Ideal pace par {$lastTenExpectedPending} pending hone chahiye the. Expected remaining time {$this->formatInsightDuration($lastTenExpectedRemainingSeconds)} tha, actual remaining {$this->formatInsightDuration($lastTenActualRemainingSeconds)} tha. Status: {$lastTenStatus}.",
             ],
+        ];
+    }
+
+    protected function shouldUseSingleCheckpointPaceTimeline(TaxonomyMockAttempt $attempt): bool
+    {
+        return $this->shouldUseExpandedResultInsightShowcase($attempt);
+    }
+
+    protected function shouldUseExpandedResultInsightShowcase(TaxonomyMockAttempt $attempt): bool
+    {
+        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'pyq'], true);
+    }
+
+    protected function buildSingleCheckpointPaceInsight(int $finalElapsed, int $durationSeconds, callable $resolveCoveredAt): array
+    {
+        $standardCheckpoints = [20 * 60, 60 * 60, 105 * 60];
+        $effectiveElapsed = max(0, min($durationSeconds, $finalElapsed));
+        $checkpoints = collect($standardCheckpoints)
+            ->filter(fn (int $checkpoint) => $checkpoint < $effectiveElapsed)
+            ->values()
+            ->all();
+
+        if ($effectiveElapsed > 0 && ! in_array($effectiveElapsed, $checkpoints, true)) {
+            $checkpoints[] = $effectiveElapsed;
+        }
+
+        if ($effectiveElapsed <= 0 && empty($checkpoints)) {
+            $checkpoints[] = 0;
+        }
+
+        $items = collect($checkpoints)
+            ->map(function (int $checkpoint, int $index) use ($resolveCoveredAt) {
+                $questionCount = (int) $resolveCoveredAt($checkpoint);
+                $label = $this->formatPaceTimelineMinuteLabel($checkpoint);
+
+                return [
+                    'checkpoint' => 'summary_'.($index + 1),
+                    'label' => $label,
+                    'checkpoint_seconds' => $checkpoint,
+                    'actual_questions' => $questionCount,
+                    'line' => "{$label} tak {$questionCount} questions hue.",
+                ];
+            })
+            ->all();
+
+        return [
+            'key' => 'pace_timeline',
+            'title' => 'Pace Timeline',
+            'variant' => 'single_summary',
+            'total_duration_seconds' => $durationSeconds,
+            'items' => $items,
+            'lines' => collect($items)->pluck('line')->all(),
         ];
     }
 
@@ -783,6 +840,11 @@ class TaxonomyWeaknessDetectionService
                 return [
                     'subject_id' => $subjectId,
                     'subject_name' => $subjectName,
+                    'correct_questions' => (int) ($currentSubjectScores[$subjectId]['correct'] ?? ($section['correct'] ?? 0)),
+                    'total_questions' => (int) ($section['total'] ?? ($currentSubjectScores[$subjectId]['total_questions'] ?? 0)),
+                    'correct_marks' => round(((float) ($currentSubjectScores[$subjectId]['correct'] ?? ($section['correct'] ?? 0))) * $markPerQuestion, 2),
+                    'total_marks' => round(((float) ($section['total'] ?? ($currentSubjectScores[$subjectId]['total_questions'] ?? 0))) * $markPerQuestion, 2),
+                    'time_spent_seconds' => (int) ($currentSubjectScores[$subjectId]['time_spent_seconds'] ?? 0),
                     'cohort_size' => $cohortSize,
                     'attempt_number' => $attemptNumber,
                     'rank' => $rank,
@@ -795,6 +857,30 @@ class TaxonomyWeaknessDetectionService
             })
             ->filter()
             ->values();
+
+        if ($this->shouldUseExpandedResultInsightShowcase($attempt)) {
+            $readyCount = $items->count();
+            $firstPlaceCount = $items->where('rank', 1)->count();
+            $summaryTitle = $firstPlaceCount > 0 ? 'Excellent!' : 'Keep going!';
+            $summaryText = $firstPlaceCount > 0
+                ? "You are currently 1st in {$firstPlaceCount} ".Str::plural('subject', $firstPlaceCount).'. Keep it up and aim for a perfect score!'
+                : 'You are not 1st in any subject yet. Keep pushing for a stronger finish!';
+
+            return [
+                'key' => 'subject_percentiles',
+                'title' => 'Subject Standing',
+                'variant' => 'trial_showcase',
+                'subtitle' => 'Your performance by subject in this mock',
+                'badge_text' => "{$readyCount}/{$readyCount} ready",
+                'summary' => [
+                    'title' => $summaryTitle,
+                    'text' => $summaryText,
+                    'first_place_count' => $firstPlaceCount,
+                ],
+                'items' => $items->all(),
+                'lines' => $items->pluck('line')->all(),
+            ];
+        }
 
         return [
             'key' => 'subject_percentiles',
@@ -1008,6 +1094,14 @@ class TaxonomyWeaknessDetectionService
         return sprintf('%d:%02d', $minutes, $remainingSeconds);
     }
 
+    protected function formatPaceTimelineMinuteLabel(int $seconds): string
+    {
+        $safeSeconds = max(0, $seconds);
+        $minutes = $safeSeconds > 0 ? (int) ceil($safeSeconds / 60) : 0;
+
+        return $minutes.' min';
+    }
+
     protected function formatOrdinalRank(int $rank): string
     {
         $safeRank = max(1, $rank);
@@ -1127,12 +1221,17 @@ class TaxonomyWeaknessDetectionService
                 $subjectScores[$subjectId] = [
                     'subject_id' => $subjectId,
                     'subject_name' => (string) ($subject?->name ?? 'Subject'),
+                    'total_questions' => 0,
                     'correct' => 0,
                     'wrong' => 0,
                     'blank' => 0,
                     'score' => 0.0,
+                    'time_spent_seconds' => 0,
                 ];
             }
+
+            $subjectScores[$subjectId]['total_questions']++;
+            $subjectScores[$subjectId]['time_spent_seconds'] += max(0, (int) $answer->time_spent_seconds);
 
             if ($answer->selected_option_key === null) {
                 $subjectScores[$subjectId]['blank']++;

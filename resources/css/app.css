@@ -5107,6 +5107,28 @@
         text-align: left;
     }
 
+    .ve-home-hero-card--image-only {
+        display: block;
+        padding: 0;
+        overflow: hidden;
+        background: #ffffff;
+    }
+
+    .ve-home-hero-card__image-shell {
+        width: 100%;
+        height: 100%;
+        min-height: inherit;
+    }
+
+    .ve-home-hero-card__image {
+        display: block;
+        width: 100%;
+        height: 100%;
+        min-height: inherit;
+        object-fit: cover;
+        object-position: center;
+    }
+
     .ve-home-hero-card__copy {
         min-width: 0;
     }
@@ -9350,6 +9372,12 @@
         align-items: flex-start;
     }
 
+    .ve-mock-result-card__header--smart {
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
     .ve-mock-result-card__count,
     .ve-mock-result-card__link {
         color: #2563eb;
@@ -9507,6 +9535,36 @@
         font-weight: 800;
     }
 
+    .ve-mock-result-smart-trigger {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 32px;
+        padding: 0 12px;
+        border-radius: 999px;
+        border: 1px solid #c4b5fd;
+        background: linear-gradient(90deg, #f5f3ff 0%, #eef2ff 100%);
+        color: #6d28d9;
+        font-size: 10px;
+        font-weight: 800;
+        box-shadow: 0 10px 20px rgba(124, 58, 237, 0.08);
+        transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+    }
+
+    .ve-mock-result-smart-trigger:hover {
+        transform: translateY(-1px);
+        border-color: #a78bfa;
+        box-shadow: 0 14px 24px rgba(124, 58, 237, 0.12);
+    }
+
+    .ve-mock-result-smart-trigger:disabled {
+        opacity: 0.55;
+        cursor: default;
+        transform: none;
+        box-shadow: none;
+    }
+
     .ve-mock-result-smart {
         display: flex;
         flex-direction: column;
@@ -9530,6 +9588,11 @@
         border-radius: 14px;
         padding: 10px;
         background: linear-gradient(180deg, #fcf7ff 0%, #ffffff 100%);
+    }
+
+    .ve-mock-result-insight--subject-showcase {
+        border-color: #e5e7eb;
+        background: #ffffff;
     }
 
     .ve-mock-result-insight__header {
@@ -9557,6 +9620,288 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
+    }
+
+
+    .ve-subject-standing {
+        display: block;
+        animation: veSmartInsightReveal 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ve-subject-standing__grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    .ve-subject-card {
+        flex: 1 1 calc(50% - 6px);
+        min-width: 260px;
+        border: 1px solid #e5e7eb;
+        border-radius: 18px;
+        padding: 14px;
+        background:
+            radial-gradient(circle at top right, rgba(219, 234, 254, 0.75), transparent 34%),
+            linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+        box-shadow: 0 16px 36px rgba(15, 23, 42, 0.06);
+    }
+
+    .ve-subject-card__row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+    }
+
+    .ve-subject-card__subject {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1.8;
+    }
+
+    .ve-subject-card__badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        font-size: 14px;
+        font-weight: 900;
+        flex-shrink: 0;
+        border: 1px solid rgba(15, 23, 42, 0.06);
+    }
+
+    .ve-subject-card__badge.is-violet {
+        color: #7c3aed;
+        background: #f3e8ff;
+    }
+
+    .ve-subject-card__badge.is-blue {
+        color: #2563eb;
+        background: #dbeafe;
+    }
+
+    .ve-subject-card__badge.is-cyan {
+        color: #0891b2;
+        background: #cffafe;
+    }
+
+    .ve-subject-card__badge.is-orange {
+        color: #ea580c;
+        background: #ffedd5;
+    }
+
+    .ve-subject-card__badge.is-pink {
+        color: #db2777;
+        background: #fce7f3;
+    }
+
+    .ve-subject-card__badge.is-purple {
+        color: #9333ea;
+        background: #f3e8ff;
+    }
+
+    .ve-subject-card__badge.is-green {
+        color: #16a34a;
+        background: #dcfce7;
+    }
+
+    .ve-subject-card__badge.is-slate {
+        color: #334155;
+        background: #e2e8f0;
+    }
+
+    .ve-subject-card__subject-copy {
+        min-width: 0;
+    }
+
+    .ve-subject-card__subject-copy strong,
+    .ve-subject-card__subject-copy small {
+        display: block;
+    }
+
+    .ve-subject-card__subject-copy strong {
+        min-width: 0;
+        color: #111827;
+        font-size: 13px;
+        font-weight: 900;
+        line-height: 1.2;
+    }
+
+    .ve-subject-card__subject-copy small {
+        margin-top: 5px;
+        font-size: 11px;
+        font-weight: 800;
+        line-height: 1.2;
+    }
+
+    .ve-subject-card__subject-copy small.is-success {
+        color: #16a34a;
+    }
+
+    .ve-subject-card__subject-copy small.is-danger {
+        color: #dc2626;
+    }
+
+    .ve-subject-card__detail span,
+    .ve-subject-card__detail strong,
+    .ve-subject-card__detail small {
+        display: block;
+    }
+
+    .ve-subject-card__detail {
+        min-width: 0;
+        padding-left: 14px;
+        border-left: 1px solid #e5e7eb;
+        flex: 0.8;
+    }
+
+    .ve-subject-card__detail span {
+        color: #64748b;
+        font-size: 9px;
+        line-height: 1.25;
+    }
+
+    .ve-subject-card__detail strong {
+        margin-top: 4px;
+        color: #111827;
+        font-size: 12px;
+        font-weight: 800;
+        line-height: 1.2;
+    }
+
+    .ve-subject-card__detail small {
+        margin-top: 3px;
+        color: #64748b;
+        font-size: 9px;
+        line-height: 1.2;
+    }
+
+    .ve-subject-card__detail--standing strong,
+    .ve-subject-card__detail--standing small {
+        color: #2563eb;
+    }
+
+    .ve-mock-result-pace-summary {
+        position: relative;
+        padding-top: 54px;
+        padding-bottom: 24px;
+        animation: veSmartInsightReveal 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ve-mock-result-pace-summary__track {
+        position: relative;
+        height: 12px;
+        border-radius: 999px;
+    }
+
+    .ve-mock-result-pace-summary__track-base,
+    .ve-mock-result-pace-summary__track-fill {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+    }
+
+    .ve-mock-result-pace-summary__track-base {
+        background: #d1d5db;
+    }
+
+    .ve-mock-result-pace-summary__track-fill {
+        background: #16a34a;
+    }
+
+    .ve-mock-result-pace-summary__checkpoint {
+        position: absolute;
+        top: 6px;
+    }
+
+    .ve-mock-result-pace-summary__axis-label.is-center {
+        transform: translateX(-50%);
+    }
+
+    .ve-mock-result-pace-summary__axis-label.is-end {
+        transform: translateX(-100%);
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-label {
+        position: absolute;
+        bottom: 24px;
+        left: 0;
+        min-width: 76px;
+        padding: 7px 9px;
+        border-radius: 12px;
+        border: 1px solid #dcfce7;
+        background: #f0fdf4;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-label.is-center {
+        transform: translateX(-50%);
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-label.is-end {
+        transform: translateX(-100%);
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-label strong,
+    .ve-mock-result-pace-summary__checkpoint-label span {
+        display: block;
+        white-space: nowrap;
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-label strong {
+        color: #111827;
+        font-size: 11px;
+        font-weight: 900;
+        line-height: 1.2;
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-label span {
+        margin-top: 3px;
+        color: #16a34a;
+        font-size: 10px;
+        font-weight: 800;
+        line-height: 1.2;
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-stem {
+        position: absolute;
+        left: 0;
+        bottom: 7px;
+        width: 1px;
+        height: 18px;
+        background: rgba(22, 163, 74, 0.28);
+    }
+
+    .ve-mock-result-pace-summary__checkpoint-dot {
+        position: absolute;
+        left: 0;
+        top: -3px;
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        border: 2px solid #16a34a;
+        background: #ffffff;
+        box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.12);
+        transform: translateX(-50%);
+    }
+
+    .ve-mock-result-pace-summary__axis {
+        position: relative;
+        height: 18px;
+        margin-top: 12px;
+    }
+
+    .ve-mock-result-pace-summary__axis-label {
+        position: absolute;
+        top: 0;
+        color: #64748b;
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 1.2;
+        white-space: nowrap;
     }
 
     .ve-mock-result-insight__entry {
@@ -9700,6 +10045,33 @@
         color: #475569;
         font-size: 10px;
         line-height: 1.45;
+    }
+
+    @media (max-width: 640px) {
+        .ve-mock-result-pace-summary {
+            padding-top: 60px;
+        }
+
+        .ve-mock-result-pace-summary__checkpoint-label {
+            min-width: 70px;
+            padding: 7px 8px;
+        }
+
+        .ve-subject-card {
+            min-width: 0;
+        }
+
+        .ve-subject-card__row {
+            align-items: flex-start;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .ve-subject-card__detail {
+            width: 100%;
+            padding-left: 0;
+            border-left: none;
+        }
     }
 
     @keyframes veSmartInsightReveal {
@@ -9923,17 +10295,23 @@
             grid-column: 1 / -1;
         }
 
-        .ve-mock-result-card__header--spread {
+        .ve-mock-result-card__header--spread,
+        .ve-mock-result-card__header--smart {
             gap: 6px;
         }
 
-        .ve-mock-result-card__header--spread .ve-mock-result-chip {
+        .ve-mock-result-card__header--spread .ve-mock-result-chip,
+        .ve-mock-result-card__header--smart .ve-mock-result-smart-trigger {
             flex-shrink: 0;
         }
 
         .ve-mock-result-insight__metric-grid,
         .ve-mock-result-insight__metric-grid--triple {
             grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .ve-subject-card {
+            flex-basis: 100%;
         }
     }
 

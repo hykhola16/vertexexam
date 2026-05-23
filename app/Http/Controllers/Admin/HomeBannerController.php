@@ -60,7 +60,7 @@ class HomeBannerController extends Controller
     protected function validatedBannerData(Request $request, ?MarketingAsset $asset = null): array
     {
         return $request->validate([
-            'title' => ['required', 'string', 'max:190'],
+            'title' => [Rule::requiredIf(! $request->boolean('image_only')), 'nullable', 'string', 'max:190'],
             'slug' => [
                 'nullable',
                 'string',
@@ -89,6 +89,7 @@ class HomeBannerController extends Controller
             'starts_at' => ['nullable', 'date'],
             'ends_at' => ['nullable', 'date', 'after_or_equal:starts_at'],
             'image' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:12288'],
+            'image_only' => ['nullable', 'boolean'],
             'remove_image' => ['nullable', 'boolean'],
             'is_active' => ['nullable', 'boolean'],
         ]);

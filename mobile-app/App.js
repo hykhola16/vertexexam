@@ -77,6 +77,17 @@ const normalizedMentorTargetSvg = mentorTargetSvg
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid meet">',
   );
 const localAppLogo = require('./assets/app-icon-20260511.png');
+let keyboardControllerModule = null;
+
+try {
+  keyboardControllerModule = require('react-native-keyboard-controller');
+} catch (error) {
+  keyboardControllerModule = null;
+}
+
+const KeyboardProvider = keyboardControllerModule?.KeyboardProvider || null;
+const KeyboardStickyView = keyboardControllerModule?.KeyboardStickyView || null;
+const hasKeyboardController = Boolean(KeyboardProvider && KeyboardStickyView);
 const localLandingMascot = require('./assets/ai_robot_mascot.webp');
 const localReferralPoster = require('./assets/referral-poster.webp');
 const MOBILE_APP_VERSION = `${bundledAppConfig?.expo?.version || ''}`.trim();
@@ -475,9 +486,17 @@ function resolveNotificationPermissionStatus(granted, canAskAgain) {
   return canAskAgain ? 'promptable' : 'denied';
 }
 
-function AppBootstrapLoadingState({ branding = defaultPlatformBranding }) {
+function AppBootstrapLoadingState({
+  branding = defaultPlatformBranding,
+  errorMessage = '',
+  apiRootUrl = '',
+  onRetry = null,
+  onLogout = null,
+  retrying = false,
+}) {
   const brandName = `${branding?.app_name || branding?.website_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
   const logoUri = resolveApiAssetUrl(branding?.app_logo_url || branding?.website_logo_url || '');
+  const hasError = `${errorMessage || ''}`.trim().length > 0;
 
   return (
     <LinearGradient
@@ -488,10 +507,35 @@ function AppBootstrapLoadingState({ branding = defaultPlatformBranding }) {
     >
       <View style={styles.bootstrapLoaderGlow} />
       <View style={styles.bootstrapLoaderContent}>
-        <Text style={styles.bootstrapLoaderTitle}>Your Personal AI Teacher is Loading</Text>
-        <ActivityIndicator size="small" color="#C4B5FD" style={styles.bootstrapLoaderSpinner} />
+        <Text style={styles.bootstrapLoaderTitle}>
+          {hasError ? 'We could not load your app data' : 'Your Personal AI Teacher is Loading'}
+        </Text>
+        {hasError ? (
+          <Text style={styles.bootstrapLoaderErrorText}>{errorMessage}</Text>
+        ) : (
+          <ActivityIndicator size="small" color="#C4B5FD" style={styles.bootstrapLoaderSpinner} />
+        )}
         <Image source={logoUri ? { uri: logoUri } : localAppLogo} style={styles.bootstrapLoaderLogo} />
         <Text style={styles.bootstrapLoaderBrand}>{brandName}</Text>
+        {hasError ? (
+          <>
+            <Text style={styles.bootstrapLoaderHint}>
+              Backend URL: {`${apiRootUrl || 'Not configured'}`.trim()}
+            </Text>
+            <View style={styles.bootstrapLoaderActions}>
+              <Pressable style={styles.bootstrapLoaderPrimaryButton} onPress={onRetry} disabled={retrying}>
+                {retrying ? (
+                  <ActivityIndicator size="small" color="#0F172A" />
+                ) : (
+                  <Text style={styles.bootstrapLoaderPrimaryButtonText}>Retry</Text>
+                )}
+              </Pressable>
+              <Pressable style={styles.bootstrapLoaderSecondaryButton} onPress={onLogout}>
+                <Text style={styles.bootstrapLoaderSecondaryButtonText}>Logout</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : null}
       </View>
     </LinearGradient>
   );
@@ -2140,6 +2184,7 @@ export default function App() {
   const authStorageHydratedRef = useRef(false);
   const bootstrapRequestRef = useRef(null);
   const [bootstrap, setBootstrap] = useState(null);
+  const [bootstrapError, setBootstrapError] = useState('');
   const [publicBranding, setPublicBranding] = useState(defaultPlatformBranding);
   const [screen, setScreen] = useState('home');
   const screenRef = useRef('home');
@@ -2530,14 +2575,16 @@ export default function App() {
 
       try {
         await refreshBootstrap(storedToken, { force: true });
-      } catch {
+      } catch (error) {
         if (!active) {
           return;
         }
 
-        await clearStoredAuthToken();
-        setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
-        setToken('');
+        if (Number(error?.status || 0) === 401) {
+          await clearStoredAuthToken();
+          setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
+          setToken('');
+        }
       }
     }
 
@@ -2764,10 +2811,18 @@ export default function App() {
   }
 
   async function fetchJson(path, options = {}, authToken = token) {
-    const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
+    const {
+      timeoutMs = 15000,
+      ...requestOptions
+    } = options || {};
+    const isFormData = typeof FormData !== 'undefined' && requestOptions?.body instanceof FormData;
     const targetUrl = buildApiUrl(path);
-    const requestMethod = `${options?.method || 'GET'}`.toUpperCase();
+    const requestMethod = `${requestOptions?.method || 'GET'}`.toUpperCase();
     let response;
+    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = abortController
+      ? setTimeout(() => abortController.abort(), Math.max(1000, Number(timeoutMs) || 15000))
+      : null;
 
     try {
       response = await fetch(targetUrl, {
@@ -2777,9 +2832,29 @@ export default function App() {
           ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
           'X-Client-Platform': 'app',
         },
-        ...options,
+        ...(abortController ? { signal: abortController.signal } : {}),
+        ...requestOptions,
       });
     } catch (error) {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+
+      if (error?.name === 'AbortError') {
+        reportMobileRuntimeIssueRef.current({
+          severity: 'error',
+          category: 'api_timeout_error',
+          action: `${requestMethod} ${path}`,
+          error_class: 'AbortError',
+          message: `API request timed out for ${path}`,
+          context: {
+            target_url: targetUrl,
+            timeout_ms: timeoutMs,
+          },
+        });
+        throw new Error(`Request timed out. Verify backend is reachable at ${API_ROOT_URL}`);
+      }
+
       reportMobileRuntimeIssueRef.current({
         severity: 'error',
         category: 'api_connection_error',
@@ -2792,6 +2867,10 @@ export default function App() {
         },
       });
       throw new Error(`API connection failed. Verify backend is reachable at ${API_ROOT_URL}`);
+    }
+
+    if (timeoutId) {
+      clearTimeout(timeoutId);
     }
 
     const responseText = await response.text().catch(() => '');
@@ -3014,10 +3093,12 @@ export default function App() {
     }
 
     setBusy(true);
+    setBootstrapError('');
     const request = (async () => {
       try {
         const data = await fetchJson('/api/student/bootstrap', {}, authToken);
         setBootstrap(data);
+        setBootstrapError('');
         if (data?.platform?.branding) {
           setPublicBranding((current) => ({
             ...current,
@@ -3027,6 +3108,7 @@ export default function App() {
         return data;
       } catch (error) {
         setMessage(error.message);
+        setBootstrapError(error.message || 'Unable to load your app data.');
         throw error;
       } finally {
         bootstrapRequestRef.current = null;
@@ -3765,6 +3847,7 @@ export default function App() {
     }
 
     setBusy(true);
+    let loginToken = '';
     try {
       const data = await fetchJson('/api/mobile/login', {
         method: 'POST',
@@ -3776,13 +3859,21 @@ export default function App() {
           password,
         }),
       }, '');
+      loginToken = `${data?.token || ''}`.trim();
       setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
-      setToken(data.token);
+      setToken(loginToken);
       setLoginAlert(null);
       setMessage('');
-      await refreshBootstrap(data.token);
     } catch (error) {
       setLoginAlert(getFriendlyLoginError(error));
+      setBusy(false);
+      return;
+    }
+
+    try {
+      await refreshBootstrap(loginToken || tokenRef.current || token, { force: true });
+    } catch {
+      // Keep the authenticated token alive so the bootstrap error state can show retry/logout actions.
     } finally {
       setBusy(false);
     }
@@ -4570,6 +4661,7 @@ export default function App() {
     closeMockAttemptShell();
     setToken('');
     setBootstrap(null);
+    setBootstrapError('');
     setScreen('home');
     setMessage(nextMessage);
   }
@@ -5331,6 +5423,7 @@ export default function App() {
   const value = {
     token,
     bootstrap,
+    bootstrapError,
     screen,
     setScreen,
     busy,
@@ -5508,9 +5601,17 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <ThemeContext.Provider value={themeValue}>
-          <AppBody {...value} />
-        </ThemeContext.Provider>
+        {hasKeyboardController ? (
+          <KeyboardProvider>
+            <ThemeContext.Provider value={themeValue}>
+              <AppBody {...value} />
+            </ThemeContext.Provider>
+          </KeyboardProvider>
+        ) : (
+          <ThemeContext.Provider value={themeValue}>
+            <AppBody {...value} />
+          </ThemeContext.Provider>
+        )}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
@@ -5519,6 +5620,7 @@ export default function App() {
 function AppBody({
   token,
   bootstrap,
+  bootstrapError,
   busy,
   setBusy,
   message,
@@ -5856,7 +5958,7 @@ function AppBody({
   const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
   const resolvedMentorSubjectCards = Array.isArray(mentorUi.subject_cards) && mentorUi.subject_cards.length ? mentorUi.subject_cards : mentorSubjectCards;
   const mentorDiscoveryCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('new coverage')) || {};
-  const mentorCoverageCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('coverage gap')) || {};
+  const mentorCoverageCard = resolvedMentorMiniCards.find((card) => isRevisionGapLabel(card?.title)) || {};
   const mentorSmartCard = resolvedMentorMiniCards.find((card) => `${card?.title || ''}`.toLowerCase().includes('smart')) || {};
   const mentorSmartMeta = mentorSmartCard?.payload?.smart_practice || {};
   const mentorHeroQuestionCount = getMentorQuestionCount(resolvedMentorHero.payload, resolvedMentorHero.meta, 0);
@@ -5866,7 +5968,7 @@ function AppBody({
   const mentorSmartWeakCount = Number(mentorSmartMeta?.weak_topic_count || mentorSmartCard?.payload?.mentor?.weak_topics?.length || resolvedMentorHero?.payload?.topic_ids?.length || 0);
   const mentorSmartQuestionCount = getMentorQuestionCount(mentorSmartCard.payload, mentorSmartCard.meta, 0);
   const mentorSmartDisplayMeta = `${mentorSmartCard?.meta || mentorSmartMeta?.display_meta || 'How it works'}`.trim() || 'How it works';
-  const mentorSmartDescription = `${mentorSmartCard?.description || mentorSmartMeta?.description || 'Focused practice on what matters most right now.'}`.trim();
+  const mentorSmartDescription = formatTopicDisplayText(`${mentorSmartCard?.description || mentorSmartMeta?.description || 'Focused practice on what matters most right now.'}`.trim());
   const mentorSmartCta = `${mentorSmartCard?.cta || mentorSmartMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice';
   const mentorCoverageQuestionCount = getMentorQuestionCount(mentorCoverageCard.payload, mentorCoverageCard.meta, 0);
   const mentorShowCoverageGapSuccess = mentorCoverageTopics.length === 0 && mentorCoverageQuestionCount === 0;
@@ -5889,7 +5991,7 @@ function AppBody({
     || recommendation.topic
     || recommendation.action_label
     || 'Next Weak Area';
-  const mentorHeroFocusText = resolvedMentorHero.focus_text || resolvedMentorHero.reason || coachWhySummary || coachSummary || 'Target your weak area with guided practice.';
+  const mentorHeroFocusText = formatTopicDisplayText(resolvedMentorHero.focus_text || resolvedMentorHero.reason || coachWhySummary || coachSummary || 'Target your weak area with guided practice.');
   const mentorHeroProgress = resolvedMentorHero.progress === null || resolvedMentorHero.progress === undefined || resolvedMentorHero.progress === ''
     ? null
     : Math.max(0, Math.min(100, Number(resolvedMentorHero.progress)));
@@ -7776,7 +7878,14 @@ function AppBody({
               </ScrollView>
             )
           ) : (
-            <AppBootstrapLoadingState branding={currentBranding} />
+            <AppBootstrapLoadingState
+              branding={currentBranding}
+              errorMessage={bootstrapError}
+              apiRootUrl={API_ROOT_URL}
+              retrying={busy}
+              onRetry={() => refreshBootstrap(tokenRef.current || token, { force: true }).catch(() => null)}
+              onLogout={() => clearAuthenticatedLocalState({ nextMessage: 'Logged out successfully.' })}
+            />
           )}
         </SafeAreaView>
       </View>
@@ -7922,98 +8031,113 @@ function AppBody({
                 }}
                 contentContainerStyle={styles.homeBannerTrack}
               >
-                {resolvedHomeBanners.map((banner) => (
-                  <Pressable
-                    key={banner.id || banner.title}
-                    style={({ pressed }) => [
-                      styles.homePremiumAiCard,
-                      homeBannerCardThemeStyle,
-                      {
-                        width: homeBannerWidth,
-                        minHeight: AI_CARD_H,
-                        height: AI_CARD_H,
-                        maxHeight: AI_CARD_H,
-                        borderRadius: 22,
-                        paddingTop: 0.8,
-                        paddingHorizontal: 14,
-                        paddingBottom: 0.8,
-                        overflow: 'hidden',
-                      },
-                      getCardPressState(pressed),
-                    ]}
-                    onPress={() => handleBannerPress(banner)}
-                  >
-                    {resolveApiAssetUrl(banner.image_url || '') ? (
-                      <>
-                        <Image
-                          source={{ uri: resolveApiAssetUrl(banner.image_url || '') }}
-                          style={styles.homeBannerImage}
-                          resizeMode="cover"
-                        />
-                        <LinearGradient
-                          colors={['rgba(15,23,42,0.76)', 'rgba(76,29,149,0.62)']}
-                          start={{ x: 0, y: 0 }}
-                          end={{ x: 1, y: 1 }}
-                          style={styles.homeBannerImageOverlay}
-                        />
-                      </>
-                    ) : null}
-                    {(() => {
-                      const heroFocusValue = banner.focus_value || banner.focus || focusLabel;
-                      const heroTrendValue = banner.trend_value || banner.trend || trendLabel;
+                {resolvedHomeBanners.map((banner) => {
+                  const bannerImageUrl = resolveApiAssetUrl(banner.image_url || '');
+                  const isImageOnlyBanner = Boolean(banner?.image_only && bannerImageUrl);
 
-                      return (
-                        <>
-                    <View style={{ alignSelf: 'flex-start', marginBottom: 6 }}>
-                      <View style={styles.mentorCompactHeroBadge}>
-                        <Ionicons name="sparkles" size={11} color="#FFFFFF" />
-                        <Text style={styles.mentorCompactHeroBadgeText}>{banner.eyebrow || freeHome.eyebrow || 'AI Recommended'}</Text>
-                      </View>
-                    </View>
-                    <View style={[styles.homePremiumAiTop, { alignItems: 'flex-start', gap: 6 }]}>
-                      <View style={styles.homePremiumAiCopy}>
-                        <Text numberOfLines={2} style={[styles.homePremiumAiTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 23 }]}>{banner.title || coachHeadline}</Text>
-                        <Text numberOfLines={2} style={[styles.homePremiumAiSubtitle, homeMutedTextColor, { fontSize: 11, lineHeight: 16, marginTop: 4 }]}>{banner.subtitle || coachSummary}</Text>
-                      </View>
-                      <View style={[styles.homePremiumTargetBox, { width: 70, height: 70, marginTop: 0 }]}>
-                        <MentorHeroArtNative size={70} containerStyle={styles.homePremiumTargetArtContainer} />
-                      </View>
-                    </View>
-
-                    <View style={[styles.homePremiumBadgeRow, { height: 30, minHeight: 30, marginTop: 'auto' }]}>
-                      <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6 }]}>
-                        <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize }]}>
-                          Focus:{' '}
-                          <Text style={[styles.homePremiumDanger, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(heroFocusValue, 'Priority')}</Text>
-                        </Text>
-                      </View>
-                      <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6, marginLeft: 'auto' }]}>
-                        <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize, textAlign: 'right' }]}>
-                          Trend:{' '}
-                          <Text style={[styles.homePremiumSuccess, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(heroTrendValue, 'Building')}</Text>
-                        </Text>
-                      </View>
-                    </View>
-
+                  return (
                     <Pressable
-                      style={({ pressed }) => [styles.homePremiumPrimaryButtonWrap, getButtonPressState(pressed)]}
+                      key={banner.id || banner.title}
+                      style={({ pressed }) => [
+                        styles.homePremiumAiCard,
+                        homeBannerCardThemeStyle,
+                        {
+                          width: homeBannerWidth,
+                          minHeight: AI_CARD_H,
+                          height: AI_CARD_H,
+                          maxHeight: AI_CARD_H,
+                          borderRadius: 22,
+                          paddingTop: isImageOnlyBanner ? 0 : 0.8,
+                          paddingHorizontal: isImageOnlyBanner ? 0 : 14,
+                          paddingBottom: isImageOnlyBanner ? 0 : 0.8,
+                          overflow: 'hidden',
+                        },
+                        getCardPressState(pressed),
+                      ]}
                       onPress={() => handleBannerPress(banner)}
                     >
-                      <LinearGradient
-                        colors={['#7C3AED', '#9333EA', '#6D28D9']}
-                        start={{ x: 0, y: 0.5 }}
-                        end={{ x: 1, y: 0.5 }}
-                        style={[styles.homePremiumPrimaryCta, { height: 40, marginTop: 0, borderRadius: 12 }]}
-                      >
-                        <Text style={[styles.homePremiumPrimaryCtaText, { fontSize: 14 }]}>{banner.cta || coachPrimaryLabel || 'Improve Now'}</Text>
-                        <Ionicons name="arrow-forward-outline" size={16} color="#FFFFFF" />
-                      </LinearGradient>
-                    </Pressable>
+                      {isImageOnlyBanner ? (
+                        <Image
+                          source={{ uri: bannerImageUrl }}
+                          style={styles.homeBannerImageOnly}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <>
+                          {bannerImageUrl ? (
+                            <>
+                              <Image
+                                source={{ uri: bannerImageUrl }}
+                                style={styles.homeBannerImage}
+                                resizeMode="cover"
+                              />
+                              <LinearGradient
+                                colors={['rgba(15,23,42,0.76)', 'rgba(76,29,149,0.62)']}
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 1 }}
+                                style={styles.homeBannerImageOverlay}
+                              />
+                            </>
+                          ) : null}
+                          {(() => {
+                            const heroFocusValue = banner.focus_value || banner.focus || focusLabel;
+                            const heroTrendValue = banner.trend_value || banner.trend || trendLabel;
+
+                            return (
+                              <>
+                                <View style={{ alignSelf: 'flex-start', marginBottom: 6 }}>
+                                  <View style={styles.mentorCompactHeroBadge}>
+                                    <Ionicons name="sparkles" size={11} color="#FFFFFF" />
+                                    <Text style={styles.mentorCompactHeroBadgeText}>{banner.eyebrow || freeHome.eyebrow || 'AI Recommended'}</Text>
+                                  </View>
+                                </View>
+                                <View style={[styles.homePremiumAiTop, { alignItems: 'flex-start', gap: 6 }]}>
+                                  <View style={styles.homePremiumAiCopy}>
+                                    <Text numberOfLines={2} style={[styles.homePremiumAiTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 23 }]}>{banner.title || coachHeadline}</Text>
+                                    <Text numberOfLines={2} style={[styles.homePremiumAiSubtitle, homeMutedTextColor, { fontSize: 11, lineHeight: 16, marginTop: 4 }]}>{banner.subtitle || coachSummary}</Text>
+                                  </View>
+                                  <View style={[styles.homePremiumTargetBox, { width: 70, height: 70, marginTop: 0 }]}>
+                                    <MentorHeroArtNative size={70} containerStyle={styles.homePremiumTargetArtContainer} />
+                                  </View>
+                                </View>
+
+                                <View style={[styles.homePremiumBadgeRow, { height: 30, minHeight: 30, marginTop: 'auto' }]}>
+                                  <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6 }]}>
+                                    <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize }]}>
+                                      Focus:{' '}
+                                      <Text style={[styles.homePremiumDanger, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(heroFocusValue, 'Priority')}</Text>
+                                    </Text>
+                                  </View>
+                                  <View style={[styles.homePremiumBadge, { backgroundColor: palette.panelSoft, height: 30, minHeight: 30, borderRadius: 10, paddingVertical: 0, paddingHorizontal: 6, marginLeft: 'auto' }]}>
+                                    <Text style={[styles.homePremiumBadgeText, homeStrongTextColor, { fontSize: homeBannerBadgeFontSize, textAlign: 'right' }]}>
+                                      Trend:{' '}
+                                      <Text style={[styles.homePremiumSuccess, { fontSize: homeBannerBadgeFontSize }]}>{getHomeBadgeValue(heroTrendValue, 'Building')}</Text>
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                <Pressable
+                                  style={({ pressed }) => [styles.homePremiumPrimaryButtonWrap, getButtonPressState(pressed)]}
+                                  onPress={() => handleBannerPress(banner)}
+                                >
+                                  <LinearGradient
+                                    colors={['#7C3AED', '#9333EA', '#6D28D9']}
+                                    start={{ x: 0, y: 0.5 }}
+                                    end={{ x: 1, y: 0.5 }}
+                                    style={[styles.homePremiumPrimaryCta, { height: 40, marginTop: 0, borderRadius: 12 }]}
+                                  >
+                                    <Text style={[styles.homePremiumPrimaryCtaText, { fontSize: 14 }]}>{banner.cta || coachPrimaryLabel || 'Improve Now'}</Text>
+                                    <Ionicons name="arrow-forward-outline" size={16} color="#FFFFFF" />
+                                  </LinearGradient>
+                                </Pressable>
+                              </>
+                            );
+                          })()}
                         </>
-                      );
-                    })()}
-                  </Pressable>
-                ))}
+                      )}
+                    </Pressable>
+                  );
+                })}
               </ScrollView>
 
               <View style={[styles.homePremiumDots, { height: DOTS_H, marginTop: 1, marginBottom: 0 }]}>
@@ -9056,6 +9180,8 @@ function AppBody({
         onClearAll={handleClearNotifications}
       />
 
+      </SafeAreaView>
+
       <ViniChatModalNative
         visible={viniVisible}
         palette={palette}
@@ -9069,7 +9195,6 @@ function AppBody({
         onSend={sendViniMessage}
         sending={viniSending}
       />
-      </SafeAreaView>
     </View>
   );
 }
@@ -10279,25 +10404,38 @@ function CommunityScreen({
 function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coinsBalance = 0, messages, draft, onDraftChange, onClose, onSend, sending }) {
   const insets = useSafeAreaInsets();
   const [inputHeight, setInputHeight] = useState(48);
+  const [composerHeight, setComposerHeight] = useState(88);
   const scrollRef = useRef(null);
   const normalizedCoinsBalance = Math.max(0, Number(coinsBalance || 0));
   const signalPulse = useRef(new Animated.Value(0)).current;
+  const composerBottomInset = Math.max(insets.bottom, 10);
+  const ComposerDockComponent = hasKeyboardController ? KeyboardStickyView : KeyboardAvoidingView;
+  const composerDockProps = hasKeyboardController
+    ? { offset: { closed: 0, opened: 0 }, style: styles.viniComposerSticky }
+    : {
+      behavior: Platform.OS === 'ios' ? 'padding' : 'height',
+      keyboardVerticalOffset: 0,
+      style: styles.viniComposerSticky,
+    };
 
   useEffect(() => {
-    if (visible) {
-      return;
+    if (!visible) {
+      setInputHeight(48);
+      setComposerHeight(88);
     }
-
-    setInputHeight(48);
   }, [visible]);
 
   useEffect(() => {
+    if (!visible) {
+      return undefined;
+    }
+
     const timeout = setTimeout(() => {
       scrollRef.current?.scrollToEnd({ animated: true });
     }, 30);
 
     return () => clearTimeout(timeout);
-  }, [messages]);
+  }, [messages, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -10310,6 +10448,19 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
 
     return () => clearTimeout(timeout);
   }, [inputHeight, visible]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !visible) {
+      return undefined;
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose?.();
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [onClose, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -10367,125 +10518,127 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
     ],
   };
 
+  if (!visible) {
+    return null;
+  }
+
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <SafeAreaView edges={['top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(2,6,23,0.72)' }]}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
-          style={styles.viniSheetWrap}
+    <View pointerEvents="box-none" style={styles.viniSheetPortal}>
+      <View pointerEvents="none" style={styles.viniSheetBackdrop} />
+      <View pointerEvents="box-none" style={styles.viniSheetLayer}>
+        <SafeAreaView
+          edges={['top']}
+          style={[
+            styles.viniSheetSurface,
+            {
+              backgroundColor: palette.panel,
+              borderColor: palette.borderStrong,
+            },
+          ]}
         >
-          <View
-            style={[
-              styles.viniSheet,
-              Platform.OS === 'android' ? styles.viniSheetAndroid : null,
-              {
-                backgroundColor: palette.panel,
-                borderColor: palette.borderStrong,
-                paddingTop: 0,
-              },
-            ]}
-          >
-            <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
+          <View style={[styles.viniHeader, { borderBottomColor: palette.borderStrong }]}>
+            <LinearGradient
+              colors={['#4c1d95', '#6d28d9', '#8b5cf6']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.viniBrandPill}
+            >
+              <View style={styles.viniBrandIconWrap}>
+                <Ionicons name="sparkles" size={16} color="#F7FFFB" />
+              </View>
               <LinearGradient
-                colors={['#4c1d95', '#6d28d9', '#8b5cf6']}
+                colors={['rgba(255,255,255,0.06)', 'rgba(255,255,255,0.0)']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
-                style={styles.viniBrandPill}
-              >
-                <View style={styles.viniBrandIconWrap}>
-                  <Ionicons name="sparkles" size={16} color="#F7FFFB" />
-                </View>
-                <LinearGradient
-                  colors={['rgba(255,255,255,0.06)', 'rgba(255,255,255,0.0)']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.viniBrandSheen}
-                />
-                <View style={styles.viniBrandTextWrap}>
-                  <Text style={styles.viniBrandEyebrow}>VINI AI</Text>
-                  <Text style={styles.viniBrandTitle}>Exam Mentor</Text>
-                </View>
-              </LinearGradient>
-
-              <View style={styles.viniSignalWrap}>
-                <Animated.View style={[styles.viniSignalWave, styles.viniSignalWavePrimary, signalWavePrimaryStyle]} />
-                <Animated.View style={[styles.viniSignalWave, styles.viniSignalWaveSecondary, signalWaveSecondaryStyle]} />
-                <View style={styles.viniSignalCore}>
-                  <View style={styles.viniSignalDot} />
-                </View>
+                style={styles.viniBrandSheen}
+              />
+              <View style={styles.viniBrandTextWrap}>
+                <Text style={styles.viniBrandEyebrow}>VINI AI</Text>
+                <Text style={styles.viniBrandTitle}>Exam Mentor</Text>
               </View>
+            </LinearGradient>
 
-              <View style={styles.viniHeaderActions}>
-                <View style={[styles.viniCoinPill, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-                  <View style={styles.viniCoinIcon}>
-                    <View style={styles.viniCoinIconInner} />
-                  </View>
-                  <Text style={[styles.viniCoinText, { color: palette.textStrong }]}>{normalizedCoinsBalance}</Text>
-                </View>
-                <Pressable style={[styles.iconButton, themeStyles.iconButton, styles.viniHeaderClose]} onPress={onClose}>
-                  <Ionicons name="close-outline" size={20} color={palette.textStrong} />
-                </Pressable>
+            <View style={styles.viniSignalWrap}>
+              <Animated.View style={[styles.viniSignalWave, styles.viniSignalWavePrimary, signalWavePrimaryStyle]} />
+              <Animated.View style={[styles.viniSignalWave, styles.viniSignalWaveSecondary, signalWaveSecondaryStyle]} />
+              <View style={styles.viniSignalCore}>
+                <View style={styles.viniSignalDot} />
               </View>
             </View>
 
-            <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 2 }}>
-              <Text style={{ color: palette.textSoft, fontSize: 11.5, lineHeight: 16 }}>
-                AI-generated guidance. Verify important facts. Exam results are not guaranteed.
-              </Text>
+            <View style={styles.viniHeaderActions}>
+              <View style={[styles.viniCoinPill, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                <View style={styles.viniCoinIcon}>
+                  <View style={styles.viniCoinIconInner} />
+                </View>
+                <Text style={[styles.viniCoinText, { color: palette.textStrong }]}>{normalizedCoinsBalance}</Text>
+              </View>
+              <Pressable style={[styles.iconButton, themeStyles.iconButton, styles.viniHeaderClose]} onPress={onClose}>
+                <Ionicons name="close-outline" size={20} color={palette.textStrong} />
+              </Pressable>
             </View>
+          </View>
 
-            <View style={styles.viniMessagesContainer}>
-              <ScrollView
-                ref={scrollRef}
-                style={styles.viniMessages}
-                contentContainerStyle={styles.viniMessagesContent}
-                showsVerticalScrollIndicator={false}
-                keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-                keyboardShouldPersistTaps="handled"
-                onContentSizeChange={() => {
-                  scrollRef.current?.scrollToEnd({ animated: true });
-                }}
-              >
-                {!messages.length ? (
-                  <View style={[styles.viniIntroCard, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-                    <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>Poocho jo bhi exam, topic, mock mistake, formula, ya current affairs se related ho.</Text>
-                    {!!coachPrompt && <Text style={[styles.viniIntroSubtext, { color: palette.textSoft }]}>{coachPrompt}</Text>}
+          <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 2 }}>
+            <Text style={{ color: palette.textSoft, fontSize: 11.5, lineHeight: 16 }}>
+              AI-generated guidance. Verify important facts. Exam results are not guaranteed.
+            </Text>
+          </View>
+
+          <View style={styles.viniSheetBody}>
+            <ScrollView
+              ref={scrollRef}
+              style={styles.viniMessages}
+              contentContainerStyle={[styles.viniMessagesContent, { paddingBottom: composerHeight + composerBottomInset + 16 }]}
+              showsVerticalScrollIndicator={false}
+              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={() => {
+                scrollRef.current?.scrollToEnd({ animated: true });
+              }}
+            >
+              {!messages.length ? (
+                <View style={[styles.viniIntroCard, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                  <Text style={[styles.viniIntroText, { color: palette.textStrong }]}>Poocho jo bhi exam, topic, mock mistake, formula, ya current affairs se related ho.</Text>
+                  {!!coachPrompt && <Text style={[styles.viniIntroSubtext, { color: palette.textSoft }]}>{coachPrompt}</Text>}
+                </View>
+              ) : null}
+
+              {messages.map((item) => (
+                <View key={item.id} style={[styles.viniBubbleRow, item.role === 'user' ? styles.viniBubbleRowUser : styles.viniBubbleRowAssistant]}>
+                  <View style={[
+                    styles.viniBubble,
+                    item.role === 'user'
+                      ? [styles.viniBubbleUser, { backgroundColor: palette.accent }]
+                      : [styles.viniBubbleAssistant, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }],
+                  ]}>
+                    <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
                   </View>
-                ) : null}
+                </View>
+              ))}
 
-                {messages.map((item) => (
-                  <View key={item.id} style={[styles.viniBubbleRow, item.role === 'user' ? styles.viniBubbleRowUser : styles.viniBubbleRowAssistant]}>
-                    <View style={[
-                      styles.viniBubble,
-                      item.role === 'user'
-                        ? [styles.viniBubbleUser, { backgroundColor: palette.accent }]
-                        : [styles.viniBubbleAssistant, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }],
-                    ]}>
-                      <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
-                    </View>
+              {sending ? (
+                <View style={[styles.viniBubbleRow, styles.viniBubbleRowAssistant]}>
+                  <View style={[styles.viniBubble, styles.viniThinkingBubble, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                    <ActivityIndicator color={palette.accent} size="small" />
+                    <Text style={[styles.viniThinkingText, { color: palette.textSoft }]}>Vini is Thinking...</Text>
                   </View>
-                ))}
+                </View>
+              ) : null}
+            </ScrollView>
 
-                {sending ? (
-                  <View style={[styles.viniBubbleRow, styles.viniBubbleRowAssistant]}>
-                    <View style={[styles.viniBubble, styles.viniThinkingBubble, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-                      <ActivityIndicator color={palette.accent} size="small" />
-                      <Text style={[styles.viniThinkingText, { color: palette.textSoft }]}>Vini is Thinking...</Text>
-                    </View>
-                  </View>
-                ) : null}
-              </ScrollView>
-            </View>
-
-            <View style={styles.viniComposerDock}>
+            <ComposerDockComponent {...composerDockProps}>
               <View
+                onLayout={(event) => {
+                  const nextHeight = Math.max(72, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
+                  setComposerHeight((current) => current === nextHeight ? current : nextHeight);
+                }}
                 style={[
                   styles.viniComposer,
                   {
                     backgroundColor: palette.panel,
                     borderTopColor: palette.borderStrong,
-                    paddingBottom: Math.max(insets.bottom, 10),
+                    paddingBottom: composerBottomInset,
                   },
                 ]}
               >
@@ -10526,11 +10679,11 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                   <Ionicons name="send-outline" size={18} color="#ffffff" />
                 </Pressable>
               </View>
-            </View>
+            </ComposerDockComponent>
           </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+        </SafeAreaView>
+      </View>
+    </View>
   );
 }
 
@@ -10607,17 +10760,44 @@ function resolveApiAssetUrl(path) {
     return '';
   }
 
-  if (/^(https?:|file:|content:|data:)/i.test(value)) {
+  const trimmed = String(API_ROOT_URL || '').trim();
+  const hasHttpApiRoot = trimmed && /^https?:\/\//i.test(trimmed);
+
+  if (/^https?:/i.test(value)) {
+    if (!hasHttpApiRoot) {
+      return value;
+    }
+
+    try {
+      const incomingUrl = new URL(value);
+      const apiRootUrl = new URL(trimmed);
+
+      if (
+        incomingUrl.origin !== apiRootUrl.origin
+        && (
+          incomingUrl.pathname.startsWith('/vertexexamai/')
+          || incomingUrl.pathname.startsWith('/storage/')
+        )
+      ) {
+        return `${apiRootUrl.origin}${incomingUrl.pathname}${incomingUrl.search}${incomingUrl.hash}`;
+      }
+    } catch {
+      return value;
+    }
+
     return value;
   }
 
-  const trimmed = String(API_ROOT_URL || '').trim();
-  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+  if (/^(file:|content:|data:)/i.test(value)) {
+    return value;
+  }
+
+  if (!hasHttpApiRoot) {
     return value;
   }
 
   try {
-    return new URL(value, trimmed).toString();
+    return new URL(value, trimmed.endsWith('/') ? trimmed : `${trimmed}/`).toString();
   } catch {
     return value;
   }
@@ -12448,9 +12628,9 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
       : 'trending-up-outline';
   const improvementMeta = detail?.improvement_payload?.smart_practice || {};
   const improvementTitle = improvementMeta?.variant ? 'Smart Practice Set' : 'Full Improvement';
-  const improvementDesc = detail.fullMeta || improvementMeta?.display_meta || 'Focused practice on what matters most right now.';
+  const improvementDesc = formatTopicDisplayText(detail.fullMeta || improvementMeta?.display_meta || 'Focused practice on what matters most right now.');
   const improvementMetaLine = improvementMeta?.lane_breakdown_label || 'Why this?';
-  const improvementNote = improvementMeta?.description || 'Mix of weak and forgotten topics';
+  const improvementNote = formatTopicDisplayText(improvementMeta?.description || 'Mix of weak and forgotten topics');
   const improvementCta = improvementMeta?.cta || 'Start Practice';
   const subjectHeroCards = buildSubjectMentorHeroCardsNative(detail);
   const subjectResumeHeroIndex = findResumeHeroCardIndexNative(subjectHeroCards);
@@ -12604,7 +12784,6 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
                   </View>
                 </View>
 
-                <Text numberOfLines={2} style={[styles.mentorCompactHeroDescription, { color: palette.textSoft }]}>{subjectHero.description}</Text>
               </View>
 
               <View style={styles.mentorCompactHeroFooter}>
@@ -12648,7 +12827,6 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
         <View style={styles.mentorDetailActionHeader}>
           <View>
             <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>New Coverage</Text>
-            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{detail.discovery_label || 'New or lightly covered topics'}</Text>
           </View>
           <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
             <Ionicons name="sparkles-outline" size={18} color={palette.accent} />
@@ -12658,7 +12836,6 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>{detail.discovery_meta || 'Start new or lightly covered topics'}</Text>
         </View>
-        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>{detail.discoverySystem || 'Start with the topics you have not covered enough yet.'}</Text>
         <Pressable
           disabled={busy || !detail.discovery_payload}
           style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, (!detail.discovery_payload || busy) && { opacity: 0.45 }, getButtonPressState(pressed)]}
@@ -12671,8 +12848,7 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
       <View style={[styles.mentorDetailActionCard, themeStyles.mentorDetailActionCard, styles.mentorDetailActionCardCoverage]}>
         <View style={styles.mentorDetailActionHeader}>
           <View>
-            <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>Coverage Gap</Text>
-            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{detail.coverage_label || 'Mixed forgotten topics'}</Text>
+            <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>Revision Gaps</Text>
           </View>
           <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
             <Ionicons name="alert-circle-outline" size={18} color={palette.accent} />
@@ -12682,13 +12858,12 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>{detail.coverage_meta || 'Why this?'}</Text>
         </View>
-        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>{detail.coverageSystem}</Text>
         <Pressable
           disabled={busy || !detail.coverage_payload}
           style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonCoverage, themeStyles.mentorDetailActionButtonCoverage, (!detail.coverage_payload || busy) && { opacity: 0.45 }, getButtonPressState(pressed)]}
           onPress={() => detail.coverage_payload && onStart(detail.coverage_payload)}
         >
-          <Text style={styles.mentorDetailActionButtonText}>Review Gaps</Text>
+          <Text style={styles.mentorDetailActionButtonText}>Revision Gaps</Text>
         </Pressable>
       </View>
 
@@ -12696,7 +12871,6 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
         <View style={styles.mentorDetailActionHeader}>
           <View>
             <Text style={[styles.mentorDetailActionTitle, themeStyles.mentorDetailActionTitle]}>{improvementTitle}</Text>
-            <Text style={[styles.mentorDetailActionDesc, themeStyles.mentorDetailActionDesc]}>{improvementDesc}</Text>
           </View>
           <View style={[styles.mentorDetailActionIcon, themeStyles.mentorDetailActionIcon]}>
             <Ionicons name="trending-up-outline" size={18} color={palette.accent} />
@@ -12706,7 +12880,6 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>Suggested by AI</Text>
           <Text style={[styles.mentorDetailActionMetaText, themeStyles.mentorDetailActionMetaText]}>{improvementMetaLine}</Text>
         </View>
-        <Text style={[styles.mentorDetailActionNote, themeStyles.mentorDetailActionNote]}>{improvementNote}</Text>
         <Pressable
           disabled={busy}
           style={({ pressed }) => [styles.mentorDetailActionButton, styles.mentorDetailActionButtonImprovement, themeStyles.mentorDetailActionButtonImprovement, getButtonPressState(pressed)]}
@@ -14026,10 +14199,36 @@ function buildMentorDisplaySubjectCards(cards = []) {
   return [...ordered, ...remaining];
 }
 
+function isRevisionGapLabel(text = '') {
+  const normalized = `${text || ''}`.trim().toLowerCase();
+  return normalized.includes('coverage gap') || normalized.includes('review gaps') || normalized.includes('revision gaps');
+}
+
+function formatRevisionGapLabel(text = '', fallback = 'Revision Gaps') {
+  const raw = `${text || ''}`.trim();
+
+  if (!raw) {
+    return fallback;
+  }
+
+  return raw
+    .replace(/coverage gap/gi, 'Revision Gaps')
+    .replace(/review gaps/gi, 'Revision Gaps');
+}
+
+function formatTopicDisplayText(text = '') {
+  return `${text || ''}`
+    .replace(/Master Topics/g, 'Topics')
+    .replace(/master topics/g, 'topics')
+    .replace(/Master Topic/g, 'Topic')
+    .replace(/master topic/g, 'topic')
+    .replace(/master-topic/g, 'topic');
+}
+
 function buildSubjectMentorHeroConfigNative(detail = {}) {
   const improvementMeta = detail?.improvement_payload?.smart_practice || {};
   const subjectName = `${detail?.title || 'Recommended Practice'}`.trim() || 'Recommended Practice';
-  const focusTopic = `${detail?.hero_payload?.mentor?.master_topic_name || detail?.topic_name || ''}`.trim();
+  const focusTopic = formatTopicDisplayText(`${detail?.hero_payload?.mentor?.master_topic_name || detail?.topic_name || ''}`.trim());
   const readiness = Math.max(0, Math.min(Number(detail?.readiness || 0), 100));
   const heroQuestionCount = getMentorQuestionCount(detail?.hero_payload, detail?.heroMeta, 0);
   const improvementQuestionCount = getMentorQuestionCount(detail?.improvement_payload, detail?.fullMeta || improvementMeta?.display_meta, 0);
@@ -14043,7 +14242,7 @@ function buildSubjectMentorHeroConfigNative(detail = {}) {
       title: subjectName,
       subtitle: focusTopic || 'Weak topic focus',
       tag: 'Weak topic focus',
-      questionLabel: heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : `${detail?.heroMeta || ''}`.trim(),
+      questionLabel: heroQuestionCount > 0 ? `${heroQuestionCount} Questions` : formatTopicDisplayText(`${detail?.heroMeta || ''}`.trim()),
       description: `This is the strongest next practice step inside ${subjectName} right now.`,
       cta: 'Start Practice',
     } : null,
@@ -14053,29 +14252,29 @@ function buildSubjectMentorHeroConfigNative(detail = {}) {
       title: subjectName,
       subtitle: improvementMeta?.variant ? 'Smart Practice Set' : 'Improvement mix',
       tag: 'Improvement mix',
-      questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : `${detail?.fullMeta || improvementMeta?.display_meta || ''}`.trim(),
-      description: `${improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.'}`.trim(),
+      questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : formatTopicDisplayText(`${detail?.fullMeta || improvementMeta?.display_meta || ''}`.trim()),
+      description: formatTopicDisplayText(`${improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.'}`.trim()),
       cta: `${improvementMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice',
     } : null,
     detail?.discovery_payload ? {
       key: 'new_coverage',
       payload: detail.discovery_payload,
       title: subjectName,
-      subtitle: `${detail?.discovery_label || 'New coverage'}`.trim(),
+      subtitle: formatTopicDisplayText(`${detail?.discovery_label || 'New coverage'}`.trim()),
       tag: 'New coverage',
-      questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : `${detail?.discovery_meta || ''}`.trim(),
-      description: `${detail?.discoverySystem || 'Start with the topics you have not covered enough yet.'}`.trim(),
+      questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : formatTopicDisplayText(`${detail?.discovery_meta || ''}`.trim()),
+      description: formatTopicDisplayText(`${detail?.discoverySystem || 'Start with the topics you have not covered enough yet.'}`.trim()),
       cta: 'Start New Topics',
     } : null,
     detail?.coverage_payload ? {
       key: 'coverage_gap',
       payload: detail.coverage_payload,
       title: subjectName,
-      subtitle: `${detail?.coverage_label || 'Coverage gap'}`.trim(),
-      tag: 'Coverage gap',
-      questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : `${detail?.coverage_meta || ''}`.trim(),
-      description: `${detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.'}`.trim(),
-      cta: 'Review Gaps',
+      subtitle: formatRevisionGapLabel(detail?.coverage_label, 'Revision Gaps'),
+      tag: 'Revision Gaps',
+      questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : formatTopicDisplayText(`${detail?.coverage_meta || ''}`.trim()),
+      description: formatTopicDisplayText(`${detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.'}`.trim()),
+      cta: 'Revision Gaps',
     } : null,
   ].filter(Boolean);
 
@@ -14095,8 +14294,8 @@ function buildSubjectMentorHeroConfigNative(detail = {}) {
     title: selected.title,
     subtitle: selected.subtitle,
     tag: selected.tag,
-    questionLabel: `${selected.questionLabel || ''}`.trim(),
-    description: selected.description,
+    questionLabel: formatTopicDisplayText(`${selected.questionLabel || ''}`.trim()),
+    description: formatTopicDisplayText(selected.description),
     progressValue: readiness,
     progressDisplay: `${readiness}%`,
     progressCaption: [detail?.trendLabel, detail?.studyTime].filter(Boolean).join(' • ') || 'Keep improving in this subject',
@@ -14116,10 +14315,10 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
       eyebrow: 'AI Recommended',
       subject: resolvedSubjectName,
       subject_name: resolvedSubjectName,
-      topic: `${detail?.topic_name || 'Focused practice'}`.trim(),
-      topic_name: `${detail?.topic_name || 'Focused practice'}`.trim(),
+      topic: formatTopicDisplayText(`${detail?.topic_name || 'Focused practice'}`.trim()),
+      topic_name: formatTopicDisplayText(`${detail?.topic_name || 'Focused practice'}`.trim()),
       tag: 'Next Best Step',
-      meta: `${detail?.heroMeta || 'Not enough data yet'}`.trim(),
+      meta: formatTopicDisplayText(`${detail?.heroMeta || 'Not enough data yet'}`.trim()),
       progress: detail?.hero_progress ?? detail?.readiness ?? 0,
       progress_display: `${detail?.hero_progress_display || `${Math.max(0, Math.min(100, Number(detail?.hero_progress ?? detail?.readiness ?? 0)))}%`}`.trim(),
       progress_caption: `${detail?.hero_progress_caption || 'Not enough data'}`.trim(),
@@ -14128,7 +14327,7 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
     }];
 
   return rawCards.map((card, index) => {
-    const cardTopic = `${card?.payload?.mentor?.master_topic_name || card?.topic || card?.topic_name || detail?.topic_name || 'Focused practice'}`.trim();
+    const cardTopic = formatTopicDisplayText(`${card?.payload?.mentor?.master_topic_name || card?.topic || card?.topic_name || detail?.topic_name || 'Focused practice'}`.trim());
     const cardSubject = `${card?.subject || card?.subject_name || card?.title || resolvedSubjectName}`.trim() || resolvedSubjectName;
     const cardQuestionCount = getMentorQuestionCount(card?.payload, card?.meta, 0);
     const cardProgress = Math.max(0, Math.min(100, Number(card?.progress ?? detail?.hero_progress ?? detail?.readiness ?? 0)));
@@ -14138,12 +14337,12 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
       eyebrow: `${card?.eyebrow || (index === 0 ? 'AI Recommended' : 'Next Weak Area')}`.trim(),
       title: cardSubject,
       subtitle: cardTopic,
-      tag: `${card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area'}`.trim(),
+      tag: formatTopicDisplayText(`${card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area'}`.trim()),
       questionLabel: cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : '',
-      description: `${card?.reason || 'Target your weak area with guided practice.'}`.trim(),
+      description: formatTopicDisplayText(`${card?.reason || 'Target your weak area with guided practice.'}`.trim()),
       progressValue: cardProgress,
       progressDisplay: `${card?.progress_display || `${cardProgress}%`}`.trim(),
-      progressCaption: `${card?.progress_caption || 'Start your recovery'}`.trim(),
+      progressCaption: formatTopicDisplayText(`${card?.progress_caption || 'Start your recovery'}`.trim()),
       progressState: `${card?.progress_state || card?.state || 'identified'}`.trim(),
       cta: `${card?.progress_state || card?.state || ''}`.trim() === 'in_progress_session' ? 'Resume Practice' : 'Start Practice',
       payload: card?.payload || null,
@@ -14199,8 +14398,8 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
       id: 'coverage_gap',
       eyebrow: 'Gap Review',
       title: subjectName,
-      subtitle: `${detail?.coverage_label || 'Coverage gap'}`.trim(),
-      tag: 'Coverage gap',
+      subtitle: formatRevisionGapLabel(detail?.coverage_label, 'Revision Gaps'),
+      tag: 'Revision Gaps',
       questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : `${detail?.coverage_meta || ''}`.trim(),
       description: `${detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.'}`.trim(),
       progressValue: primary.progressValue,
@@ -14208,7 +14407,7 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
       progressCaption: primary.progressCaption,
       trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
       studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
-      cta: 'Review Gaps',
+      cta: 'Revision Gaps',
       payload: detail.coverage_payload,
     } : null,
   ].filter(Boolean);
@@ -14445,7 +14644,7 @@ function MentorScreenNative({
               const cardTag = card?.payload?.mentor?.master_topic_name || cardTopic || card?.tag || 'Next Weak Area';
               const cardQuestionCount = getMentorQuestionCount(card?.payload, card?.meta, heroQuestionCount || 0);
               const cardQuestionLabel = cardQuestionCount > 0 ? `${cardQuestionCount} Questions` : '-- Questions';
-              const cardFocusText = card?.reason || heroFocusText || 'Target your weak area with guided practice.';
+              const cardFocusText = formatTopicDisplayText(card?.reason || heroFocusText || 'Target your weak area with guided practice.');
               const cardProgressValue = card?.progress === null || card?.progress === undefined || card?.progress === ''
                 ? 0
                 : Math.max(0, Math.min(100, Number(card.progress)));
@@ -14570,12 +14769,12 @@ function MentorScreenNative({
           <MentorRecommendationCardNative
             tone="orange"
             eyebrow="Suggested by AI"
-            title="Review Gaps"
+            title="Revision Gaps"
             topics={coverageTopics}
             questionCount={coverageQuestionCount}
             secondaryCount={coverageTopics.length}
             secondaryLabel="Gaps"
-            cta={showCoverageGapSuccess ? 'All Clear' : 'Review Gaps'}
+            cta={showCoverageGapSuccess ? 'All Clear' : 'Revision Gaps'}
             onPress={() => onStart(coveragePayload)}
             disabled={busy || !coveragePayload || showCoverageGapSuccess}
             emptyTitle={showCoverageGapSuccess ? 'No gaps found 🎉' : null}
@@ -15533,9 +15732,20 @@ function buildMockResultSummaryNative(attempt) {
   const smartInsights = (analysisUi.smart_insights || []).map((section, sectionIndex) => ({
     key: section.key ?? `smart-${sectionIndex + 1}`,
     title: section.title ?? 'Smart Insight',
+    variant: section.variant ?? null,
+    subtitle: section.subtitle ?? '',
+    badge_text: section.badge_text ?? '',
+    summary: section.summary && typeof section.summary === 'object' ? section.summary : {},
+    total_duration_seconds: Number(section.total_duration_seconds || 0),
     items: Array.isArray(section.items) ? section.items : [],
     lines: (section.lines || []).filter((line) => `${line || ''}`.trim().length > 0),
-  })).filter((section) => section.lines.length > 0);
+  })).filter((section) => {
+    if (section.key === 'pace_timeline' && section.variant === 'single_summary') {
+      return section.items.length > 0;
+    }
+
+    return section.lines.length > 0;
+  });
   const cutoffAvailable = Boolean(cutoff.available);
   const cutoffMin = cutoff.range_min ?? cutoff.cutoff ?? null;
   const cutoffMax = cutoff.range_max ?? cutoff.cutoff ?? null;
@@ -15655,6 +15865,54 @@ function formatOrdinalRankLabel(rank) {
   }
 }
 
+function getPaceTimelineAnchor(positionPercent) {
+  if (positionPercent <= 10) {
+    return 'start';
+  }
+
+  if (positionPercent >= 90) {
+    return 'end';
+  }
+
+  return 'center';
+}
+
+function buildPaceTimelineAxisLabel(seconds) {
+  const safeSeconds = Math.max(0, Number(seconds) || 0);
+  const minutes = safeSeconds > 0 ? Math.ceil(safeSeconds / 60) : 0;
+
+  return `${minutes} min`;
+}
+
+function formatSubjectStandingMinutes(seconds) {
+  const safeSeconds = Math.max(0, Number(seconds) || 0);
+  const minutes = safeSeconds > 0 ? Math.ceil(safeSeconds / 60) : 0;
+
+  return `${minutes} min`;
+}
+
+function getSubjectStandingBadge(subjectName) {
+  const normalized = `${subjectName || ''}`.trim().toLowerCase();
+  const presets = {
+    english: { label: 'ABC', backgroundColor: '#F3E8FF', color: '#7C3AED' },
+    'general awareness': { label: 'GA', backgroundColor: '#DBEAFE', color: '#2563EB' },
+    'general science': { label: 'GS', backgroundColor: '#CFFAFE', color: '#0891B2' },
+    'haryana gk': { label: 'HG', backgroundColor: '#FFEDD5', color: '#EA580C' },
+    hindi: { label: 'अ', backgroundColor: '#FCE7F3', color: '#DB2777' },
+    'logical reasoning': { label: 'LR', backgroundColor: '#F3E8FF', color: '#9333EA' },
+    mathematics: { label: 'M', backgroundColor: '#DCFCE7', color: '#16A34A' },
+  };
+
+  if (presets[normalized]) {
+    return presets[normalized];
+  }
+
+  const words = `${subjectName || 'Subject'}`.split(/\s+/).filter(Boolean);
+  const label = words.slice(0, 2).map((word) => word[0]).join('').toUpperCase() || 'S';
+
+  return { label, backgroundColor: '#E2E8F0', color: '#334155' };
+}
+
 function formatSmartInsightSections(smartInsights) {
   return (Array.isArray(smartInsights) ? smartInsights : []).map((section) => {
     const items = Array.isArray(section?.items) ? section.items : [];
@@ -15663,30 +15921,93 @@ function formatSmartInsightSections(smartInsights) {
 
     switch (section?.key) {
       case 'pace_timeline':
-        entries = items.map((item, index) => ({
-          key: `${section.key}-${item?.checkpoint || index}`,
-          type: 'pace',
-          label: item?.label || `Checkpoint ${index + 1}`,
-          status: `${item?.status || 'on time'}`,
-          statusTone: getSmartInsightStatusTone(item?.status),
-          primaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Pending' : 'Covered',
-          primaryValue: `${clampNumber(item?.actual_pending_questions ?? item?.actual_questions ?? 0, 0)}`,
-          primaryMeta: `Ideal ${clampNumber(item?.expected_pending_questions ?? item?.expected_questions ?? 0, 0)}`,
-          secondaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Time left' : 'Time used',
-          secondaryValue: formatSmartInsightDuration(item?.actual_time_seconds || 0),
-          secondaryMeta: `Expected ${formatSmartInsightDuration(item?.expected_time_seconds || 0)}`,
-        }));
+        if (section?.variant === 'single_summary') {
+          const totalDurationSeconds = Math.max(1, Number(section?.total_duration_seconds || 105 * 60));
+          const checkpoints = items.map((item, index) => {
+            const checkpointSeconds = Math.max(0, Number(item?.checkpoint_seconds || 0));
+            const positionPercent = Math.max(0, Math.min(100, (checkpointSeconds / totalDurationSeconds) * 100));
+
+            return {
+              key: `${section.key}-${item?.checkpoint || index}`,
+              label: item?.label || `Checkpoint ${index + 1}`,
+              checkpointSeconds,
+              completedLabel: `${clampNumber(item?.actual_questions ?? 0, 0)}Q completed`,
+              positionPercent,
+              anchor: getPaceTimelineAnchor(positionPercent),
+            };
+          });
+          const finalCheckpointSeconds = checkpoints.length > 0
+            ? checkpoints[checkpoints.length - 1].checkpointSeconds
+            : 0;
+                    entries = [{
+                        key: `${section.key}-summary`,
+                        type: 'pace_summary',
+                        checkpoints,
+                        progressPercent: Math.max(0, Math.min(100, (finalCheckpointSeconds / totalDurationSeconds) * 100)),
+                        axisLabels: [
+                            {
+                                key: `${section.key}-axis-start`,
+                                label: '0 min',
+                                positionPercent: 0,
+                                anchor: 'start',
+                            },
+                            {
+                                key: `${section.key}-axis-end`,
+                                label: buildPaceTimelineAxisLabel(totalDurationSeconds),
+                                positionPercent: 100,
+                                anchor: 'end',
+                            },
+                        ],
+                    }];
+                } else {
+          entries = items.map((item, index) => ({
+            key: `${section.key}-${item?.checkpoint || index}`,
+            type: 'pace',
+            label: item?.label || `Checkpoint ${index + 1}`,
+            status: `${item?.status || 'on time'}`,
+            statusTone: getSmartInsightStatusTone(item?.status),
+            primaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Pending' : 'Covered',
+            primaryValue: `${clampNumber(item?.actual_pending_questions ?? item?.actual_questions ?? 0, 0)}`,
+            primaryMeta: `Ideal ${clampNumber(item?.expected_pending_questions ?? item?.expected_questions ?? 0, 0)}`,
+            secondaryLabel: item?.checkpoint === 'last_10_min_remaining' ? 'Time left' : 'Time used',
+            secondaryValue: formatSmartInsightDuration(item?.actual_time_seconds || 0),
+            secondaryMeta: `Expected ${formatSmartInsightDuration(item?.expected_time_seconds || 0)}`,
+          }));
+        }
         break;
       case 'subject_percentiles':
-        entries = items.map((item, index) => ({
-          key: `${section.key}-${item?.subject_id || index}`,
-          type: 'subject',
-          subjectName: item?.subject_name || 'Subject',
-          displayText: item?.display_mode === 'percentile'
-            ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
-            : `Currently ${formatOrdinalRankLabel(item?.rank || 0)}`,
-          supportText: `${clampNumber(item?.cohort_size || 0, 0)} attempts in same mock`,
-        }));
+        if (section?.variant === 'trial_showcase') {
+          const rows = items.map((item, index) => ({
+            key: `${section.key}-${item?.subject_id || index}`,
+            subjectName: item?.subject_name || 'Subject',
+            correctMarks: Number(item?.correct_marks || 0),
+            totalMarks: Number(item?.total_marks || 0),
+            marksTone: Number(item?.total_marks || 0) > 0 && (Number(item?.correct_marks || 0) / Number(item?.total_marks || 0)) >= 0.5 ? 'success' : 'danger',
+            timeLabel: formatSubjectStandingMinutes(item?.time_spent_seconds || 0),
+            standingLabel: item?.display_mode === 'percentile'
+              ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
+              : formatOrdinalRankLabel(item?.rank || 0),
+            standingSubLabel: item?.display_mode === 'percentile'
+              ? `${clampNumber(item?.cohort_size || 0, 0)} attempts`
+              : `${clampNumber(item?.rank || 0, 0)} / ${clampNumber(item?.cohort_size || 0, 0)}`,
+            badge: getSubjectStandingBadge(item?.subject_name || 'Subject'),
+          }));
+          entries = [{
+            key: `${section.key}-summary`,
+            type: 'subject_standing_summary',
+            rows,
+          }];
+        } else {
+          entries = items.map((item, index) => ({
+            key: `${section.key}-${item?.subject_id || index}`,
+            type: 'subject',
+            subjectName: item?.subject_name || 'Subject',
+            displayText: item?.display_mode === 'percentile'
+              ? `Top ${clampNumber(item?.top_percent || 0, 1)}%`
+              : `Currently ${formatOrdinalRankLabel(item?.rank || 0)}`,
+            supportText: `${clampNumber(item?.cohort_size || 0, 0)} attempts in same mock`,
+          }));
+        }
         break;
       case 'marked_questions':
         entries = items.map((item, index) => ({
@@ -15727,6 +16048,8 @@ function formatSmartInsightSections(smartInsights) {
     return {
       key: section?.key || 'smart',
       title: section?.title || 'Smart Insight',
+      variant: section?.variant || null,
+      badgeText: section?.badge_text || '',
       entries: entries.filter((entry) => {
         if (entry.type === 'hard') {
           return entry.questionLabels.length > 0;
@@ -16657,6 +16980,59 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
       );
     }
 
+    if (entry.type === 'pace_summary') {
+      const getCheckpointLabelStyle = (anchor) => {
+        if (anchor === 'center') {
+          return { left: -39 };
+        }
+
+        if (anchor === 'end') {
+          return { left: -78 };
+        }
+
+        return { left: 0 };
+      };
+
+      return (
+        <View key={entry.key} style={{ paddingTop: 54, paddingBottom: 24 }}>
+          <View style={{ position: 'relative', height: 12, borderRadius: 999 }}>
+            <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 999, backgroundColor: '#D1D5DB' }} />
+            <View style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: `${entry.progressPercent || 0}%`, borderRadius: 999, backgroundColor: '#16A34A' }} />
+            {(entry.checkpoints || []).map((checkpoint) => (
+              <View
+                key={checkpoint.key}
+                style={{ position: 'absolute', top: 6, left: `${checkpoint.positionPercent || 0}%` }}
+              >
+                <View style={[{ position: 'absolute', bottom: 24, minWidth: 76, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 12, borderWidth: 1, borderColor: '#DCFCE7', backgroundColor: '#F0FDF4' }, getCheckpointLabelStyle(checkpoint.anchor)]}>
+                  <Text style={{ color: '#111827', fontSize: 11, fontWeight: '900', lineHeight: 13 }}>{checkpoint.label}</Text>
+                  <Text style={{ marginTop: 3, color: '#16A34A', fontSize: 10, fontWeight: '800', lineHeight: 12 }}>{checkpoint.completedLabel}</Text>
+                </View>
+                <View style={{ position: 'absolute', left: 0, bottom: 7, width: 1, height: 18, backgroundColor: 'rgba(22,163,74,0.28)' }} />
+                <View style={{ position: 'absolute', left: -6, top: -6, width: 12, height: 12, borderRadius: 999, borderWidth: 2, borderColor: '#16A34A', backgroundColor: '#FFFFFF' }} />
+              </View>
+            ))}
+          </View>
+          <View style={{ position: 'relative', height: 18, marginTop: 12 }}>
+            {(entry.axisLabels || []).map((axisLabel) => (
+              <Text
+                key={axisLabel.key}
+                style={[
+                  { position: 'absolute', top: 0, left: `${axisLabel.positionPercent || 0}%`, color: runnerSecondaryText, fontSize: 10, fontWeight: '700', lineHeight: 12 },
+                  axisLabel.anchor === 'center'
+                    ? { transform: [{ translateX: -18 }] }
+                    : axisLabel.anchor === 'end'
+                      ? { transform: [{ translateX: -36 }] }
+                      : null,
+                ]}
+              >
+                {axisLabel.label}
+              </Text>
+            ))}
+          </View>
+        </View>
+      );
+    }
+
     if (entry.type === 'subject') {
       return (
           <View key={entry.key} style={[sharedCardStyle, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
@@ -16666,6 +17042,53 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
           </View>
           <View style={{ minHeight: 22, paddingHorizontal: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface, borderWidth: 1, borderColor: runnerAccentBorder }}>
             <Text style={{ fontSize: 10, fontWeight: '800', color: runnerAccentText }}>{entry.displayText}</Text>
+          </View>
+        </View>
+      );
+    }
+
+    if (entry.type === 'subject_standing_summary') {
+      return (
+        <View key={entry.key} style={{ gap: 10 }}>
+          <View style={{ gap: 10 }}>
+            {entry.rows.map((row) => (
+              <View
+                key={row.key}
+                style={{
+                  borderRadius: 18,
+                  padding: 14,
+                  backgroundColor: runnerCardBackground,
+                  borderWidth: 1,
+                  borderColor: runnerCardBorder,
+                  shadowColor: '#0F172A',
+                  shadowOpacity: 0.06,
+                  shadowRadius: 16,
+                  shadowOffset: { width: 0, height: 8 },
+                  elevation: 2,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                  <View style={{ flex: 1.8, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: row.badge.backgroundColor }}>
+                      <Text style={{ fontSize: 14, fontWeight: '900', color: row.badge.color }}>{row.badge.label}</Text>
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={2} style={{ fontSize: 13, fontWeight: '900', color: runnerPrimaryText }}>{row.subjectName}</Text>
+                      <Text style={{ marginTop: 5, fontSize: 11, fontWeight: '800', color: row.marksTone === 'success' ? '#16A34A' : '#DC2626' }}>{row.correctMarks} / {row.totalMarks}</Text>
+                    </View>
+                  </View>
+                  <View style={{ flex: 0.72, minWidth: 0, paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: runnerCardBorder }}>
+                    <Text style={{ fontSize: 9, color: runnerSecondaryText }}>Time Taken</Text>
+                    <Text style={{ marginTop: 4, fontSize: 12, fontWeight: '800', color: runnerPrimaryText }}>{row.timeLabel}</Text>
+                  </View>
+                  <View style={{ flex: 0.78, minWidth: 0, paddingLeft: 14, borderLeftWidth: 1, borderLeftColor: runnerCardBorder }}>
+                    <Text style={{ fontSize: 9, color: runnerSecondaryText }}>Standing</Text>
+                    <Text style={{ marginTop: 4, fontSize: 12, fontWeight: '800', color: '#2563EB' }}>{row.standingLabel}</Text>
+                    <Text style={{ marginTop: 3, fontSize: 9, color: '#2563EB' }}>{row.standingSubLabel}</Text>
+                  </View>
+                </View>
+              </View>
+            ))}
           </View>
         </View>
       );
@@ -17097,14 +17520,16 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                             </View>
                           </View>
 
+                          {totalSmartInsightEntries > 0 ? (
                           <View style={{ borderRadius: 18, padding: 10, backgroundColor: runnerCardBackground, borderWidth: 1, borderColor: runnerCardBorder }}>
-                            <View style={{ height: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                            <View style={{ minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                                 <Ionicons name="sparkles-outline" size={15} color={runnerVioletText} />
                                 <Text style={{ fontSize: 15, fontWeight: '800', color: runnerPrimaryText }}>Smart Insights</Text>
                               </View>
-                              <Pressable style={({ pressed }) => [{ height: 22, paddingHorizontal: 8, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerAccentSurface, borderWidth: 1, borderColor: runnerAccentBorder, opacity: totalSmartInsightEntries > 0 ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={totalSmartInsightEntries <= 0} onPress={toggleSmartInsights}>
-                                <Text style={{ fontSize: 11.5, fontWeight: '700', color: runnerAccentText }}>{smartInsightsOpen ? 'Hide' : 'Smart Insights'}</Text>
+                              <Pressable style={({ pressed }) => [{ minHeight: 32, paddingHorizontal: 12, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#C4B5FD', opacity: totalSmartInsightEntries > 0 ? 1 : 0.5 }, getButtonPressState(pressed)]} disabled={totalSmartInsightEntries <= 0} onPress={toggleSmartInsights}>
+                                <Text style={{ fontSize: 11, fontWeight: '800', color: '#6D28D9' }}>{smartInsightsOpen ? 'Hide Insights' : 'Get Insights'}</Text>
+                                <Ionicons name="arrow-forward" size={12} color="#6D28D9" />
                               </Pressable>
                             </View>
                             {smartInsightsOpen ? (
@@ -17115,7 +17540,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                                 {(() => {
                                   let revealCursor = 0;
 
-                                  return smartInsightSections.map((section) => {
+                                          return smartInsightSections.map((section) => {
                                     const start = revealCursor;
                                     const end = start + section.entries.length;
                                     revealCursor = end;
@@ -17126,10 +17551,14 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                                     }
 
                                     return (
-                                      <View key={section.key} style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 9, backgroundColor: runnerVioletSurface, borderWidth: 1, borderColor: runnerVioletBorder, gap: 8 }}>
+                                      <View key={section.key} style={{ borderRadius: 14, paddingHorizontal: 10, paddingVertical: 9, backgroundColor: section.variant === 'trial_showcase' ? runnerCardBackground : runnerVioletSurface, borderWidth: 1, borderColor: section.variant === 'trial_showcase' ? runnerCardBorder : runnerVioletBorder, gap: 8 }}>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                                           <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '800', color: runnerPrimaryText }}>{section.title}</Text>
-                                          <Text style={{ fontSize: 10, fontWeight: '700', color: runnerVioletText }}>{visibleCount}/{section.entries.length} ready</Text>
+                                          {section.variant === 'trial_showcase' ? (
+                                            <Text style={{ fontSize: 10, fontWeight: '700', color: runnerVioletText }}>{section.badgeText || ''}</Text>
+                                          ) : section.variant === 'single_summary' ? null : (
+                                            <Text style={{ fontSize: 10, fontWeight: '700', color: runnerVioletText }}>{visibleCount}/{section.entries.length} ready</Text>
+                                          )}
                                         </View>
                                         <View style={{ gap: 8 }}>
                                           {section.entries.slice(0, visibleCount).map((entry) => renderSmartInsightEntry(entry))}
@@ -17139,12 +17568,9 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                                   });
                                 })()}
                               </View>
-                            ) : (
-                              <View style={{ minHeight: 30, marginTop: 8, borderRadius: 12, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: runnerMutedSurface, borderWidth: 1, borderColor: runnerMutedBorder }}>
-                                <Text style={{ fontSize: 11.5, color: runnerSecondaryText }}>Tap Smart Insights to build your attempt analysis.</Text>
-                              </View>
-                            )}
+                            ) : null}
                           </View>
+                          ) : null}
                         </>
                       ) : showWeakStrongOnlyLayout ? (
                         <>
@@ -21524,6 +21950,53 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     textAlign: 'center',
   },
+  bootstrapLoaderErrorText: {
+    marginTop: 18,
+    color: 'rgba(255,255,255,0.86)',
+    fontSize: 14,
+    lineHeight: 22,
+    textAlign: 'center',
+  },
+  bootstrapLoaderHint: {
+    marginTop: 18,
+    color: 'rgba(196,181,253,0.92)',
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  bootstrapLoaderActions: {
+    width: '100%',
+    marginTop: 22,
+    gap: 12,
+  },
+  bootstrapLoaderPrimaryButton: {
+    minHeight: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#DDD6FE',
+    paddingHorizontal: 18,
+  },
+  bootstrapLoaderPrimaryButtonText: {
+    color: '#0F172A',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  bootstrapLoaderSecondaryButton: {
+    minHeight: 46,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    paddingHorizontal: 18,
+  },
+  bootstrapLoaderSecondaryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   header: {
     marginHorizontal: 16,
     marginTop: 12,
@@ -21849,6 +22322,9 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   homeBannerImage: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  homeBannerImageOnly: {
     ...StyleSheet.absoluteFillObject,
   },
   homeBannerImageOverlay: {
@@ -24064,6 +24540,33 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'flex-end',
   },
+  viniSheetPortal: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 180,
+    justifyContent: 'flex-start',
+  },
+  viniSheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(2,6,23,0.72)',
+  },
+  viniSheetLayer: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'flex-start',
+  },
+  viniSheetSurface: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  viniSheetBody: {
+    flex: 1,
+    minHeight: 0,
+    position: 'relative',
+  },
   viniSheetWrap: {
     flex: 1,
     width: '100%',
@@ -24317,6 +24820,12 @@ const styles = StyleSheet.create({
   },
   viniComposerDock: {
     width: '100%',
+  },
+  viniComposerSticky: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   viniInput: {
     flex: 1,
