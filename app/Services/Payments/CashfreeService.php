@@ -35,7 +35,7 @@ class CashfreeService
             throw new RuntimeException('Cashfree is not fully configured yet.');
         }
 
-        $phone = $this->normalizePhone($user->phone);
+        $phone = $this->normalizePhone($user->phone, $user->phone_country_code);
         if (! $phone) {
             throw new RuntimeException('Student phone number missing hai. Payment start karne se pehle profile me valid phone number save karein.');
         }
@@ -124,15 +124,20 @@ class CashfreeService
         return config('services.cashfree.environment') === 'live';
     }
 
-    protected function normalizePhone(?string $phone): ?string
+    protected function normalizePhone(?string $phone, ?string $countryCode = null): ?string
     {
         $digits = preg_replace('/\D+/', '', (string) $phone);
+        $countryDigits = preg_replace('/\D+/', '', (string) $countryCode);
 
         if (! $digits) {
             return null;
         }
 
         if (strlen($digits) > 10 && str_starts_with($digits, '91')) {
+            $digits = substr($digits, -10);
+        }
+
+        if ($countryDigits === '91' && strlen($digits) > 10) {
             $digits = substr($digits, -10);
         }
 

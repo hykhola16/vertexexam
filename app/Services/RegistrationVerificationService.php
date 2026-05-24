@@ -111,7 +111,7 @@ class RegistrationVerificationService
         return $this->payload($verification->fresh());
     }
 
-    public function verify(RegistrationVerification $verification, string $otp): User
+    public function verify(RegistrationVerification $verification, string $otp, ?string $partnerReferralCode = null): User
     {
         $this->ensurePending($verification);
 
@@ -136,7 +136,7 @@ class RegistrationVerificationService
         }
 
         try {
-            return DB::transaction(function () use ($verification) {
+            return DB::transaction(function () use ($verification, $partnerReferralCode) {
                 $this->ensureVerificationDestinationsRemainAvailable($verification);
 
                 $user = User::create([
@@ -148,7 +148,7 @@ class RegistrationVerificationService
                         $this->selectedTaxonomyExamId($verification) ?? $verification->selected_exam_id,
                         'users'
                     ),
-                    'referred_by_code' => $verification->referral_code,
+                    'referred_by_code' => $partnerReferralCode ? null : $verification->referral_code,
                     'password' => $verification->password_hash,
                 ]);
 

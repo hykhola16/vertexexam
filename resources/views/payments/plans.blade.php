@@ -9,7 +9,6 @@
             [
                 'slug' => 'premium-30-day-pack',
                 'title' => 'Monthly',
-                'price' => '99',
                 'period' => '/month',
                 'badge' => null,
                 'cta' => 'Continue Monthly',
@@ -18,7 +17,6 @@
             [
                 'slug' => 'premium-90-day-pack',
                 'title' => '3 Months',
-                'price' => '269',
                 'period' => '/3 months',
                 'badge' => 'Best Value',
                 'cta' => 'Continue 3 Months',
@@ -27,7 +25,6 @@
             [
                 'slug' => 'premium-1-year-pack',
                 'title' => 'Yearly',
-                'price' => '999',
                 'period' => '/year',
                 'badge' => 'Max Saving',
                 'cta' => 'Continue Yearly',
@@ -109,6 +106,35 @@
             </div>
         </div>
 
+        @if (!empty($partnerPricingState['active']))
+            <div class="billing-status-card">
+                <div class="billing-status-card__content">
+                    <div>
+                        <p class="billing-status-card__eyebrow">{{ ($partnerPricingState['source'] ?? '') === 'partner_referral' ? 'Partner Attribution Active' : 'Referral Pricing Active' }}</p>
+                        <h3 class="billing-status-card__title">
+                            @if (($partnerPricingState['source'] ?? '') === 'partner_referral')
+                                Referral code {{ $partnerPricingState['referral_code'] }}
+                            @else
+                                Student referral discount applied
+                            @endif
+                        </h3>
+                        <p class="billing-status-card__subtitle billing-status-card__subtitle--wide">
+                            @if (($partnerPricingState['source'] ?? '') === 'partner_referral')
+                                Your account is linked to an approved partner referral.
+                                @if (!empty($partnerPricingState['expires_at']) && ($partnerPricingState['state'] ?? '') === 'trial_window')
+                                    Eligibility window valid till {{ $partnerPricingState['expires_at'] }}.
+                                @else
+                                    Lifetime referral attribution is active on this account.
+                                @endif
+                            @else
+                                Your student referral discount is active on the monthly website plan.
+                            @endif
+                        </p>
+                    </div>
+                </div>
+            </div>
+        @endif
+
         @unless ($cashfreeEnabled)
             <div class="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-[12px] font-semibold text-rose-700">
                 Cashfree abhi fully configured nahi hai. Admin ko payment settings complete karni hongi.
@@ -145,15 +171,22 @@
                                     ->filter(fn ($feature) => filled($feature))
                                     ->take(2)
                                     ->values();
+                                $pricing = (array) ($plan->partner_pricing ?? []);
+                                $displayAmount = number_format((float) ($pricing['final_amount'] ?? ($plan->discount_price ?? $plan->price)), 0);
+                                $baseAmount = (float) ($pricing['base_amount'] ?? ($plan->discount_price ?? $plan->price));
+                                $showBaseAmount = $baseAmount > (float) ($pricing['final_amount'] ?? $baseAmount);
                             @endphp
                             <article class="billing-plan-card {{ $isRecommended || $isSelected ? 'is-featured' : '' }}">
                                 <div class="billing-plan-card__top">
                                     <div>
                                         <h3 class="billing-plan-card__title">{{ $card['title'] }}</h3>
                                         <div class="billing-plan-card__price-row">
-                                            <span class="billing-plan-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $card['price'] }}</span>
+                                            <span class="billing-plan-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $displayAmount }}</span>
                                             <span class="billing-plan-card__period">{{ $card['period'] }}</span>
                                         </div>
+                                        @if ($showBaseAmount)
+                                            <p class="billing-plan-features__line" style="margin-top:8px;">Was &#8377;{{ number_format($baseAmount, 0) }} • {{ $pricing['label'] ?? 'Special price applied' }}</p>
+                                        @endif
                                     </div>
                                     @if ($card['badge'])
                                         <span class="billing-card-badge {{ $card['badge'] === 'Best Value' ? 'is-violet' : 'is-mint' }}">

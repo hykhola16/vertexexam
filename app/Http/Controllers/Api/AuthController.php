@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\RegistrationVerification;
 use App\Models\User;
+use App\Services\PartnerAttributionService;
 use App\Services\Auth\StudentSingleSessionService;
 use App\Services\PasswordResetVerificationService;
 use App\Services\RegistrationVerificationService;
@@ -87,6 +88,7 @@ class AuthController extends Controller
         Request $request,
         RegistrationVerificationService $registrationVerificationService,
         StudentSingleSessionService $studentSingleSessionService,
+        PartnerAttributionService $partnerAttributionService,
     ): JsonResponse
     {
         $data = $request->validate([
@@ -94,10 +96,16 @@ class AuthController extends Controller
             'otp' => ['required', 'digits:6'],
         ]);
 
+        $partnerReferralCode = $partnerAttributionService->currentPartnerCode($request);
         $user = $registrationVerificationService->verify(
             $registrationVerificationService->fromToken($data['verification_token']),
             $data['otp'],
+            $partnerReferralCode,
         );
+        $partnerAttributionService->attachRegisteredUser($user, $partnerReferralCode, [
+            'ip_address' => $request->ip(),
+            'user_agent' => (string) $request->userAgent(),
+        ]);
 
         $token = $studentSingleSessionService->issueMobileToken($user)->plainTextToken;
 

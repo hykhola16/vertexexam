@@ -8,9 +8,12 @@ use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
 use App\Models\Subscription;
 use App\Services\ExamCatalogBridgeService;
+use App\Services\PartnerClawbackService;
+use App\Services\PartnerCommissionService;
 use App\Services\ReferralRewardService;
 use App\Support\PlanType;
 use Carbon\Carbon;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -26,11 +29,22 @@ class UpgradePurchaseService
         protected CoinWalletService $coinWalletService,
         protected ReferralRewardService $referralRewardService,
         protected ExamCatalogBridgeService $examCatalogBridge,
+        protected PartnerClawbackService $partnerClawbackService,
+        protected PartnerCommissionService $partnerCommissionService,
     ) {
     }
 
     public function createOrderForPlan($user, PricingPlan $plan, array $context = []): PaymentOrder
     {
+        $effectiveAmount = (float) ($context['effective_amount'] ?? ($plan->discount_price ?? $plan->price));
+        $meta = array_filter(array_merge([
+            'purchase_name' => $plan->name,
+            'purchase_category' => 'subscription',
+            'return_url' => $context['return_url'] ?? null,
+            'checkout_entry' => $context['checkout_context'] ?? 'website',
+            'billing_cycle' => $plan->billing_cycle,
+        ], Arr::except($context, ['return_url', 'checkout_context', 'effective_amount'])), fn ($value) => $value !== null && $value !== '');
+
         return $this->createPendingOrder($user->id, [
             'pricing_plan_id' => $plan->id,
             'purchase_type' => 'subscription',
@@ -38,15 +52,9 @@ class UpgradePurchaseService
             'order_id' => 'VTXCF_'.$user->id.'_'.Str::upper(Str::random(12)),
             'status' => 'created',
             'currency' => 'INR',
-            'amount' => (float) ($plan->discount_price ?? $plan->price),
+            'amount' => $effectiveAmount,
             'expires_at' => now()->addMinutes(30),
-            'meta' => [
-                'purchase_name' => $plan->name,
-                'purchase_category' => 'subscription',
-                'return_url' => $context['return_url'] ?? null,
-                'checkout_entry' => $context['checkout_context'] ?? 'website',
-                'billing_cycle' => $plan->billing_cycle,
-            ],
+            'meta' => $meta,
             'checkout_context' => $context['checkout_context'] ?? 'website',
         ]);
     }
@@ -110,6 +118,7 @@ class UpgradePurchaseService
                 'payment_message' => (string) ($query['txStatus'] ?? 'Paid via Cashfree'),
                 'paid_at' => now(),
             ]),
+            'REFUNDED' => $this->markStatus($paymentOrder, 'cancelled'),
             'EXPIRED' => $this->markStatus($paymentOrder, 'expired'),
             'TERMINATED', 'TERMINATION_REQUESTED' => $this->markStatus($paymentOrder, 'cancelled'),
             default => $this->markStatus($paymentOrder, 'pending'),
@@ -136,6 +145,7 @@ class UpgradePurchaseService
                 'payment_message' => (string) data_get($payload, 'data.payment.payment_message', 'Paid via Cashfree'),
                 'paid_at' => $paymentTime ? Carbon::parse($paymentTime) : now(),
             ]),
+            'REFUNDED' => $this->markStatus($paymentOrder, 'cancelled'),
             'FAILED' => $this->markStatus($paymentOrder, 'payment_failed'),
             'USER_DROPPED' => $this->markStatus($paymentOrder, 'user_dropped'),
             default => $this->markStatus($paymentOrder, 'pending'),
@@ -178,6 +188,8 @@ class UpgradePurchaseService
 
     public function markStatus(PaymentOrder $paymentOrder, string $status): PaymentOrder
     {
+        $wasPaid = $paymentOrder->status === 'paid';
+
         $paymentOrder->forceFill([
             'status' => $status,
         ])->save();
@@ -189,6 +201,14 @@ class UpgradePurchaseService
         };
 
         $this->syncTransactionRecord($paymentOrder, $transactionStatus);
+
+        if ($wasPaid && in_array($status, ['payment_failed', 'cancelled', 'expired'], true)) {
+            $this->partnerClawbackService->reverseWebsiteOrder(
+                $paymentOrder,
+                'cashfree_status_'.$status,
+                ['payment_order_status' => $status]
+            );
+        }
 
         return $paymentOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']);
     }
@@ -260,6 +280,18 @@ class UpgradePurchaseService
         }
 
         $this->referralRewardService->markPremiumConversion($user->id, $paymentOrder->id);
+
+        $paymentTransaction = PaymentTransaction::query()
+            ->where('payment_order_id', $paymentOrder->id)
+            ->first();
+
+        if ($paymentTransaction) {
+            $this->partnerCommissionService->handleWebsitePremiumPurchase(
+                $user,
+                $paymentTransaction,
+                $startsAt
+            );
+        }
     }
 
     protected function activateCoinAccess(PaymentOrder $paymentOrder): void

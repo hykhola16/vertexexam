@@ -10,6 +10,7 @@ use App\Services\Payments\CashfreeService;
 use App\Services\Payments\CoinWalletService;
 use App\Services\Payments\UpgradeCatalogService;
 use App\Services\Payments\UpgradePurchaseService;
+use App\Services\PartnerPricingService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -20,9 +21,18 @@ use Throwable;
 
 class BillingController extends Controller
 {
-    public function index(Request $request, UpgradeCatalogService $catalogService, CoinWalletService $coinWalletService): View
+    public function index(
+        Request $request,
+        UpgradeCatalogService $catalogService,
+        CoinWalletService $coinWalletService,
+        PartnerPricingService $partnerPricingService,
+    ): View
     {
-        $plans = $catalogService->subscriptionPlans();
+        $user = $request->user();
+        $partnerPricingState = $partnerPricingService->pricingStateForUser($user);
+        $plans = $catalogService->subscriptionPlans()->map(
+            fn (PricingPlan $plan) => $plan->setAttribute('partner_pricing', $partnerPricingService->websitePriceForPlan($plan, $partnerPricingState))
+        );
         $androidSafeMode = $this->isAndroidSafeMode($request);
 
         return view('payments.plans', [
@@ -31,9 +41,10 @@ class BillingController extends Controller
             'selectedPlanId' => (int) $request->integer('plan'),
             'selectedCoinPackId' => (int) $request->integer('coins'),
             'cashfreeEnabled' => app(CashfreeService::class)->configured(),
-            'currentUser' => $request->user()->loadMissing('aiCoinBalance'),
-            'coinBalance' => $coinWalletService->balanceFor($request->user()),
+            'currentUser' => $user->loadMissing('aiCoinBalance'),
+            'coinBalance' => $coinWalletService->balanceFor($user),
             'androidSafeMode' => $androidSafeMode,
+            'partnerPricingState' => $partnerPricingState,
         ]);
     }
 
@@ -49,7 +60,12 @@ class BillingController extends Controller
         ]);
     }
 
-    public function createCashfreeOrder(Request $request, CashfreeService $cashfreeService, UpgradePurchaseService $purchaseService): RedirectResponse
+    public function createCashfreeOrder(
+        Request $request,
+        CashfreeService $cashfreeService,
+        UpgradePurchaseService $purchaseService,
+        PartnerPricingService $partnerPricingService,
+    ): RedirectResponse
     {
         if ($this->isAndroidSafeMode($request)) {
             return back()->withErrors([
@@ -72,6 +88,12 @@ class BillingController extends Controller
             'checkout_context' => (string) session('upgrade.source', 'website'),
             'return_url' => session('upgrade.return_url'),
         ];
+        $partnerPricingState = $partnerPricingService->pricingStateForUser($request->user());
+        if (($partnerPricingState['source'] ?? null) === 'partner_referral') {
+            $context['partner_referral_code'] = $partnerPricingState['referral_code'];
+            $context['partner_id'] = $partnerPricingState['partner_id'];
+            $context['partner_pricing_state'] = $partnerPricingState['state'];
+        }
 
         if (filled($data['ai_coin_pack_id'] ?? null)) {
             $pack = AiCoinPack::query()
@@ -101,7 +123,8 @@ class BillingController extends Controller
                 ]);
             }
 
-            $amount = (float) ($plan->discount_price ?? $plan->price);
+            $pricing = $partnerPricingService->websitePriceForPlan($plan, $partnerPricingState);
+            $amount = (float) ($pricing['final_amount'] ?? ($plan->discount_price ?? $plan->price));
             if ($amount <= 0) {
                 return back()->withErrors([
                     'pricing_plan_id' => 'Selected plan ka amount valid nahi hai.',
@@ -109,7 +132,20 @@ class BillingController extends Controller
             }
 
             $paymentOrder = $purchaseService->reusablePendingOrder($request->user()->id, 'subscription', $plan->id);
+            if ($paymentOrder && (
+                round((float) $paymentOrder->amount, 2) !== round($amount, 2)
+                || (string) data_get($paymentOrder->meta, 'pricing_rule') !== (string) ($pricing['rule'] ?? '')
+                || (string) data_get($paymentOrder->meta, 'partner_referral_code') !== (string) ($pricing['referral_code'] ?? '')
+            )) {
+                $paymentOrder = null;
+            }
             if (! $paymentOrder || ! filled($paymentOrder->payment_session_id)) {
+                $context['effective_amount'] = $amount;
+                $context['pricing_rule'] = $pricing['rule'] ?? 'catalog_price';
+                $context['pricing_label'] = $pricing['label'] ?? 'Featured plan price';
+                $context['pricing_source'] = $pricing['source'] ?? 'default_discount';
+                $context['pricing_base_amount'] = $pricing['base_amount'] ?? ($plan->discount_price ?? $plan->price);
+                $context['pricing_savings_amount'] = $pricing['savings_amount'] ?? 0;
                 $paymentOrder = $purchaseService->createOrderForPlan($request->user(), $plan, $context);
             }
         }

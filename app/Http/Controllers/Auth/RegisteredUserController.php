@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\RegistrationVerification;
 use App\Models\User;
+use App\Services\PartnerAttributionService;
 use App\Services\RegistrationVerificationService;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
@@ -86,14 +87,19 @@ class RegisteredUserController extends Controller
         ]);
     }
 
-    public function verify(Request $request, string $token, RegistrationVerificationService $registrationVerificationService): RedirectResponse
+    public function verify(Request $request, string $token, RegistrationVerificationService $registrationVerificationService, PartnerAttributionService $partnerAttributionService): RedirectResponse
     {
         $data = $request->validate([
             'otp' => ['required', 'digits:6'],
         ]);
 
         $verification = $registrationVerificationService->fromToken($token);
-        $user = $registrationVerificationService->verify($verification, $data['otp']);
+        $partnerReferralCode = $partnerAttributionService->currentPartnerCode($request);
+        $user = $registrationVerificationService->verify($verification, $data['otp'], $partnerReferralCode);
+        $partnerAttributionService->attachRegisteredUser($user, $partnerReferralCode, [
+            'ip_address' => $request->ip(),
+            'user_agent' => (string) $request->userAgent(),
+        ]);
 
         event(new Registered($user));
         Auth::login($user);

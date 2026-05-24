@@ -11,6 +11,8 @@ use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Services\PlanService;
+use App\Services\PartnerClawbackService;
+use App\Services\PartnerCommissionService;
 use App\Services\ReferralRewardService;
 use App\Support\PlanType;
 use Carbon\Carbon;
@@ -31,6 +33,8 @@ class GooglePlayBillingService
         protected CoinWalletService $coinWalletService,
         protected ReferralRewardService $referralRewardService,
         protected PlanService $planService,
+        protected PartnerClawbackService $partnerClawbackService,
+        protected PartnerCommissionService $partnerCommissionService,
     ) {
     }
 
@@ -283,6 +287,8 @@ class GooglePlayBillingService
         $status = $this->deriveSubscriptionStatus($legacyPurchase, $v2Purchase, $expiryAt);
         $shouldGrant = $expiryAt && $expiryAt->isFuture() && ! in_array($status, ['pending', 'expired', 'suspended'], true);
         $purchasedAt = $this->resolveSubscriptionPurchasedAt($legacyPurchase, $v2Purchase);
+        $legacyCancelReason = $legacyPurchase->getCancelReason();
+        $refundSignal = $this->isGooglePlayRefundSignal($legacyPurchase, $status);
 
         $transaction = DB::transaction(function () use (
             $user,
@@ -347,6 +353,8 @@ class GooglePlayBillingService
                 'meta' => array_filter([
                     'latest_order_id' => $resolvedOrderId ?: null,
                     'subscription_state' => $v2Purchase->getSubscriptionState() ?: null,
+                    'legacy_cancel_reason' => $legacyCancelReason,
+                    'refund_signal' => $refundSignal,
                     'client_order_id' => $providedOrderId !== '' ? $providedOrderId : null,
                     'client_order_id_mismatch' => $clientOrderIdMismatch ?: null,
                 ], fn ($value) => $value !== null && $value !== ''),
@@ -367,6 +375,18 @@ class GooglePlayBillingService
                 acknowledgedAt: $acknowledged ? now() : null,
                 consumedAt: null,
             );
+
+            if (! $shouldGrant && $refundSignal) {
+                $this->partnerClawbackService->reverseGooglePlaySubscription(
+                    $transaction,
+                    'google_play_refund_signal',
+                    [
+                        'subscription_state' => $v2Purchase->getSubscriptionState(),
+                        'legacy_cancel_reason' => $legacyCancelReason,
+                        'status' => $status,
+                    ]
+                );
+            }
 
             return [
                 'transaction' => $transaction->fresh(),
@@ -644,6 +664,12 @@ class GooglePlayBillingService
             ])->save();
 
             $this->referralRewardService->markPremiumConversion($user->id);
+            $this->partnerCommissionService->handleGooglePlayPremiumPurchase(
+                $user,
+                $transaction,
+                (float) ($plan->discount_price ?? $plan->price ?? 0),
+                $subscription->starts_at
+            );
 
             return;
         }
@@ -968,5 +994,16 @@ class GooglePlayBillingService
         ];
 
         return implode('|', $fallback);
+    }
+
+    protected function isGooglePlayRefundSignal(SubscriptionPurchase $legacyPurchase, string $status): bool
+    {
+        $cancelReason = $legacyPurchase->getCancelReason();
+
+        if (! in_array($status, ['cancelled', 'expired', 'suspended'], true)) {
+            return false;
+        }
+
+        return in_array((int) $cancelReason, [1, 3], true);
     }
 }

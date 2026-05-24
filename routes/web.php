@@ -19,6 +19,12 @@ use App\Http\Controllers\Admin\TaxonomyWorkspaceController;
 use App\Http\Controllers\Admin\ViniReviewQueueController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\LegalPageController;
+use App\Http\Controllers\Partner\Admin\PartnerAdminAuthController;
+use App\Http\Controllers\Partner\Admin\PartnerAdminController;
+use App\Http\Controllers\Partner\PartnerAgreementController;
+use App\Http\Controllers\Partner\PartnerPortalController;
+use App\Http\Controllers\Partner\PartnerRegistrationController;
+use App\Http\Controllers\Partner\PartnerSessionController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReferralLandingController;
 use App\Http\Controllers\Student\StudentShellController;
@@ -43,8 +49,55 @@ Route::get('/contact-us', [LegalPageController::class, 'contact'])->name('legal.
 Route::get('/faq', [LegalPageController::class, 'faq'])->name('legal.faq');
 Route::get('/refund-and-cancellation', [LegalPageController::class, 'refund'])->name('legal.refund');
 Route::get('/refer/{referralCode}', [ReferralLandingController::class, 'show'])->name('referrals.show');
+Route::get('/partner', [PartnerPortalController::class, 'landing'])->name('partner.landing');
+Route::get('/partner/refer/{referralCode}', [PartnerPortalController::class, 'captureReferral'])->name('partner.refer');
+Route::get('/partner/register', [PartnerRegistrationController::class, 'create'])->middleware('partner.guest')->name('partner.register');
+Route::post('/partner/register', [PartnerRegistrationController::class, 'store'])->middleware(['partner.guest', 'throttle:5,1'])->name('partner.register.store');
+Route::get('/partner/verify/{token}', [PartnerRegistrationController::class, 'verifyScreen'])->middleware('partner.guest')->name('partner.verify');
+Route::post('/partner/verify/{token}', [PartnerRegistrationController::class, 'verify'])->middleware('partner.guest')->name('partner.verify.store');
+Route::post('/partner/resend/{token}', [PartnerRegistrationController::class, 'resend'])->middleware(['partner.guest', 'throttle:6,1'])->name('partner.resend');
+Route::get('/partner/login', [PartnerSessionController::class, 'create'])->middleware('partner.guest')->name('partner.login');
+Route::post('/partner/login', [PartnerSessionController::class, 'store'])->middleware(['partner.guest', 'throttle:5,1'])->name('partner.login.store');
 Route::get('/footer-pages/{footerPage:slug}', [LegalPageController::class, 'show'])->name('footer-pages.show');
 Route::get('/upgrade', UpgradeAccessController::class)->name('upgrade.access');
+
+Route::get('/partner/admin', function () {
+    $user = request()->user();
+
+    if (! $user) {
+        return redirect()->route('partner.admin.login');
+    }
+
+    return $user->isAdmin()
+        ? redirect()->route('partner.admin.dashboard')
+        : redirect()->route('student.app');
+})->name('partner.admin.home');
+
+Route::prefix('partner/admin')->name('partner.admin.')->group(function () {
+    Route::middleware('guest')->group(function () {
+        Route::get('/login', [PartnerAdminAuthController::class, 'create'])->name('login');
+        Route::post('/login', [PartnerAdminAuthController::class, 'store'])->name('login.store');
+    });
+
+    Route::middleware(['auth', 'admin'])->group(function () {
+        Route::get('/dashboard', [PartnerAdminController::class, 'dashboard'])->name('dashboard');
+        Route::get('/applications', [PartnerAdminController::class, 'applications'])->name('applications');
+        Route::post('/applications/{partner}/status', [PartnerAdminController::class, 'updateStatus'])->name('applications.status');
+        Route::get('/partners', [PartnerAdminController::class, 'partners'])->name('partners');
+        Route::get('/partners/{partner}', [PartnerAdminController::class, 'showPartner'])->name('partners.show');
+        Route::post('/partners/{partner}/kyc', [PartnerAdminController::class, 'updateKycStatus'])->name('partners.kyc');
+        Route::get('/commissions', [PartnerAdminController::class, 'commissions'])->name('commissions');
+        Route::post('/commissions/{partnerCommission}/status', [PartnerAdminController::class, 'updateCommissionStatus'])->name('commissions.status');
+        Route::post('/commissions/{partnerCommission}/reverse', [PartnerAdminController::class, 'reverseCommission'])->name('commissions.reverse');
+        Route::get('/payouts', [PartnerAdminController::class, 'payouts'])->name('payouts');
+        Route::post('/payouts/{partnerPayout}/process', [PartnerAdminController::class, 'processPayout'])->name('payouts.process');
+        Route::get('/settings', [PartnerAdminController::class, 'settings'])->name('settings');
+        Route::post('/settings', [PartnerAdminController::class, 'updateSettings'])->name('settings.update');
+        Route::get('/agreements', [PartnerAdminController::class, 'agreements'])->name('agreements');
+        Route::post('/agreements/template', [PartnerAdminController::class, 'updateAgreementTemplate'])->name('agreements.template');
+        Route::get('/fraud', [PartnerAdminController::class, 'fraud'])->name('fraud');
+    });
+});
 
 Route::get('/admin', function () {
     $user = request()->user();
@@ -74,6 +127,16 @@ Route::middleware(['auth', 'touch-last-seen', 'impersonation.context', 'single.s
     Route::get('/app/{any?}', StudentShellController::class)
         ->where('any', '.*')
         ->name('student.app');
+});
+
+Route::middleware('partner.auth')->group(function () {
+    Route::get('/partner/dashboard', [PartnerPortalController::class, 'dashboard'])->name('partner.dashboard');
+    Route::get('/partner/agreement/preview', [PartnerAgreementController::class, 'preview'])->name('partner.agreement.preview');
+    Route::get('/partner/agreement/download', [PartnerAgreementController::class, 'download'])->name('partner.agreement.download');
+    Route::post('/partner/agreement/send-otp', [PartnerAgreementController::class, 'sendOtp'])->name('partner.agreement.send-otp');
+    Route::post('/partner/agreement/verify', [PartnerAgreementController::class, 'verify'])->name('partner.agreement.verify');
+    Route::post('/partner/payouts/request', [PartnerPortalController::class, 'requestWithdrawal'])->name('partner.payouts.request');
+    Route::post('/partner/logout', [PartnerSessionController::class, 'destroy'])->name('partner.logout');
 });
 
 Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen', 'impersonation.context', 'single.student.session'])->group(function () {

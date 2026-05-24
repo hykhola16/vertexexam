@@ -128,6 +128,19 @@ class PlatformSettingsService
             ],
             'mock_subject_time_overrides' => [],
         ],
+        'partner' => [
+            'website_partner_price' => 99,
+            'android_partner_price' => 119,
+            'website_normal_price' => 129,
+            'android_normal_price' => 149,
+            'default_discount_percentage' => 10,
+            'student_referral_discount_percentage' => 15,
+            'default_commission_percentage' => 0,
+            'default_tds_percentage' => 5,
+            'minimum_withdrawal' => 500,
+            'current_agreement_version' => 1,
+            'agreement_template_html' => '',
+        ],
     ];
 
     protected const SECRET_FIELDS = [

@@ -18,14 +18,20 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'payments/cashfree/webhook',
         ]);
-        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin') || $request->is('admin/*')
-            ? route('admin.login')
-            : route('login'));
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('partner/admin') || $request->is('partner/admin/*')
+            ? route('partner.admin.login')
+            : (($request->is('partner/dashboard') || $request->is('partner/dashboard/*'))
+                ? route('partner.login')
+                : (($request->is('admin') || $request->is('admin/*'))
+                    ? route('admin.login')
+                    : route('login'))));
         $middleware->alias([
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
             'force-json' => \App\Http\Middleware\ForceJsonResponse::class,
             'impersonation.context' => \App\Http\Middleware\HandleAdminImpersonation::class,
             'impersonation.protected' => \App\Http\Middleware\BlockImpersonatedStudentSensitiveActions::class,
+            'partner.auth' => \App\Http\Middleware\EnsurePartnerIsAuthenticated::class,
+            'partner.guest' => \App\Http\Middleware\RedirectIfPartnerAuthenticated::class,
             'single.student.session' => \App\Http\Middleware\EnsureSingleStudentSession::class,
             'super_admin' => \App\Http\Middleware\EnsureUserIsSuperAdmin::class,
             'touch-last-seen' => \App\Http\Middleware\TouchAuthenticatedUserLastSeen::class,

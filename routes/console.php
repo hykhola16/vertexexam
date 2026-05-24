@@ -3,8 +3,10 @@
 use App\Models\User;
 use App\Models\WhatsAppLog;
 use App\Console\Commands\BuildViniWeeklyInsightsCommand;
+use App\Console\Commands\ExpirePartnerReferralsCommand;
 use App\Console\Commands\ProcessAccountDeletionRequestsCommand;
 use App\Console\Commands\RefillViniCreditsCommand;
+use App\Console\Commands\SyncPartnerPlayBillingRefundsCommand;
 use App\Services\CoverageGapService;
 use App\Services\GlobalWeaknessService;
 use App\Services\WhatsApp\WhatsAppDiagnosticsService;
@@ -332,5 +334,7 @@ Artisan::command('whatsapp:diagnose {provider=msg91}', function (string $provide
 
 Schedule::command(\App\Console\Commands\CheckSystemHealthCommand::class)->everyMinute();
 Schedule::command(ProcessAccountDeletionRequestsCommand::class)->hourly();
+Schedule::command(ExpirePartnerReferralsCommand::class)->dailyAt('01:30');
+Schedule::command(SyncPartnerPlayBillingRefundsCommand::class)->dailyAt('02:15');
 Schedule::command(RefillViniCreditsCommand::class)->monthlyOn(1, '01:00');
 Schedule::command(BuildViniWeeklyInsightsCommand::class)->weeklyOn(1, '02:00');
