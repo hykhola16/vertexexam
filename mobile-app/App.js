@@ -10405,10 +10405,19 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
   const insets = useSafeAreaInsets();
   const [inputHeight, setInputHeight] = useState(48);
   const [composerHeight, setComposerHeight] = useState(88);
+  const [listKeyboardHeight, setListKeyboardHeight] = useState(0);
   const scrollRef = useRef(null);
+  const scrollMetricsRef = useRef({
+    contentHeight: 0,
+    viewportHeight: 0,
+    offsetY: 0,
+  });
+  const nearBottomRef = useRef(true);
   const normalizedCoinsBalance = Math.max(0, Number(coinsBalance || 0));
   const signalPulse = useRef(new Animated.Value(0)).current;
-  const composerBottomInset = Math.max(insets.bottom, 10);
+  const isViniKeyboardVisible = listKeyboardHeight > 0;
+  const composerBottomInset = isViniKeyboardVisible ? 0 : Math.max(insets.bottom, 10);
+  const messageListGap = 10;
   const ComposerDockComponent = hasKeyboardController ? KeyboardStickyView : KeyboardAvoidingView;
   const composerDockProps = hasKeyboardController
     ? { offset: { closed: 0, opened: 0 }, style: styles.viniComposerSticky }
@@ -10422,8 +10431,39 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
     if (!visible) {
       setInputHeight(48);
       setComposerHeight(88);
+      setListKeyboardHeight(0);
+      scrollMetricsRef.current = {
+        contentHeight: 0,
+        viewportHeight: 0,
+        offsetY: 0,
+      };
+      nearBottomRef.current = true;
     }
   }, [visible]);
+
+  const syncNearBottomState = (patch = {}) => {
+    const nextMetrics = {
+      ...scrollMetricsRef.current,
+      ...patch,
+    };
+    scrollMetricsRef.current = nextMetrics;
+
+    const distanceFromBottom = Math.max(
+      0,
+      Number(nextMetrics.contentHeight || 0) - (Number(nextMetrics.offsetY || 0) + Number(nextMetrics.viewportHeight || 0)),
+    );
+
+    nearBottomRef.current = distanceFromBottom <= 72;
+  };
+
+  const scrollToViniEnd = (animated = true) => {
+    requestAnimationFrame(() => {
+      const contentHeight = Number(scrollMetricsRef.current.contentHeight || 0);
+      const viewportHeight = Number(scrollMetricsRef.current.viewportHeight || 0);
+      const nextOffset = Math.max(0, contentHeight - viewportHeight);
+      scrollRef.current?.scrollTo({ y: nextOffset, animated });
+    });
+  };
 
   useEffect(() => {
     if (!visible) {
@@ -10431,7 +10471,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
     }
 
     const timeout = setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
+      scrollToViniEnd(true);
     }, 30);
 
     return () => clearTimeout(timeout);
@@ -10442,8 +10482,26 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
       return undefined;
     }
 
+    if (!nearBottomRef.current) {
+      return undefined;
+    }
+
     const timeout = setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
+      scrollToViniEnd(false);
+    }, Platform.OS === 'ios' ? 70 : 110);
+
+    return () => clearTimeout(timeout);
+  }, [composerHeight, inputHeight, listKeyboardHeight, visible, messages.length]);
+
+  useEffect(() => {
+    if (!visible) {
+      return undefined;
+    }
+
+    const timeout = setTimeout(() => {
+      if (nearBottomRef.current) {
+        scrollToViniEnd(true);
+      }
     }, 40);
 
     return () => clearTimeout(timeout);
@@ -10461,6 +10519,42 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
 
     return () => subscription.remove();
   }, [onClose, visible]);
+
+  useEffect(() => {
+    if (!visible) {
+      return undefined;
+    }
+
+    const handleKeyboardShow = (event) => {
+      const nextHeight = Math.max(0, Number(event?.endCoordinates?.height || 0));
+      setListKeyboardHeight(nextHeight);
+
+      if (nearBottomRef.current) {
+        const delay = Platform.OS === 'ios' ? 40 : 20;
+        setTimeout(() => {
+          scrollToViniEnd(true);
+        }, delay);
+      }
+    };
+
+    const handleKeyboardHide = () => {
+      setListKeyboardHeight(0);
+    };
+
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSubscription = Keyboard.addListener(showEvent, handleKeyboardShow);
+    const hideSubscription = Keyboard.addListener(hideEvent, handleKeyboardHide);
+    const frameSubscription = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillChangeFrame', handleKeyboardShow)
+      : null;
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+      frameSubscription?.remove();
+    };
+  }, [visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -10521,6 +10615,11 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
   if (!visible) {
     return null;
   }
+
+  const messageListBottomSpacerHeight = Math.max(
+    composerHeight + listKeyboardHeight + messageListGap,
+    composerHeight + composerBottomInset + messageListGap,
+  );
 
   return (
     <View pointerEvents="box-none" style={styles.viniSheetPortal}>
@@ -10589,12 +10688,30 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
             <ScrollView
               ref={scrollRef}
               style={styles.viniMessages}
-              contentContainerStyle={[styles.viniMessagesContent, { paddingBottom: composerHeight + composerBottomInset + 16 }]}
+              contentContainerStyle={styles.viniMessagesContent}
               showsVerticalScrollIndicator={false}
+              scrollEventThrottle={16}
               keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
               keyboardShouldPersistTaps="handled"
-              onContentSizeChange={() => {
-                scrollRef.current?.scrollToEnd({ animated: true });
+              onLayout={(event) => {
+                syncNearBottomState({
+                  viewportHeight: Number(event?.nativeEvent?.layout?.height || 0),
+                });
+              }}
+              onScroll={(event) => {
+                syncNearBottomState({
+                  offsetY: Number(event?.nativeEvent?.contentOffset?.y || 0),
+                  viewportHeight: Number(event?.nativeEvent?.layoutMeasurement?.height || 0),
+                });
+              }}
+              onContentSizeChange={(_width, height) => {
+                syncNearBottomState({
+                  contentHeight: Number(height || 0),
+                });
+
+                if (nearBottomRef.current) {
+                  scrollToViniEnd(true);
+                }
               }}
             >
               {!messages.length ? (
@@ -10625,6 +10742,8 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                   </View>
                 </View>
               ) : null}
+
+              <View style={{ height: messageListBottomSpacerHeight, flexShrink: 0 }} />
             </ScrollView>
 
             <ComposerDockComponent {...composerDockProps}>
@@ -10661,9 +10780,7 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                   value={draft}
                   onChangeText={onDraftChange}
                   onFocus={() => {
-                    requestAnimationFrame(() => {
-                      scrollRef.current?.scrollToEnd({ animated: true });
-                    });
+                    scrollToViniEnd(true);
                   }}
                   onContentSizeChange={(event) => {
                     const measured = Number(event?.nativeEvent?.contentSize?.height || 48);
