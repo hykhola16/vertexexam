@@ -178,7 +178,7 @@ class TaxonomyWorkspaceController extends Controller
             'name' => $data['name'],
             'slug' => $this->uniqueSlug(TaxonomyExam::class, $data['slug'] ?: $data['name']),
             'description' => $data['description'] ?: null,
-            'is_active' => $request->boolean('is_active', true),
+            'is_active' => $request->boolean('is_active'),
         ]);
 
         return redirect()->route('admin.taxonomy.exams.index')->with('status', 'New taxonomy exam created.');
@@ -192,7 +192,7 @@ class TaxonomyWorkspaceController extends Controller
             'name' => $data['name'],
             'slug' => $this->uniqueSlug(TaxonomyExam::class, $data['slug'] ?: $data['name'], $taxonomyExam->id),
             'description' => $data['description'] ?: null,
-            'is_active' => $request->boolean('is_active', true),
+            'is_active' => $request->boolean('is_active'),
         ]);
 
         return redirect()->route('admin.taxonomy.exams.index')->with('status', 'New taxonomy exam updated.');

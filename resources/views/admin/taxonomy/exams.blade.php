@@ -123,6 +123,7 @@
 
                 <div class="xl:col-span-2 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <label class="inline-flex items-center gap-3 text-sm text-slate-200">
+                        <input type="hidden" name="is_active" value="0">
                         <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $editingExam?->is_active ?? true))>
                         <span>Active in the live tree</span>
                     </label>
