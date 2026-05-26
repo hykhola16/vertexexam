@@ -120,7 +120,7 @@
             </div>
         </section>
 
-        <section class="student-profile-card">
+        <section class="student-profile-card student-profile-card--overflow-visible">
             <div class="student-profile-card__header">
                 <div>
                     <h2 class="student-profile-card__title">Account controls</h2>

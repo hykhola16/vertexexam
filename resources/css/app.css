@@ -17507,6 +17507,10 @@
     overflow: hidden;
 }
 
+.student-profile-card--overflow-visible {
+    overflow: visible;
+}
+
 .student-profile-card__header,
 .student-profile-surface__head {
     display: flex;
