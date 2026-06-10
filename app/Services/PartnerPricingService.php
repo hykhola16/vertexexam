@@ -66,34 +66,36 @@ class PartnerPricingService
         $rule = 'catalog_price';
         $label = 'Featured plan price';
         $referenceAmount = $baseAmount;
+        $standardAmount = $baseAmount;
+        $referralAmount = $baseAmount;
         $finalAmount = $baseAmount;
 
-        // The partner settings define the monthly website price contract.
-        // We only override the monthly featured plan here and leave longer packs
-        // on their existing catalog pricing until dedicated settings are added.
-        if ($plan->slug === 'premium-30-day-pack') {
-            $referenceAmount = (float) ($settings['website_normal_price'] ?? $baseAmount);
+        $planPricing = $this->planPricingConfig($plan, $settings);
+        if ($planPricing) {
+            $referenceAmount = (float) $planPricing['mrp'];
+            $standardAmount = (float) $planPricing['standard'];
+            $referralAmount = (float) $planPricing['referral'];
+            $finalAmount = $standardAmount;
 
             if (($pricingState['source'] ?? 'default_discount') === 'partner_referral') {
-                $finalAmount = (float) ($settings['website_partner_price'] ?? $referenceAmount);
+                $finalAmount = $referralAmount;
                 $rule = 'partner_referral';
                 $label = 'Partner referral price';
             } elseif (($pricingState['source'] ?? 'default_discount') === 'student_referral') {
-                $discount = (float) ($settings['student_referral_discount_percentage'] ?? 15);
-                $finalAmount = $this->discountedAmount($referenceAmount, $discount);
+                $finalAmount = $referralAmount;
                 $rule = 'student_referral';
-                $label = 'Student referral discount';
+                $label = 'Student referral price';
             } else {
-                $discount = (float) ($settings['default_discount_percentage'] ?? 10);
-                $finalAmount = $this->discountedAmount($referenceAmount, $discount);
-                $rule = 'default_discount';
-                $label = 'Default website discount';
+                $rule = 'standard_price';
+                $label = 'Standard premium price';
             }
         }
 
         return [
             'base_amount' => round($referenceAmount, 2),
             'catalog_amount' => round($baseAmount, 2),
+            'standard_amount' => round($standardAmount, 2),
+            'referral_amount' => round($referralAmount, 2),
             'final_amount' => round($finalAmount, 2),
             'rule' => $rule,
             'label' => $label,
@@ -105,9 +107,21 @@ class PartnerPricingService
         ];
     }
 
-    protected function discountedAmount(float $amount, float $percentage): float
+    protected function planPricingConfig(PricingPlan $plan, array $settings): ?array
     {
-        return round($amount * ((100 - max(0, min(100, $percentage))) / 100), 2);
+        return match ($plan->slug) {
+            'premium-half-yearly-pack' => [
+                'mrp' => (float) ($settings['half_yearly_mrp'] ?? 899),
+                'standard' => (float) ($settings['half_yearly_standard_price'] ?? 699),
+                'referral' => (float) ($settings['half_yearly_referral_price'] ?? 599),
+            ],
+            'premium-1-year-pack' => [
+                'mrp' => (float) ($settings['yearly_mrp'] ?? 1499),
+                'standard' => (float) ($settings['yearly_standard_price'] ?? 1249),
+                'referral' => (float) ($settings['yearly_referral_price'] ?? 999),
+            ],
+            default => null,
+        };
     }
 
     protected function baseState(): array

@@ -146,23 +146,37 @@ class StudentDashboardService
             ->take(20)
             ->get(['id', 'title', 'body', 'type', 'action_url', 'is_read', 'published_at']);
         $unreadNotificationCount = $user->notificationsFeed()->where('is_read', false)->count();
-
+        $partnerPricingService = app(PartnerPricingService::class);
+        $pricingState = $partnerPricingService->pricingStateForUser($user);
         $plans = PricingPlan::query()
             ->where('is_active', true)
-            ->take(4)
+            ->whereIn('slug', ['premium-half-yearly-pack', 'premium-1-year-pack'])
+            ->orderByRaw("CASE slug WHEN 'premium-half-yearly-pack' THEN 0 WHEN 'premium-1-year-pack' THEN 1 ELSE 2 END")
             ->get()
-            ->map(fn ($planItem) => [
-                'id' => $planItem->id,
-                'name' => $planItem->name,
-                'price' => $planItem->price,
-                'discount_price' => $planItem->discount_price,
-                'billing_cycle' => $planItem->billing_cycle,
-                'billing_cycle_label' => $planItem->billingCycleLabel(),
-                'duration_days' => $planItem->duration_days,
-                'duration_label' => $planItem->durationLabel(),
-                'features' => $planItem->features ?? [],
-                'website_upgrade_url' => route('billing.plans'),
-            ])
+            ->map(function ($planItem) use ($partnerPricingService, $pricingState, $platformSettings) {
+                $pricing = $partnerPricingService->websitePriceForPlan($planItem, $pricingState);
+
+                return [
+                    'id' => $planItem->id,
+                    'slug' => $planItem->slug,
+                    'name' => $planItem->name,
+                    'price' => $planItem->price,
+                    'discount_price' => $planItem->discount_price,
+                    'mrp_price' => $pricing['base_amount'] ?? $planItem->price,
+                    'standard_price' => $pricing['standard_amount'] ?? ($planItem->discount_price ?? $planItem->price),
+                    'referral_price' => $pricing['referral_amount'] ?? ($planItem->discount_price ?? $planItem->price),
+                    'current_price' => $pricing['final_amount'] ?? ($planItem->discount_price ?? $planItem->price),
+                    'pricing_rule' => $pricing['rule'] ?? 'standard_price',
+                    'pricing_source' => $pricing['source'] ?? 'default_discount',
+                    'billing_cycle' => $planItem->billing_cycle,
+                    'billing_cycle_label' => $planItem->billingCycleLabel(),
+                    'duration_days' => $planItem->duration_days,
+                    'duration_label' => $planItem->durationLabel(),
+                    'features' => $planItem->features ?? [],
+                    'monthly_ai_credits' => (int) $platformSettings->get('vini.premium_monthly_credits', 50),
+                    'website_upgrade_url' => route('billing.plans'),
+                ];
+            })
             ->values();
 
         $referral = [

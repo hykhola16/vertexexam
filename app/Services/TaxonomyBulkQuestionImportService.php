@@ -38,6 +38,15 @@ class TaxonomyBulkQuestionImportService
 
     /**
      * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    public function previewSpreadsheet(string $filePayload, string $extension, array $options = []): array
+    {
+        return $this->previewRows($this->decodeSpreadsheetRows($filePayload, $extension), $options);
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
      * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null}
      */
     public function import(string $jsonPayload, array $options = []): array
@@ -210,7 +219,7 @@ class TaxonomyBulkQuestionImportService
                     'language' => $this->resolveStoredLanguage($normalized),
                     'difficulty' => $normalized['difficulty'],
                     'source_name' => $normalized['source'],
-                    'is_pyq' => (bool) ($options['create_pyq_mock'] ?? false),
+                    'is_pyq' => $this->isPyqImport($options),
                     'pyq_year' => null,
                     'payload' => [
                         'question_text_en' => $normalized['question_text_en'],
@@ -252,6 +261,8 @@ class TaxonomyBulkQuestionImportService
 
             if (($options['create_pyq_mock'] ?? false) === true && $questionIds !== []) {
                 $mockId = $this->createPyqMock($importedRows, $options);
+            } elseif (($options['append_to_mock_id'] ?? null) && $questionIds !== []) {
+                $mockId = $this->appendToPyqMock($importedRows, $options);
             }
 
             return [
@@ -372,6 +383,22 @@ class TaxonomyBulkQuestionImportService
         }
 
         return $rows;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    protected function decodeSpreadsheetRows(string $filePayload, string $extension): array
+    {
+        $normalizedExtension = Str::lower(trim($extension));
+
+        return match ($normalizedExtension) {
+            'xlsx' => $this->decodeXlsxRows($filePayload),
+            'xls' => $this->decodeLegacyExcelRows($filePayload),
+            default => throw ValidationException::withMessages([
+                'json_payload' => 'Only .xlsx or .xls spreadsheet files are supported for Excel import.',
+            ]),
+        };
     }
 
     /**
@@ -720,7 +747,7 @@ class TaxonomyBulkQuestionImportService
      */
     protected function validatePyqPreview(array $rows, array $options): array
     {
-        if (($options['create_pyq_mock'] ?? false) !== true) {
+        if (! $this->isPyqImport($options)) {
             return [];
         }
 
@@ -728,7 +755,7 @@ class TaxonomyBulkQuestionImportService
         $readyRows = collect($rows)->where('status', 'ready')->values();
 
         if ($readyRows->isEmpty()) {
-            $errors[] = 'PYQ auto mock needs at least one valid question row ready to import.';
+            $errors[] = 'PYQ import needs at least one valid question row ready to import.';
 
             return $errors;
         }
@@ -739,7 +766,7 @@ class TaxonomyBulkQuestionImportService
             ->all();
 
         if ($missingUidRows !== []) {
-            $errors[] = 'PYQ auto mock requires question_uid on every valid row. Missing rows: '.implode(', ', $missingUidRows).'.';
+            $errors[] = 'PYQ import requires question_uid on every valid row. Missing rows: '.implode(', ', $missingUidRows).'.';
         }
 
         $examIds = $readyRows
@@ -757,7 +784,28 @@ class TaxonomyBulkQuestionImportService
             ->all();
 
         if (count($examNames) !== 1 || count($examIds) > 1) {
-            $errors[] = 'PYQ auto mock can only be created when all valid rows belong to exactly one exam.';
+            $errors[] = 'PYQ import can only continue when all valid rows belong to exactly one exam.';
+        }
+
+        if (($options['append_to_mock_id'] ?? null) !== null) {
+            $targetMock = TaxonomyMock::query()->with('exam')->find((int) $options['append_to_mock_id']);
+
+            if (! $targetMock) {
+                $errors[] = 'Selected PYQ mock no longer exists. Reload the page and start preview again.';
+
+                return $errors;
+            }
+
+            if ((string) $targetMock->mock_type !== 'pyq') {
+                $errors[] = 'Questions can only be appended into an existing PYQ mock.';
+            }
+
+            $targetExamName = $this->fingerprintValue($targetMock->exam?->name);
+            $importExamName = $this->fingerprintValue((string) ($examNames[0] ?? ''));
+
+            if ($targetExamName !== '' && $importExamName !== '' && $targetExamName !== $importExamName) {
+                $errors[] = 'Existing PYQ mock exam and uploaded rows exam do not match. Upload questions for '.$targetMock->exam?->name.' only.';
+            }
         }
 
         return $errors;
@@ -980,6 +1028,77 @@ class TaxonomyBulkQuestionImportService
     }
 
     /**
+     * @param  array<int, array<string, mixed>>  $importedRows
+     */
+    protected function appendToPyqMock(array $importedRows, array $options): int
+    {
+        $mock = TaxonomyMock::query()
+            ->with('exam')
+            ->lockForUpdate()
+            ->findOrFail((int) $options['append_to_mock_id']);
+
+        if ((string) $mock->mock_type !== 'pyq') {
+            throw ValidationException::withMessages([
+                'json_payload' => 'Only PYQ mocks can receive fixed-order question imports.',
+            ]);
+        }
+
+        $nextPosition = (int) ($mock->mockQuestions()->max('position') ?? 0);
+        $existingQuestionIds = $mock->mockQuestions()->pluck('taxonomy_question_id')->all();
+
+        foreach ($importedRows as $row) {
+            if (in_array($row['question_id'], $existingQuestionIds, true)) {
+                continue;
+            }
+
+            $nextPosition++;
+
+            TaxonomyMockQuestion::query()->create([
+                'taxonomy_mock_id' => $mock->id,
+                'taxonomy_question_id' => $row['question_id'],
+                'position' => $nextPosition,
+                'selection_meta' => [
+                    'source_type' => 'pyq_fixed',
+                    'import_source' => 'taxonomy_bulk_questions',
+                    'import_mode' => 'append_existing_pyq',
+                ],
+            ]);
+        }
+
+        $markPerQuestion = (float) ($options['mark_per_question'] ?? data_get($mock->summary_payload, 'mark_per_question', 1));
+        $negativeMarkEnabled = (bool) ($options['negative_mark_enabled'] ?? data_get($mock->summary_payload, 'negative_mark_enabled', false));
+        $negativeMark = $negativeMarkEnabled
+            ? (float) ($options['negative_mark'] ?? data_get($mock->summary_payload, 'negative_mark', 0))
+            : 0.0;
+        $unselectedPenalty = (float) ($options['unselected_penalty'] ?? data_get($mock->summary_payload, 'unselected_penalty', 0));
+        $builderPayload = (array) ($mock->builder_payload ?? []);
+        $summaryPayload = (array) ($mock->summary_payload ?? []);
+        $existingBuilderQuestionIds = array_values(array_filter((array) data_get($builderPayload, 'question_ids', [])));
+        $builderPayload['import_mode'] = 'pyq';
+        $builderPayload['question_ids'] = array_values(array_unique(array_merge(
+            $existingBuilderQuestionIds,
+            array_values(array_map(fn ($row) => $row['question_id'], $importedRows))
+        )));
+        $summaryPayload['is_pyq'] = true;
+        $summaryPayload['question_count'] = (int) $mock->mockQuestions()->count();
+        $summaryPayload['mark_per_question'] = $markPerQuestion;
+        $summaryPayload['negative_mark_enabled'] = $negativeMarkEnabled;
+        $summaryPayload['negative_mark'] = $negativeMark;
+        $summaryPayload['unselected_penalty'] = $unselectedPenalty;
+
+        $mock->update([
+            'name' => (string) ($options['mock_title'] ?: $mock->name),
+            'total_questions' => (int) $mock->mockQuestions()->count(),
+            'duration_minutes' => (int) ($options['duration_minutes'] ?? $mock->duration_minutes),
+            'comment' => $this->normalizeOptionalString($options['comment'] ?? $mock->comment),
+            'builder_payload' => $builderPayload,
+            'summary_payload' => $summaryPayload,
+        ]);
+
+        return $mock->id;
+    }
+
+    /**
      * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      */
@@ -987,6 +1106,7 @@ class TaxonomyBulkQuestionImportService
     {
         return [
             'create_pyq_mock' => (bool) ($options['create_pyq_mock'] ?? false),
+            'append_to_mock_id' => isset($options['append_to_mock_id']) ? (int) $options['append_to_mock_id'] : null,
             'created_by' => $options['created_by'] ?? null,
             'mock_title' => $this->normalizeOptionalString($options['mock_title'] ?? null),
             'duration_minutes' => isset($options['duration_minutes']) ? (int) $options['duration_minutes'] : null,
@@ -1320,5 +1440,367 @@ class TaxonomyBulkQuestionImportService
     protected function fingerprintValue(?string $value): string
     {
         return preg_replace('/\s+/', ' ', Str::lower(trim((string) $value))) ?? '';
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    protected function decodeXlsxRows(string $filePayload): array
+    {
+        if (! class_exists(\ZipArchive::class)) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'Excel .xlsx import needs the PHP Zip extension on this server.',
+            ]);
+        }
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'taxonomy-xlsx-');
+
+        if ($tmpFile === false) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'Unable to create a temporary file for Excel parsing.',
+            ]);
+        }
+
+        file_put_contents($tmpFile, $filePayload);
+
+        try {
+            $zip = new \ZipArchive();
+
+            if ($zip->open($tmpFile) !== true) {
+                throw ValidationException::withMessages([
+                    'json_payload' => 'The uploaded .xlsx file could not be opened. Re-save it as a standard Excel workbook and try again.',
+                ]);
+            }
+
+            $sheetPath = $this->resolveFirstWorksheetPath($zip);
+            $sheetXml = $zip->getFromName($sheetPath);
+
+            if ($sheetXml === false) {
+                throw ValidationException::withMessages([
+                    'json_payload' => 'The uploaded .xlsx workbook does not contain a readable worksheet.',
+                ]);
+            }
+
+            $sharedStrings = $this->readSharedStrings($zip);
+            $rows = $this->extractWorksheetRows($sheetXml, $sharedStrings);
+            $zip->close();
+
+            return $this->rowsFromTabularData($rows, 'The Excel sheet is empty. Add a header row and at least one question row before previewing.');
+        } finally {
+            @unlink($tmpFile);
+        }
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    protected function decodeLegacyExcelRows(string $filePayload): array
+    {
+        $trimmed = ltrim($filePayload);
+
+        if (Str::startsWith(Str::lower($trimmed), ['<html', '<table', '<!doctype html'])) {
+            $rows = $this->extractHtmlTableRows($trimmed);
+
+            return $this->rowsFromTabularData($rows, 'The Excel file is empty. Add a header row and at least one question row before previewing.');
+        }
+
+        $lines = preg_split("/\r\n|\n|\r/", $filePayload) ?: [];
+        $lines = array_values(array_filter($lines, fn ($line) => trim((string) $line) !== ''));
+
+        if ($lines !== [] && str_contains((string) $lines[0], "\t")) {
+            $rows = array_map(fn ($line) => explode("\t", (string) $line), $lines);
+
+            return $this->rowsFromTabularData($rows, 'The Excel file is empty. Add a header row and at least one question row before previewing.');
+        }
+
+        throw ValidationException::withMessages([
+            'json_payload' => 'Legacy binary .xls files are not supported by this importer. Save the sheet as .xlsx, or use CSV/JSON, then upload again.',
+        ]);
+    }
+
+    protected function isPyqImport(array $options): bool
+    {
+        return (bool) ($options['create_pyq_mock'] ?? false) || filled($options['append_to_mock_id'] ?? null);
+    }
+
+    protected function resolveFirstWorksheetPath(\ZipArchive $zip): string
+    {
+        $workbookXml = $zip->getFromName('xl/workbook.xml');
+        $relsXml = $zip->getFromName('xl/_rels/workbook.xml.rels');
+
+        if ($workbookXml === false || $relsXml === false) {
+            return 'xl/worksheets/sheet1.xml';
+        }
+
+        $workbook = simplexml_load_string($workbookXml);
+        $rels = simplexml_load_string($relsXml);
+
+        if (! $workbook || ! $rels) {
+            return 'xl/worksheets/sheet1.xml';
+        }
+
+        $relationshipMap = [];
+
+        $relsNamespaces = $rels->getNamespaces(true);
+        $relsChildren = $rels->children($relsNamespaces[''] ?? null);
+
+        foreach ($relsChildren->Relationship ?? [] as $relationship) {
+            $relationshipMap[(string) $relationship['Id']] = 'xl/'.ltrim((string) $relationship['Target'], '/');
+        }
+
+        $workbookNamespaces = $workbook->getNamespaces(true);
+        $workbookChildren = $workbook->children($workbookNamespaces[''] ?? null);
+        $sheet = $workbookChildren->sheets->sheet[0] ?? null;
+
+        if (! $sheet) {
+            return 'xl/worksheets/sheet1.xml';
+        }
+
+        $sheetAttributes = $sheet->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+        $relationshipId = (string) ($sheetAttributes['id'] ?? '');
+
+        return $relationshipMap[$relationshipId] ?? 'xl/worksheets/sheet1.xml';
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected function readSharedStrings(\ZipArchive $zip): array
+    {
+        $sharedXml = $zip->getFromName('xl/sharedStrings.xml');
+
+        if ($sharedXml === false) {
+            return [];
+        }
+
+        $sharedStrings = simplexml_load_string($sharedXml);
+
+        if (! $sharedStrings) {
+            return [];
+        }
+
+        $namespaces = $sharedStrings->getNamespaces(true);
+        $children = $sharedStrings->children($namespaces[''] ?? null);
+        $values = [];
+
+        foreach ($children->si as $item) {
+            $parts = [];
+
+            if (isset($item->t)) {
+                $parts[] = (string) $item->t;
+            }
+
+            if (isset($item->r)) {
+                foreach ($item->r as $run) {
+                    $parts[] = (string) $run->t;
+                }
+            }
+
+            $values[] = implode('', $parts);
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param  array<int, string>  $sharedStrings
+     * @return array<int, array<int, string|null>>
+     */
+    protected function extractWorksheetRows(string $sheetXml, array $sharedStrings): array
+    {
+        $worksheet = simplexml_load_string($sheetXml);
+
+        if (! $worksheet) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The uploaded .xlsx worksheet could not be parsed.',
+            ]);
+        }
+
+        $namespaces = $worksheet->getNamespaces(true);
+        $children = $worksheet->children($namespaces[''] ?? null);
+        $rows = [];
+
+        foreach ($children->sheetData->row ?? [] as $rowNode) {
+            $values = [];
+
+            foreach ($rowNode->c as $cell) {
+                $reference = (string) ($cell['r'] ?? '');
+                $columnIndex = $this->spreadsheetColumnIndex($reference);
+                $cellType = (string) ($cell['t'] ?? '');
+                $value = null;
+
+                if ($cellType === 'inlineStr') {
+                    $value = isset($cell->is->t) ? (string) $cell->is->t : '';
+                } else {
+                    $rawValue = isset($cell->v) ? (string) $cell->v : '';
+                    $value = match ($cellType) {
+                        's' => $sharedStrings[(int) $rawValue] ?? '',
+                        'b' => $rawValue === '1' ? 'true' : 'false',
+                        default => $rawValue,
+                    };
+                }
+
+                $values[$columnIndex] = $value;
+            }
+
+            if ($values === []) {
+                continue;
+            }
+
+            ksort($values);
+            $maxIndex = max(array_keys($values));
+            $normalizedRow = [];
+
+            for ($index = 0; $index <= $maxIndex; $index++) {
+                $normalizedRow[] = $values[$index] ?? null;
+            }
+
+            $rows[] = $normalizedRow;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array<int, array<int, string|null>>
+     */
+    protected function extractHtmlTableRows(string $html): array
+    {
+        $dom = new \DOMDocument();
+        $previousState = libxml_use_internal_errors(true);
+        $loaded = $dom->loadHTML($html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previousState);
+
+        if (! $loaded) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The uploaded Excel file could not be parsed as an HTML table.',
+            ]);
+        }
+
+        $xpath = new \DOMXPath($dom);
+        $rowNodes = $xpath->query('//table//tr');
+        $rows = [];
+
+        if (! $rowNodes) {
+            return [];
+        }
+
+        foreach ($rowNodes as $rowNode) {
+            $cells = [];
+
+            foreach ($rowNode->childNodes as $cellNode) {
+                if (! in_array($cellNode->nodeName, ['th', 'td'], true)) {
+                    continue;
+                }
+
+                $cells[] = trim((string) $cellNode->textContent);
+            }
+
+            if ($cells !== []) {
+                $rows[] = $cells;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param  array<int, array<int, string|null>>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    protected function rowsFromTabularData(array $rows, string $emptyMessage): array
+    {
+        if ($rows === []) {
+            throw ValidationException::withMessages([
+                'json_payload' => $emptyMessage,
+            ]);
+        }
+
+        $headers = array_map(fn ($header) => trim((string) $header), array_shift($rows) ?? []);
+
+        if ($headers === [] || count(array_filter($headers)) === 0) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The spreadsheet header row is missing or invalid.',
+            ]);
+        }
+
+        $requiredHeaders = [
+            'exam',
+            'subject',
+            'master_topic',
+            'category_topic',
+            'question_text_en',
+            'question_text_hi',
+            'option_a_en',
+            'option_b_en',
+            'option_c_en',
+            'option_d_en',
+            'option_a_hi',
+            'option_b_hi',
+            'option_c_hi',
+            'option_d_hi',
+            'correct_option',
+            'explanation_en',
+            'explanation_hi',
+            'difficulty',
+            'source',
+            'tag',
+            'is_active',
+        ];
+
+        $missingHeaders = array_values(array_diff($requiredHeaders, $headers));
+
+        if ($missingHeaders !== []) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The spreadsheet is missing required columns: '.implode(', ', $missingHeaders),
+            ]);
+        }
+
+        $normalizedRows = [];
+
+        foreach ($rows as $rowIndex => $row) {
+            $row = array_pad($row, count($headers), null);
+            $normalizedRow = [];
+
+            foreach ($headers as $columnIndex => $header) {
+                if ($header === '') {
+                    continue;
+                }
+
+                $normalizedRow[$header] = $row[$columnIndex];
+            }
+
+            if (count(array_filter($normalizedRow, fn ($value) => trim((string) $value) !== '')) === 0) {
+                continue;
+            }
+
+            $normalizedRows[] = $normalizedRow;
+        }
+
+        if ($normalizedRows === []) {
+            throw ValidationException::withMessages([
+                'json_payload' => 'The spreadsheet does not contain any question rows after the header.',
+            ]);
+        }
+
+        return $normalizedRows;
+    }
+
+    protected function spreadsheetColumnIndex(string $reference): int
+    {
+        $columnLetters = preg_replace('/[^A-Z]/i', '', $reference) ?? '';
+
+        if ($columnLetters === '') {
+            return 0;
+        }
+
+        $index = 0;
+
+        foreach (str_split(Str::upper($columnLetters)) as $letter) {
+            $index = ($index * 26) + (ord($letter) - 64);
+        }
+
+        return max($index - 1, 0);
     }
 }

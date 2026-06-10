@@ -84,6 +84,17 @@ class TaxonomyWorkspaceController extends Controller
             ->with('status', 'V2 mock updated and question set regenerated from the taxonomy question bank.');
     }
 
+    public function destroyMock(TaxonomyMock $taxonomyMock): RedirectResponse
+    {
+        $mockName = $taxonomyMock->name;
+
+        $taxonomyMock->delete();
+
+        return redirect()
+            ->route('admin.taxonomy.mocks.registry')
+            ->with('status', sprintf('Mock "%s" deleted successfully.', $mockName));
+    }
+
     public function showMock(TaxonomyMock $taxonomyMock, Request $request): View
     {
         $filters = $request->validate([
@@ -112,6 +123,8 @@ class TaxonomyWorkspaceController extends Controller
             'mock' => $taxonomyMock->load('exam', 'creator'),
             'mockQuestions' => $mockQuestions,
             'filters' => $filters,
+            'previewBatch' => $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock)),
+            'mockImportDefaults' => $this->mockImportDefaults($taxonomyMock),
         ]);
     }
 
@@ -665,68 +678,8 @@ class TaxonomyWorkspaceController extends Controller
 
     public function bulkQuestionsStore(Request $request, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        $data = $request->validate([
-            'json_payload' => ['nullable', 'string', 'required_without:payload_file'],
-            'payload_file' => ['nullable', 'file', 'required_without:json_payload', 'mimes:json,csv,txt'],
-            'import_mode' => ['required', Rule::in(['questions_only', 'pyq_with_mock'])],
-            'mock_title' => [
-                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
-                'nullable',
-                'string',
-                'max:255',
-            ],
-            'duration_minutes' => [
-                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
-                'nullable',
-                'integer',
-                'min:1',
-            ],
-            'mark_per_question' => [
-                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
-                'nullable',
-                'numeric',
-                'min:0.01',
-            ],
-            'negative_mark_enabled' => ['nullable', 'boolean'],
-            'negative_mark' => [
-                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock' && $request->boolean('negative_mark_enabled')),
-                'nullable',
-                'numeric',
-                'min:0',
-            ],
-            'unselected_penalty' => [
-                Rule::requiredIf(fn () => $request->input('import_mode') === 'pyq_with_mock'),
-                'nullable',
-                'numeric',
-                'min:0',
-            ],
-            'comment' => ['nullable', 'string'],
-        ]);
-
-        $options = [
-            'create_pyq_mock' => $data['import_mode'] === 'pyq_with_mock',
-            'created_by' => $request->user()?->id,
-            'mock_title' => $data['mock_title'] ?? null,
-            'duration_minutes' => isset($data['duration_minutes']) ? (int) $data['duration_minutes'] : null,
-            'mark_per_question' => isset($data['mark_per_question']) ? (float) $data['mark_per_question'] : null,
-            'negative_mark_enabled' => $request->boolean('negative_mark_enabled'),
-            'negative_mark' => isset($data['negative_mark']) ? (float) $data['negative_mark'] : null,
-            'unselected_penalty' => isset($data['unselected_penalty']) ? (float) $data['unselected_penalty'] : null,
-            'comment' => $data['comment'] ?? null,
-        ];
-
-        if ($request->hasFile('payload_file')) {
-            $file = $request->file('payload_file');
-            $extension = strtolower((string) $file?->getClientOriginalExtension());
-            $payload = (string) $file?->get();
-
-            $preview = in_array($extension, ['csv', 'txt'], true)
-                ? $service->previewCsv($payload, $options)
-                : $service->preview($payload, $options);
-        } else {
-            $preview = $service->preview((string) ($data['json_payload'] ?? ''), $options);
-        }
-
+        $options = $this->validateBulkQuestionImportRequest($request, null);
+        $preview = $this->buildBulkQuestionPreview($request, $service, $options);
         $request->session()->put($this->bulkQuestionPreviewSessionKey(), $preview);
 
         return redirect()
@@ -771,6 +724,77 @@ class TaxonomyWorkspaceController extends Controller
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
             ->with('status', $status);
+    }
+
+    public function bulkQuestionsSampleExcel(string $mode = 'bulk'): StreamedResponse
+    {
+        abort_unless(in_array($mode, ['bulk', 'pyq'], true), 404);
+
+        return $this->streamQuestionImportTemplateExcel(
+            $mode === 'pyq' ? 'pyq' : 'bulk',
+            $mode === 'pyq' ? null : null
+        );
+    }
+
+    public function mockQuestionsImportStore(Request $request, TaxonomyMock $taxonomyMock, TaxonomyBulkQuestionImportService $service): RedirectResponse
+    {
+        if ((string) $taxonomyMock->mock_type !== 'pyq') {
+            return redirect()
+                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+                ->withErrors([
+                    'json_payload' => 'Only PYQ mocks support fixed-order bulk import directly inside the mock detail page.',
+                ]);
+        }
+
+        $options = $this->validateBulkQuestionImportRequest($request, $taxonomyMock);
+        $preview = $this->buildBulkQuestionPreview($request, $service, $options);
+        $request->session()->put($this->bulkQuestionPreviewSessionKey($taxonomyMock), $preview);
+
+        return redirect()
+            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+            ->with('status', sprintf(
+                'Preview ready for %s: %d valid, %d duplicate, %d error rows.',
+                $taxonomyMock->name,
+                $preview['summary']['ready'],
+                $preview['summary']['duplicates'],
+                $preview['summary']['errors']
+            ));
+    }
+
+    public function mockQuestionsImportCommit(Request $request, TaxonomyMock $taxonomyMock, TaxonomyBulkQuestionImportService $service): RedirectResponse
+    {
+        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+
+        if (! is_array($preview)) {
+            return redirect()
+                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+                ->withErrors([
+                    'json_payload' => 'Upload the PYQ question file first so the preview can be generated for this mock.',
+                ]);
+        }
+
+        $result = $service->commitPreview($preview, [
+            'created_by' => $request->user()?->id,
+            'append_to_mock_id' => $taxonomyMock->id,
+        ]);
+
+        $request->session()->forget($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+
+        return redirect()
+            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+            ->with('status', sprintf(
+                'Imported %d questions into %s. Skipped %d duplicates.',
+                $result['imported'],
+                $taxonomyMock->name,
+                $result['skipped']
+            ));
+    }
+
+    public function mockQuestionsImportSampleExcel(TaxonomyMock $taxonomyMock): StreamedResponse
+    {
+        abort_unless((string) $taxonomyMock->mock_type === 'pyq', 404);
+
+        return $this->streamQuestionImportTemplateExcel('pyq', $taxonomyMock);
     }
 
     public function bulkQuestionsPreviewUpdate(Request $request, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
@@ -820,6 +844,56 @@ class TaxonomyWorkspaceController extends Controller
 
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
+            ->with('status', 'Preview row deleted.');
+    }
+
+    public function mockQuestionsImportPreviewUpdate(Request $request, TaxonomyMock $taxonomyMock, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
+    {
+        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+
+        if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
+            return redirect()
+                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+                ->withErrors([
+                    'json_payload' => 'Preview row no longer exists. Re-upload the file for this PYQ mock once more.',
+                ]);
+        }
+
+        $rawRows = $preview['raw_rows'];
+        $rawRows[$rowIndex] = $this->validateBulkQuestionPreviewRow($request);
+        $rebuiltPreview = $service->previewRows(array_values($rawRows), $preview['options'] ?? []);
+        $request->session()->put($this->bulkQuestionPreviewSessionKey($taxonomyMock), $rebuiltPreview);
+
+        return redirect()
+            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+            ->with('status', 'Preview row updated for this PYQ mock. Validation and duplicate checks were refreshed.');
+    }
+
+    public function mockQuestionsImportPreviewDestroy(Request $request, TaxonomyMock $taxonomyMock, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
+    {
+        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+
+        if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
+            return redirect()->route('admin.taxonomy.mocks.show', $taxonomyMock);
+        }
+
+        $rawRows = $preview['raw_rows'];
+        unset($rawRows[$rowIndex]);
+        $rawRows = array_values($rawRows);
+
+        if ($rawRows === []) {
+            $request->session()->forget($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+
+            return redirect()
+                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+                ->with('status', 'Preview cleared because all rows were removed from this PYQ mock import.');
+        }
+
+        $rebuiltPreview = $service->previewRows($rawRows, $preview['options'] ?? []);
+        $request->session()->put($this->bulkQuestionPreviewSessionKey($taxonomyMock), $rebuiltPreview);
+
+        return redirect()
+            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
             ->with('status', 'Preview row deleted.');
     }
 
@@ -1396,9 +1470,312 @@ JSON;
         ]);
     }
 
-    protected function bulkQuestionPreviewSessionKey(): string
+    protected function bulkQuestionPreviewSessionKey(?TaxonomyMock $taxonomyMock = null): string
     {
-        return 'admin.taxonomy.questions.bulk.preview';
+        return $taxonomyMock
+            ? 'admin.taxonomy.questions.bulk.preview.mock.'.$taxonomyMock->getKey()
+            : 'admin.taxonomy.questions.bulk.preview';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function validateBulkQuestionImportRequest(Request $request, ?TaxonomyMock $taxonomyMock = null): array
+    {
+        $isExistingPyqMockImport = $taxonomyMock !== null;
+        $data = $request->validate([
+            'json_payload' => ['nullable', 'string', 'required_without:payload_file'],
+            'payload_file' => ['nullable', 'file', 'required_without:json_payload', 'mimes:json,csv,txt,xlsx,xls'],
+            'import_mode' => [
+                Rule::requiredIf(! $isExistingPyqMockImport),
+                'nullable',
+                Rule::in(['questions_only', 'pyq_with_mock']),
+            ],
+            'mock_title' => [
+                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'string',
+                'max:255',
+            ],
+            'duration_minutes' => [
+                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'integer',
+                'min:1',
+            ],
+            'mark_per_question' => [
+                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'numeric',
+                'min:0.01',
+            ],
+            'negative_mark_enabled' => ['nullable', 'boolean'],
+            'negative_mark' => [
+                Rule::requiredIf(fn () => ($isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock') && $request->boolean('negative_mark_enabled')),
+                'nullable',
+                'numeric',
+                'min:0',
+            ],
+            'unselected_penalty' => [
+                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                'nullable',
+                'numeric',
+                'min:0',
+            ],
+            'comment' => ['nullable', 'string'],
+        ]);
+
+        return [
+            'create_pyq_mock' => ! $isExistingPyqMockImport && ($data['import_mode'] ?? 'questions_only') === 'pyq_with_mock',
+            'append_to_mock_id' => $taxonomyMock?->id,
+            'created_by' => $request->user()?->id,
+            'mock_title' => $data['mock_title'] ?? null,
+            'duration_minutes' => isset($data['duration_minutes']) ? (int) $data['duration_minutes'] : null,
+            'mark_per_question' => isset($data['mark_per_question']) ? (float) $data['mark_per_question'] : null,
+            'negative_mark_enabled' => $request->boolean('negative_mark_enabled'),
+            'negative_mark' => isset($data['negative_mark']) ? (float) $data['negative_mark'] : null,
+            'unselected_penalty' => isset($data['unselected_penalty']) ? (float) $data['unselected_penalty'] : null,
+            'comment' => $data['comment'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    protected function buildBulkQuestionPreview(Request $request, TaxonomyBulkQuestionImportService $service, array $options): array
+    {
+        if ($request->hasFile('payload_file')) {
+            $file = $request->file('payload_file');
+            $extension = strtolower((string) $file?->getClientOriginalExtension());
+            $payload = (string) $file?->get();
+
+            return match (true) {
+                in_array($extension, ['csv', 'txt'], true) => $service->previewCsv($payload, $options),
+                in_array($extension, ['xlsx', 'xls'], true) => $service->previewSpreadsheet($payload, $extension, $options),
+                default => $service->preview($payload, $options),
+            };
+        }
+
+        return $service->preview((string) $request->input('json_payload', ''), $options);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function mockImportDefaults(TaxonomyMock $taxonomyMock): array
+    {
+        $meta = $taxonomyMock->meta;
+
+        return [
+            'mock_title' => $taxonomyMock->name,
+            'duration_minutes' => $taxonomyMock->duration_minutes,
+            'mark_per_question' => data_get($meta, 'mark_per_question'),
+            'negative_mark_enabled' => (bool) data_get($meta, 'negative_mark_enabled', false),
+            'negative_mark' => data_get($meta, 'negative_mark'),
+            'unselected_penalty' => data_get($meta, 'unselected_penalty'),
+            'comment' => $taxonomyMock->comment,
+        ];
+    }
+
+    protected function streamQuestionImportTemplateExcel(string $mode, ?TaxonomyMock $taxonomyMock = null): StreamedResponse
+    {
+        $headers = explode(',', $this->bulkQuestionCsvTemplateHeader());
+        $rows = $this->questionImportSampleRows($mode, $taxonomyMock);
+        $filename = $mode === 'pyq'
+            ? 'taxonomy-pyq-import-template'.($taxonomyMock ? '-'.$taxonomyMock->id : '').'.xls'
+            : 'taxonomy-bulk-question-template.xls';
+
+        return response()->streamDownload(function () use ($headers, $rows, $mode, $taxonomyMock) {
+            echo '<html><head><meta charset="UTF-8"></head><body>';
+            echo '<table border="1" cellpadding="6" cellspacing="0">';
+            echo '<tr>';
+
+            foreach ($headers as $header) {
+                echo '<th>'.e($header).'</th>';
+            }
+
+            echo '</tr>';
+
+            foreach ($rows as $row) {
+                echo '<tr>';
+
+                foreach ($headers as $header) {
+                    echo '<td>'.e((string) ($row[$header] ?? '')).'</td>';
+                }
+
+                echo '</tr>';
+            }
+
+            echo '</table>';
+            echo '<p>Template mode: '.e(Str::upper($mode)).'</p>';
+
+            if ($taxonomyMock) {
+                echo '<p>Mock: '.e($taxonomyMock->name).' | Exam: '.e($taxonomyMock->exam?->name ?? 'n/a').'</p>';
+            }
+
+            echo '<p>Tip: Replace sample values row by row. Do not change the header names.</p>';
+            echo '</body></html>';
+        }, $filename, [
+            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * @return array<int, array<string, string>>
+     */
+    protected function questionImportSampleRows(string $mode, ?TaxonomyMock $taxonomyMock = null): array
+    {
+        $pyqExam = $taxonomyMock?->exam?->name ?: 'HSSC Group D';
+        $bulkRows = [
+            [
+                'question_uid' => '',
+                'exam' => 'SSC CGL',
+                'exam_slug' => '',
+                'subject' => 'English Language',
+                'subject_slug' => '',
+                'master_topic' => 'Reading Comprehension',
+                'master_topic_slug' => '',
+                'category_topic' => 'Main Idea',
+                'category_slug' => '',
+                'question_text_en' => 'Choose the correct title for the passage.',
+                'question_text_hi' => '',
+                'option_a_en' => 'Climate Change',
+                'option_b_en' => 'Healthy Diet',
+                'option_c_en' => 'Travel Safety',
+                'option_d_en' => 'Online Learning',
+                'option_a_hi' => '',
+                'option_b_hi' => '',
+                'option_c_hi' => '',
+                'option_d_hi' => '',
+                'correct_option' => 'B',
+                'explanation_en' => 'The passage mainly talks about nutritious food habits.',
+                'explanation_hi' => '',
+                'difficulty' => 'easy',
+                'source' => 'Template Sample',
+                'tag' => 'english-only-sample',
+                'is_active' => 'true',
+            ],
+            [
+                'question_uid' => '',
+                'exam' => 'UP TET',
+                'exam_slug' => '',
+                'subject' => 'Hindi Language',
+                'subject_slug' => '',
+                'master_topic' => 'Vyakaran',
+                'master_topic_slug' => '',
+                'category_topic' => 'Sangya',
+                'category_slug' => '',
+                'question_text_en' => '',
+                'question_text_hi' => 'निम्न में से संज्ञा शब्द चुनिए।',
+                'option_a_en' => '',
+                'option_b_en' => '',
+                'option_c_en' => '',
+                'option_d_en' => '',
+                'option_a_hi' => 'दौड़ना',
+                'option_b_hi' => 'सुंदर',
+                'option_c_hi' => 'विद्यालय',
+                'option_d_hi' => 'तेज़',
+                'correct_option' => 'C',
+                'explanation_en' => '',
+                'explanation_hi' => 'विद्यालय एक व्यक्ति, स्थान या वस्तु के नाम को दर्शाता है।',
+                'difficulty' => 'easy',
+                'source' => 'Template Sample',
+                'tag' => 'hindi-only-sample',
+                'is_active' => 'true',
+            ],
+            [
+                'question_uid' => '',
+                'exam' => 'HSSC Group D',
+                'exam_slug' => '',
+                'subject' => 'General Science',
+                'subject_slug' => '',
+                'master_topic' => 'Biology',
+                'master_topic_slug' => '',
+                'category_topic' => 'Cell Structure',
+                'category_slug' => '',
+                'question_text_en' => 'Which organelle is known as the powerhouse of the cell?',
+                'question_text_hi' => 'कोशिका का पावरहाउस किस अंगक को कहा जाता है?',
+                'option_a_en' => 'Nucleus',
+                'option_b_en' => 'Mitochondria',
+                'option_c_en' => 'Ribosome',
+                'option_d_en' => 'Golgi body',
+                'option_a_hi' => 'नाभिक',
+                'option_b_hi' => 'माइटोकॉन्ड्रिया',
+                'option_c_hi' => 'राइबोसोम',
+                'option_d_hi' => 'गोल्जी बॉडी',
+                'correct_option' => 'B',
+                'explanation_en' => 'Mitochondria release usable energy for the cell.',
+                'explanation_hi' => 'माइटोकॉन्ड्रिया कोशिका के लिए उपयोगी ऊर्जा बनाते हैं।',
+                'difficulty' => 'easy',
+                'source' => 'Template Sample',
+                'tag' => 'bilingual-sample',
+                'is_active' => 'true',
+            ],
+        ];
+
+        if ($mode !== 'pyq') {
+            return $bulkRows;
+        }
+
+        return [
+            [
+                'question_uid' => 'PYQ-'.Str::upper(Str::slug($pyqExam, '-')).'-001',
+                'exam' => $pyqExam,
+                'exam_slug' => '',
+                'subject' => 'General Science',
+                'subject_slug' => '',
+                'master_topic' => 'Biology',
+                'master_topic_slug' => '',
+                'category_topic' => 'Cell Structure',
+                'category_slug' => '',
+                'question_text_en' => 'Which organelle is known as the powerhouse of the cell?',
+                'question_text_hi' => 'कोशिका का पावरहाउस किस अंगक को कहा जाता है?',
+                'option_a_en' => 'Nucleus',
+                'option_b_en' => 'Mitochondria',
+                'option_c_en' => 'Ribosome',
+                'option_d_en' => 'Golgi body',
+                'option_a_hi' => 'नाभिक',
+                'option_b_hi' => 'माइटोकॉन्ड्रिया',
+                'option_c_hi' => 'राइबोसोम',
+                'option_d_hi' => 'गोल्जी बॉडी',
+                'correct_option' => 'B',
+                'explanation_en' => 'Mitochondria release usable energy for the cell.',
+                'explanation_hi' => 'माइटोकॉन्ड्रिया कोशिका के लिए उपयोगी ऊर्जा बनाते हैं।',
+                'difficulty' => 'easy',
+                'source' => 'PYQ Template Sample',
+                'tag' => 'pyq-paper-row-1',
+                'is_active' => 'true',
+            ],
+            [
+                'question_uid' => 'PYQ-'.Str::upper(Str::slug($pyqExam, '-')).'-002',
+                'exam' => $pyqExam,
+                'exam_slug' => '',
+                'subject' => 'General Science',
+                'subject_slug' => '',
+                'master_topic' => 'Physics',
+                'master_topic_slug' => '',
+                'category_topic' => 'Motion',
+                'category_slug' => '',
+                'question_text_en' => 'The SI unit of force is:',
+                'question_text_hi' => 'बल की SI इकाई क्या है?',
+                'option_a_en' => 'Joule',
+                'option_b_en' => 'Pascal',
+                'option_c_en' => 'Newton',
+                'option_d_en' => 'Watt',
+                'option_a_hi' => 'जूल',
+                'option_b_hi' => 'पास्कल',
+                'option_c_hi' => 'न्यूटन',
+                'option_d_hi' => 'वॉट',
+                'correct_option' => 'C',
+                'explanation_en' => 'Force is measured in newton.',
+                'explanation_hi' => 'बल की इकाई न्यूटन होती है।',
+                'difficulty' => 'easy',
+                'source' => 'PYQ Template Sample',
+                'tag' => 'pyq-paper-row-2',
+                'is_active' => 'true',
+            ],
+        ];
     }
 
     protected function validateQuestionFilters(Request $request): array

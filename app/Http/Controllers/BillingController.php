@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AiCoinPack;
 use App\Models\PaymentOrder;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
@@ -37,9 +36,7 @@ class BillingController extends Controller
 
         return view('payments.plans', [
             'premiumPlans' => $plans,
-            'coinPacks' => $catalogService->coinPacks(),
             'selectedPlanId' => (int) $request->integer('plan'),
-            'selectedCoinPackId' => (int) $request->integer('coins'),
             'cashfreeEnabled' => app(CashfreeService::class)->configured(),
             'currentUser' => $user->loadMissing('aiCoinBalance'),
             'coinBalance' => $coinWalletService->balanceFor($user),
@@ -74,13 +71,13 @@ class BillingController extends Controller
         }
 
         $data = $request->validate([
-            'pricing_plan_id' => ['nullable', 'required_without:ai_coin_pack_id', 'exists:pricing_plans,id'],
-            'ai_coin_pack_id' => ['nullable', 'required_without:pricing_plan_id', 'exists:ai_coin_packs,id'],
+            'pricing_plan_id' => ['nullable', 'exists:pricing_plans,id', 'required_without:ai_coin_pack_id'],
+            'ai_coin_pack_id' => ['nullable', 'exists:ai_coin_packs,id'],
         ]);
 
-        if (filled($data['pricing_plan_id'] ?? null) && filled($data['ai_coin_pack_id'] ?? null)) {
+        if (filled($data['ai_coin_pack_id'] ?? null)) {
             return back()->withErrors([
-                'pricing_plan_id' => 'Ek hi purchase type choose karein.',
+                'ai_coin_pack_id' => 'AI coin purchases are not available separately. Premium users receive monthly AI coins.',
             ]);
         }
 
@@ -95,59 +92,43 @@ class BillingController extends Controller
             $context['partner_pricing_state'] = $partnerPricingState['state'];
         }
 
-        if (filled($data['ai_coin_pack_id'] ?? null)) {
-            $pack = AiCoinPack::query()
-                ->whereKey($data['ai_coin_pack_id'])
-                ->where('is_active', true)
-                ->firstOrFail();
+        $plan = PricingPlan::query()
+            ->whereKey($data['pricing_plan_id'])
+            ->where('is_active', true)
+            ->firstOrFail();
 
-            if ((int) $pack->price <= 0) {
-                return back()->withErrors([
-                    'ai_coin_pack_id' => 'Selected coin pack ka amount valid nahi hai.',
-                ]);
-            }
+        if ($plan->plan_type !== 'premium') {
+            return back()->withErrors([
+                'pricing_plan_id' => 'Sirf premium subscription plans ke liye online payment supported hai.',
+            ]);
+        }
 
-            $paymentOrder = $purchaseService->reusablePendingOrder($request->user()->id, 'coins', $pack->id);
-            if (! $paymentOrder || ! filled($paymentOrder->payment_session_id)) {
-                $paymentOrder = $purchaseService->createOrderForCoinPack($request->user(), $pack, $context);
-            }
-        } else {
-            $plan = PricingPlan::query()
-                ->whereKey($data['pricing_plan_id'])
-                ->where('is_active', true)
-                ->firstOrFail();
+        $pricing = $partnerPricingService->websitePriceForPlan($plan, $partnerPricingState);
+        $amount = (float) ($pricing['final_amount'] ?? ($plan->discount_price ?? $plan->price));
+        if ($amount <= 0) {
+            return back()->withErrors([
+                'pricing_plan_id' => 'Selected plan ka amount valid nahi hai.',
+            ]);
+        }
 
-            if ($plan->plan_type !== 'premium') {
-                return back()->withErrors([
-                    'pricing_plan_id' => 'Sirf premium subscription plans ke liye online payment supported hai.',
-                ]);
-            }
-
-            $pricing = $partnerPricingService->websitePriceForPlan($plan, $partnerPricingState);
-            $amount = (float) ($pricing['final_amount'] ?? ($plan->discount_price ?? $plan->price));
-            if ($amount <= 0) {
-                return back()->withErrors([
-                    'pricing_plan_id' => 'Selected plan ka amount valid nahi hai.',
-                ]);
-            }
-
-            $paymentOrder = $purchaseService->reusablePendingOrder($request->user()->id, 'subscription', $plan->id);
-            if ($paymentOrder && (
-                round((float) $paymentOrder->amount, 2) !== round($amount, 2)
-                || (string) data_get($paymentOrder->meta, 'pricing_rule') !== (string) ($pricing['rule'] ?? '')
-                || (string) data_get($paymentOrder->meta, 'partner_referral_code') !== (string) ($pricing['referral_code'] ?? '')
-            )) {
-                $paymentOrder = null;
-            }
-            if (! $paymentOrder || ! filled($paymentOrder->payment_session_id)) {
-                $context['effective_amount'] = $amount;
-                $context['pricing_rule'] = $pricing['rule'] ?? 'catalog_price';
-                $context['pricing_label'] = $pricing['label'] ?? 'Featured plan price';
-                $context['pricing_source'] = $pricing['source'] ?? 'default_discount';
-                $context['pricing_base_amount'] = $pricing['base_amount'] ?? ($plan->discount_price ?? $plan->price);
-                $context['pricing_savings_amount'] = $pricing['savings_amount'] ?? 0;
-                $paymentOrder = $purchaseService->createOrderForPlan($request->user(), $plan, $context);
-            }
+        $paymentOrder = $purchaseService->reusablePendingOrder($request->user()->id, 'subscription', $plan->id);
+        if ($paymentOrder && (
+            round((float) $paymentOrder->amount, 2) !== round($amount, 2)
+            || (string) data_get($paymentOrder->meta, 'pricing_rule') !== (string) ($pricing['rule'] ?? '')
+            || (string) data_get($paymentOrder->meta, 'partner_referral_code') !== (string) ($pricing['referral_code'] ?? '')
+        )) {
+            $paymentOrder = null;
+        }
+        if (! $paymentOrder || ! filled($paymentOrder->payment_session_id)) {
+            $context['effective_amount'] = $amount;
+            $context['pricing_rule'] = $pricing['rule'] ?? 'catalog_price';
+            $context['pricing_label'] = $pricing['label'] ?? 'Featured plan price';
+            $context['pricing_source'] = $pricing['source'] ?? 'default_discount';
+            $context['pricing_base_amount'] = $pricing['base_amount'] ?? ($plan->discount_price ?? $plan->price);
+            $context['pricing_standard_amount'] = $pricing['standard_amount'] ?? ($plan->discount_price ?? $plan->price);
+            $context['pricing_referral_amount'] = $pricing['referral_amount'] ?? ($plan->discount_price ?? $plan->price);
+            $context['pricing_savings_amount'] = $pricing['savings_amount'] ?? 0;
+            $paymentOrder = $purchaseService->createOrderForPlan($request->user(), $plan, $context);
         }
 
         if ($paymentOrder->status === 'checkout_ready' && filled($paymentOrder->payment_session_id) && $paymentOrder->expires_at?->isFuture()) {

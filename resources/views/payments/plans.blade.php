@@ -1,52 +1,27 @@
-<x-dynamic-component :component="'layouts.payment'" title="Upgrade & AI Coins" heading="Upgrade & AI Coins">
+<x-dynamic-component :component="'layouts.payment'" title="Premium Plans" heading="Premium Plans">
     @php
         $isPremium = $currentUser->plan_type === 'premium' && optional($currentUser->premium_ends_at)->isFuture();
         $planDisplay = $isPremium ? 'Premium access' : 'Free access';
         $planMeta = $isPremium
             ? 'Valid till '.optional($currentUser->premium_ends_at)->format('d M Y')
             : 'Upgrade anytime';
+        $monthlyAiCredits = 50;
         $premiumCards = [
             [
-                'slug' => 'premium-30-day-pack',
-                'title' => 'Monthly',
-                'period' => '/month',
-                'badge' => null,
-                'cta' => 'Continue Monthly',
+                'slug' => 'premium-half-yearly-pack',
+                'title' => 'Half Yearly',
+                'period' => '/6 months',
+                'badge' => 'Popular Choice',
+                'cta' => 'Continue Half Yearly',
                 'theme' => 'violet',
-            ],
-            [
-                'slug' => 'premium-90-day-pack',
-                'title' => '3 Months',
-                'period' => '/3 months',
-                'badge' => 'Best Value',
-                'cta' => 'Continue 3 Months',
-                'theme' => 'orange',
             ],
             [
                 'slug' => 'premium-1-year-pack',
                 'title' => 'Yearly',
                 'period' => '/year',
-                'badge' => 'Max Saving',
+                'badge' => 'Best Value',
                 'cta' => 'Continue Yearly',
-                'theme' => 'violet',
-            ],
-        ];
-        $coinCards = [
-            [
-                'slug' => 'play-ai-30',
-                'title' => '30 AI Coins',
-                'price' => '29',
-                'cta' => 'Buy 30 Coins',
-                'badge' => null,
-                'theme' => 'violet',
-            ],
-            [
-                'slug' => 'play-ai-100',
-                'title' => '100 AI Coins',
-                'price' => '79',
-                'cta' => 'Buy 100 Coins',
-                'badge' => 'Popular',
-                'theme' => 'cyan',
+                'theme' => 'orange',
             ],
         ];
     @endphp
@@ -65,8 +40,8 @@
                         </span>
                     @endif
                     <div class="billing-upgrade-header__copy">
-                        <h1 class="billing-upgrade-header__title">Upgrade & AI Coins</h1>
-                        <p class="billing-upgrade-header__subtitle">Choose a premium plan or buy AI coins.</p>
+                        <h1 class="billing-upgrade-header__title">Premium Plans</h1>
+                        <p class="billing-upgrade-header__subtitle">Choose a longer premium plan. Premium users receive {{ $monthlyAiCredits }} AI coins every month.</p>
                     </div>
                 </div>
                 <a href="{{ route('billing.history') }}" class="billing-history-button">
@@ -102,6 +77,10 @@
                         <p class="billing-status-mini__label">AI Coins</p>
                         <p class="billing-status-mini__value">{{ number_format($coinBalance) }}</p>
                     </div>
+                    <div class="billing-status-mini">
+                        <p class="billing-status-mini__label">Monthly AI Refill</p>
+                        <p class="billing-status-mini__value">{{ $monthlyAiCredits }} coins</p>
+                    </div>
                 </div>
             </div>
         </div>
@@ -115,7 +94,7 @@
                             @if (($partnerPricingState['source'] ?? '') === 'partner_referral')
                                 Referral code {{ $partnerPricingState['referral_code'] }}
                             @else
-                                Student referral discount applied
+                                Student referral pricing applied
                             @endif
                         </h3>
                         <p class="billing-status-card__subtitle billing-status-card__subtitle--wide">
@@ -127,7 +106,7 @@
                                     Lifetime referral attribution is active on this account.
                                 @endif
                             @else
-                                Your student referral discount is active on the monthly website plan.
+                                Your student referral pricing is active on premium plans.
                             @endif
                         </p>
                     </div>
@@ -147,7 +126,7 @@
                     <p class="billing-status-card__eyebrow">Android Notice</p>
                     <h3 class="billing-status-card__title">Website billing is view-only from Android</h3>
                     <p class="billing-status-card__subtitle billing-status-card__subtitle--wide">
-                        Android app purchases use Google Play Billing. This page still shows your current access, coin balance, and billing history.
+                        Android app purchases use Google Play Billing. This page still shows your current access, monthly AI refill, and billing history.
                     </p>
                 </div>
             </div>
@@ -155,7 +134,7 @@
             <div>
                 <div class="billing-section-heading">
                     <h2 class="billing-section-heading__title">Premium Plans</h2>
-                    <p class="billing-section-heading__subtitle">Unlock AI Mentor, mock analysis, smart practice and premium features.</p>
+                    <p class="billing-section-heading__subtitle">Unlock AI Mentor, mock analysis, smart practice, and {{ $monthlyAiCredits }} monthly AI coins.</p>
                 </div>
 
                 <div class="billing-plan-grid">
@@ -163,18 +142,19 @@
                         @php
                             $plan = $premiumPlans->get($card['slug']);
                             $isSelected = $selectedPlanId === (int) optional($plan)->id;
-                            $isRecommended = $card['slug'] === 'premium-90-day-pack';
+                            $isRecommended = $card['slug'] === 'premium-1-year-pack';
                         @endphp
                         @if ($plan)
                             @php
                                 $featureLines = collect($plan->features ?? [])
                                     ->filter(fn ($feature) => filled($feature))
-                                    ->take(2)
+                                    ->take(3)
                                     ->values();
                                 $pricing = (array) ($plan->partner_pricing ?? []);
                                 $displayAmount = number_format((float) ($pricing['final_amount'] ?? ($plan->discount_price ?? $plan->price)), 0);
-                                $baseAmount = (float) ($pricing['base_amount'] ?? ($plan->discount_price ?? $plan->price));
-                                $showBaseAmount = $baseAmount > (float) ($pricing['final_amount'] ?? $baseAmount);
+                                $baseAmount = (float) ($pricing['base_amount'] ?? ($plan->price ?? 0));
+                                $standardAmount = (float) ($pricing['standard_amount'] ?? ($plan->discount_price ?? $plan->price));
+                                $referralAmount = (float) ($pricing['referral_amount'] ?? $standardAmount);
                             @endphp
                             <article class="billing-plan-card {{ $isRecommended || $isSelected ? 'is-featured' : '' }}">
                                 <div class="billing-plan-card__top">
@@ -184,9 +164,7 @@
                                             <span class="billing-plan-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $displayAmount }}</span>
                                             <span class="billing-plan-card__period">{{ $card['period'] }}</span>
                                         </div>
-                                        @if ($showBaseAmount)
-                                            <p class="billing-plan-features__line" style="margin-top:8px;">Was &#8377;{{ number_format($baseAmount, 0) }} • {{ $pricing['label'] ?? 'Special price applied' }}</p>
-                                        @endif
+                                        <p class="billing-plan-features__line" style="margin-top:8px;">MRP &#8377;{{ number_format($baseAmount, 0) }} - {{ $pricing['label'] ?? 'Special price applied' }}</p>
                                     </div>
                                     @if ($card['badge'])
                                         <span class="billing-card-badge {{ $card['badge'] === 'Best Value' ? 'is-violet' : 'is-mint' }}">
@@ -196,11 +174,13 @@
                                 </div>
 
                                 <div class="billing-plan-features">
+                                    <p class="billing-plan-features__line">No referral price: &#8377;{{ number_format($standardAmount, 0) }}</p>
+                                    <p class="billing-plan-features__line">Any referral price: &#8377;{{ number_format($referralAmount, 0) }}</p>
                                     @forelse ($featureLines as $featureLine)
                                         <p class="billing-plan-features__line">{{ $featureLine }}</p>
                                     @empty
                                         <p class="billing-plan-features__line">Premium access included</p>
-                                        <p class="billing-plan-features__line">AI Mentor + Mock Analysis</p>
+                                        <p class="billing-plan-features__line">{{ $monthlyAiCredits }} AI coins every month</p>
                                     @endforelse
                                 </div>
 
@@ -220,52 +200,10 @@
                     @endforeach
                 </div>
             </div>
-
-            <div>
-                <div class="billing-section-heading">
-                    <h2 class="billing-section-heading__title">AI Coin Packs</h2>
-                    <p class="billing-section-heading__subtitle">Use coins for extra AI questions.</p>
-                </div>
-
-                <div class="billing-coin-grid">
-                    @foreach ($coinCards as $card)
-                        @php
-                            $pack = $coinPacks->firstWhere('slug', $card['slug']);
-                            $isSelected = $selectedCoinPackId === (int) optional($pack)->id;
-                            $isPopular = $card['slug'] === 'play-ai-100';
-                        @endphp
-                        @if ($pack)
-                            <article class="billing-coin-card {{ $isPopular || $isSelected ? 'is-popular' : '' }}">
-                                <div class="billing-coin-card__top">
-                                    <div>
-                                        <h3 class="billing-coin-card__title">{{ $card['title'] }}</h3>
-                                        <p class="billing-coin-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $card['price'] }}</p>
-                                    </div>
-                                    @if ($card['badge'])
-                                        <span class="billing-card-badge is-cyan">{{ $card['badge'] }}</span>
-                                    @endif
-                                </div>
-
-                                <form method="POST" action="{{ route('billing.cashfree.create') }}" class="js-checkout-form billing-coin-card__form" data-loading-text="Opening checkout...">
-                                    @csrf
-                                    <input type="hidden" name="ai_coin_pack_id" value="{{ $pack->id }}">
-                                    <button
-                                        class="billing-gradient-button billing-gradient-button--{{ $card['theme'] }}"
-                                        style="{{ $card['theme'] === 'cyan' ? 'background-image:linear-gradient(135deg,#06B6D4 0%,#2563EB 100%);box-shadow:0 14px 28px rgba(37,99,235,.22);' : 'background-image:linear-gradient(135deg,#7C3AED 0%,#2563EB 100%);box-shadow:0 14px 28px rgba(99,102,241,.24);' }}"
-                                        @disabled(! $cashfreeEnabled)
-                                    >
-                                        <span class="js-button-text">{{ $card['cta'] }}</span>
-                                    </button>
-                                </form>
-                            </article>
-                        @endif
-                    @endforeach
-                </div>
-            </div>
         @endif
 
         <div class="billing-payment-note">
-            Payments are processed securely on the website. Your access updates automatically after successful payment.
+            Payments are processed securely on the website. AI coin packs are no longer sold separately, and premium access now includes {{ $monthlyAiCredits }} monthly AI coins.
         </div>
     </section>
 

@@ -3,12 +3,12 @@
         <form method="POST" action="{{ route('partner.admin.settings.update') }}" class="partner-form-grid">
             @csrf
             @foreach ([
-                'website_normal_price' => 'Website Normal Price',
-                'android_normal_price' => 'Android Normal Price',
-                'website_partner_price' => 'Website Partner Price',
-                'android_partner_price' => 'Android Partner Price',
-                'default_discount_percentage' => 'Default Discount %',
-                'student_referral_discount_percentage' => 'Student Referral Discount %',
+                'half_yearly_mrp' => 'Half Yearly MRP',
+                'yearly_mrp' => 'Yearly MRP',
+                'half_yearly_standard_price' => 'Half Yearly Standard Price',
+                'yearly_standard_price' => 'Yearly Standard Price',
+                'half_yearly_referral_price' => 'Half Yearly Referral Price',
+                'yearly_referral_price' => 'Yearly Referral Price',
                 'default_commission_percentage' => 'Default Commission %',
                 'default_tds_percentage' => 'Default TDS %',
                 'minimum_withdrawal' => 'Minimum Withdrawal',

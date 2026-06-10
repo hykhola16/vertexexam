@@ -1,29 +1,21 @@
 const GOOGLE_PLAY_PACKAGE_NAME = 'in.vertexexam.app';
 
 const GOOGLE_PLAY_PRODUCTS = {
-  premium_monthly: {
-    id: 'premium_monthly_129',
+  premium_half_yearly: {
+    id: 'premium_half_yearly',
     type: 'subs',
     purchaseType: 'subscription',
-    label: 'Premium Monthly',
-    description: 'For serious exam preparation.',
-    aliases: ['premium_monthly'],
+    label: 'Half Yearly',
+    description: '6 months premium access.',
+    aliases: ['premium_half_yearly_899'],
   },
-  ai_coin_30: {
-    id: 'ai_coins_30_29',
-    type: 'in-app',
-    purchaseType: 'consumable',
-    label: '30 AI Coins',
-    description: 'Extra AI questions.',
-    aliases: ['ai_coin_30'],
-  },
-  ai_coin_100: {
-    id: 'ai_coins_100_79',
-    type: 'in-app',
-    purchaseType: 'consumable',
-    label: '100 AI Coins',
-    description: 'Extra AI questions.',
-    aliases: ['ai_coin_100'],
+  premium_yearly: {
+    id: 'premium_yearly',
+    type: 'subs',
+    purchaseType: 'subscription',
+    label: 'Yearly',
+    description: '12 months premium access.',
+    aliases: ['premium_yearly_1499'],
   },
 };
 

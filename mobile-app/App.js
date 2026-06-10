@@ -193,6 +193,104 @@ function formatGooglePlayDisplayPrice(item = {}, fallbackLabel = '') {
   return fallbackLabel;
 }
 
+function normalizeRupeeAmount(value) {
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric >= 0) {
+    return numeric;
+  }
+
+  const cleaned = `${value || ''}`.replace(/[^\d.]/g, '');
+  if (!cleaned) {
+    return null;
+  }
+
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function formatRupeeAmount(value, fallbackLabel = '') {
+  const amount = normalizeRupeeAmount(value);
+  if (!Number.isFinite(amount)) {
+    return fallbackLabel;
+  }
+
+  return `₹${Math.round(amount)}`;
+}
+
+function collectGooglePlayProductAmounts(product = {}) {
+  const amounts = new Set();
+  const pushAmount = (value) => {
+    const parsed = normalizeRupeeAmount(value);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      amounts.add(Math.round(parsed * 100) / 100);
+    }
+  };
+  const pushMicros = (value) => {
+    const micros = Number(value);
+    if (Number.isFinite(micros) && micros > 0) {
+      amounts.add(Math.round((micros / 1000000) * 100) / 100);
+    }
+  };
+
+  pushAmount(product?.price);
+  pushAmount(product?.displayPrice);
+
+  const offerGroups = [
+    product?.subscriptionOffers,
+    product?.subscriptionOfferDetails,
+    product?.offerDetails,
+  ].filter(Array.isArray);
+
+  offerGroups.forEach((offers) => {
+    offers.forEach((offer) => {
+      pushAmount(offer?.displayPrice);
+      pushAmount(offer?.formattedPrice);
+      pushMicros(offer?.priceAmountMicros);
+
+      const pricingPhases = [
+        offer?.pricingPhases?.pricingPhaseList,
+        offer?.pricingPhases,
+        offer?.offerPricingPhases?.pricingPhaseList,
+      ].filter(Array.isArray);
+
+      pricingPhases.forEach((phases) => {
+        phases.forEach((phase) => {
+          pushMicros(phase?.priceAmountMicros);
+          pushAmount(phase?.formattedPrice);
+          pushAmount(phase?.price);
+        });
+      });
+    });
+  });
+
+  return Array.from(amounts.values());
+}
+
+function googlePlayProductSupportsAmount(product = {}, targetAmount) {
+  const expected = normalizeRupeeAmount(targetAmount);
+  if (!Number.isFinite(expected) || expected <= 0) {
+    return true;
+  }
+
+  const availableAmounts = collectGooglePlayProductAmounts(product);
+  if (!availableAmounts.length) {
+    return false;
+  }
+
+  return availableAmounts.some((amount) => Math.abs(amount - expected) < 0.5);
+}
+
+function getReferralSourceLabel(source) {
+  switch (`${source || ''}`.trim()) {
+    case 'partner_referral':
+      return 'Partner referral';
+    case 'student_referral':
+      return 'Student referral';
+    default:
+      return 'Referral offer';
+  }
+}
+
 function isGooglePlayPremiumActive(premiumEndsAt) {
   if (!premiumEndsAt) {
     return false;
@@ -5947,9 +6045,9 @@ function AppBody({
   const freeMentor = freeModeExperience?.mentor || {};
   const freeMockExperience = freeModeExperience?.mock || {};
   const freeHomeBanner = freeModeExperience?.home_banner || null;
-  const premiumPlayProduct = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.premium_monthly.id) || null;
-  const playCoin30Product = googlePlayProducts.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.ai_coin_30.id) || null;
-  const playCoin100Product = googlePlayProducts.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.ai_coin_100.id) || null;
+  const billingPricingPlans = Array.isArray(bootstrap?.pricing) ? bootstrap.pricing : [];
+  const halfYearlyPlayProduct = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.premium_half_yearly.id) || null;
+  const yearlyPlayProduct = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.premium_yearly.id) || null;
   const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
     ? homeUi.banners
     : (freeModeEnabled && freeHomeBanner ? [freeHomeBanner] : homeBannerData);
@@ -6536,7 +6634,8 @@ function AppBody({
 
     try {
       if (productMeta.type === 'subs') {
-        const firstOffer = premiumPlayProduct?.subscriptionOffers?.[0] || null;
+        const targetSubscription = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === productId) || null;
+        const firstOffer = targetSubscription?.subscriptionOffers?.[0] || null;
         await requestGooglePlayPurchase({
           request: {
             google: {
@@ -6653,10 +6752,12 @@ function AppBody({
       type: 'subs',
     }).catch(() => {});
 
-    fetchGooglePlayProducts({
-      skus: GOOGLE_PLAY_CONSUMABLE_IDS,
-      type: 'in-app',
-    }).catch(() => {});
+    if (GOOGLE_PLAY_CONSUMABLE_IDS.length) {
+      fetchGooglePlayProducts({
+        skus: GOOGLE_PLAY_CONSUMABLE_IDS,
+        type: 'in-app',
+      }).catch(() => {});
+    }
 
     if (!token || googlePlayBootstrapSyncRef.current) {
       return;
@@ -9127,9 +9228,9 @@ function AppBody({
 
       <GooglePlayBillingModal
         visible={billingModalVisible}
-        premiumProduct={premiumPlayProduct}
-        coin30Product={playCoin30Product}
-        coin100Product={playCoin100Product}
+        pricingPlans={billingPricingPlans}
+        halfYearlyProduct={halfYearlyPlayProduct}
+        yearlyProduct={yearlyPlayProduct}
         premiumEndsAt={bootstrap?.user?.premium_ends_at}
         coinsBalance={coinsBalance}
         busy={busy || billingSyncing}
@@ -9201,9 +9302,9 @@ function AppBody({
 
 function GooglePlayBillingModal({
   visible,
-  premiumProduct,
-  coin30Product,
-  coin100Product,
+  pricingPlans,
+  halfYearlyProduct,
+  yearlyProduct,
   premiumEndsAt,
   coinsBalance,
   busy,
@@ -9217,27 +9318,69 @@ function GooglePlayBillingModal({
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const sheetMaxHeight = Math.max(420, Math.min(height * 0.86, 760));
-  const premiumPrice = formatGooglePlayDisplayPrice(premiumProduct, '₹129');
-  const coin30Label = formatGooglePlayDisplayPrice(coin30Product, '₹29');
-  const coin100Label = formatGooglePlayDisplayPrice(coin100Product, '₹79');
+  const compactLayout = width < 382;
+  const halfYearlyPricing = Array.isArray(pricingPlans)
+    ? pricingPlans.find((item) => `${item?.slug || ''}` === 'premium-half-yearly-pack') || null
+    : null;
+  const yearlyPricing = Array.isArray(pricingPlans)
+    ? pricingPlans.find((item) => `${item?.slug || ''}` === 'premium-1-year-pack') || null
+    : null;
+  const planCards = [
+    {
+      key: 'half_yearly',
+      productId: GOOGLE_PLAY_PRODUCTS.premium_half_yearly.id,
+      title: 'Half Yearly',
+      subtitle: '6 months premium access',
+      badge: 'LIMITED TIME',
+      ribbon: 'LAUNCH OFFER',
+      product: halfYearlyProduct,
+      pricing: halfYearlyPricing,
+      fallbackPrice: '₹699',
+      period: '/6 months',
+      gradient: ['#A855F7', '#4F46E5'],
+      borderColor: '#7C3AED',
+      badgeBackground: '#F5F3FF',
+      badgeBorder: '#C4B5FD',
+      badgeColor: '#5B21B6',
+      ribbonBackground: ['#7C3AED', '#8B5CF6'],
+      saveBackground: '#FEF3C7',
+      saveColor: '#F97316',
+      footnote: 'Limited-time premium offer with monthly AI coin refill.',
+    },
+    {
+      key: 'yearly',
+      productId: GOOGLE_PLAY_PRODUCTS.premium_yearly.id,
+      title: 'Yearly',
+      subtitle: '12 months premium access',
+      badge: 'MOST POPULAR',
+      ribbon: 'BEST VALUE',
+      product: yearlyProduct,
+      pricing: yearlyPricing,
+      fallbackPrice: '₹1249',
+      period: '/year',
+      gradient: ['#FB923C', '#A855F7'],
+      borderColor: '#F97316',
+      badgeBackground: '#FFF7ED',
+      badgeBorder: '#FDBA74',
+      badgeColor: '#EA580C',
+      ribbonBackground: ['#FB923C', '#F97316'],
+      saveBackground: '#FEF3C7',
+      saveColor: '#F97316',
+      footnote: 'Longest premium validity with monthly AI coin refill.',
+    },
+  ];
   const premiumExpiryLabel = formatProfileDateLabel(premiumEndsAt);
   const premiumActive = isGooglePlayPremiumActive(premiumEndsAt);
   const premiumSubtext = premiumActive && premiumExpiryLabel !== '--'
     ? `Valid till ${premiumExpiryLabel}`
     : 'Upgrade anytime';
-  const showCoinCardsInRow = width >= 360;
   const featureChips = [
     'AI Mentor',
     'Mock Analysis',
     'Smart Practice',
     'Weak Topic Recovery',
+    '50 AI coins every month',
   ];
-  const subscriptionProcessing = processingProductId === GOOGLE_PLAY_PRODUCTS.premium_monthly.id;
-  const coin30Processing = processingProductId === GOOGLE_PLAY_PRODUCTS.ai_coin_30.id;
-  const coin100Processing = processingProductId === GOOGLE_PLAY_PRODUCTS.ai_coin_100.id;
-  const disablePremiumPurchase = busy || subscriptionProcessing || !connected || premiumActive;
-  const disableCoin30Purchase = busy || coin30Processing || !connected;
-  const disableCoin100Purchase = busy || coin100Processing || !connected;
   const disableRestore = restoreLoading || busy || !connected;
 
   return (
@@ -9248,9 +9391,9 @@ function GooglePlayBillingModal({
             <View style={styles.billingHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.billingEyebrow}>PREMIUM ACCESS</Text>
-                <Text style={styles.billingTitle}>Manage Premium & AI Coins</Text>
+                <Text style={styles.billingTitle}>Manage Premium</Text>
                 <Text style={styles.billingSubtitle}>
-                  Upgrade premium access or buy AI coins with Google Play.
+                  Choose your final premium plan. Separate AI coin purchase is disabled, and premium includes monthly AI coin refills.
                 </Text>
               </View>
               <Pressable style={({ pressed }) => [styles.billingCloseButton, getButtonPressState(pressed)]} onPress={onClose}>
@@ -9258,16 +9401,27 @@ function GooglePlayBillingModal({
               </Pressable>
             </View>
 
-            <View style={styles.billingStatusRow}>
-              <View style={styles.billingStatusCard}>
-                <Text style={styles.billingStatusLabel}>Premium</Text>
-                <Text style={styles.billingStatusValue}>{premiumActive ? 'Active' : 'Free Plan'}</Text>
-                <Text style={styles.billingStatusSubtext}>{premiumSubtext}</Text>
+            <View style={styles.billingStatusSummary}>
+              <View style={styles.billingStatusSummaryCell}>
+                <View style={[styles.billingStatusSummaryIcon, styles.billingStatusSummaryIconPurple]}>
+                  <Ionicons name="sparkles" size={20} color="#6D28D9" />
+                </View>
+                <View style={styles.billingStatusSummaryBody}>
+                  <Text style={styles.billingStatusSummaryLabel}>Premium Plan</Text>
+                  <Text style={styles.billingStatusSummaryValue}>Premium Access</Text>
+                  <Text style={styles.billingStatusSummarySubtext}>{premiumSubtext}</Text>
+                </View>
               </View>
-              <View style={styles.billingStatusCard}>
-                <Text style={styles.billingStatusLabel}>AI Coins</Text>
-                <Text style={styles.billingStatusValue}>{coinsBalance}</Text>
-                <Text style={styles.billingStatusSubtext}>Available balance</Text>
+              <View style={styles.billingStatusSummaryDivider} />
+              <View style={styles.billingStatusSummaryCell}>
+                <View style={[styles.billingStatusSummaryIcon, styles.billingStatusSummaryIconViolet]}>
+                  <Ionicons name="wallet-outline" size={20} color="#7C3AED" />
+                </View>
+                <View style={styles.billingStatusSummaryBody}>
+                  <Text style={styles.billingStatusSummaryLabel}>AI Coins</Text>
+                  <Text style={styles.billingStatusSummaryValue}>50 every month</Text>
+                  <Text style={styles.billingStatusSummarySubtext}>Auto-refilled • Current {coinsBalance} coins</Text>
+                </View>
               </View>
             </View>
 
@@ -9282,133 +9436,149 @@ function GooglePlayBillingModal({
             ) : null}
 
             <View style={styles.billingSection}>
-              <Text style={styles.billingSectionTitle}>Premium Monthly</Text>
-              <View style={styles.billingPremiumCard}>
-                <View style={styles.billingPremiumTopRow}>
-                  <View style={{ flex: 1, paddingRight: 10 }}>
-                    <Text style={styles.billingPremiumCardTitle}>Premium Monthly</Text>
-                    <Text style={styles.billingPremiumCardSubtitle}>For serious exam preparation</Text>
-                  </View>
-                  <View style={styles.billingPremiumBadge}>
-                    <Text style={styles.billingPremiumBadgeText}>RECOMMENDED</Text>
-                  </View>
-                </View>
+              <Text style={styles.billingSectionTitle}>Final Premium Plans</Text>
+              <Text style={styles.billingSectionSubtitle}>Half Yearly and Yearly are the only active premium plans.</Text>
 
-                <View style={styles.billingPremiumPriceRow}>
-                  <Text style={styles.billingPremiumPrice}>{premiumPrice}</Text>
-                  <Text style={styles.billingPremiumPeriod}>/month</Text>
-                </View>
+              {planCards.map((card) => {
+                const pricingSource = `${card.pricing?.pricing_source || card.pricing?.source || ''}`.trim();
+                const hasReferral = pricingSource === 'student_referral' || pricingSource === 'partner_referral';
+                const mrpAmount = normalizeRupeeAmount(card.pricing?.mrp_price);
+                const standardAmount = normalizeRupeeAmount(card.pricing?.standard_price);
+                const referralAmount = normalizeRupeeAmount(card.pricing?.referral_price);
+                const activeAmount = normalizeRupeeAmount(card.pricing?.current_price)
+                  || standardAmount
+                  || normalizeRupeeAmount(card.product?.price)
+                  || normalizeRupeeAmount(card.fallbackPrice);
+                const currentPrice = formatRupeeAmount(activeAmount, formatGooglePlayDisplayPrice(card.product, card.fallbackPrice));
+                const mrpLabel = formatRupeeAmount(mrpAmount, '');
+                const referralPriceLabel = formatRupeeAmount(referralAmount, '');
+                const saveAmount = Number.isFinite(mrpAmount) && Number.isFinite(activeAmount)
+                  ? Math.max(0, Math.round(mrpAmount - activeAmount))
+                  : 0;
+                const referralSaveAmount = Number.isFinite(mrpAmount) && Number.isFinite(referralAmount)
+                  ? Math.max(0, Math.round(mrpAmount - referralAmount))
+                  : 0;
+                const discountPercent = Number.isFinite(mrpAmount) && mrpAmount > 0 && Number.isFinite(activeAmount)
+                  ? Math.max(0, Math.round(((mrpAmount - activeAmount) / mrpAmount) * 100))
+                  : 0;
+                const referralDiscountPercent = Number.isFinite(mrpAmount) && mrpAmount > 0 && Number.isFinite(referralAmount)
+                  ? Math.max(0, Math.round(((mrpAmount - referralAmount) / mrpAmount) * 100))
+                  : 0;
+                const cardProcessing = processingProductId === card.productId;
+                const requiresMatchingOffer = hasReferral && Number.isFinite(standardAmount) && Number.isFinite(activeAmount) && activeAmount < standardAmount;
+                const supportsDisplayedPrice = !requiresMatchingOffer || googlePlayProductSupportsAmount(card.product, activeAmount);
+                const disablePurchase = busy || cardProcessing || !connected || premiumActive || !supportsDisplayedPrice;
+                const ribbonSaveAmount = hasReferral ? referralSaveAmount : saveAmount;
+                const referralSourceLabel = hasReferral ? getReferralSourceLabel(pricingSource) : null;
+                const ctaLabel = cardProcessing
+                  ? 'Opening Google Play...'
+                  : premiumActive
+                    ? 'Premium Active'
+                    : !supportsDisplayedPrice
+                      ? 'Use Website For Referral Price'
+                      : `Continue ${card.title}`;
 
-                <View style={styles.billingFeatureGrid}>
-                  {featureChips.map((feature) => (
-                    <View
-                      key={feature}
-                      style={[
-                        styles.billingFeatureChip,
-                        width >= 430 ? styles.billingFeatureChipHalf : null,
-                      ]}
-                    >
-                      <Ionicons name="checkmark-circle" size={16} color="#16A34A" />
-                      <Text style={styles.billingFeatureChipText}>{feature}</Text>
+                return (
+                  <View key={card.key} style={[styles.billingPremiumCard, { marginBottom: 18, borderColor: card.borderColor, shadowColor: card.borderColor }]}>
+                    <View style={styles.billingOfferRibbonWrap}>
+                      <LinearGradient colors={card.ribbonBackground} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.billingOfferRibbonPrimary}>
+                        <Text style={styles.billingOfferRibbonPrimaryText}>{card.ribbon}</Text>
+                      </LinearGradient>
+                      <View style={[styles.billingOfferRibbonSecondary, { backgroundColor: card.saveBackground }]}>
+                        <Text style={[styles.billingOfferRibbonSecondaryText, { color: card.saveColor }]}>
+                          {`SAVE ${formatRupeeAmount(ribbonSaveAmount, '')}`}
+                        </Text>
+                      </View>
                     </View>
-                  ))}
-                </View>
 
-                <Pressable
-                  disabled={disablePremiumPurchase}
-                  style={({ pressed }) => [
-                    styles.billingPrimaryActionButton,
-                    disablePremiumPurchase ? styles.billingButtonDisabled : null,
-                    getButtonPressState(pressed),
-                  ]}
-                  onPress={() => onBuy?.(GOOGLE_PLAY_PRODUCTS.premium_monthly.id)}
-                >
-                  <LinearGradient
-                    colors={['#7C3AED', '#2563EB']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.billingPrimaryActionGradient}
-                  >
-                    <Text style={styles.billingActionButtonText}>
-                      {subscriptionProcessing
-                        ? 'Opening Google Play...'
-                        : premiumActive
-                          ? 'Premium Active'
-                          : 'Upgrade Now'}
-                    </Text>
-                  </LinearGradient>
-                </Pressable>
+                    <View style={[styles.billingPremiumBadge, { backgroundColor: card.badgeBackground, borderColor: card.badgeBorder }]}>
+                      <Text style={[styles.billingPremiumBadgeText, { color: card.badgeColor }]}>{card.badge}</Text>
+                    </View>
 
-                <Text style={styles.billingPremiumFootnote}>Renews monthly via Google Play.</Text>
-              </View>
-            </View>
+                    <View style={[styles.billingOfferBodyRow, compactLayout && styles.billingOfferBodyRowStacked]}>
+                      <View style={styles.billingOfferPrimaryPane}>
+                        <Text style={styles.billingPremiumCardTitle}>{card.title}</Text>
+                        <Text style={styles.billingPremiumCardSubtitle}>{card.subtitle}</Text>
 
-            <View style={styles.billingSection}>
-              <Text style={styles.billingSectionTitle}>AI Coin Packs</Text>
-              <Text style={styles.billingSectionSubtitle}>Use coins for extra AI questions.</Text>
+                        {mrpLabel ? (
+                          <Text style={styles.billingOfferMrpText}>{mrpLabel}</Text>
+                        ) : null}
 
-              <View style={[styles.billingCoinGrid, !showCoinCardsInRow ? styles.billingCoinGridStacked : null]}>
-                <View style={styles.billingCoinCard}>
-                  <Text style={styles.billingCoinTitle}>30 AI Coins</Text>
-                  <Text style={styles.billingCoinSubtitle}>Extra AI questions</Text>
-                  <Text style={styles.billingCoinPrice}>{coin30Label}</Text>
-                  <Pressable
-                    disabled={disableCoin30Purchase}
-                    style={({ pressed }) => [
-                      styles.billingCoinActionButton,
-                      disableCoin30Purchase ? styles.billingButtonDisabled : null,
-                      getButtonPressState(pressed),
-                    ]}
-                    onPress={() => onBuy?.(GOOGLE_PLAY_PRODUCTS.ai_coin_30.id)}
-                  >
-                    <LinearGradient
-                      colors={['#7C3AED', '#2563EB']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={styles.billingCoinActionGradient}
+                        <View style={styles.billingPremiumPriceRow}>
+                          <Text style={styles.billingPremiumPrice}>{currentPrice}</Text>
+                          <Text style={styles.billingPremiumPeriod}>{card.period}</Text>
+                        </View>
+
+                        <View style={styles.billingOfferReferralStrip}>
+                          <View style={styles.billingOfferReferralIconWrap}>
+                            <Ionicons name={hasReferral ? 'pricetag' : 'pricetag-outline'} size={15} color={card.borderColor} />
+                          </View>
+                          <View style={styles.billingOfferReferralCopy}>
+                            <Text style={[styles.billingOfferReferralTitle, { color: hasReferral ? card.borderColor : '#0F172A' }]}>
+                              {hasReferral
+                                ? `Referral offer unlocked: ${currentPrice}`
+                                : `With referral code: ${referralPriceLabel || currentPrice}`}
+                            </Text>
+                            <Text style={styles.billingOfferReferralMeta}>
+                              {hasReferral
+                                ? `${referralSourceLabel} • Save up to ${discountPercent}%`
+                                : `Use a referral code to unlock best price • Save up to ${referralDiscountPercent || discountPercent}%`}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={styles.billingOfferFeaturePane}>
+                        {featureChips.map((feature) => (
+                          <View key={`${card.key}-${feature}`} style={styles.billingFeatureChip}>
+                            <Ionicons name="checkmark-circle" size={16} color="#16A34A" />
+                            <Text style={styles.billingFeatureChipText}>{feature}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+
+                    <Pressable
+                      disabled={disablePurchase}
+                      style={({ pressed }) => [
+                        styles.billingPrimaryActionButton,
+                        disablePurchase ? styles.billingButtonDisabled : null,
+                        getButtonPressState(pressed),
+                      ]}
+                      onPress={() => onBuy?.(card.productId)}
                     >
-                      <Text style={styles.billingCoinActionText}>
-                        {coin30Processing ? 'Opening Google Play...' : 'Buy 30 Coins'}
-                      </Text>
-                    </LinearGradient>
-                  </Pressable>
-                </View>
+                      <LinearGradient
+                        colors={card.gradient}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.billingPrimaryActionGradient}
+                      >
+                        <Text style={styles.billingActionButtonText}>{ctaLabel}</Text>
+                        <View style={styles.billingActionArrowBubble}>
+                          <Ionicons name="chevron-forward" size={18} color={card.borderColor} />
+                        </View>
+                      </LinearGradient>
+                    </Pressable>
 
-                <View style={[styles.billingCoinCard, styles.billingCoinCardPopular]}>
-                  <View style={styles.billingCoinBadge}>
-                    <Text style={styles.billingCoinBadgeText}>POPULAR</Text>
+                    <View style={styles.billingOfferFootnoteRow}>
+                      <Ionicons name="shield-checkmark-outline" size={15} color="#64748B" />
+                      <Text style={styles.billingPremiumFootnote}>{card.footnote}</Text>
+                    </View>
+
+                    {!supportsDisplayedPrice ? (
+                      <Text style={styles.billingOfferNoticeText}>
+                        Referral price preview is shown here. Complete this purchase on the website until the matching Google Play offer is configured.
+                      </Text>
+                    ) : null}
                   </View>
-                  <Text style={styles.billingCoinTitle}>100 AI Coins</Text>
-                  <Text style={styles.billingCoinSubtitle}>Extra AI questions</Text>
-                  <Text style={styles.billingCoinPrice}>{coin100Label}</Text>
-                  <Pressable
-                    disabled={disableCoin100Purchase}
-                    style={({ pressed }) => [
-                      styles.billingCoinActionButton,
-                      disableCoin100Purchase ? styles.billingButtonDisabled : null,
-                      getButtonPressState(pressed),
-                    ]}
-                    onPress={() => onBuy?.(GOOGLE_PLAY_PRODUCTS.ai_coin_100.id)}
-                  >
-                    <LinearGradient
-                      colors={['#06B6D4', '#2563EB']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={styles.billingCoinActionGradient}
-                    >
-                      <Text style={styles.billingCoinActionText}>
-                        {coin100Processing ? 'Opening Google Play...' : 'Buy 100 Coins'}
-                      </Text>
-                    </LinearGradient>
-                  </Pressable>
-                </View>
-              </View>
+                );
+              })}
             </View>
 
             <View style={styles.billingInfoCard}>
               <Ionicons name="shield-checkmark" size={18} color="#2563EB" />
               <Text style={styles.billingInfoText}>
-                Payments are handled securely by Google Play. Your access updates after successful verification.
+                Payments are handled securely by Google Play. AI coin packs are no longer sold separately, and premium access updates after successful verification.
               </Text>
             </View>
 
@@ -9426,7 +9596,10 @@ function GooglePlayBillingModal({
               </Text>
             </Pressable>
 
-            <Text style={styles.billingSupportHint}>Need help? Contact support</Text>
+            <View style={styles.billingSupportHintRow}>
+              <Ionicons name="headset-outline" size={16} color="#64748B" />
+              <Text style={styles.billingSupportHint}>Need help? Contact support</Text>
+            </View>
           </ScrollView>
         </View>
       </SafeAreaView>
@@ -26215,93 +26388,118 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 640,
     maxHeight: '86%',
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
+    borderTopLeftRadius: 34,
+    borderTopRightRadius: 34,
     backgroundColor: '#FFFFFF',
     overflow: 'hidden',
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: -12 },
-    shadowOpacity: 0.22,
-    shadowRadius: 30,
-    elevation: 18,
+    shadowOpacity: 0.18,
+    shadowRadius: 36,
+    elevation: 20,
   },
   billingHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 14,
     paddingTop: 18,
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
   },
   billingEyebrow: {
     fontSize: 11,
     lineHeight: 14,
     fontWeight: '900',
-    letterSpacing: 2,
+    letterSpacing: 2.6,
     color: '#4C1D95',
   },
   billingTitle: {
     marginTop: 8,
-    fontSize: 26,
-    lineHeight: 32,
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: '900',
-    color: '#111827',
+    color: '#0F172A',
   },
   billingSubtitle: {
     marginTop: 6,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 14.5,
+    lineHeight: 21,
     color: '#64748B',
   },
   billingCloseButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
+    width: 52,
+    height: 52,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
-  billingStatusRow: {
+  billingStatusSummary: {
     flexDirection: 'row',
-    gap: 12,
     marginTop: 18,
-    paddingHorizontal: 20,
-  },
-  billingStatusCard: {
-    flex: 1,
-    minHeight: 96,
-    borderRadius: 20,
+    marginHorizontal: 22,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
-    padding: 14,
-    backgroundColor: '#F8FAFC',
+    borderColor: '#D8E1F0',
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
   },
-  billingStatusLabel: {
+  billingStatusSummaryCell: {
+    flex: 1,
+    minHeight: 108,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  billingStatusSummaryDivider: {
+    width: 1,
+    backgroundColor: '#E5E7EB',
+    marginVertical: 14,
+  },
+  billingStatusSummaryIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  billingStatusSummaryIconPurple: {
+    backgroundColor: '#EDE9FE',
+  },
+  billingStatusSummaryIconViolet: {
+    backgroundColor: '#F3E8FF',
+  },
+  billingStatusSummaryBody: {
+    flex: 1,
+  },
+  billingStatusSummaryLabel: {
     fontSize: 13,
     fontWeight: '800',
     color: '#64748B',
   },
-  billingStatusValue: {
-    marginTop: 8,
-    fontSize: 24,
-    lineHeight: 28,
+  billingStatusSummaryValue: {
+    marginTop: 3,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '900',
-    color: '#111827',
+    color: '#0F172A',
   },
-  billingStatusSubtext: {
+  billingStatusSummarySubtext: {
     marginTop: 4,
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 16,
     color: '#64748B',
   },
   billingScrollContent: {
-    paddingBottom: 2,
-    gap: 16,
+    paddingBottom: 8,
+    gap: 18,
   },
   billingConnectionCard: {
     marginTop: 2,
-    marginHorizontal: 20,
+    marginHorizontal: 22,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#BFDBFE',
@@ -26316,7 +26514,7 @@ const styles = StyleSheet.create({
     color: '#1E3A8A',
   },
   billingSection: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
   },
   billingSectionTitle: {
     marginTop: 6,
@@ -26334,104 +26532,195 @@ const styles = StyleSheet.create({
   billingPremiumCard: {
     marginTop: 10,
     borderRadius: 24,
-    borderWidth: 2,
-    borderColor: '#7C3AED',
+    borderWidth: 1.5,
     backgroundColor: '#FFFFFF',
-    padding: 16,
-    shadowColor: '#7C3AED',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.16,
-    shadowRadius: 34,
-    elevation: 8,
-  },
-  billingPremiumTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
+    padding: 18,
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.14,
+    shadowRadius: 38,
+    elevation: 10,
   },
   billingPremiumCardTitle: {
-    fontSize: 18,
-    lineHeight: 22,
+    fontSize: 20,
+    lineHeight: 26,
     fontWeight: '900',
-    color: '#111827',
+    color: '#0F172A',
   },
   billingPremiumCardSubtitle: {
     marginTop: 4,
-    fontSize: 12.5,
-    lineHeight: 17,
+    fontSize: 13,
+    lineHeight: 19,
     color: '#64748B',
   },
   billingPremiumBadge: {
-    minHeight: 26,
+    alignSelf: 'flex-start',
+    minHeight: 34,
     borderRadius: 999,
-    backgroundColor: '#EDE9FE',
-    paddingHorizontal: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   billingPremiumBadgeText: {
-    fontSize: 10,
-    lineHeight: 12,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '900',
-    color: '#6D28D9',
+  },
+  billingOfferRibbonWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    alignItems: 'flex-end',
+    zIndex: 2,
+  },
+  billingOfferRibbonPrimary: {
+    minHeight: 40,
+    minWidth: 138,
+    borderBottomLeftRadius: 16,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  billingOfferRibbonPrimaryText: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  billingOfferRibbonSecondary: {
+    minHeight: 34,
+    minWidth: 110,
+    borderBottomLeftRadius: 14,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  billingOfferRibbonSecondaryText: {
+    fontSize: 10.5,
+    lineHeight: 13,
+    fontWeight: '900',
+  },
+  billingOfferBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 16,
+    marginTop: 14,
+  },
+  billingOfferBodyRowStacked: {
+    flexDirection: 'column',
+  },
+  billingOfferPrimaryPane: {
+    flex: 1,
+    minWidth: 0,
+  },
+  billingOfferFeaturePane: {
+    flex: 1.02,
+    minWidth: 0,
+    gap: 8,
+  },
+  billingOfferMrpText: {
+    marginTop: 14,
+    fontSize: 18,
+    lineHeight: 24,
+    color: '#94A3B8',
+    textDecorationLine: 'line-through',
+    fontWeight: '700',
   },
   billingPremiumPriceRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    marginTop: 14,
-    gap: 4,
+    marginTop: 6,
+    gap: 6,
+    flexWrap: 'wrap',
   },
   billingPremiumPrice: {
-    fontSize: 34,
-    lineHeight: 38,
+    fontSize: 42,
+    lineHeight: 46,
     fontWeight: '900',
-    color: '#111827',
+    color: '#0F172A',
   },
   billingPremiumPeriod: {
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 20,
     color: '#64748B',
-    marginBottom: 4,
+    marginBottom: 5,
+  },
+  billingOfferReferralStrip: {
+    marginTop: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E9D5FF',
+    backgroundColor: '#FAF5FF',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  billingOfferReferralIconWrap: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  billingOfferReferralCopy: {
+    flex: 1,
+  },
+  billingOfferReferralTitle: {
+    fontSize: 13.5,
+    lineHeight: 18,
+    fontWeight: '900',
+  },
+  billingOfferReferralMeta: {
+    marginTop: 2,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: '#16A34A',
+    fontWeight: '700',
   },
   billingFeatureGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginTop: 14,
+    flexDirection: 'column',
+    gap: 8,
+    marginTop: 0,
   },
   billingFeatureChip: {
-    minHeight: 34,
-    width: '100%',
+    minHeight: 42,
     borderRadius: 999,
     backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#EEF2F7',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   billingFeatureChipHalf: {
     width: '48.5%',
   },
   billingFeatureChipText: {
     flex: 1,
-    fontSize: 12.5,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 17,
     fontWeight: '700',
-    color: '#111827',
+    color: '#0F172A',
   },
   billingPrimaryActionButton: {
-    marginTop: 14,
+    marginTop: 16,
     borderRadius: 16,
     overflow: 'hidden',
   },
   billingPrimaryActionGradient: {
-    minHeight: 50,
+    minHeight: 52,
     borderRadius: 16,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    position: 'relative',
+    paddingHorizontal: 18,
   },
   billingActionButtonText: {
     color: '#FFFFFF',
@@ -26439,18 +26728,41 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontWeight: '900',
   },
+  billingActionArrowBubble: {
+    position: 'absolute',
+    right: 14,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   billingCoinActionText: {
     color: '#FFFFFF',
     fontSize: 13.5,
     lineHeight: 17,
     fontWeight: '900',
   },
+  billingOfferFootnoteRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
   billingPremiumFootnote: {
-    marginTop: 8,
     fontSize: 11,
     lineHeight: 15,
-    textAlign: 'center',
     color: '#64748B',
+    textAlign: 'center',
+  },
+  billingOfferNoticeText: {
+    marginTop: 10,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: '#D97706',
+    textAlign: 'center',
   },
   billingCoinGrid: {
     flexDirection: 'row',
@@ -26462,12 +26774,12 @@ const styles = StyleSheet.create({
   },
   billingInfoCard: {
     marginTop: 16,
-    marginHorizontal: 20,
-    borderRadius: 16,
+    marginHorizontal: 22,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
-    backgroundColor: '#EFF6FF',
-    padding: 12,
+    borderColor: '#D8E1F0',
+    backgroundColor: '#F8FAFC',
+    padding: 14,
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
@@ -26476,7 +26788,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     lineHeight: 18,
-    color: '#1E3A8A',
+    color: '#334155',
   },
   billingCoinCard: {
     flex: 1,
@@ -26549,7 +26861,7 @@ const styles = StyleSheet.create({
   },
   billingRestoreButton: {
     alignSelf: 'center',
-    marginTop: 12,
+    marginTop: 14,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
@@ -26557,15 +26869,20 @@ const styles = StyleSheet.create({
     opacity: 0.56,
   },
   billingRestoreButtonText: {
-    fontSize: 13,
+    fontSize: 14,
     lineHeight: 18,
     fontWeight: '900',
     color: '#6D28D9',
   },
-  billingSupportHint: {
-    marginTop: 2,
+  billingSupportHintRow: {
+    marginTop: 6,
     paddingHorizontal: 20,
-    textAlign: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  billingSupportHint: {
     fontSize: 12,
     lineHeight: 16,
     color: '#64748B',

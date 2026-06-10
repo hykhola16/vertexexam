@@ -5,8 +5,7 @@
         $isPending = in_array($status, ['pending', 'checkout_ready', 'created'], true);
         $isFailed = ! $isPaid && ! $isPending;
         $purchaseTitle = $paymentOrder->pricingPlan?->name ?? $paymentOrder->aiCoinPack?->name ?? 'Upgrade Purchase';
-        $retryKey = $paymentOrder->purchase_type === 'coins' ? 'ai_coin_pack_id' : 'pricing_plan_id';
-        $retryValue = $paymentOrder->purchase_type === 'coins' ? $paymentOrder->ai_coin_pack_id : $paymentOrder->pricing_plan_id;
+        $retryValue = $paymentOrder->pricing_plan_id;
         $headline = $isPaid ? 'Payment successful' : ($isPending ? 'Payment verification pending' : 'Payment not completed');
         $copy = $isPaid
             ? ($paymentOrder->purchase_type === 'coins'
@@ -34,10 +33,10 @@
                     <a href="{{ route('billing.cashfree.return', $paymentOrder) }}" class="primary-cta">Refresh Status</a>
                 @endif
 
-                @if ($isFailed && $retryValue)
+                @if ($isFailed && $retryValue && $paymentOrder->purchase_type !== 'coins')
                     <form method="POST" action="{{ route('billing.cashfree.create') }}">
                         @csrf
-                        <input type="hidden" name="{{ $retryKey }}" value="{{ $retryValue }}">
+                        <input type="hidden" name="pricing_plan_id" value="{{ $retryValue }}">
                         <button class="primary-cta">Retry Payment</button>
                     </form>
                 @endif

@@ -90,8 +90,13 @@
                                 @if ($mock->mock_type !== 'pyq')
                                     <a href="{{ route('admin.taxonomy.mocks.edit', $mock) }}" class="secondary-cta">Edit Mock</a>
                                 @else
-                                    <span class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300">PYQ mocks stay locked to bulk-import order.</span>
+                                    <span class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300">Manage from preview page. PYQ paper order stays fixed.</span>
                                 @endif
+                                <form method="POST" action="{{ route('admin.taxonomy.mocks.destroy', $mock) }}" onsubmit="return confirm('Delete this mock and its linked attempts/performance records? This action cannot be undone.');">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="secondary-cta">Delete Mock</button>
+                                </form>
                                 <span class="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300">{{ $mock->mock_questions_count }} pulled questions</span>
                             </div>
                         </article>

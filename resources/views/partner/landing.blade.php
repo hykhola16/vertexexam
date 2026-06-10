@@ -15,12 +15,12 @@
                 <strong>{{ number_format($approvedPartnersCount) }}</strong>
             </div>
             <div class="partner-hero__metric">
-                <span>Website Partner Price</span>
-                <strong>&#8377;{{ number_format((int) ($partnerSettings['website_partner_price'] ?? 99)) }}</strong>
+                <span>Half Yearly Referral</span>
+                <strong>&#8377;{{ number_format((int) ($partnerSettings['half_yearly_referral_price'] ?? 599)) }}</strong>
             </div>
             <div class="partner-hero__metric">
-                <span>Android Partner Price</span>
-                <strong>&#8377;{{ number_format((int) ($partnerSettings['android_partner_price'] ?? 119)) }}</strong>
+                <span>Yearly Referral</span>
+                <strong>&#8377;{{ number_format((int) ($partnerSettings['yearly_referral_price'] ?? 999)) }}</strong>
             </div>
             <div class="partner-hero__metric">
                 <span>Minimum Withdrawal</span>
@@ -44,10 +44,12 @@
         <article class="partner-card">
             <h2>Pricing rules locked</h2>
             <ul class="partner-list">
-                <li>Website normal: &#8377;{{ number_format((int) ($partnerSettings['website_normal_price'] ?? 129)) }}</li>
-                <li>Android normal: &#8377;{{ number_format((int) ($partnerSettings['android_normal_price'] ?? 149)) }}</li>
-                <li>Partner website: &#8377;{{ number_format((int) ($partnerSettings['website_partner_price'] ?? 99)) }}</li>
-                <li>Partner Android: &#8377;{{ number_format((int) ($partnerSettings['android_partner_price'] ?? 119)) }}</li>
+                <li>Half Yearly MRP: &#8377;{{ number_format((int) ($partnerSettings['half_yearly_mrp'] ?? 899)) }}</li>
+                <li>Half Yearly no referral: &#8377;{{ number_format((int) ($partnerSettings['half_yearly_standard_price'] ?? 699)) }}</li>
+                <li>Half Yearly any referral: &#8377;{{ number_format((int) ($partnerSettings['half_yearly_referral_price'] ?? 599)) }}</li>
+                <li>Yearly MRP: &#8377;{{ number_format((int) ($partnerSettings['yearly_mrp'] ?? 1499)) }}</li>
+                <li>Yearly no referral: &#8377;{{ number_format((int) ($partnerSettings['yearly_standard_price'] ?? 1249)) }}</li>
+                <li>Yearly any referral: &#8377;{{ number_format((int) ($partnerSettings['yearly_referral_price'] ?? 999)) }}</li>
             </ul>
         </article>
     </section>

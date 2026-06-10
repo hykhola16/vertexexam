@@ -9,7 +9,14 @@
                 <div class="flex flex-wrap gap-3">
                     @if ($mock->mock_type !== 'pyq')
                         <a href="{{ route('admin.taxonomy.mocks.edit', $mock) }}" class="secondary-cta">Edit Mock</a>
+                    @else
+                        <span class="secondary-cta pointer-events-none opacity-80">PYQ stays fixed-order</span>
                     @endif
+                    <form method="POST" action="{{ route('admin.taxonomy.mocks.destroy', $mock) }}" onsubmit="return confirm('Delete this mock and its linked attempts/performance records? This action cannot be undone.');">
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="secondary-cta">Delete Mock</button>
+                    </form>
                     <a href="{{ route('admin.taxonomy.mocks.registry') }}" class="secondary-cta">Back to List</a>
                 </div>
             </div>
@@ -93,6 +100,42 @@
                 </div>
             </div>
         </section>
+
+        @if ($mock->mock_type === 'pyq')
+            <section class="space-y-6">
+                @include('admin.taxonomy.partials.question-import-form', [
+                    'formRouteName' => 'admin.taxonomy.mocks.questions.import.store',
+                    'formRouteParameters' => ['taxonomyMock' => $mock],
+                    'showImportModeSwitcher' => false,
+                    'importDefaults' => $mockImportDefaults,
+                    'title' => 'Upload Questions Into This PYQ Mock',
+                    'subtitle' => 'Append more PYQ questions into this exact paper without creating a second mock. The same preview, duplicate checks, and row editing rules from the bulk importer are available here.',
+                    'downloadLinks' => [
+                        ['label' => 'Download PYQ Sample Excel', 'href' => route('admin.taxonomy.mocks.questions.import.sample-excel', ['taxonomyMock' => $mock])],
+                    ],
+                    'pyqTitle' => 'Existing PYQ Mock Configuration',
+                    'pyqSubtitle' => 'The imported rows must belong to the same exam as this mock, and every valid row should carry a stable question_uid.',
+                    'pyqNote' => 'On final import, questions are appended in fixed paper order at the end of this existing PYQ mock.',
+                    'secondaryRouteName' => 'admin.taxonomy.questions.bulk.index',
+                    'secondaryLabel' => 'Open Bulk Import Workspace',
+                    'submitLabel' => 'Preview For This Mock',
+                    'panelId' => 'pyq-config-panel-'.$mock->id,
+                    'negativeCheckboxId' => 'negative-mark-enabled-'.$mock->id,
+                    'negativeInputId' => 'negative-mark-input-'.$mock->id,
+                ])
+
+                @include('admin.taxonomy.partials.question-import-preview', [
+                    'previewBatch' => $previewBatch,
+                    'commitRouteName' => 'admin.taxonomy.mocks.questions.import.commit',
+                    'updatePreviewRouteName' => 'admin.taxonomy.mocks.questions.import.preview.update',
+                    'destroyPreviewRouteName' => 'admin.taxonomy.mocks.questions.import.preview.destroy',
+                    'previewRouteParameters' => ['taxonomyMock' => $mock],
+                    'previewTitle' => 'Existing PYQ Mock Preview',
+                    'previewSubtitle' => 'Preview, edit, and validate rows before they are appended into this fixed-order PYQ paper.',
+                    'commitButtonLabel' => 'Append Valid Rows Into This Mock',
+                ])
+            </section>
+        @endif
 
         <section class="admin-card">
             <form method="GET" action="{{ route('admin.taxonomy.mocks.show', $mock) }}" class="grid gap-4 md:grid-cols-[1fr,0.55fr,auto]">

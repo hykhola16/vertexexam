@@ -58,6 +58,10 @@ class PricingPlan extends Model
 
     public function billingCycleLabel(): string
     {
+        if ((int) $this->duration_days === 180) {
+            return 'Half Yearly';
+        }
+
         return match ($this->billing_cycle) {
             'monthly' => 'Monthly',
             'yearly' => 'Yearly',
@@ -67,6 +71,10 @@ class PricingPlan extends Model
 
     public function durationLabel(): string
     {
+        if ((int) $this->duration_days === 180) {
+            return '6 months access';
+        }
+
         return match ($this->billing_cycle) {
             'monthly' => 'Monthly plan',
             'yearly' => 'Yearly plan',

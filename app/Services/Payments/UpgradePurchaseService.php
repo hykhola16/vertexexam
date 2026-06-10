@@ -20,9 +20,6 @@ use Illuminate\Support\Str;
 class UpgradePurchaseService
 {
     protected const WEBSITE_PLAN_BONUS_COINS = [
-        'premium-30-day-pack' => 60,
-        'premium-90-day-pack' => 200,
-        'premium-1-year-pack' => 999,
     ];
 
     public function __construct(

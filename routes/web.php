@@ -260,6 +260,8 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
     Route::get('/pricing', [PricingController::class, 'index'])->name('pricing.index');
     Route::post('/pricing', [PricingController::class, 'store'])->name('pricing.store');
+    Route::put('/pricing/{pricingPlan}', [PricingController::class, 'update'])->name('pricing.update');
+    Route::delete('/pricing/{pricingPlan}', [PricingController::class, 'destroy'])->name('pricing.destroy');
 
     Route::get('/referrals', [ReferralController::class, 'index'])->name('referrals.index');
 
@@ -269,8 +271,14 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::post('/mocks', [TaxonomyWorkspaceController::class, 'storeMock'])->name('mocks.store');
         Route::get('/mocks/registry', [TaxonomyWorkspaceController::class, 'mocksRegistry'])->name('mocks.registry');
         Route::get('/mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'showMock'])->name('mocks.show');
+        Route::get('/mocks/{taxonomyMock}/questions/import/sample-excel', [TaxonomyWorkspaceController::class, 'mockQuestionsImportSampleExcel'])->name('mocks.questions.import.sample-excel');
+        Route::post('/mocks/{taxonomyMock}/questions/import', [TaxonomyWorkspaceController::class, 'mockQuestionsImportStore'])->name('mocks.questions.import.store');
+        Route::post('/mocks/{taxonomyMock}/questions/import/commit', [TaxonomyWorkspaceController::class, 'mockQuestionsImportCommit'])->name('mocks.questions.import.commit');
+        Route::put('/mocks/{taxonomyMock}/questions/import/preview/{rowIndex}', [TaxonomyWorkspaceController::class, 'mockQuestionsImportPreviewUpdate'])->name('mocks.questions.import.preview.update');
+        Route::delete('/mocks/{taxonomyMock}/questions/import/preview/{rowIndex}', [TaxonomyWorkspaceController::class, 'mockQuestionsImportPreviewDestroy'])->name('mocks.questions.import.preview.destroy');
         Route::get('/mocks/{taxonomyMock}/edit', [TaxonomyWorkspaceController::class, 'editMock'])->name('mocks.edit');
         Route::put('/mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'updateMock'])->name('mocks.update');
+        Route::delete('/mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'destroyMock'])->name('mocks.destroy');
 
         Route::get('/exams', [TaxonomyWorkspaceController::class, 'examsIndex'])->name('exams.index');
         Route::post('/exams', [TaxonomyWorkspaceController::class, 'storeExam'])->name('exams.store');
@@ -298,6 +306,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::put('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'updateQuestion'])->name('questions.update');
         Route::delete('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'destroyQuestion'])->name('questions.destroy');
         Route::get('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsIndex'])->name('questions.bulk.index');
+        Route::get('/questions/bulk/sample-excel/{mode?}', [TaxonomyWorkspaceController::class, 'bulkQuestionsSampleExcel'])->name('questions.bulk.sample-excel');
         Route::post('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsStore'])->name('questions.bulk.store');
         Route::post('/questions/bulk/commit', [TaxonomyWorkspaceController::class, 'bulkQuestionsCommit'])->name('questions.bulk.commit');
         Route::put('/questions/bulk/preview/{rowIndex}', [TaxonomyWorkspaceController::class, 'bulkQuestionsPreviewUpdate'])->name('questions.bulk.preview.update');

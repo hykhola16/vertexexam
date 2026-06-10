@@ -28,14 +28,12 @@
                         <a href="{{ route('billing.cashfree.return', $transaction->paymentOrder) }}" class="secondary-cta">View Status</a>
                     @endif
 
-                    @if ($transaction->paymentOrder && in_array($transaction->paymentOrder->status, ['payment_failed', 'cancelled', 'expired', 'user_dropped'], true))
+                    @if ($transaction->paymentOrder && $transaction->paymentOrder->purchase_type === 'coins')
+                        <span class="secondary-cta">Legacy AI coin order</span>
+                    @elseif ($transaction->paymentOrder && in_array($transaction->paymentOrder->status, ['payment_failed', 'cancelled', 'expired', 'user_dropped'], true))
                         <form method="POST" action="{{ route('billing.cashfree.create') }}">
                             @csrf
-                            @if ($transaction->paymentOrder->purchase_type === 'coins')
-                                <input type="hidden" name="ai_coin_pack_id" value="{{ $transaction->paymentOrder->ai_coin_pack_id }}">
-                            @else
-                                <input type="hidden" name="pricing_plan_id" value="{{ $transaction->paymentOrder->pricing_plan_id }}">
-                            @endif
+                            <input type="hidden" name="pricing_plan_id" value="{{ $transaction->paymentOrder->pricing_plan_id }}">
                             <button class="primary-cta">Retry Payment</button>
                         </form>
                     @endif

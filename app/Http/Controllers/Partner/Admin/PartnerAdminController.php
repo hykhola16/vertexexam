@@ -177,17 +177,28 @@ class PartnerAdminController extends Controller
     {
         $currentSettings = $platformSettings->section('partner');
         $data = $request->validate([
-            'website_normal_price' => ['required', 'integer', 'min:0'],
-            'android_normal_price' => ['required', 'integer', 'min:0'],
-            'website_partner_price' => ['required', 'integer', 'min:0'],
-            'android_partner_price' => ['required', 'integer', 'min:0'],
-            'default_discount_percentage' => ['required', 'integer', 'min:0', 'max:100'],
-            'student_referral_discount_percentage' => ['required', 'integer', 'min:0', 'max:100'],
+            'half_yearly_mrp' => ['required', 'integer', 'min:0'],
+            'yearly_mrp' => ['required', 'integer', 'min:0'],
+            'half_yearly_standard_price' => ['required', 'integer', 'min:0'],
+            'yearly_standard_price' => ['required', 'integer', 'min:0'],
+            'half_yearly_referral_price' => ['required', 'integer', 'min:0'],
+            'yearly_referral_price' => ['required', 'integer', 'min:0'],
             'default_commission_percentage' => ['required', 'numeric', 'min:0', 'max:100'],
             'default_tds_percentage' => ['required', 'numeric', 'min:0', 'max:100'],
             'minimum_withdrawal' => ['required', 'integer', 'min:0'],
             'current_agreement_version' => ['required', 'integer', 'min:1'],
         ]);
+
+        if (
+            (int) $data['half_yearly_standard_price'] > (int) $data['half_yearly_mrp']
+            || (int) $data['half_yearly_referral_price'] > (int) $data['half_yearly_standard_price']
+            || (int) $data['yearly_standard_price'] > (int) $data['yearly_mrp']
+            || (int) $data['yearly_referral_price'] > (int) $data['yearly_standard_price']
+        ) {
+            return back()
+                ->withErrors(['half_yearly_standard_price' => 'Referral price <= standard price <= MRP hona chahiye for both plans.'])
+                ->withInput();
+        }
 
         $platformSettings->save('partner', $data);
 
