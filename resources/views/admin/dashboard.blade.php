@@ -89,7 +89,7 @@
                 <div class="admin-dashboard__inner-card">
                     <p class="admin-dashboard__inner-label">Growth Engine</p>
                     <p class="admin-dashboard__inner-title">Referral + poster reward loop</p>
-                    <p class="admin-dashboard__inner-copy">Signup rewards grant AI coins, while premium conversion grants extra days to the referrer.</p>
+                    <p class="admin-dashboard__inner-copy">Signup rewards grant 2 AI coins, while premium conversion grants 15 extra days on half yearly plans and 30 extra days on yearly plans to the referrer.</p>
                     <span class="admin-dashboard__inner-icon">{!! $dashboardIcon('gift') !!}</span>
                 </div>
             </div>

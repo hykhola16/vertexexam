@@ -2,6 +2,12 @@
     @php
         $showQuestionForm = $editingQuestion || $errors->any();
         $editingPayload = $editingQuestion?->payload ?? [];
+        $categoryTopicOptionalFifthOptionMap = $categoryTopics
+            ->mapWithKeys(fn ($categoryTopic) => [
+                (string) $categoryTopic->id => (bool) $categoryTopic->masterTopic?->subject?->exam?->supports_optional_fifth_option,
+            ])
+            ->all();
+        $editingSupportsOptionalFifthOption = (bool) $editingQuestion?->categoryTopic?->masterTopic?->subject?->exam?->supports_optional_fifth_option;
         $editingDiagramPath = data_get($editingPayload, 'diagram_path');
         $editingDiagramUrl = $editingDiagramPath ? \Illuminate\Support\Facades\Storage::disk('public')->url($editingDiagramPath) : null;
         $editingDiagramSizeBytes = (int) data_get($editingPayload, 'diagram_size_bytes', 0);
@@ -210,6 +216,89 @@
                     <textarea class="admin-input mt-2 w-full" name="question_text" rows="6" required>{{ old('question_text', $editingQuestion?->question_text) }}</textarea>
                 </label>
 
+                <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">
+                    <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                        <div>
+                            <p class="text-sm font-semibold text-white">Structured Payload Fields</p>
+                            <p class="mt-1 text-sm text-slate-300">Yahan bilingual question copy, options, correct option, explanation, aur tag directly save hote hain. Agar selected exam me 5th option enabled hai tab Option E field bhi visible hogi.</p>
+                        </div>
+                        <div class="rounded-2xl border border-sky-400/20 bg-sky-500/10 px-4 py-3 text-xs text-sky-100">
+                            Matching keys in Payload JSON ko ye structured fields override karenge.
+                        </div>
+                    </div>
+
+                    <div class="mt-4 grid gap-4 lg:grid-cols-2">
+                        <label class="block text-sm text-slate-200">
+                            <span>Question Text (EN)</span>
+                            <textarea class="admin-input mt-2 w-full" name="question_text_en" rows="4">{{ old('question_text_en', $editingPayload['question_text_en'] ?? '') }}</textarea>
+                        </label>
+                        <label class="block text-sm text-slate-200">
+                            <span>Question Text (HI)</span>
+                            <textarea class="admin-input mt-2 w-full" name="question_text_hi" rows="4">{{ old('question_text_hi', $editingPayload['question_text_hi'] ?? '') }}</textarea>
+                        </label>
+                    </div>
+
+                    <div class="mt-4 grid gap-4 lg:grid-cols-2">
+                        @foreach ([
+                            'option_a_en' => 'Option A (EN)',
+                            'option_b_en' => 'Option B (EN)',
+                            'option_c_en' => 'Option C (EN)',
+                            'option_d_en' => 'Option D (EN)',
+                            'option_a_hi' => 'Option A (HI)',
+                            'option_b_hi' => 'Option B (HI)',
+                            'option_c_hi' => 'Option C (HI)',
+                            'option_d_hi' => 'Option D (HI)',
+                        ] as $field => $label)
+                            <label class="block text-sm text-slate-200">
+                                <span>{{ $label }}</span>
+                                <input class="admin-input mt-2 w-full" type="text" name="{{ $field }}" value="{{ old($field, $editingPayload[$field] ?? '') }}">
+                            </label>
+                        @endforeach
+                    </div>
+
+                    <div class="mt-4 grid gap-4 lg:grid-cols-2" data-option-e-panel @if (! $editingSupportsOptionalFifthOption) hidden @endif>
+                        <label class="block text-sm text-slate-200">
+                            <span>Option E (EN)</span>
+                            <input class="admin-input mt-2 w-full" type="text" name="option_e_en" value="{{ old('option_e_en', $editingPayload['option_e_en'] ?? ($editingSupportsOptionalFifthOption ? \App\Support\Mocks\MockExamRules::NOT_ATTEMPTED_TEXT_EN : '')) }}" readonly @disabled(! $editingSupportsOptionalFifthOption)>
+                        </label>
+                        <label class="block text-sm text-slate-200">
+                            <span>Option E (HI)</span>
+                            <input class="admin-input mt-2 w-full" type="text" name="option_e_hi" value="{{ old('option_e_hi', $editingPayload['option_e_hi'] ?? ($editingSupportsOptionalFifthOption ? \App\Support\Mocks\MockExamRules::NOT_ATTEMPTED_TEXT_HI : '')) }}" readonly @disabled(! $editingSupportsOptionalFifthOption)>
+                        </label>
+                    </div>
+
+                    <p class="mt-3 text-xs text-slate-400" data-option-e-copy>
+                        Selected exam me 5th option enabled hoga to yahan Option E = Not attempted / अप्रयासित support ke saath visible rahega.
+                    </p>
+
+                    <div class="mt-4 grid gap-4 lg:grid-cols-2">
+                        <label class="block text-sm text-slate-200">
+                            <span>Correct Option</span>
+                            <select class="admin-input mt-2 w-full" name="correct_option">
+                                <option value="">Select correct option</option>
+                                @foreach (['A', 'B', 'C', 'D'] as $optionKey)
+                                    <option value="{{ $optionKey }}" @selected(old('correct_option', $editingPayload['correct_option'] ?? '') === $optionKey)>{{ $optionKey }}</option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <label class="block text-sm text-slate-200">
+                            <span>Tag</span>
+                            <input class="admin-input mt-2 w-full" type="text" name="tag" value="{{ old('tag', $editingPayload['tag'] ?? '') }}" placeholder="Optional internal tag">
+                        </label>
+                    </div>
+
+                    <div class="mt-4 grid gap-4 lg:grid-cols-2">
+                        <label class="block text-sm text-slate-200">
+                            <span>Explanation (EN)</span>
+                            <textarea class="admin-input mt-2 w-full" name="explanation_en" rows="4">{{ old('explanation_en', $editingPayload['explanation_en'] ?? '') }}</textarea>
+                        </label>
+                        <label class="block text-sm text-slate-200">
+                            <span>Explanation (HI)</span>
+                            <textarea class="admin-input mt-2 w-full" name="explanation_hi" rows="4">{{ old('explanation_hi', $editingPayload['explanation_hi'] ?? '') }}</textarea>
+                        </label>
+                    </div>
+                </div>
+
                 <div class="grid gap-4 md:grid-cols-2">
                     <label class="block text-sm text-slate-200">
                         <span>Language</span>
@@ -348,6 +437,12 @@
 
             const pyqToggle = document.querySelector('[data-pyq-toggle]');
             const pyqYearInput = document.querySelector('[data-pyq-year]');
+            const categoryTopicSelect = document.querySelector('[name="taxonomy_category_topic_id"]');
+            const optionEPanel = document.querySelector('[data-option-e-panel]');
+            const optionECopy = document.querySelector('[data-option-e-copy]');
+            const categoryTopicOptionalFifthOptionMap = @json($categoryTopicOptionalFifthOptionMap);
+            const defaultOptionEEn = @json(\App\Support\Mocks\MockExamRules::NOT_ATTEMPTED_TEXT_EN);
+            const defaultOptionEHi = @json(\App\Support\Mocks\MockExamRules::NOT_ATTEMPTED_TEXT_HI);
             const syncPyqYearState = () => {
                 if (!pyqToggle || !pyqYearInput) {
                     return;
@@ -363,6 +458,49 @@
             if (pyqToggle && pyqYearInput) {
                 syncPyqYearState();
                 pyqToggle.addEventListener('change', syncPyqYearState);
+            }
+
+            const syncOptionEState = () => {
+                if (!categoryTopicSelect || !optionEPanel) {
+                    return;
+                }
+
+                const selectedCategoryTopicId = categoryTopicSelect.value || '';
+                const supportsOptionalFifthOption = Boolean(categoryTopicOptionalFifthOptionMap[selectedCategoryTopicId]);
+                const optionEInputs = optionEPanel.querySelectorAll('input, textarea, select');
+                const optionEEnInput = optionEPanel.querySelector('[name="option_e_en"]');
+                const optionEHiInput = optionEPanel.querySelector('[name="option_e_hi"]');
+
+                if (supportsOptionalFifthOption) {
+                    optionEPanel.removeAttribute('hidden');
+                } else {
+                    optionEPanel.setAttribute('hidden', 'hidden');
+                }
+
+                optionEInputs.forEach((input) => {
+                    input.disabled = !supportsOptionalFifthOption;
+                });
+
+                if (supportsOptionalFifthOption) {
+                    if (optionEEnInput) {
+                        optionEEnInput.value = defaultOptionEEn;
+                    }
+
+                    if (optionEHiInput) {
+                        optionEHiInput.value = defaultOptionEHi;
+                    }
+                }
+
+                if (optionECopy) {
+                    optionECopy.textContent = supportsOptionalFifthOption
+                        ? 'Selected exam me 5th option enabled hai, isliye Option E fields active hain.'
+                        : 'Selected exam me 5th option enabled nahi hai, isliye Option E fields abhi hidden hain.';
+                }
+            };
+
+            if (categoryTopicSelect && optionEPanel) {
+                syncOptionEState();
+                categoryTopicSelect.addEventListener('change', syncOptionEState);
             }
         })();
     </script>

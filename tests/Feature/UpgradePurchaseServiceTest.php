@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Models\AiCoinBalance;
 use App\Models\AiCoinPack;
 use App\Models\PaymentOrder;
+use App\Models\Partner;
+use App\Models\PartnerCommission;
+use App\Models\PartnerReferredUser;
 use App\Models\PricingPlan;
 use App\Models\Referral;
 use App\Models\Subscription;
@@ -214,13 +217,13 @@ class UpgradePurchaseServiceTest extends TestCase
         $referral = Referral::query()->where('referred_user_id', $referredUser->id)->firstOrFail();
 
         $plan = PricingPlan::query()->create([
-            'name' => 'Premium Monthly',
-            'slug' => 'premium-monthly-referral',
+            'name' => 'Premium Half Yearly',
+            'slug' => 'premium-half-yearly-referral-test',
             'plan_type' => 'premium',
-            'billing_cycle' => 'monthly',
-            'price' => 99,
-            'discount_price' => 99,
-            'duration_days' => 30,
+            'billing_cycle' => 'custom',
+            'price' => 699,
+            'discount_price' => 699,
+            'duration_days' => 180,
             'features' => ['AI Mentor'],
             'is_active' => true,
         ]);
@@ -234,7 +237,7 @@ class UpgradePurchaseServiceTest extends TestCase
             'checkout_context' => 'website',
             'status' => 'checkout_ready',
             'currency' => 'INR',
-            'amount' => 99,
+            'amount' => 699,
             'expires_at' => now()->addMinutes(30),
             'meta' => ['purchase_name' => $plan->name],
         ]);
@@ -243,7 +246,7 @@ class UpgradePurchaseServiceTest extends TestCase
             'data' => [
                 'payment' => [
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 99,
+                    'payment_amount' => 699,
                     'cf_payment_id' => 'cf_ref_123',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -256,12 +259,12 @@ class UpgradePurchaseServiceTest extends TestCase
 
         $this->assertSame(PlanType::PREMIUM, $referrer->plan_type);
         $this->assertNotNull($referrer->premium_ends_at);
-        $this->assertTrue($referrer->premium_ends_at->between(now()->addDays(6), now()->addDays(8)));
+        $this->assertTrue($referrer->premium_ends_at->between(now()->addDays(14), now()->addDays(16)));
         $this->assertNotNull($referral->premium_converted_at);
         $this->assertDatabaseHas('referral_rewards', [
             'referral_id' => $referral->id,
             'reward_type' => 'premium_days',
-            'value' => 7,
+            'value' => 15,
         ]);
         $this->assertDatabaseHas('subscriptions', [
             'user_id' => $referrer->id,
@@ -294,11 +297,11 @@ class UpgradePurchaseServiceTest extends TestCase
 
         $plan = PricingPlan::query()->create([
             'name' => 'Premium Yearly',
-            'slug' => 'premium-yearly-referral',
+            'slug' => 'premium-yearly-referral-test',
             'plan_type' => 'premium',
             'billing_cycle' => 'yearly',
-            'price' => 999,
-            'discount_price' => 999,
+            'price' => 1249,
+            'discount_price' => 1249,
             'duration_days' => 365,
             'features' => ['AI Mentor'],
             'is_active' => true,
@@ -313,7 +316,7 @@ class UpgradePurchaseServiceTest extends TestCase
             'checkout_context' => 'website',
             'status' => 'checkout_ready',
             'currency' => 'INR',
-            'amount' => 999,
+            'amount' => 1249,
             'expires_at' => now()->addMinutes(30),
             'meta' => ['purchase_name' => $plan->name],
         ]);
@@ -322,7 +325,7 @@ class UpgradePurchaseServiceTest extends TestCase
             'data' => [
                 'payment' => [
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 999,
+                    'payment_amount' => 1249,
                     'cf_payment_id' => 'cf_ref_456',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -333,11 +336,155 @@ class UpgradePurchaseServiceTest extends TestCase
         $referrer->refresh();
 
         $this->assertSame(
-            $existingPremiumEndsAt->copy()->addDays(7)->toDateTimeString(),
+            $existingPremiumEndsAt->copy()->addDays(30)->toDateTimeString(),
             $referrer->premium_ends_at->toDateTimeString()
         );
         $this->assertSame(1, Referral::query()->whereKey($referral->id)->firstOrFail()->rewards()->where('reward_type', 'premium_days')->count());
 
         Carbon::setTestNow();
+    }
+
+    public function test_partner_commissions_use_fixed_half_yearly_and_yearly_amounts(): void
+    {
+        $partner = Partner::query()->create([
+            'partner_uid' => 'VEX-PART-TEST001',
+            'name' => 'Partner Test',
+            'email' => 'partner.fixed@test.local',
+            'phone_country_code' => '+91',
+            'phone' => '9876543210',
+            'normalized_phone' => '919876543210',
+            'password' => 'secret123',
+            'referral_code' => 'PARTNERFIX',
+            'status' => 'approved',
+            'fraud_status' => 'clean',
+            'agreement_status' => 'signed',
+            'kyc_status' => 'verified',
+            'approved_at' => now(),
+            'agreement_signed_at' => now(),
+            'kyc_verified_at' => now(),
+        ]);
+
+        $halfYearlyUser = User::factory()->create([
+            'status' => 'active',
+            'plan_type' => PlanType::FREE,
+        ]);
+
+        $yearlyUser = User::factory()->create([
+            'status' => 'active',
+            'plan_type' => PlanType::FREE,
+        ]);
+
+        PartnerReferredUser::query()->create([
+            'partner_id' => $partner->id,
+            'user_id' => $halfYearlyUser->id,
+            'referral_code' => $partner->referral_code,
+            'status' => 'trial_pending',
+            'eligible_for_lifetime_commission' => false,
+            'attributed_at' => now(),
+            'expires_at' => now()->addDays(30),
+            'meta' => ['fraud_status' => 'clean'],
+        ]);
+
+        PartnerReferredUser::query()->create([
+            'partner_id' => $partner->id,
+            'user_id' => $yearlyUser->id,
+            'referral_code' => $partner->referral_code,
+            'status' => 'trial_pending',
+            'eligible_for_lifetime_commission' => false,
+            'attributed_at' => now(),
+            'expires_at' => now()->addDays(30),
+            'meta' => ['fraud_status' => 'clean'],
+        ]);
+
+        $halfYearlyPlan = PricingPlan::query()->create([
+            'name' => 'Premium Half Yearly',
+            'slug' => 'premium-half-yearly-partner-test',
+            'plan_type' => 'premium',
+            'billing_cycle' => 'custom',
+            'price' => 699,
+            'discount_price' => 699,
+            'duration_days' => 180,
+            'features' => ['AI Mentor'],
+            'is_active' => true,
+        ]);
+
+        $yearlyPlan = PricingPlan::query()->create([
+            'name' => 'Premium Yearly',
+            'slug' => 'premium-yearly-partner-test',
+            'plan_type' => 'premium',
+            'billing_cycle' => 'yearly',
+            'price' => 1249,
+            'discount_price' => 1249,
+            'duration_days' => 365,
+            'features' => ['AI Mentor'],
+            'is_active' => true,
+        ]);
+
+        $halfYearlyOrder = PaymentOrder::query()->create([
+            'user_id' => $halfYearlyUser->id,
+            'pricing_plan_id' => $halfYearlyPlan->id,
+            'gateway' => 'cashfree',
+            'order_id' => 'TESTPARTNERHALF123',
+            'purchase_type' => 'subscription',
+            'checkout_context' => 'website',
+            'status' => 'checkout_ready',
+            'currency' => 'INR',
+            'amount' => 699,
+            'expires_at' => now()->addMinutes(30),
+            'meta' => ['purchase_name' => $halfYearlyPlan->name],
+        ]);
+
+        $yearlyOrder = PaymentOrder::query()->create([
+            'user_id' => $yearlyUser->id,
+            'pricing_plan_id' => $yearlyPlan->id,
+            'gateway' => 'cashfree',
+            'order_id' => 'TESTPARTNERYEAR123',
+            'purchase_type' => 'subscription',
+            'checkout_context' => 'website',
+            'status' => 'checkout_ready',
+            'currency' => 'INR',
+            'amount' => 1249,
+            'expires_at' => now()->addMinutes(30),
+            'meta' => ['purchase_name' => $yearlyPlan->name],
+        ]);
+
+        app(UpgradePurchaseService::class)->syncFromWebhook($halfYearlyOrder, [
+            'data' => [
+                'payment' => [
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 699,
+                    'cf_payment_id' => 'cf_partner_half_123',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                ],
+            ],
+        ]);
+
+        app(UpgradePurchaseService::class)->syncFromWebhook($yearlyOrder, [
+            'data' => [
+                'payment' => [
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 1249,
+                    'cf_payment_id' => 'cf_partner_year_123',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                ],
+            ],
+        ]);
+
+        $partner->refresh();
+
+        $this->assertDatabaseHas('partner_commissions', [
+            'partner_id' => $partner->id,
+            'user_id' => $halfYearlyUser->id,
+            'commission_amount' => 65.00,
+        ]);
+        $this->assertDatabaseHas('partner_commissions', [
+            'partner_id' => $partner->id,
+            'user_id' => $yearlyUser->id,
+            'commission_amount' => 150.00,
+        ]);
+        $this->assertSame('215.00', $partner->fresh()->pending_balance);
+        $this->assertSame(2, PartnerCommission::query()->where('partner_id', $partner->id)->count());
     }
 }

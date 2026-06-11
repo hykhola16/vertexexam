@@ -81,12 +81,13 @@ class TaxonomyMock extends Model
         $negativeMark = (float) data_get($summary, 'negative_mark', data_get($builder, 'negative_mark', MockExamRules::NEGATIVE_MARK));
         $unselectedPenalty = (float) data_get($summary, 'unselected_penalty', data_get($builder, 'unselected_penalty', MockExamRules::UNSELECTED_PENALTY));
         $scoringRule = (string) data_get($summary, 'scoring_rule', data_get($builder, 'scoring_rule', MockExamRules::SCORING_RULE));
+        $supportsOptionalFifthOption = (bool) $this->exam?->supports_optional_fifth_option;
 
         return [
             'generated_type' => (string) ($this->mock_type ?? ''),
             'subject_id' => data_get($summary, 'primary_subject_id'),
             'topic_id' => data_get($summary, 'primary_master_topic_id'),
-            'options_per_question' => MockExamRules::OPTIONS_PER_QUESTION,
+            'options_per_question' => $supportsOptionalFifthOption ? MockExamRules::OPTIONS_PER_QUESTION : 4,
             'mark_per_question' => $markPerQuestion,
             'negative_mark' => $negativeMark,
             'negative_mark_enabled' => $negativeMarkEnabled,
@@ -95,6 +96,7 @@ class TaxonomyMock extends Model
             'force_all_answered' => (bool) data_get($summary, 'force_all_answered', false),
             'diagnostic' => (bool) data_get($builder, 'is_diagnostic', false),
             'is_pyq' => $isPyq,
+            'supports_optional_fifth_option' => $supportsOptionalFifthOption,
         ];
     }
 

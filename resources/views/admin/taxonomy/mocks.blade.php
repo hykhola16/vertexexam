@@ -112,7 +112,7 @@
 
                     <label class="block text-sm text-slate-200">
                         <span>Options Per Question</span>
-                        <input class="admin-input mt-2 w-full cursor-not-allowed opacity-80" type="text" value="5 (Option E = Not Attempted)" readonly>
+                        <input class="admin-input mt-2 w-full cursor-not-allowed opacity-80" type="text" value="5 (Option E = Not attempted)" readonly>
                     </label>
                 </div>
 
@@ -280,7 +280,7 @@
                     <li>6. Selected master topics optional hain; remaining subject count unselected master pools se random aayega.</li>
                     <li>7. Selected categories optional hain; remaining master count unselected category pools se random aayega.</li>
                     <li>8. Mathematics subject me category level hidden rahega.</li>
-                    <li>9. Har mock question me fixed 5 options rahenge. Option E always Not Attempted rahega.</li>
+                    <li>9. Har mock question me fixed 5 options rahenge. Option E always Not attempted rahega.</li>
                 </ul>
             </section>
         </aside>

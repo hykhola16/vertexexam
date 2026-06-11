@@ -7853,6 +7853,9 @@ function ProfilePage({
     const invitedCount = Number(bootstrap.referral?.invited || 0);
     const convertedCount = Number(bootstrap.referral?.converted || 0);
     const premiumDaysEarned = Number(bootstrap.referral?.premium_days_earned || 0);
+    const signupRewardCoins = Number(bootstrap.referral?.reward_rules?.signup_coins || 2);
+    const halfYearlyReferralDays = Number(bootstrap.referral?.reward_rules?.half_yearly_premium_days || 15);
+    const yearlyReferralDays = Number(bootstrap.referral?.reward_rules?.yearly_premium_days || 30);
     const deletionScheduledLabel = formatProfileDateLabel(accountDeletionRequest?.scheduled_for);
     const summaryBlocks = [
         { key: 'coins', label: 'Coins Left', value: coinsBalance === null ? '--' : String(coinsBalance), icon: Wallet, tone: 'orange' },
@@ -8473,7 +8476,9 @@ function ProfilePage({
                                     </span>
                                     <div className="min-w-0 flex-1">
                                         <p className="text-sm font-black text-slate-900">Invite friends and unlock rewards</p>
-                                        <p className="mt-1 text-sm leading-6 text-slate-600">You get 2 AI coins when a friend registers with your code, and 7 premium days when that friend buys premium.</p>
+                                        <p className="mt-1 text-sm leading-6 text-slate-600">
+                                            You get {signupRewardCoins} AI coins when a friend registers with your code, {halfYearlyReferralDays} premium days on a half yearly premium purchase, and {yearlyReferralDays} premium days on a yearly premium purchase.
+                                        </p>
                                     </div>
                                 </div>
 
@@ -10619,10 +10624,10 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
         };
     const instructionLines = [
         `This test contains ${instructions.question_count || mock.question_count || 0} questions.`,
-        `Each question has ${instructions.options_per_question || 5} options. The last option is Not Attempted.`,
+        `Each question has ${instructions.options_per_question || 5} options. The last option is Not attempted.`,
         `You have ${instructions.duration_minutes || mock.duration || 0} minutes to complete this test.`,
         `Each correct answer carries ${instructions.mark_per_question || 1} mark.`,
-        'Selecting a wrong option or selecting Not Attempted gives 0 marks.',
+        'Selecting a wrong option or selecting Not attempted gives 0 marks.',
         `Leaving a question completely blank deducts ${instructions.unselected_penalty || 1} mark.`,
         ...(mock?.submit_lock?.required ? [mock.submit_lock.rule_text] : []),
     ];

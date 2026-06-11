@@ -184,6 +184,11 @@ class StudentDashboardService
             'converted' => $user->referrals()->whereNotNull('premium_converted_at')->count(),
             'coins' => $coinBalance,
             'premium_days_earned' => $user->referrals()->with('rewards')->get()->flatMap->rewards->where('reward_type', 'premium_days')->sum('value'),
+            'reward_rules' => [
+                'signup_coins' => ReferralRewardService::SIGNUP_REWARD_COINS,
+                'half_yearly_premium_days' => ReferralRewardService::HALF_YEARLY_PREMIUM_REWARD_DAYS,
+                'yearly_premium_days' => ReferralRewardService::YEARLY_PREMIUM_REWARD_DAYS,
+            ],
         ];
 
         return [

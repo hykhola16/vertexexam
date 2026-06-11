@@ -183,6 +183,8 @@ class PartnerAdminController extends Controller
             'yearly_standard_price' => ['required', 'integer', 'min:0'],
             'half_yearly_referral_price' => ['required', 'integer', 'min:0'],
             'yearly_referral_price' => ['required', 'integer', 'min:0'],
+            'half_yearly_commission_amount' => ['required', 'numeric', 'min:0'],
+            'yearly_commission_amount' => ['required', 'numeric', 'min:0'],
             'default_commission_percentage' => ['required', 'numeric', 'min:0', 'max:100'],
             'default_tds_percentage' => ['required', 'numeric', 'min:0', 'max:100'],
             'minimum_withdrawal' => ['required', 'integer', 'min:0'],

@@ -15,13 +15,20 @@ class TaxonomyExam extends Model
         'slug',
         'description',
         'is_active',
+        'supports_optional_fifth_option',
     ];
 
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'supports_optional_fifth_option' => 'boolean',
         ];
+    }
+
+    public function supportsOptionalFifthOption(): bool
+    {
+        return (bool) $this->supports_optional_fifth_option;
     }
 
     public function subjects(): HasMany

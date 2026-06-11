@@ -18308,6 +18308,8 @@
     font-size: 18px;
     font-weight: 900;
     box-shadow: 0 14px 26px rgba(91, 33, 182, 0.26);
+    object-fit: contain;
+    padding: 2px;
 }
 
 .partner-shell__brand-copy {

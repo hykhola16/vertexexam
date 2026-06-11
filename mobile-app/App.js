@@ -76,7 +76,7 @@ const normalizedMentorTargetSvg = mentorTargetSvg
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512">',
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid meet">',
   );
-const localAppLogo = require('./assets/app-icon-20260511.png');
+const localAppLogo = require('./assets/app-icon.png');
 let keyboardControllerModule = null;
 
 try {
@@ -16558,10 +16558,10 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   const instructions = mock?.instruction_snapshot || {};
   const instructionLines = [
     `This test contains ${instructions.question_count || mock?.question_count || 0} questions.`,
-    `Each question has ${instructions.options_per_question || 5} options. The last option is Not Attempted.`,
+    `Each question has ${instructions.options_per_question || 5} options. The last option is Not attempted.`,
     `You have ${instructions.duration_minutes || mock?.duration || 0} minutes to complete this test.`,
     `Each correct answer carries ${instructions.mark_per_question || 1} mark.`,
-    'Selecting a wrong option or selecting Not Attempted gives 0 marks.',
+    'Selecting a wrong option or selecting Not attempted gives 0 marks.',
     `Leaving a question completely blank deducts ${instructions.unselected_penalty || 1} mark.`,
     ...(mock?.submit_lock?.required ? [mock.submit_lock.rule_text] : []),
   ];

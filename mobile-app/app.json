@@ -3,14 +3,14 @@
     "name": "Vertex Exam",
     "slug": "vertex-exam",
     "scheme": "vertexexam",
-    "version": "1.0.9",
+    "version": "1.0.10",
     "jsEngine": "hermes",
     "orientation": "portrait",
-    "icon": "./assets/app-icon-20260511.png",
+    "icon": "./assets/app-icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/splash-icon-20260511.png",
+      "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#050b14"
     },
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "in.vertexexam.app",
-      "versionCode": 10,
+      "versionCode": 11,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "com.android.vending.BILLING",
@@ -33,13 +33,13 @@
       ],
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon-20260511.png",
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#FFFFFF"
       },
       "edgeToEdgeEnabled": true
     },
     "web": {
-      "favicon": "./assets/favicon-20260511.png"
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       [

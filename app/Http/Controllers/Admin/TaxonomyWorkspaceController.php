@@ -12,6 +12,7 @@ use App\Models\TaxonomySubject;
 use App\Services\TaxonomyBulkQuestionImportService;
 use App\Services\TaxonomyQuestionDiagramService;
 use App\Services\TaxonomyMockBuilderService;
+use App\Support\Mocks\MockExamRules;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -187,12 +188,17 @@ class TaxonomyWorkspaceController extends Controller
     {
         $data = $this->validateExam($request);
 
-        TaxonomyExam::query()->create([
+        $exam = TaxonomyExam::query()->create([
             'name' => $data['name'],
             'slug' => $this->uniqueSlug(TaxonomyExam::class, $data['slug'] ?: $data['name']),
             'description' => $data['description'] ?: null,
             'is_active' => $request->boolean('is_active'),
+            'supports_optional_fifth_option' => $request->boolean('supports_optional_fifth_option'),
         ]);
+
+        if ($exam->supports_optional_fifth_option) {
+            $this->backfillOptionalFifthOptionForExam($exam);
+        }
 
         return redirect()->route('admin.taxonomy.exams.index')->with('status', 'New taxonomy exam created.');
     }
@@ -200,13 +206,19 @@ class TaxonomyWorkspaceController extends Controller
     public function updateExam(Request $request, TaxonomyExam $taxonomyExam): RedirectResponse
     {
         $data = $this->validateExam($request, $taxonomyExam);
+        $supportsOptionalFifthOption = $request->boolean('supports_optional_fifth_option');
 
         $taxonomyExam->update([
             'name' => $data['name'],
             'slug' => $this->uniqueSlug(TaxonomyExam::class, $data['slug'] ?: $data['name'], $taxonomyExam->id),
             'description' => $data['description'] ?: null,
             'is_active' => $request->boolean('is_active'),
+            'supports_optional_fifth_option' => $supportsOptionalFifthOption,
         ]);
+
+        if ($supportsOptionalFifthOption) {
+            $this->backfillOptionalFifthOptionForExam($taxonomyExam->fresh());
+        }
 
         return redirect()->route('admin.taxonomy.exams.index')->with('status', 'New taxonomy exam updated.');
     }
@@ -593,10 +605,12 @@ class TaxonomyWorkspaceController extends Controller
                 'Option B English',
                 'Option C English',
                 'Option D English',
+                'Option E English',
                 'Option A Hindi',
                 'Option B Hindi',
                 'Option C Hindi',
                 'Option D Hindi',
+                'Option E Hindi',
                 'Correct Option',
                 'Explanation English',
                 'Explanation Hindi',
@@ -632,10 +646,12 @@ class TaxonomyWorkspaceController extends Controller
                     $payload['option_b_en'] ?? '',
                     $payload['option_c_en'] ?? '',
                     $payload['option_d_en'] ?? '',
+                    $payload['option_e_en'] ?? '',
                     $payload['option_a_hi'] ?? '',
                     $payload['option_b_hi'] ?? '',
                     $payload['option_c_hi'] ?? '',
                     $payload['option_d_hi'] ?? '',
+                    $payload['option_e_hi'] ?? '',
                     $payload['correct_option'] ?? '',
                     $payload['explanation_en'] ?? '',
                     $payload['explanation_hi'] ?? '',
@@ -1020,6 +1036,7 @@ class TaxonomyWorkspaceController extends Controller
             'slug' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'is_active' => ['nullable', 'boolean'],
+            'supports_optional_fifth_option' => ['nullable', 'boolean'],
         ]);
     }
 
@@ -1071,9 +1088,25 @@ class TaxonomyWorkspaceController extends Controller
                 Rule::unique('taxonomy_questions', 'question_uid')->ignore($question?->id),
             ],
             'question_text' => ['required', 'string'],
+            'question_text_en' => ['nullable', 'string'],
+            'question_text_hi' => ['nullable', 'string'],
             'language' => ['required', 'string', 'max:40'],
             'difficulty' => ['nullable', 'string', 'max:40'],
             'source_name' => ['nullable', 'string', 'max:255'],
+            'option_a_en' => ['nullable', 'string'],
+            'option_b_en' => ['nullable', 'string'],
+            'option_c_en' => ['nullable', 'string'],
+            'option_d_en' => ['nullable', 'string'],
+            'option_e_en' => ['nullable', 'string'],
+            'option_a_hi' => ['nullable', 'string'],
+            'option_b_hi' => ['nullable', 'string'],
+            'option_c_hi' => ['nullable', 'string'],
+            'option_d_hi' => ['nullable', 'string'],
+            'option_e_hi' => ['nullable', 'string'],
+            'correct_option' => ['nullable', 'string', Rule::in(['A', 'B', 'C', 'D'])],
+            'explanation_en' => ['nullable', 'string'],
+            'explanation_hi' => ['nullable', 'string'],
+            'tag' => ['nullable', 'string', 'max:255'],
             'is_pyq' => ['nullable', 'boolean'],
             'pyq_year' => [
                 Rule::requiredIf(fn () => $request->boolean('is_pyq')),
@@ -1382,6 +1415,16 @@ class TaxonomyWorkspaceController extends Controller
         $payload = $this->decodeJsonPayload($rawPayload) ?? [];
         $existingPayload = (array) ($question?->payload ?? []);
         $existingDiagram = Arr::only($existingPayload, TaxonomyQuestionDiagramService::payloadKeys());
+        $structuredPayload = $this->extractStructuredQuestionPayload($request);
+
+        if ($structuredPayload !== []) {
+            $payload = array_merge($payload, $structuredPayload);
+        }
+
+        $payload = $this->applyOptionalFifthOptionPayloadDefaults(
+            $payload,
+            $this->selectedCategoryTopicSupportsOptionalFifthOption($request, $question)
+        );
 
         if ($request->hasFile('diagram')) {
             $payload = array_merge(
@@ -1396,6 +1439,97 @@ class TaxonomyWorkspaceController extends Controller
         }
 
         return $payload !== [] ? $payload : null;
+    }
+
+    protected function applyOptionalFifthOptionPayloadDefaults(array $payload, bool $supportsOptionalFifthOption): array
+    {
+        if (! $supportsOptionalFifthOption) {
+            return $payload;
+        }
+
+        if (trim((string) ($payload['option_e_en'] ?? '')) === '') {
+            $payload['option_e_en'] = MockExamRules::NOT_ATTEMPTED_TEXT_EN;
+        }
+
+        if (trim((string) ($payload['option_e_hi'] ?? '')) === '') {
+            $payload['option_e_hi'] = MockExamRules::NOT_ATTEMPTED_TEXT_HI;
+        }
+
+        return $payload;
+    }
+
+    protected function selectedCategoryTopicSupportsOptionalFifthOption(Request $request, ?TaxonomyQuestion $question = null): bool
+    {
+        $categoryTopicId = (int) ($request->integer('taxonomy_category_topic_id') ?: $question?->taxonomy_category_topic_id ?: 0);
+
+        if ($categoryTopicId <= 0) {
+            return false;
+        }
+
+        $categoryTopic = TaxonomyCategoryTopic::query()
+            ->with('masterTopic.subject.exam')
+            ->find($categoryTopicId);
+
+        return (bool) $categoryTopic?->masterTopic?->subject?->exam?->supports_optional_fifth_option;
+    }
+
+    protected function backfillOptionalFifthOptionForExam(TaxonomyExam $exam): void
+    {
+        TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject.exam')
+            ->whereHas('categoryTopic.masterTopic.subject', fn ($subjectQuery) => $subjectQuery->where('taxonomy_exam_id', $exam->id))
+            ->chunkById(200, function ($questions): void {
+                foreach ($questions as $question) {
+                    $payload = (array) ($question->payload ?? []);
+                    $updatedPayload = $this->applyOptionalFifthOptionPayloadDefaults($payload, true);
+
+                    if ($updatedPayload === $payload) {
+                        continue;
+                    }
+
+                    $question->update([
+                        'payload' => $updatedPayload,
+                    ]);
+                }
+            });
+    }
+
+    protected function extractStructuredQuestionPayload(Request $request): array
+    {
+        $payload = [];
+
+        foreach ([
+            'question_text_en',
+            'question_text_hi',
+            'option_a_en',
+            'option_b_en',
+            'option_c_en',
+            'option_d_en',
+            'option_e_en',
+            'option_a_hi',
+            'option_b_hi',
+            'option_c_hi',
+            'option_d_hi',
+            'option_e_hi',
+            'correct_option',
+            'explanation_en',
+            'explanation_hi',
+            'tag',
+        ] as $field) {
+            if (! $request->exists($field)) {
+                continue;
+            }
+
+            $value = trim((string) $request->input($field, ''));
+
+            if ($field === 'correct_option') {
+                $value = strtoupper($value);
+            }
+
+            $payload[$field] = $value;
+        }
+
+        return $payload;
     }
 
     protected function bulkQuestionSchemaTemplate(): string
@@ -1432,7 +1566,7 @@ JSON;
 
     protected function bulkQuestionCsvTemplateHeader(): string
     {
-        return 'question_uid,exam,exam_slug,subject,subject_slug,master_topic,master_topic_slug,category_topic,category_slug,question_text_en,question_text_hi,option_a_en,option_b_en,option_c_en,option_d_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,correct_option,explanation_en,explanation_hi,difficulty,source,tag,is_active';
+        return 'question_uid,exam,exam_slug,subject,subject_slug,master_topic,master_topic_slug,category_topic,category_slug,question_text_en,question_text_hi,option_a_en,option_b_en,option_c_en,option_d_en,option_e_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,option_e_hi,correct_option,explanation_en,explanation_hi,difficulty,source,tag,is_active';
     }
 
     /**
@@ -1456,10 +1590,12 @@ JSON;
             'option_b_en' => ['nullable', 'string'],
             'option_c_en' => ['nullable', 'string'],
             'option_d_en' => ['nullable', 'string'],
+            'option_e_en' => ['nullable', 'string'],
             'option_a_hi' => ['nullable', 'string'],
             'option_b_hi' => ['nullable', 'string'],
             'option_c_hi' => ['nullable', 'string'],
             'option_d_hi' => ['nullable', 'string'],
+            'option_e_hi' => ['nullable', 'string'],
             'correct_option' => ['nullable', 'string', 'max:5'],
             'explanation_en' => ['nullable', 'string'],
             'explanation_hi' => ['nullable', 'string'],
@@ -1644,10 +1780,12 @@ JSON;
                 'option_b_en' => 'Healthy Diet',
                 'option_c_en' => 'Travel Safety',
                 'option_d_en' => 'Online Learning',
+                'option_e_en' => '',
                 'option_a_hi' => '',
                 'option_b_hi' => '',
                 'option_c_hi' => '',
                 'option_d_hi' => '',
+                'option_e_hi' => '',
                 'correct_option' => 'B',
                 'explanation_en' => 'The passage mainly talks about nutritious food habits.',
                 'explanation_hi' => '',
@@ -1700,6 +1838,7 @@ JSON;
                 'option_b_en' => 'Mitochondria',
                 'option_c_en' => 'Ribosome',
                 'option_d_en' => 'Golgi body',
+                'option_e_en' => 'Not attempted',
                 'option_a_hi' => 'नाभिक',
                 'option_b_hi' => 'माइटोकॉन्ड्रिया',
                 'option_c_hi' => 'राइबोसोम',

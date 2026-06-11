@@ -20,9 +20,13 @@ class MockExamRules
 
     public const NOT_ATTEMPTED_OPTION_KEY = 'E';
 
-    public const NOT_ATTEMPTED_TEXT_EN = 'Not Attempted';
+    public const NOT_ATTEMPTED_TEXT_EN = 'Not attempted';
 
-    public const NOT_ATTEMPTED_TEXT_HI = 'प्रयास नहीं किया';
+    public const NOT_ATTEMPTED_TEXT_HI = 'अप्रयासित';
+
+    public const NOT_WILLING_TO_ANSWER_TEXT_EN = 'Not attempted';
+
+    public const NOT_WILLING_TO_ANSWER_TEXT_HI = 'अप्रयासित';
 
     public static function durationMinutesFor(?string $mockType, ?int $fallbackMinutes = null): int
     {

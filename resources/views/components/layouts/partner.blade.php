@@ -5,6 +5,9 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
         <title>{{ $title ? $title.' | '.data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') : data_get($platformBranding ?? [], 'website_name', 'Vertex Exam').' Partner' }}</title>
+        @if (data_get($platformBranding ?? [], 'favicon_url'))
+            <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
+        @endif
         @include('partials.theme-script')
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -13,7 +16,11 @@
         <div class="partner-shell__frame">
             <header class="partner-shell__header">
                 <a href="{{ route('partner.landing') }}" class="partner-shell__brand">
-                    <span class="partner-shell__brand-mark">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</span>
+                    @if (data_get($platformBranding ?? [], 'website_logo_url'))
+                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="partner-shell__brand-mark">
+                    @else
+                        <span class="partner-shell__brand-mark">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</span>
+                    @endif
                     <span class="partner-shell__brand-copy">
                         <strong>{{ data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') }}</strong>
                         <small>Partner Program</small>

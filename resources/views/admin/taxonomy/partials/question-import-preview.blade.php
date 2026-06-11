@@ -185,10 +185,12 @@
                                     'option_b_en' => 'Option B (EN)',
                                     'option_c_en' => 'Option C (EN)',
                                     'option_d_en' => 'Option D (EN)',
+                                    'option_e_en' => 'Option E (EN)',
                                     'option_a_hi' => 'Option A (HI)',
                                     'option_b_hi' => 'Option B (HI)',
                                     'option_c_hi' => 'Option C (HI)',
                                     'option_d_hi' => 'Option D (HI)',
+                                    'option_e_hi' => 'Option E (HI)',
                                 ] as $field => $label)
                                     <label class="bulk-entry-field">
                                         <span>{{ $label }}</span>

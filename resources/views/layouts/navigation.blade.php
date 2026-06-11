@@ -6,7 +6,11 @@
                 <!-- Logo -->
                 <div class="shrink-0 flex items-center">
                     <a href="{{ route('dashboard') }}" class="flex items-center gap-3">
-                        <span class="brand-orb h-10 w-10 text-sm font-bold">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</span>
+                        @if (data_get($platformBranding ?? [], 'website_logo_url'))
+                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-10 w-10 rounded-2xl bg-white object-contain p-1 shadow-[0_12px_24px_rgba(76,29,149,0.16)]">
+                        @else
+                            <span class="brand-orb h-10 w-10 text-sm font-bold">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</span>
+                        @endif
                         <span class="text-sm font-semibold text-[var(--text-strong)]">{{ data_get($platformBranding ?? [], 'website_name', 'Vertex Exam') }}</span>
                     </a>
                 </div>

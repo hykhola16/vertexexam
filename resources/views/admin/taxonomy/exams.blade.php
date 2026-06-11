@@ -48,6 +48,7 @@
                             <th class="px-4 py-3">Name</th>
                             <th class="px-4 py-3">Slug</th>
                             <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">5th Option</th>
                             <th class="px-4 py-3">Actions</th>
                         </tr>
                     </thead>
@@ -57,6 +58,7 @@
                                 <td class="px-4 py-3">{{ $exam->name }}</td>
                                 <td class="px-4 py-3 font-mono text-xs text-orange-200">{{ $exam->slug }}</td>
                                 <td class="px-4 py-3">{{ $exam->is_active ? 'Active' : 'Inactive' }}</td>
+                                <td class="px-4 py-3">{{ $exam->supports_optional_fifth_option ? 'Enabled' : 'Disabled' }}</td>
                                 <td class="px-4 py-3">
                                     <div class="flex flex-wrap gap-2">
                                         <a class="secondary-cta" href="{{ route('admin.taxonomy.exams.index', ['edit' => $exam->id]) }}">Edit</a>
@@ -70,7 +72,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="4" class="px-4 py-6 text-center text-slate-300">No new taxonomy exams yet.</td>
+                                <td colspan="5" class="px-4 py-6 text-center text-slate-300">No new taxonomy exams yet.</td>
                             </tr>
                         @endforelse
                     </tbody>
@@ -122,11 +124,18 @@
                 </label>
 
                 <div class="xl:col-span-2 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <label class="inline-flex items-center gap-3 text-sm text-slate-200">
-                        <input type="hidden" name="is_active" value="0">
-                        <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $editingExam?->is_active ?? true))>
-                        <span>Active in the live tree</span>
-                    </label>
+                    <div class="flex flex-col gap-3 lg:flex-row lg:items-center">
+                        <label class="inline-flex items-center gap-3 text-sm text-slate-200">
+                            <input type="hidden" name="is_active" value="0">
+                            <input type="checkbox" name="is_active" value="1" @checked(old('is_active', $editingExam?->is_active ?? true))>
+                            <span>Active in the live tree</span>
+                        </label>
+                        <label class="inline-flex items-center gap-3 text-sm text-slate-200">
+                            <input type="hidden" name="supports_optional_fifth_option" value="0">
+                            <input type="checkbox" name="supports_optional_fifth_option" value="1" @checked(old('supports_optional_fifth_option', $editingExam?->supports_optional_fifth_option ?? true))>
+                            <span>Enable 5th option as "Not attempted"</span>
+                        </label>
+                    </div>
 
                     <div class="flex flex-wrap gap-3">
                         <button type="submit" class="primary-cta">{{ $editingExam ? 'Update Exam' : 'Create Exam' }}</button>

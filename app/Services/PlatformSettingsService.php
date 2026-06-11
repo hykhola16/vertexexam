@@ -135,6 +135,8 @@ class PlatformSettingsService
             'yearly_standard_price' => 1249,
             'half_yearly_referral_price' => 599,
             'yearly_referral_price' => 999,
+            'half_yearly_commission_amount' => 65,
+            'yearly_commission_amount' => 150,
             'default_commission_percentage' => 0,
             'default_tds_percentage' => 5,
             'minimum_withdrawal' => 500,

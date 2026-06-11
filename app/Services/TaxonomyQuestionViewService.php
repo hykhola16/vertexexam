@@ -12,6 +12,7 @@ class TaxonomyQuestionViewService
         $payload = $question->payload ?? [];
         $masterTopic = $question->categoryTopic?->masterTopic;
         $subject = $masterTopic?->subject;
+        $exam = $subject?->exam;
         $diagram = $this->resolveDiagram($payload);
 
         return [
@@ -35,6 +36,11 @@ class TaxonomyQuestionViewService
             'subject' => [
                 'id' => $subject?->id,
                 'name' => $subject?->name,
+            ],
+            'exam' => [
+                'id' => $exam?->id,
+                'name' => $exam?->name,
+                'supports_optional_fifth_option' => (bool) $exam?->supports_optional_fifth_option,
             ],
             'topic' => [
                 'id' => $masterTopic?->id,
@@ -86,8 +92,14 @@ class TaxonomyQuestionViewService
         $payload = $question->payload ?? [];
         $correctKey = $this->correctOptionKey($question);
         $options = [];
+        $supportsOptionalFifthOption = (bool) $question->categoryTopic?->masterTopic?->subject?->exam?->supports_optional_fifth_option;
 
-        foreach (['A', 'B', 'C', 'D', MockExamRules::NOT_ATTEMPTED_OPTION_KEY] as $optionKey) {
+        $optionKeys = ['A', 'B', 'C', 'D'];
+        if ($supportsOptionalFifthOption) {
+            $optionKeys[] = MockExamRules::NOT_ATTEMPTED_OPTION_KEY;
+        }
+
+        foreach ($optionKeys as $optionKey) {
             $text = $this->resolveOptionText($payload, $preferredLanguage, $optionKey);
             if ($text === null) {
                 continue;
@@ -141,9 +153,7 @@ class TaxonomyQuestionViewService
     protected function resolveOptionText(array $payload, string $preferredLanguage, string $optionKey): ?string
     {
         if ($optionKey === MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
-            return $preferredLanguage === 'hindi'
-                ? MockExamRules::NOT_ATTEMPTED_TEXT_HI
-                : MockExamRules::NOT_ATTEMPTED_TEXT_EN;
+            return $this->resolveExplicitSkipText($payload, $preferredLanguage);
         }
 
         $suffix = strtolower($optionKey);
@@ -162,14 +172,63 @@ class TaxonomyQuestionViewService
     protected function resolveOptionVariant(array $payload, string $optionKey, string $languageSuffix): string
     {
         if ($optionKey === MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
-            return $languageSuffix === 'hi'
-                ? MockExamRules::NOT_ATTEMPTED_TEXT_HI
-                : MockExamRules::NOT_ATTEMPTED_TEXT_EN;
+            return $this->resolveExplicitSkipVariant($payload, $languageSuffix);
         }
 
         $suffix = strtolower($optionKey);
 
         return trim((string) ($payload["option_{$suffix}_{$languageSuffix}"] ?? ''));
+    }
+
+    protected function resolveExplicitSkipText(array $payload, string $preferredLanguage): string
+    {
+        $english = $this->normalizeExplicitSkipVariant($payload['option_e_en'] ?? null, 'en');
+        $hindi = $this->normalizeExplicitSkipVariant($payload['option_e_hi'] ?? null, 'hi');
+
+        if ($preferredLanguage === 'hindi') {
+            return $hindi !== '' ? $hindi : ($english !== '' ? $english : MockExamRules::NOT_WILLING_TO_ANSWER_TEXT_HI);
+        }
+
+        return $english !== '' ? $english : ($hindi !== '' ? $hindi : MockExamRules::NOT_WILLING_TO_ANSWER_TEXT_EN);
+    }
+
+    protected function resolveExplicitSkipVariant(array $payload, string $languageSuffix): string
+    {
+        $value = $this->normalizeExplicitSkipVariant(
+            $payload['option_e_'.($languageSuffix === 'hi' ? 'hi' : 'en')] ?? null,
+            $languageSuffix
+        );
+
+        if ($value !== '') {
+            return $value;
+        }
+
+        return $languageSuffix === 'hi'
+            ? MockExamRules::NOT_WILLING_TO_ANSWER_TEXT_HI
+            : MockExamRules::NOT_WILLING_TO_ANSWER_TEXT_EN;
+    }
+
+    protected function normalizeExplicitSkipVariant(mixed $value, string $languageSuffix): string
+    {
+        $normalized = trim((string) $value);
+
+        if ($normalized === '') {
+            return '';
+        }
+
+        if ($languageSuffix === 'hi') {
+            return in_array($normalized, [
+                MockExamRules::NOT_ATTEMPTED_TEXT_HI,
+                'प्रयास नहीं किया',
+                'उत्तर नहीं देना चाहते',
+            ], true) ? '' : $normalized;
+        }
+
+        return in_array(mb_strtolower($normalized), [
+            mb_strtolower(MockExamRules::NOT_ATTEMPTED_TEXT_EN),
+            'not attempted',
+            'not willing to answer',
+        ], true) ? '' : $normalized;
     }
 
     protected function resolveDiagram(array $payload): ?array

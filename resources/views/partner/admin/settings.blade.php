@@ -9,6 +9,8 @@
                 'yearly_standard_price' => 'Yearly Standard Price',
                 'half_yearly_referral_price' => 'Half Yearly Referral Price',
                 'yearly_referral_price' => 'Yearly Referral Price',
+                'half_yearly_commission_amount' => 'Half Yearly Commission',
+                'yearly_commission_amount' => 'Yearly Commission',
                 'default_commission_percentage' => 'Default Commission %',
                 'default_tds_percentage' => 'Default TDS %',
                 'minimum_withdrawal' => 'Minimum Withdrawal',

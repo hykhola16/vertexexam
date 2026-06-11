@@ -663,7 +663,7 @@ class GooglePlayBillingService
                 'selected_exam_id' => $user->selected_exam_id ?: app(\App\Services\ExamCatalogBridgeService::class)->prepareStoredSelectedExamId($subscription->exam_ids[0] ?? null, 'users'),
             ])->save();
 
-            $this->referralRewardService->markPremiumConversion($user->id);
+            $this->referralRewardService->markPremiumConversion($user->id, null, $plan->id);
             $this->partnerCommissionService->handleGooglePlayPremiumPurchase(
                 $user,
                 $transaction,

@@ -9,6 +9,7 @@ use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockQuestion;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomySubject;
+use App\Support\Mocks\MockExamRules;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -221,17 +222,19 @@ class TaxonomyBulkQuestionImportService
                     'source_name' => $normalized['source'],
                     'is_pyq' => $this->isPyqImport($options),
                     'pyq_year' => null,
-                    'payload' => [
+                    'payload' => $this->applyOptionalFifthOptionDefaults([
                         'question_text_en' => $normalized['question_text_en'],
                         'question_text_hi' => $normalized['question_text_hi'],
                         'option_a_en' => $normalized['option_a_en'],
                         'option_b_en' => $normalized['option_b_en'],
                         'option_c_en' => $normalized['option_c_en'],
                         'option_d_en' => $normalized['option_d_en'],
+                        'option_e_en' => $normalized['option_e_en'] ?? null,
                         'option_a_hi' => $normalized['option_a_hi'],
                         'option_b_hi' => $normalized['option_b_hi'],
                         'option_c_hi' => $normalized['option_c_hi'],
                         'option_d_hi' => $normalized['option_d_hi'],
+                        'option_e_hi' => $normalized['option_e_hi'] ?? null,
                         'correct_option' => $normalized['correct_option'],
                         'explanation_en' => $normalized['explanation_en'],
                         'explanation_hi' => $normalized['explanation_hi'],
@@ -244,7 +247,7 @@ class TaxonomyBulkQuestionImportService
                         'source' => $normalized['source'],
                         'tag' => $normalized['tag'],
                         'is_active' => $normalized['is_active'],
-                    ],
+                    ], (bool) $context['exam']->supports_optional_fifth_option),
                     'is_active' => $normalized['is_active'],
                 ]);
 
@@ -336,10 +339,12 @@ class TaxonomyBulkQuestionImportService
             'option_b_en',
             'option_c_en',
             'option_d_en',
+            'option_e_en',
             'option_a_hi',
             'option_b_hi',
             'option_c_hi',
             'option_d_hi',
+            'option_e_hi',
             'correct_option',
             'explanation_en',
             'explanation_hi',
@@ -444,10 +449,12 @@ class TaxonomyBulkQuestionImportService
             'option_b_en' => ['nullable', 'string'],
             'option_c_en' => ['nullable', 'string'],
             'option_d_en' => ['nullable', 'string'],
+            'option_e_en' => ['nullable', 'string'],
             'option_a_hi' => ['nullable', 'string'],
             'option_b_hi' => ['nullable', 'string'],
             'option_c_hi' => ['nullable', 'string'],
             'option_d_hi' => ['nullable', 'string'],
+            'option_e_hi' => ['nullable', 'string'],
             'correct_option' => ['nullable', 'string'],
             'explanation_en' => ['nullable', 'string'],
             'explanation_hi' => ['nullable', 'string'],
@@ -1140,10 +1147,12 @@ class TaxonomyBulkQuestionImportService
             'option_b_en' => $row['option_b_en'] ?? '',
             'option_c_en' => $row['option_c_en'] ?? '',
             'option_d_en' => $row['option_d_en'] ?? '',
+            'option_e_en' => $row['option_e_en'] ?? '',
             'option_a_hi' => $row['option_a_hi'] ?? '',
             'option_b_hi' => $row['option_b_hi'] ?? '',
             'option_c_hi' => $row['option_c_hi'] ?? '',
             'option_d_hi' => $row['option_d_hi'] ?? '',
+            'option_e_hi' => $row['option_e_hi'] ?? '',
             'correct_option' => $row['correct_option'] ?? '',
             'explanation_en' => $row['explanation_en'] ?? '',
             'explanation_hi' => $row['explanation_hi'] ?? '',
@@ -1190,10 +1199,12 @@ class TaxonomyBulkQuestionImportService
             'option_b_en',
             'option_c_en',
             'option_d_en',
+            'option_e_en',
             'option_a_hi',
             'option_b_hi',
             'option_c_hi',
             'option_d_hi',
+            'option_e_hi',
             'explanation_en',
             'explanation_hi',
         ] as $field) {
@@ -1212,6 +1223,23 @@ class TaxonomyBulkQuestionImportService
         $normalized = trim((string) $value);
 
         return $normalized === '' ? null : $normalized;
+    }
+
+    protected function applyOptionalFifthOptionDefaults(array $payload, bool $supportsOptionalFifthOption): array
+    {
+        if (! $supportsOptionalFifthOption) {
+            return $payload;
+        }
+
+        if (trim((string) ($payload['option_e_en'] ?? '')) === '') {
+            $payload['option_e_en'] = MockExamRules::NOT_ATTEMPTED_TEXT_EN;
+        }
+
+        if (trim((string) ($payload['option_e_hi'] ?? '')) === '') {
+            $payload['option_e_hi'] = MockExamRules::NOT_ATTEMPTED_TEXT_HI;
+        }
+
+        return $payload;
     }
 
     protected function normalizeBoolean(mixed $value, int $rowNumber): bool
