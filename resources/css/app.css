@@ -8421,6 +8421,329 @@
         gap: 10px;
     }
 
+    .ve-home-exam-strip {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 78%);
+        gap: 12px;
+        overflow-x: auto;
+        padding: 4px 2px 10px;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+    }
+
+    .ve-home-exam-strip::-webkit-scrollbar {
+        display: none;
+    }
+
+    .ve-home-exam-strip__card {
+        display: flex;
+        min-height: 168px;
+        aspect-ratio: 1 / 1;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 16px;
+        border-radius: 24px;
+        border: 1px solid #e5e7eb;
+        background: linear-gradient(180deg, #ffffff 0%, #f8f7ff 100%);
+        box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+        cursor: default;
+        user-select: none;
+    }
+
+    .ve-home-exam-strip__card.is-coming {
+        background: linear-gradient(180deg, #fbfbff 0%, #f5f3ff 100%);
+        border-color: #ece7ff;
+    }
+
+    .ve-home-exam-strip__top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .ve-home-exam-strip__icon {
+        display: inline-flex;
+        width: 44px;
+        height: 44px;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        border-radius: 16px;
+        background: #ede9fe;
+        color: #6d28d9;
+    }
+
+    .ve-home-exam-strip__icon.is-coming {
+        background: #f1f5f9;
+        color: #64748b;
+    }
+
+    .ve-home-exam-strip__copy {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        justify-content: flex-end;
+    }
+
+    .ve-home-exam-strip__title {
+        color: #111827;
+        font-size: 19px;
+        font-weight: 800;
+        line-height: 1.2;
+    }
+
+    .ve-home-exam-strip__subtitle {
+        margin-top: 8px;
+        color: #64748b;
+        font-size: 13px;
+        line-height: 1.45;
+    }
+
+    .ve-home-exam-strip__badge {
+        display: inline-flex;
+        min-height: 26px;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        padding: 0 10px;
+        border-radius: 999px;
+        background: rgba(109, 40, 217, 0.1);
+        color: #6d28d9;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+    }
+
+    .ve-home-exam-strip__badge.is-coming {
+        background: #eef2ff;
+        color: #6b7280;
+    }
+
+    /* Modern Exam Categories Grid Design */
+    .ve-home-exam-section-subtitle {
+        margin-top: 4px;
+        color: #64748b;
+        font-size: 14px;
+        font-weight: 500;
+        line-height: 1.5;
+    }
+
+    .ve-home-exam-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+        margin-top: 14px;
+    }
+
+    .ve-home-exam-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 16px;
+        min-height: 236px;
+        border-radius: 18px;
+        border: 1.5px solid #e5e7eb;
+        background: #ffffff;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        transition: all 300ms cubic-bezier(0.4, 0, 0.2, 1);
+        cursor: default;
+        overflow: hidden;
+    }
+
+    .ve-home-exam-card::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 4px;
+        background: linear-gradient(90deg, #3b82f6, #10b981);
+        opacity: 0;
+        transition: opacity 300ms ease;
+    }
+
+    .ve-home-exam-card--active {
+        border-color: #dbeafe;
+        cursor: pointer;
+    }
+
+    .ve-home-exam-card--active:hover {
+        border-color: #3b82f6;
+        box-shadow: 0 12px 24px rgba(59, 130, 246, 0.15);
+        transform: translateY(-4px);
+    }
+
+    .ve-home-exam-card--active:hover::before {
+        opacity: 1;
+    }
+
+    .ve-home-exam-card--coming {
+        opacity: 0.85;
+        background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+    }
+
+    .ve-home-exam-card__header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .ve-home-exam-card__logo-container {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: clamp(56px, 6vw, 74px);
+        height: clamp(56px, 6vw, 74px);
+        flex-shrink: 0;
+        border-radius: 16px;
+        font-size: 32px;
+        line-height: 1;
+        padding: clamp(6px, 0.8vw, 10px);
+        overflow: hidden;
+        transition: transform 300ms ease;
+    }
+
+    .ve-home-exam-card__logo-container--plain {
+        background: transparent;
+        padding: 0;
+        border-radius: 0;
+    }
+
+    .ve-home-exam-card--active:hover .ve-home-exam-card__logo-container {
+        transform: scale(1.1);
+    }
+
+    .ve-home-exam-card__logo {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .ve-home-exam-card__logo-image {
+        width: 100%;
+        height: 100%;
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+        object-position: center;
+        transform: scale(1.25);
+        transform-origin: center;
+    }
+
+    .ve-home-exam-card__logo-placeholder {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        border: 1.5px dashed rgba(71, 85, 105, 0.35);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.82);
+        color: #475569;
+        font-size: clamp(0.72rem, 0.85vw, 0.9rem);
+        font-weight: 800;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+    }
+
+    .ve-home-exam-card__badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 5px 10px;
+        min-height: 24px;
+        border-radius: 8px;
+        background: #dbeafe;
+        color: #0c63e4;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+    }
+
+    .ve-home-exam-card__content {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .ve-home-exam-card__title {
+        color: #111827;
+        font-size: 17px;
+        font-weight: 800;
+        line-height: 1.24;
+        margin: 0;
+    }
+
+    .ve-home-exam-card__subtitle {
+        color: #3b82f6;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1.35;
+        margin: 0;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+
+    .ve-home-exam-card__description {
+        color: #64748b;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.5;
+        margin: 0;
+    }
+
+    .ve-home-exam-card__action {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 40px;
+        padding: 8px 16px;
+        border: none;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 300ms ease;
+        box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+    }
+
+    .ve-home-exam-card__action:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 16px rgba(59, 130, 246, 0.4);
+        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    }
+
+    .ve-home-exam-card__action:active {
+        transform: translateY(0);
+    }
+
+    .ve-home-exam-card__coming-overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.7);
+        backdrop-filter: blur(2px);
+        border-radius: 20px;
+    }
+
+    .ve-home-exam-card__coming-text {
+        color: #64748b;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+    }
+
     .ve-home-category-card {
         display: flex;
         align-items: center;
@@ -8692,6 +9015,25 @@
             display: none;
         }
 
+        .ve-home-exam-strip {
+            grid-auto-columns: minmax(0, 82%);
+            gap: 10px;
+        }
+
+        .ve-home-exam-strip__card {
+            min-height: 154px;
+            padding: 14px;
+            border-radius: 22px;
+        }
+
+        .ve-home-exam-strip__title {
+            font-size: 17px;
+        }
+
+        .ve-home-exam-strip__subtitle {
+            font-size: 12px;
+        }
+
         .ve-home-header__inner {
             min-height: 0;
             align-items: center;
@@ -8921,6 +9263,10 @@
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
 
+        .ve-home-exam-strip {
+            grid-auto-columns: minmax(0, calc((100% - 12px) / 2));
+        }
+
         .ve-home-category-card {
             min-height: 100px;
             padding: 16px;
@@ -8937,6 +9283,10 @@
             max-width: 1180px;
             margin: 0 auto;
             padding: 24px 24px 0;
+        }
+
+        .ve-home-exam-strip {
+            grid-auto-columns: minmax(0, calc((100% - 24px) / 3));
         }
 
         .student-app-content--standard {
@@ -12288,6 +12638,14 @@
         gap: 8px;
     }
 
+    .ve-mock-result-side__topic-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+        min-width: 0;
+        gap: 8px;
+    }
+
     .ve-mock-result-card {
         border-radius: 16px;
         padding: 10px;
@@ -12575,7 +12933,7 @@
     .ve-subject-standing__grid {
         display: flex;
         flex-wrap: wrap;
-        gap: 12px;
+        gap: 10px;
     }
 
     .ve-subject-card {
@@ -12593,25 +12951,34 @@
     .ve-subject-card__row {
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: 12px;
+    }
+
+    .ve-subject-card__row--standing {
+        display: flex;
+        flex-direction: row;
+        align-items: stretch;
+        width: 100%;
+        gap: 10px;
     }
 
     .ve-subject-card__subject {
         display: flex;
-        align-items: center;
-        gap: 10px;
+        align-items: flex-start;
+        gap: 8px;
         min-width: 0;
-        flex: 1.8;
+        flex: 1 1 0;
+        overflow: hidden;
     }
 
     .ve-subject-card__badge {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 42px;
-        height: 42px;
-        border-radius: 12px;
-        font-size: 14px;
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        font-size: 12px;
         font-weight: 900;
         flex-shrink: 0;
         border: 1px solid rgba(15, 23, 42, 0.06);
@@ -12669,14 +13036,18 @@
     .ve-subject-card__subject-copy strong {
         min-width: 0;
         color: #111827;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 900;
-        line-height: 1.2;
+        line-height: 1.12;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
     }
 
     .ve-subject-card__subject-copy small {
-        margin-top: 5px;
-        font-size: 11px;
+        margin-top: 3px;
+        font-size: 10px;
         font-weight: 800;
         line-height: 1.2;
     }
@@ -12697,21 +13068,22 @@
 
     .ve-subject-card__detail {
         min-width: 0;
-        padding-left: 14px;
+        padding-left: 10px;
         border-left: 1px solid #e5e7eb;
-        flex: 0.8;
+        flex: 0 0 clamp(74px, 18vw, 104px);
+        overflow: hidden;
     }
 
     .ve-subject-card__detail span {
         color: #64748b;
-        font-size: 9px;
+        font-size: 8px;
         line-height: 1.25;
     }
 
     .ve-subject-card__detail strong {
         margin-top: 4px;
         color: #111827;
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 800;
         line-height: 1.2;
     }
@@ -12719,13 +13091,18 @@
     .ve-subject-card__detail small {
         margin-top: 3px;
         color: #64748b;
-        font-size: 9px;
+        font-size: 8px;
         line-height: 1.2;
     }
 
     .ve-subject-card__detail--standing strong,
     .ve-subject-card__detail--standing small {
         color: #2563eb;
+    }
+
+    .ve-subject-card__row--standing .ve-subject-card__detail--standing {
+        padding-left: 14px;
+        flex-basis: clamp(82px, 21vw, 114px);
     }
 
     .ve-mock-result-pace-summary {
@@ -13003,18 +13380,56 @@
 
         .ve-subject-card {
             min-width: 0;
+            padding: 12px;
         }
 
         .ve-subject-card__row {
-            align-items: flex-start;
-            flex-direction: column;
-            gap: 12px;
+            align-items: center;
+        }
+
+        .ve-subject-card__row--standing {
+            gap: 8px;
+        }
+
+        .ve-subject-card__subject {
+            gap: 6px;
+        }
+
+        .ve-subject-card__badge {
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            font-size: 11px;
+        }
+
+        .ve-subject-card__subject-copy strong {
+            font-size: 11px;
+        }
+
+        .ve-subject-card__subject-copy small {
+            font-size: 9px;
+            margin-top: 2px;
         }
 
         .ve-subject-card__detail {
-            width: 100%;
-            padding-left: 0;
-            border-left: none;
+            padding-left: 8px;
+            flex-basis: clamp(62px, 19vw, 86px);
+        }
+
+        .ve-subject-card__detail span {
+            font-size: 8px;
+        }
+
+        .ve-subject-card__detail strong {
+            font-size: 10.5px;
+        }
+
+        .ve-subject-card__detail small {
+            font-size: 7.5px;
+        }
+
+        .ve-subject-card__row--standing .ve-subject-card__detail--standing {
+            flex-basis: clamp(70px, 21vw, 94px);
         }
     }
 
@@ -13229,14 +13644,9 @@
 
     @media (max-width: 480px) {
         .ve-mock-result-side {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            align-items: start;
-        }
-
-        .ve-mock-result-card--ai,
-        .ve-mock-result-card--summary {
-            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
         }
 
         .ve-mock-result-card__header--spread,
@@ -13256,6 +13666,12 @@
 
         .ve-subject-card {
             flex-basis: 100%;
+        }
+    }
+
+    @media (max-width: 360px) {
+        .ve-mock-result-side__topic-grid {
+            grid-template-columns: 1fr;
         }
     }
 
@@ -17250,6 +17666,106 @@
     }
 }
 
+    /* Responsive styles for exam categories */
+    @media (max-width: 768px) {
+        .ve-home-exam-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        }
+
+        .ve-home-exam-card {
+            min-height: 208px;
+            padding: 14px;
+            gap: 10px;
+        }
+
+        .ve-home-exam-card__logo-container {
+            width: clamp(50px, 12vw, 62px);
+            height: clamp(50px, 12vw, 62px);
+            font-size: 24px;
+        }
+
+        .ve-home-exam-card__title {
+            font-size: 15px;
+        }
+
+        .ve-home-exam-card__description {
+            font-size: 12px;
+        }
+
+        .ve-home-exam-card__action {
+            min-height: 36px;
+            font-size: 13px;
+        }
+    }
+
+    @media (max-width: 640px) {
+        .ve-home-exam-grid {
+            grid-template-columns: 1fr;
+            gap: 12px;
+        }
+
+        .ve-home-exam-card {
+            min-height: auto;
+            padding: 14px;
+            flex-direction: row;
+            align-items: flex-start;
+            gap: 10px;
+        }
+
+        .ve-home-exam-card__header {
+            flex-direction: column;
+            gap: 6px;
+            min-width: 72px;
+        }
+
+        .ve-home-exam-card__logo-container {
+            width: clamp(46px, 14vw, 58px);
+            height: clamp(46px, 14vw, 58px);
+            font-size: 24px;
+            flex-shrink: 0;
+        }
+
+        .ve-home-exam-card__content {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .ve-home-exam-card__title {
+            font-size: 14px;
+        }
+
+        .ve-home-exam-card__subtitle {
+            font-size: 10px;
+        }
+
+        .ve-home-exam-card__description {
+            font-size: 12px;
+            display: none;
+        }
+
+        .ve-home-exam-card__action {
+            position: absolute;
+            right: 16px;
+            bottom: 16px;
+            min-height: 36px;
+            padding: 6px 12px;
+            font-size: 12px;
+        }
+
+        .ve-home-exam-card--coming {
+            opacity: 0.8;
+        }
+
+        .ve-home-exam-card__coming-overlay {
+            display: none;
+        }
+
+        .ve-home-section-subtitle {
+            font-size: 13px;
+        }
+    }
+
 :root[data-theme='dark'] .student-shell {
     background: #020617;
 }
@@ -17267,6 +17783,8 @@
 :root[data-theme='dark'] .ve-home-stat-card,
 :root[data-theme='dark'] .ve-home-mock-card,
 :root[data-theme='dark'] .ve-home-category-card,
+:root[data-theme='dark'] .ve-home-exam-strip__card,
+:root[data-theme='dark'] .ve-home-exam-card,
 :root[data-theme='dark'] .ve-home-referral-card,
 :root[data-theme='dark'] .ve-home-assistant-card,
 :root[data-theme='dark'] .ve-home-activity-card,
@@ -17320,6 +17838,8 @@
 :root[data-theme='dark'] .ve-home-page .ve-home-section__title,
 :root[data-theme='dark'] .ve-home-page .ve-home-mock-card__title,
 :root[data-theme='dark'] .ve-home-page .ve-home-category-card__title,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-strip__title,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-card__title,
 :root[data-theme='dark'] .ve-home-page .ve-home-referral-card__title,
 :root[data-theme='dark'] .ve-home-page .ve-home-assistant-card__title,
 :root[data-theme='dark'] .ve-home-page .ve-home-activity-item__title,
@@ -17357,6 +17877,9 @@
 :root[data-theme='dark'] .ve-home-page .ve-home-mock-card__meta,
 :root[data-theme='dark'] .ve-home-page .ve-home-mock-card__desc,
 :root[data-theme='dark'] .ve-home-page .ve-home-category-card__subtitle,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-strip__subtitle,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-card__subtitle,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-card__description,
 :root[data-theme='dark'] .ve-home-page .ve-home-referral-card__subtitle,
 :root[data-theme='dark'] .ve-home-page .ve-home-assistant-card__subtitle,
 :root[data-theme='dark'] .ve-home-page .ve-home-activity-item__meta,
@@ -17397,6 +17920,10 @@
 :root[data-theme='dark'] .ve-home-page .ve-home-hero-card__badge,
 :root[data-theme='dark'] .ve-home-page .ve-home-category-card__badge,
 :root[data-theme='dark'] .ve-home-page .ve-home-category-card__arrow,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-strip__badge,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-strip__icon,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-card__badge,
+:root[data-theme='dark'] .ve-home-page .ve-home-exam-card__logo-container,
 :root[data-theme='dark'] .ve-home-page .ve-home-stat-card__icon,
 :root[data-theme='dark'] .ve-mentor-page .ve-mentor-hero__icon-box,
 :root[data-theme='dark'] .ve-mentor-page .ve-mentor-hero__pill--count,
@@ -17468,6 +17995,18 @@
 :root[data-theme='dark'] .ve-mock-result-view .ve-mock-result-hero__meta-card {
     background: color-mix(in srgb, var(--surface-soft) 92%, transparent) !important;
     border-color: var(--border-strong) !important;
+}
+
+/* Dark theme styles for exam card action button */
+:root[data-theme='dark'] .ve-home-exam-card__action {
+    background: linear-gradient(135deg, #2563eb 0%, #1e40af 100%);
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+
+:root[data-theme='dark'] .ve-home-exam-card__action:hover {
+    background: linear-gradient(135deg, #1e40af 0%, #1e3a8a 100%);
+    box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
 }
 
 @layer utilities {

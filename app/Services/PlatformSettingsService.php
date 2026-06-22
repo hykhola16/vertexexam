@@ -228,18 +228,19 @@ class PlatformSettingsService
     public function publicBranding(): array
     {
         $branding = $this->section('branding');
+        $defaultLogoUrl = asset('images/brand/logo.png');
 
         return [
             'website_name' => $branding['website_name'],
             'website_title' => $branding['website_title'],
             'website_tagline' => $branding['website_tagline'],
             'website_meta_description' => $branding['website_meta_description'],
-            'website_logo_url' => $this->assetUrl($branding['website_logo_path']),
+            'website_logo_url' => $this->assetUrl($branding['website_logo_path']) ?: $defaultLogoUrl,
             'app_name' => $branding['app_name'],
             'app_title' => $branding['app_title'],
             'app_tagline' => $branding['app_tagline'],
-            'app_logo_url' => $this->assetUrl($branding['app_logo_path']),
-            'favicon_url' => $this->assetUrl($branding['favicon_path']),
+            'app_logo_url' => $this->assetUrl($branding['app_logo_path']) ?: $defaultLogoUrl,
+            'favicon_url' => $this->assetUrl($branding['favicon_path']) ?: $defaultLogoUrl,
             'brand_initial' => strtoupper(substr(trim((string) $branding['website_name']) ?: 'V', 0, 1)),
         ];
     }

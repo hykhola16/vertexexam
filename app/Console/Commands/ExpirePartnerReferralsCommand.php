@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\PartnerAuditLog;
 use App\Models\PartnerReferredUser;
+use App\Services\RestoreWriteGuardService;
 use Illuminate\Console\Command;
 
 class ExpirePartnerReferralsCommand extends Command
@@ -12,8 +13,14 @@ class ExpirePartnerReferralsCommand extends Command
 
     protected $description = 'Expire partner-attributed trial referrals that did not convert within 30 days.';
 
-    public function handle(): int
+    public function handle(RestoreWriteGuardService $writeGuardService): int
     {
+        if ($writeGuardService->isWritePauseActive()) {
+            $this->warn('Partner referral expiry skipped because a destructive restore write pause is active.');
+
+            return self::SUCCESS;
+        }
+
         $chunkSize = max(10, (int) $this->option('chunk'));
         $expiredCount = 0;
 

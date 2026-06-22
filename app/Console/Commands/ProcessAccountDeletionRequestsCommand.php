@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Services\AccountDeletionService;
+use App\Services\RestoreWriteGuardService;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -12,8 +13,14 @@ class ProcessAccountDeletionRequestsCommand extends Command
 
     protected $description = 'Permanently delete accounts whose scheduled deletion window has elapsed.';
 
-    public function handle(AccountDeletionService $accountDeletionService): int
+    public function handle(AccountDeletionService $accountDeletionService, RestoreWriteGuardService $writeGuardService): int
     {
+        if ($writeGuardService->isWritePauseActive()) {
+            $this->warn('Account deletion processing skipped because a destructive restore write pause is active.');
+
+            return self::SUCCESS;
+        }
+
         try {
             $result = $accountDeletionService->processDueRequests((int) $this->option('limit'));
 

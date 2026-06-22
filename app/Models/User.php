@@ -198,6 +198,21 @@ class User extends Authenticatable
         return $this->hasMany(AppNotification::class);
     }
 
+    public function jobNotificationEvents(): HasMany
+    {
+        return $this->hasMany(JobNotificationEvent::class, 'created_by');
+    }
+
+    public function jobNotificationCampaignsCreated(): HasMany
+    {
+        return $this->hasMany(JobNotificationCampaign::class, 'created_by');
+    }
+
+    public function jobNotificationCampaignsApproved(): HasMany
+    {
+        return $this->hasMany(JobNotificationCampaign::class, 'approved_by');
+    }
+
     public function mobileAppErrorReports(): HasMany
     {
         return $this->hasMany(MobileAppErrorReport::class);

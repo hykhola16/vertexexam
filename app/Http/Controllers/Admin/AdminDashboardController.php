@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Services\PlatformSettingsService;
+use App\Services\AdminBackupStatusService;
 use App\Models\Doubt;
 use App\Models\DoubtReply;
 use App\Models\PracticeSession;
 use App\Models\Referral;
 use App\Models\Subscription;
 use App\Models\TaxonomyMockAttempt;
+use App\Models\TaxonomyQuestionReport;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Contracts\View\View;
@@ -18,8 +21,13 @@ use Throwable;
 
 class AdminDashboardController extends Controller
 {
-    public function __invoke(): View
+    public function __invoke(
+        AdminBackupStatusService $backupStatusService,
+        PlatformSettingsService $platformSettings
+    ): View
     {
+        $viniSettings = $platformSettings->section('vini');
+
         return view('admin.dashboard', [
             'stats' => [
                 'students' => $this->safeCount(User::class, ['role'], fn ($query) => $query->where('role', 'student')),
@@ -33,6 +41,12 @@ class AdminDashboardController extends Controller
                 'revenue' => $this->safeSum(Subscription::class, 'amount_paid'),
                 'community_posts' => $this->safeCount(Doubt::class),
                 'community_replies' => $this->safeCount(DoubtReply::class),
+                'reported_questions' => $this->safeDistinctCount(
+                    TaxonomyQuestionReport::class,
+                    'taxonomy_question_id',
+                    ['status', 'taxonomy_question_id'],
+                    fn ($query) => $query->where('status', TaxonomyQuestionReport::STATUS_OPEN),
+                ),
             ],
             'recent_students' => $this->safeCollection(
                 User::class,
@@ -50,6 +64,30 @@ class AdminDashboardController extends Controller
                     ['pin_slot', 'created_at'],
                     fn ($query) => $query->with('user')->where('pin_slot', 'doubt')->latest()->first(),
                 ),
+            ],
+            'backup_snapshot' => $backupStatusService->dashboardSnapshot(request()->user()),
+            'reported_question_snapshot' => [
+                'route' => route('admin.reported-questions.index'),
+                'open_questions' => $this->safeDistinctCount(
+                    TaxonomyQuestionReport::class,
+                    'taxonomy_question_id',
+                    ['status', 'taxonomy_question_id'],
+                    fn ($query) => $query->where('status', TaxonomyQuestionReport::STATUS_OPEN),
+                ),
+                'open_reports' => $this->safeCount(
+                    TaxonomyQuestionReport::class,
+                    ['status'],
+                    fn ($query) => $query->where('status', TaxonomyQuestionReport::STATUS_OPEN),
+                ),
+                'reported_students' => $this->safeDistinctCount(
+                    TaxonomyQuestionReport::class,
+                    'user_id',
+                    ['user_id'],
+                ),
+            ],
+            'vini_snapshot' => [
+                'enabled' => (bool) ($viniSettings['enabled'] ?? true),
+                'toggle_route' => route('admin.settings.vini.toggle'),
             ],
         ]);
     }
@@ -87,6 +125,29 @@ class AdminDashboardController extends Controller
             }
 
             return (int) ($query->sum($column) ?? 0);
+        } catch (Throwable) {
+            return 0;
+        }
+    }
+
+    private function safeDistinctCount(
+        string $modelClass,
+        string $distinctColumn,
+        array $requiredColumns = [],
+        ?callable $callback = null
+    ): int {
+        if (! $this->modelHasSchema($modelClass, array_merge($requiredColumns, [$distinctColumn]))) {
+            return 0;
+        }
+
+        try {
+            $query = $modelClass::query();
+
+            if ($callback) {
+                $query = $callback($query) ?? $query;
+            }
+
+            return (int) $query->distinct($distinctColumn)->count($distinctColumn);
         } catch (Throwable) {
             return 0;
         }

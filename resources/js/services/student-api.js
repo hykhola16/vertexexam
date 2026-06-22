@@ -329,6 +329,11 @@ export async function submitMock(mockAttemptId, payload = {}) {
     return data;
 }
 
+export async function reportMockQuestion(mockAttemptId, payload) {
+    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/report-question`, payload);
+    return data;
+}
+
 export async function loadDoubts(params = {}) {
     const { data } = await axios.get(`${apiBase}/doubts`, { params });
     return data;

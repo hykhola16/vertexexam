@@ -114,6 +114,46 @@ return [
             // 'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
         ],
 
+        'restore_target' => [
+            'driver' => env('RESTORE_DB_CONNECTION', 'mysql'),
+            'url' => env('RESTORE_DB_URL'),
+            'host' => env('RESTORE_DB_HOST', '127.0.0.1'),
+            'port' => env('RESTORE_DB_PORT', '3306'),
+            'database' => env('RESTORE_DB_DATABASE', 'vertexexam_restore'),
+            'username' => env('RESTORE_DB_USERNAME', 'root'),
+            'password' => env('RESTORE_DB_PASSWORD', ''),
+            'unix_socket' => env('RESTORE_DB_SOCKET', ''),
+            'charset' => env('RESTORE_DB_CHARSET', 'utf8mb4'),
+            'collation' => env('RESTORE_DB_COLLATION', 'utf8mb4_unicode_ci'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => true,
+            'engine' => null,
+            'options' => extension_loaded('pdo_mysql') ? array_filter([
+                (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA) => env('RESTORE_DB_SSL_CA'),
+            ]) : [],
+        ],
+
+        'staging_restore' => [
+            'driver' => env('STAGING_RESTORE_DB_CONNECTION', env('RESTORE_DB_CONNECTION', 'mysql')),
+            'url' => env('STAGING_RESTORE_DB_URL'),
+            'host' => env('STAGING_RESTORE_DB_HOST', env('RESTORE_DB_HOST', '127.0.0.1')),
+            'port' => env('STAGING_RESTORE_DB_PORT', env('RESTORE_DB_PORT', '3306')),
+            'database' => env('STAGING_RESTORE_DB_DATABASE', 'vertexexam_staging_restore'),
+            'username' => env('STAGING_RESTORE_DB_USERNAME', env('RESTORE_DB_USERNAME', 'root')),
+            'password' => env('STAGING_RESTORE_DB_PASSWORD', env('RESTORE_DB_PASSWORD', '')),
+            'unix_socket' => env('STAGING_RESTORE_DB_SOCKET', env('RESTORE_DB_SOCKET', '')),
+            'charset' => env('STAGING_RESTORE_DB_CHARSET', env('RESTORE_DB_CHARSET', 'utf8mb4')),
+            'collation' => env('STAGING_RESTORE_DB_COLLATION', env('RESTORE_DB_COLLATION', 'utf8mb4_unicode_ci')),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => true,
+            'engine' => null,
+            'options' => extension_loaded('pdo_mysql') ? array_filter([
+                (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA) => env('STAGING_RESTORE_DB_SSL_CA', env('RESTORE_DB_SSL_CA')),
+            ]) : [],
+        ],
+
     ],
 
     /*

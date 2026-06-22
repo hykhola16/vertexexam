@@ -157,7 +157,7 @@ class LocalRuleModerationService
 
         $tokens = preg_split('/\s+/u', $normalized['normalized']) ?: [];
         $counts = array_count_values(array_filter($tokens, fn ($token) => mb_strlen($token) >= 3));
-        if (! empty($counts) && max($counts) >= 6) {
+        if (! empty($counts) && max($counts) >= 10) {
             return [
                 'term' => 'repetition_spam',
                 'action' => 'hold',

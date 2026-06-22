@@ -324,6 +324,24 @@ class SettingsController extends Controller
         return back()->with('status', 'Vini mock insight timing saved.');
     }
 
+    public function toggleVini(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+        ]);
+
+        $platformSettings->save('vini', [
+            'enabled' => (bool) $validated['enabled'],
+        ]);
+
+        return back()->with(
+            'status',
+            (bool) $validated['enabled']
+                ? 'Ask Vini is now enabled across the student UI.'
+                : 'Ask Vini is now disabled across the student UI.'
+        );
+    }
+
     public function weaknessSystem(): View
     {
         return view('admin.settings.weakness-system', $this->taxonomyWeaknessViewData());

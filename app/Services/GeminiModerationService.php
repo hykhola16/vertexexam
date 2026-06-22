@@ -11,6 +11,10 @@ class GeminiModerationService
 {
     public function moderate(string $normalizedText, int $userId, array $context = []): array
     {
+        if (! config('moderation.enabled', true)) {
+            return $this->skippedResult('Gemini moderation is disabled.');
+        }
+
         $config = config('moderation.gemini');
         $apiKey = (string) ($config['api_key'] ?? '');
         $model = (string) ($config['model'] ?? 'gemini-1.5-flash-8b');
@@ -119,6 +123,21 @@ PROMPT;
             'categories' => ['system_failure'],
             'raw' => $meta,
             'failed' => true,
+        ];
+    }
+
+    protected function skippedResult(string $reason): array
+    {
+        return [
+            'source' => 'gemini',
+            'action' => 'approve',
+            'label' => 'safe',
+            'confidence' => 100,
+            'risk_score' => 0,
+            'reason' => $reason,
+            'categories' => ['provider_skipped'],
+            'raw' => [],
+            'skipped' => true,
         ];
     }
 }

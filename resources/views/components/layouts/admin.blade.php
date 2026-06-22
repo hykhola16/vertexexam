@@ -32,6 +32,16 @@
                 0,
                 report: false,
             );
+            $openReportedQuestionCount = rescue(
+                fn () => \Illuminate\Support\Facades\Schema::hasTable('taxonomy_question_reports')
+                    ? \App\Models\TaxonomyQuestionReport::query()
+                        ->where('status', \App\Models\TaxonomyQuestionReport::STATUS_OPEN)
+                        ->distinct('taxonomy_question_id')
+                        ->count('taxonomy_question_id')
+                    : 0,
+                0,
+                report: false,
+            );
             $items = [
                 ['route' => 'admin.dashboard', 'active' => 'admin.dashboard', 'label' => 'Dashboard'],
                 ['route' => 'admin.taxonomy.dashboard', 'active' => 'admin.taxonomy.*', 'label' => 'Content Taxonomy'],
@@ -50,10 +60,13 @@
                 ['route' => 'admin.mail.index', 'active' => 'admin.mail.*', 'label' => 'Mail'],
                 ['route' => 'admin.notifications.index', 'active' => 'admin.notifications.*', 'label' => 'Notifications'],
                 ['route' => 'admin.home-banners.index', 'active' => 'admin.home-banners.*', 'label' => 'Home Banners'],
+                ['route' => 'admin.exam-categories.index', 'active' => 'admin.exam-categories.*', 'label' => 'Exam Categories'],
                 ['route' => 'admin.android-errors.index', 'active' => 'admin.android-errors.*', 'label' => 'Android Errors', 'badge' => $openAndroidErrorCount > 0 ? $openAndroidErrorCount : null],
+                ['route' => 'admin.reported-questions.index', 'active' => 'admin.reported-questions.*', 'label' => 'Reported Questions', 'badge' => $openReportedQuestionCount > 0 ? $openReportedQuestionCount : null],
                 ['route' => 'admin.community.index', 'active' => 'admin.community.*', 'label' => 'Community'],
                 ['route' => 'admin.pricing.index', 'active' => 'admin.pricing.*', 'label' => 'Pricing'],
                 ['route' => 'admin.referrals.index', 'active' => 'admin.referrals.*', 'label' => 'Referrals'],
+                ['route' => 'admin.backups.index', 'active' => 'admin.backups.*', 'label' => 'Full Backup & Restore'],
                 ['route' => 'admin.settings.index', 'active' => 'admin.settings.*', 'label' => 'Settings'],
             ];
 
@@ -84,10 +97,13 @@
                 'Mail' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v.51l9 5.62 9-5.62V7l-9 5.63L3 7Z" fill="currentColor"/></svg>',
                 'Notifications' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 1 0-14 0v5L3 18v1h18v-1Z" fill="currentColor"/></svg>',
                 'Home Banners' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4Zm2 2v10h12V7Zm1 8 3-4 2 2 3-4 3 6Z" fill="currentColor"/></svg>',
+                'Exam Categories' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4Zm3 3v10h10V7Zm1 2h8v2H8Zm0 4h5v2H8Z" fill="currentColor"/></svg>',
                 'Android Errors' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 21h22L12 2Zm12-3h-2v2h2Zm0-8h-2v6h2Z" fill="currentColor"/></svg>',
+                'Reported Questions' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 21h20Zm0 5.25 4.66 8.25H7.34ZM11 10v5h2v-5Zm0 6.5V18h2v-1.5Z" fill="currentColor"/></svg>',
                 'Community' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2Z" fill="currentColor"/></svg>',
                 'Pricing' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v2H7Zm10 4H7a2 2 0 0 0-2 2v7a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-7a2 2 0 0 0-2-2Zm-3 8h-2v2h-2v-2H8v-2h2v-2h2v2h2Z" fill="currentColor"/></svg>',
                 'Referrals' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 16a3 3 0 0 0-2.39 1.2L8.91 13.7a3.07 3.07 0 0 0 0-3.4l6.7-3.5A3 3 0 1 0 15 5a2.7 2.7 0 0 0 .05.51l-6.7 3.5a3 3 0 1 0 0 5.98l6.7 3.5A2.7 2.7 0 0 0 15 19a3 3 0 1 0 3-3Z" fill="currentColor"/></svg>',
+                'Full Backup & Restore' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v5c0 5 3.11 9.74 8 11 4.89-1.26 8-6 8-11V7Zm0 3.2 4 1.8v4c0 3.63-2.08 7.14-4 8.16-1.92-1.02-4-4.53-4-8.16V8ZM11 9v3H8v2h3v3h2v-3h3v-2h-3V9Z" fill="currentColor"/></svg>',
                 'Settings' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19.14 12.94.04-.94-.04-.94 2.03-1.58a.5.5 0 0 0 .12-.65l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.35 7.35 0 0 0-1.63-.94L14.5 2.8a.5.5 0 0 0-.49-.4h-4a.5.5 0 0 0-.49.4l-.36 2.51a7.35 7.35 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.61 8.83a.5.5 0 0 0 .12.65l2.03 1.58-.04.94.04.94-2.03 1.58a.5.5 0 0 0-.12.65l1.92 3.32a.5.5 0 0 0 .61.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.51a.5.5 0 0 0 .49.4h4a.5.5 0 0 0 .49-.4l.36-2.51c.58-.23 1.13-.55 1.63-.94l2.39.96a.5.5 0 0 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.65ZM12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5Z" fill="currentColor"/></svg>',
                 'System Health' => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4l2-5 4 10 2-5h6v-2h-4l-2 5-4-10-2 5H3Z" fill="currentColor"/></svg>',
             ];

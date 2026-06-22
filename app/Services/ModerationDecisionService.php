@@ -73,7 +73,7 @@ class ModerationDecisionService
             $categories = array_values(array_unique(array_merge($categories, $image['categories'] ?? [])));
         }
 
-        if ($action === 'approve' && ($guards['force_hold'] || $guards['new_user'])) {
+        if ($action === 'approve' && $guards['force_hold']) {
             $action = 'hold';
             $riskScore = max($riskScore, 60);
             $reason = 'This submission needs review before publishing.';
@@ -322,7 +322,7 @@ class ModerationDecisionService
             $categories = array_values(array_unique(array_merge($categories, $image['categories'] ?? [])));
         }
 
-        if ($action === 'approve' && ($guards['force_hold'] || $guards['new_user'])) {
+        if ($action === 'approve' && $guards['force_hold']) {
             $action = 'hold';
             $riskScore = max($riskScore, 60);
             $reason = 'This submission needs review before publishing.';

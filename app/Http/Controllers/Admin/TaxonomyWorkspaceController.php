@@ -207,10 +207,11 @@ class TaxonomyWorkspaceController extends Controller
     {
         $data = $this->validateExam($request, $taxonomyExam);
         $supportsOptionalFifthOption = $request->boolean('supports_optional_fifth_option');
+        $slug = $this->uniqueSlug(TaxonomyExam::class, $data['slug'] ?: $data['name'], $taxonomyExam->id);
 
         $taxonomyExam->update([
             'name' => $data['name'],
-            'slug' => $this->uniqueSlug(TaxonomyExam::class, $data['slug'] ?: $data['name'], $taxonomyExam->id),
+            'slug' => $slug,
             'description' => $data['description'] ?: null,
             'is_active' => $request->boolean('is_active'),
             'supports_optional_fifth_option' => $supportsOptionalFifthOption,

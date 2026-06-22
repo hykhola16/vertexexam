@@ -20,6 +20,14 @@ Route::middleware('guest')->group(function () {
             ->name('login.store');
     });
 
+    Route::prefix('jobs/admin')->name('jobs.admin.')->group(function () {
+        Route::get('login', [AuthenticatedSessionController::class, 'createAdmin'])
+            ->name('login');
+
+        Route::post('login', [AuthenticatedSessionController::class, 'storeAdmin'])
+            ->name('login.store');
+    });
+
     Route::get('register', [RegisteredUserController::class, 'create'])
         ->name('register');
 

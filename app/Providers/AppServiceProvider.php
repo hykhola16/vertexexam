@@ -13,6 +13,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
@@ -38,6 +39,50 @@ class AppServiceProvider extends ServiceProvider
         $platformSettings->applyRuntimeConfig();
         View::share('platformBranding', $platformSettings->publicBranding());
 
+        $jobsAlertsJsonThrottleResponse = static function () {
+            return response()->json([
+                'success' => false,
+                'message' => 'Too many jobs alert requests. Please wait a moment and try again.',
+                'errors' => [
+                    'throttle' => ['Too many jobs alert requests.'],
+                ],
+            ], 429);
+        };
+
+        RateLimiter::for('jobs-alerts-manage', function (Request $request) {
+            return Limit::perMinute(30)
+                ->by($request->ip());
+        });
+
+        RateLimiter::for('jobs-alerts-public-read', function (Request $request) use ($jobsAlertsJsonThrottleResponse) {
+            return Limit::perMinute(30)
+                ->by($request->ip())
+                ->response($jobsAlertsJsonThrottleResponse);
+        });
+
+        RateLimiter::for('jobs-alerts-public-write', function (Request $request) use ($jobsAlertsJsonThrottleResponse) {
+            return Limit::perMinute(20)
+                ->by($request->ip())
+                ->response($jobsAlertsJsonThrottleResponse);
+        });
+
+        RateLimiter::for('jobs-alerts-api-read', function (Request $request) use ($jobsAlertsJsonThrottleResponse) {
+            return Limit::perMinute(30)
+                ->by($request->ip())
+                ->response($jobsAlertsJsonThrottleResponse);
+        });
+
+        RateLimiter::for('jobs-alerts-api-write', function (Request $request) use ($jobsAlertsJsonThrottleResponse) {
+            return Limit::perMinute(30)
+                ->by($request->ip())
+                ->response($jobsAlertsJsonThrottleResponse);
+        });
+
+        RateLimiter::for('jobs-alerts-click', function (Request $request) {
+            return Limit::perMinute(120)
+                ->by($request->ip().'|'.($request->route('deliveryPublicId') ?? 'unknown'));
+        });
+
         RateLimiter::for('vini-chat', function (Request $request) {
             return Limit::perMinute((int) config('vini.limits.requests_per_minute', 5))
                 ->by(optional($request->user())->id ?: $request->ip())
@@ -51,6 +96,17 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Broadcast::routes(['middleware' => ['auth:sanctum']]);
+
+        foreach ([
+            'viewBackupRestoreCenter',
+            'createBackupRestore',
+            'approveBackupRestore',
+            'executeBackupRestore',
+            'cancelBackupRestore',
+            'viewBackupRestoreAudit',
+        ] as $ability) {
+            Gate::define($ability, static fn (User $user): bool => $user->isSuperAdmin());
+        }
 
         User::creating(function (User $user): void {
             if (! $user->referral_code) {

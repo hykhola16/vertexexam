@@ -19,6 +19,10 @@ class ImageModerationService
 
     public function inspectUploadedImage(UploadedFile $file, User $user): array
     {
+        if (! config('moderation.enabled', true)) {
+            return $this->skippedResult('Image moderation is disabled.');
+        }
+
         $realPath = $file->getRealPath();
         if (! $realPath || ! is_file($realPath)) {
             return $this->holdFailure('Uploaded image could not be read.');
@@ -34,6 +38,10 @@ class ImageModerationService
 
     public function inspectStoredPublicImage(?string $storedPath, User $user): array
     {
+        if (! config('moderation.enabled', true)) {
+            return $this->skippedResult('Image moderation is disabled.');
+        }
+
         $relativePath = $this->normalizeStoredPath($storedPath);
         if (! $relativePath || ! Storage::disk('public')->exists($relativePath)) {
             return $this->holdFailure('Stored image could not be found.');
@@ -238,6 +246,20 @@ class ImageModerationService
             'matched_terms' => [],
             'meta' => $meta,
             'failed' => true,
+        ];
+    }
+
+    protected function skippedResult(string $reason): array
+    {
+        return [
+            'source' => 'image',
+            'action' => 'approve',
+            'risk_score' => 0,
+            'reason' => $reason,
+            'categories' => ['provider_skipped'],
+            'matched_terms' => [],
+            'meta' => [],
+            'skipped' => true,
         ];
     }
 

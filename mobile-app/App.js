@@ -39,9 +39,19 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as SecureStore from 'expo-secure-store';
-import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgUri, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
+import {
+  buildJobsAlertPlatformLabel,
+  clearJobsAlertIdentity,
+  createEmptyJobsAlertOptions,
+  createEmptyJobsAlertPreferences,
+  getJobsAlertInstallationUuid,
+  loadJobsAlertIdentity,
+  normalizeJobsAlertPayload,
+  saveJobsAlertIdentity,
+} from './src/services/jobsAlerts';
 import { getOneSignalClient, supportsNativePushPermissions } from './src/services/oneSignal';
 const bundledAppConfig = require('./app.json');
 
@@ -76,6 +86,49 @@ const normalizedMentorTargetSvg = mentorTargetSvg
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512">',
     '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid meet">',
   );
+const hsscGroupDLogoSvg = `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="100" cy="100" r="95" fill="none" stroke="#1B5E20" stroke-width="3"/>
+  <path d="M 60 100 Q 55 85 60 70 Q 70 65 75 75" fill="none" stroke="#1B5E20" stroke-width="2"/>
+  <path d="M 60 100 Q 55 115 60 130 Q 70 135 75 125" fill="none" stroke="#1B5E20" stroke-width="2"/>
+  <path d="M 140 100 Q 145 85 140 70 Q 130 65 125 75" fill="none" stroke="#1B5E20" stroke-width="2"/>
+  <path d="M 140 100 Q 145 115 140 130 Q 130 135 125 125" fill="none" stroke="#1B5E20" stroke-width="2"/>
+  <circle cx="100" cy="80" r="12" fill="#1B5E20"/>
+  <path d="M 85 90 Q 75 95 75 110 Q 75 125 100 135 Q 125 125 125 110 Q 125 95 115 90" fill="#1B5E20" opacity="0.8"/>
+  <circle cx="100" cy="110" r="8" fill="#4CAF50"/>
+  <circle cx="100" cy="130" r="18" fill="none" stroke="#1B5E20" stroke-width="2"/>
+  <circle cx="100" cy="130" r="14" fill="none" stroke="#1B5E20" stroke-width="1.5"/>
+  <text x="100" y="165" font-family="Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle" fill="#1B5E20">GOV. OF HARYANA</text>
+</svg>`;
+const hsscPoliceLogoSvg = `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="100" cy="100" r="95" fill="none" stroke="#B8860B" stroke-width="2"/>
+  <path d="M 50 100 Q 45 85 55 75 Q 70 70 80 80" fill="none" stroke="#B8860B" stroke-width="2"/>
+  <path d="M 150 100 Q 155 85 145 75 Q 130 70 120 80" fill="none" stroke="#B8860B" stroke-width="2"/>
+  <path d="M 50 100 Q 45 115 55 125 Q 70 130 80 120" fill="none" stroke="#B8860B" stroke-width="2"/>
+  <path d="M 150 100 Q 155 115 145 125 Q 130 130 120 120" fill="none" stroke="#B8860B" stroke-width="2"/>
+  <circle cx="100" cy="45" r="8" fill="#B8860B"/>
+  <circle cx="100" cy="45" r="6" fill="#DAA520"/>
+  <circle cx="100" cy="105" r="35" fill="#DC2626"/>
+  <circle cx="100" cy="105" r="30" fill="none" stroke="#1A3A52" stroke-width="1.5"/>
+  <circle cx="100" cy="105" r="20" fill="#1A3A52"/>
+  <circle cx="100" cy="105" r="15" fill="#DC2626"/>
+  <text x="100" y="112" font-family="Arial, sans-serif" font-size="16" font-weight="bold" text-anchor="middle" fill="gold">प</text>
+  <text x="100" y="160" font-family="Arial, sans-serif" font-size="11" font-weight="bold" text-anchor="middle" fill="#1A3A52">HARYANA POLICE</text>
+</svg>`;
+const hsscForestGuardLogoSvg = `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="100" cy="100" r="95" fill="none" stroke="#1B5E20" stroke-width="3"/>
+  <circle cx="100" cy="100" r="88" fill="none" stroke="#2E7D32" stroke-width="1.5"/>
+  <circle cx="60" cy="100" r="3" fill="#1B5E20"/>
+  <circle cx="140" cy="100" r="3" fill="#1B5E20"/>
+  <path d="M 100 130 L 95 160 L 105 160 L 100 130" fill="#4E342E"/>
+  <circle cx="100" cy="70" r="28" fill="#2E7D32"/>
+  <circle cx="85" cy="85" r="20" fill="#1B5E20"/>
+  <circle cx="115" cy="85" r="20" fill="#1B5E20"/>
+  <circle cx="80" cy="70" r="15" fill="#43A047"/>
+  <circle cx="120" cy="70" r="15" fill="#43A047"/>
+  <circle cx="100" cy="60" r="8" fill="#66BB6A" opacity="0.7"/>
+  <path d="M 70 145 Q 85 130 100 145 Q 115 130 130 145 L 130 160 L 70 160 Z" fill="#558B2F" opacity="0.6"/>
+  <text x="100" y="185" font-family="Arial, sans-serif" font-size="11" font-weight="bold" text-anchor="middle" fill="#1B5E20">FOREST GUARD</text>
+</svg>`;
 const localAppLogo = require('./assets/app-icon.png');
 let keyboardControllerModule = null;
 
@@ -92,6 +145,8 @@ const localLandingMascot = require('./assets/ai_robot_mascot.webp');
 const localReferralPoster = require('./assets/referral-poster.webp');
 const MOBILE_APP_VERSION = `${bundledAppConfig?.expo?.version || ''}`.trim();
 const MOBILE_APP_BUILD = `${bundledAppConfig?.expo?.android?.versionCode || ''}`.trim();
+const JOBS_ALERTS_PUSH_ID_ATTEMPTS = 6;
+const JOBS_ALERTS_PUSH_ID_DELAY_MS = 650;
 const expoIapNativeModule = (() => {
   try {
     return typeof requireOptionalNativeModule === 'function'
@@ -217,7 +272,7 @@ function formatRupeeAmount(value, fallbackLabel = '') {
   return `₹${Math.round(amount)}`;
 }
 
-function collectGooglePlayProductAmounts(product = {}) {
+function collectGooglePlayOfferAmounts(offer = {}) {
   const amounts = new Set();
   const pushAmount = (value) => {
     const parsed = normalizeRupeeAmount(value);
@@ -232,52 +287,25 @@ function collectGooglePlayProductAmounts(product = {}) {
     }
   };
 
-  pushAmount(product?.price);
-  pushAmount(product?.displayPrice);
+  pushAmount(offer?.displayPrice);
+  pushAmount(offer?.formattedPrice);
+  pushMicros(offer?.priceAmountMicros);
 
-  const offerGroups = [
-    product?.subscriptionOffers,
-    product?.subscriptionOfferDetails,
-    product?.offerDetails,
+  const pricingPhases = [
+    offer?.pricingPhases?.pricingPhaseList,
+    offer?.pricingPhases,
+    offer?.offerPricingPhases?.pricingPhaseList,
   ].filter(Array.isArray);
 
-  offerGroups.forEach((offers) => {
-    offers.forEach((offer) => {
-      pushAmount(offer?.displayPrice);
-      pushAmount(offer?.formattedPrice);
-      pushMicros(offer?.priceAmountMicros);
-
-      const pricingPhases = [
-        offer?.pricingPhases?.pricingPhaseList,
-        offer?.pricingPhases,
-        offer?.offerPricingPhases?.pricingPhaseList,
-      ].filter(Array.isArray);
-
-      pricingPhases.forEach((phases) => {
-        phases.forEach((phase) => {
-          pushMicros(phase?.priceAmountMicros);
-          pushAmount(phase?.formattedPrice);
-          pushAmount(phase?.price);
-        });
-      });
+  pricingPhases.forEach((phases) => {
+    phases.forEach((phase) => {
+      pushMicros(phase?.priceAmountMicros);
+      pushAmount(phase?.formattedPrice);
+      pushAmount(phase?.price);
     });
   });
 
   return Array.from(amounts.values());
-}
-
-function googlePlayProductSupportsAmount(product = {}, targetAmount) {
-  const expected = normalizeRupeeAmount(targetAmount);
-  if (!Number.isFinite(expected) || expected <= 0) {
-    return true;
-  }
-
-  const availableAmounts = collectGooglePlayProductAmounts(product);
-  if (!availableAmounts.length) {
-    return false;
-  }
-
-  return availableAmounts.some((amount) => Math.abs(amount - expected) < 0.5);
 }
 
 function getReferralSourceLabel(source) {
@@ -302,6 +330,28 @@ function isGooglePlayPremiumActive(premiumEndsAt) {
   }
 
   return parsed.getTime() > Date.now();
+}
+
+function normalizeJobsAlertPermissionStatus(status) {
+  const normalized = `${status || ''}`.trim().toLowerCase();
+
+  if (normalized === 'granted') {
+    return 'granted';
+  }
+
+  if (normalized === 'denied') {
+    return 'denied';
+  }
+
+  if (normalized === 'revoked') {
+    return 'revoked';
+  }
+
+  if (normalized === 'unsupported' || normalized === 'unavailable') {
+    return 'unsupported';
+  }
+
+  return 'default';
 }
 
 function resolveGooglePlayUserFacingMessage(error, mode = 'purchase') {
@@ -381,12 +431,107 @@ function getGooglePlayCatalogProductId(product = {}) {
   return `${product?.id || product?.productId || ''}`.trim();
 }
 
+function getGooglePlayOfferToken(offer = {}) {
+  return `${offer?.offerTokenAndroid || offer?.offerToken || ''}`.trim();
+}
+
+function getGooglePlayOfferId(offer = {}) {
+  return `${offer?.offerId || offer?.offerIdAndroid || ''}`.trim();
+}
+
+function getGooglePlayOfferBasePlanId(offer = {}) {
+  return `${offer?.basePlanId || offer?.basePlanIdAndroid || ''}`.trim();
+}
+
+function getGooglePlaySubscriptionOffers(product = {}) {
+  const offers = [
+    ...(Array.isArray(product?.subscriptionOffers) ? product.subscriptionOffers : []),
+    ...(Array.isArray(product?.subscriptionOfferDetails) ? product.subscriptionOfferDetails : []),
+    ...(Array.isArray(product?.offerDetails) ? product.offerDetails : []),
+  ];
+
+  if (offers.length <= 1) {
+    return offers;
+  }
+
+  const seen = new Set();
+  return offers.filter((offer) => {
+    const token = getGooglePlayOfferToken(offer);
+    const fallbackKey = `${getGooglePlayOfferBasePlanId(offer)}:${getGooglePlayOfferId(offer)}:${collectGooglePlayOfferAmounts(offer).join(',')}`;
+    const key = token || fallbackKey;
+
+    if (seen.has(key)) {
+      return false;
+    }
+
+    seen.add(key);
+    return true;
+  });
+}
+
+function googlePlayOfferSupportsAmount(offer = {}, targetAmount) {
+  const expected = normalizeRupeeAmount(targetAmount);
+  if (!Number.isFinite(expected) || expected <= 0) {
+    return true;
+  }
+
+  const availableAmounts = collectGooglePlayOfferAmounts(offer);
+  if (!availableAmounts.length) {
+    return false;
+  }
+
+  return availableAmounts.some((amount) => Math.abs(amount - expected) < 0.5);
+}
+
+function getGooglePlayPricingEntryForProduct(pricingPlans = [], productMeta = {}) {
+  if (!Array.isArray(pricingPlans) || !pricingPlans.length) {
+    return null;
+  }
+
+  const targetSlug = `${productMeta?.pricingPlanSlug || ''}`.trim();
+  if (!targetSlug) {
+    return null;
+  }
+
+  return pricingPlans.find((item) => `${item?.slug || ''}`.trim() === targetSlug) || null;
+}
+
+function findMatchingGooglePlaySubscriptionOffer(product = {}, pricing = null) {
+  const offers = getGooglePlaySubscriptionOffers(product);
+  if (!offers.length) {
+    return null;
+  }
+
+  const targetAmount = normalizeRupeeAmount(pricing?.current_price)
+    ?? normalizeRupeeAmount(pricing?.standard_price)
+    ?? null;
+
+  if (Number.isFinite(targetAmount) && targetAmount > 0) {
+    const exactMatch = offers.find((offer) => (
+      getGooglePlayOfferToken(offer)
+      && googlePlayOfferSupportsAmount(offer, targetAmount)
+    ));
+
+    if (exactMatch) {
+      return exactMatch;
+    }
+  }
+
+  return offers.length === 1 ? offers[0] : null;
+}
+
 const tabs = [
   ['home', 'Home', 'home-outline'],
   ['practice', 'Mentor', 'book-outline'],
   ['mock', 'Mock', 'clipboard-outline'],
   ['community', 'Community', 'people-outline'],
   ['profile', 'Profile', 'person-outline'],
+];
+const MOCK_QUESTION_REPORT_OPTIONS = [
+  { value: 'wrong_question', label: 'Wrong Question' },
+  { value: 'formatting_issue', label: 'Formatting Issue' },
+  { value: 'image_not_visible', label: 'Image Not Visible' },
+  { value: 'other', label: 'Other' },
 ];
 
 const previousAttemptsData = [];
@@ -527,8 +672,8 @@ const defaultPlatformBranding = {
 const APP_PERMISSIONS_STORAGE_KEY_PREFIX = 'vertexexam.app.permissions.v1';
 const APP_PERMISSIONS_MODAL_COPY = {
   title: 'Enable app permissions',
-  body: 'VertexExam uses notifications for exam alerts and reminders, camera for profile/photo uploads, and gallery access for selecting images.',
-  allowLabel: 'Allow Permissions',
+  body: 'VertexExam uses notifications for exam alerts and reminders. Camera and gallery permission will be asked only when you first use photo features.',
+  allowLabel: 'Continue',
   denyLabel: 'Not Now',
 };
 
@@ -2429,8 +2574,16 @@ export default function App() {
   const palette = palettes[theme];
   const themeStyles = useMemo(() => createThemeStyles(palette, theme), [palette, theme]);
   const currentBranding = bootstrap?.platform?.branding || publicBranding;
+  const isViniEnabled = bootstrap?.platform?.vini?.enabled !== false;
   const viniUserId = bootstrap?.user?.id ? String(bootstrap.user.id) : '';
   const notificationFeatureEnabled = Platform.OS === 'web' || notificationPermissionStatus === 'granted';
+
+  useEffect(() => {
+    if (!isViniEnabled && viniVisible) {
+      setViniVisible(false);
+    }
+  }, [isViniEnabled, viniVisible]);
+
   const normalizeRuntimeIssueValue = (value, fallback = '') => {
     const normalized = `${value || ''}`.trim();
     return normalized || fallback;
@@ -3013,6 +3166,264 @@ export default function App() {
     return data;
   }
 
+  async function waitForOneSignalSubscriptionId(oneSignal) {
+    if (!oneSignal?.User?.pushSubscription?.getIdAsync) {
+      return '';
+    }
+
+    for (let attempt = 0; attempt < JOBS_ALERTS_PUSH_ID_ATTEMPTS; attempt += 1) {
+      const subscriptionId = `${await oneSignal.User.pushSubscription.getIdAsync().catch(() => '') || ''}`.trim();
+
+      if (subscriptionId) {
+        return subscriptionId;
+      }
+
+      await delay(JOBS_ALERTS_PUSH_ID_DELAY_MS);
+    }
+
+    return '';
+  }
+
+  async function fetchJobsAlertOptions() {
+    const response = await fetchJson('/api/jobs/alerts/options', {}, null);
+    return normalizeJobsAlertPayload(response?.data || {});
+  }
+
+  async function resolveMobileJobsAlertPushSnapshot({ requestPermission = false } = {}) {
+    const installationUuid = await getJobsAlertInstallationUuid();
+
+    if (Platform.OS === 'web' || !supportsNativePushPermissions()) {
+      return {
+        installationUuid,
+        permissionStatus: 'unsupported',
+        pushToken: '',
+        supported: false,
+      };
+    }
+
+    const prepared = await ensureOneSignalReady(bootstrap?.platform?.onesignal);
+
+    if (!prepared.supported) {
+      return {
+        installationUuid,
+        permissionStatus: 'unsupported',
+        pushToken: '',
+        supported: false,
+      };
+    }
+
+    let permissionState = await syncNotificationPermissionState({
+      applyUserSubscription: true,
+      persist: true,
+    }).catch(() => ({
+      granted: false,
+      status: 'denied',
+      canAskAgain: false,
+    }));
+
+    if (!permissionState.granted && requestPermission) {
+      const granted = await requestNotificationPermission({
+        managedByPermissionPrompt: false,
+        showFailureMessage: false,
+      });
+
+      permissionState = await syncNotificationPermissionState({
+        applyUserSubscription: granted,
+        persist: true,
+      }).catch(() => ({
+        granted,
+        status: granted ? 'granted' : 'denied',
+        canAskAgain: !granted,
+      }));
+    }
+
+    let pushToken = '';
+
+    if (permissionState.granted) {
+      enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+      pushToken = await waitForOneSignalSubscriptionId(prepared.client);
+    }
+
+    return {
+      installationUuid,
+      permissionStatus: normalizeJobsAlertPermissionStatus(permissionState?.status),
+      pushToken,
+      supported: true,
+    };
+  }
+
+  async function registerMobileJobsAlertDevice({ requestPermission = false } = {}) {
+    const identity = await loadJobsAlertIdentity();
+    const snapshot = await resolveMobileJobsAlertPushSnapshot({ requestPermission });
+    const permissionStatus = snapshot.permissionStatus || 'default';
+
+    if (requestPermission && permissionStatus === 'granted' && !snapshot.pushToken) {
+      throw new Error('Push subscription is not ready yet. Please try again in a moment.');
+    }
+
+    const response = await fetchJson('/api/jobs/alerts/devices/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        public_id: identity.public_id || null,
+        device_secret: identity.device_secret || null,
+        installation_uuid: snapshot.installationUuid,
+        channel: 'mobile_push',
+        platform: buildJobsAlertPlatformLabel(),
+        permission_status: permissionStatus,
+        push_token: snapshot.pushToken || null,
+        app_version: `${MOBILE_APP_VERSION || MOBILE_APP_BUILD || '1.0.0'}`.trim(),
+        locale: Intl.DateTimeFormat().resolvedOptions().locale || 'en-IN',
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+        metadata: {
+          source: 'mobile_jobs_alert_settings',
+          push_provider: 'onesignal',
+        },
+      }),
+    }, null);
+
+    const mergedIdentity = {
+      public_id: `${response?.data?.device?.public_id || identity.public_id || ''}`.trim(),
+      device_secret: `${response?.data?.device?.device_secret || identity.device_secret || ''}`.trim(),
+    };
+
+    await saveJobsAlertIdentity(mergedIdentity);
+
+    return normalizeJobsAlertPayload({
+      ...response?.data,
+      device: {
+        ...(response?.data?.device || {}),
+        ...(mergedIdentity.device_secret ? { device_secret: mergedIdentity.device_secret } : {}),
+      },
+    });
+  }
+
+  async function loadMobileJobsAlertState() {
+    const identity = await loadJobsAlertIdentity();
+    const optionsPayload = await fetchJobsAlertOptions();
+
+    if (!identity.public_id || !identity.device_secret) {
+      return normalizeJobsAlertPayload(optionsPayload);
+    }
+
+    try {
+      const response = await fetchJson(`/api/jobs/alerts/devices/${encodeURIComponent(identity.public_id)}?device_secret=${encodeURIComponent(identity.device_secret)}`, {}, null);
+
+      return normalizeJobsAlertPayload({
+        ...optionsPayload,
+        ...response?.data,
+        device: {
+          ...(response?.data?.device || {}),
+          device_secret: identity.device_secret,
+        },
+      });
+    } catch (error) {
+      if (error?.status === 403) {
+        await clearJobsAlertIdentity();
+        return normalizeJobsAlertPayload(optionsPayload);
+      }
+
+      throw error;
+    }
+  }
+
+  async function saveMobileJobsAlertPreferences(preferences = {}) {
+    const registered = await registerMobileJobsAlertDevice({ requestPermission: false });
+    const identity = await loadJobsAlertIdentity();
+    const publicId = `${registered?.device?.public_id || identity.public_id || ''}`.trim();
+    const deviceSecret = `${registered?.device?.device_secret || identity.device_secret || ''}`.trim();
+
+    if (!publicId || !deviceSecret) {
+      throw new Error('This device could not be linked for job alerts.');
+    }
+
+    const response = await fetchJson(`/api/jobs/alerts/devices/${encodeURIComponent(publicId)}/preferences`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        device_secret: deviceSecret,
+        ...createEmptyJobsAlertPreferences(),
+        ...preferences,
+      }),
+    }, null);
+
+    return normalizeJobsAlertPayload({
+      ...registered,
+      ...response?.data,
+      device: {
+        ...(response?.data?.device || registered?.device || {}),
+        device_secret: deviceSecret,
+      },
+    });
+  }
+
+  async function enableMobileJobsAlerts() {
+    return registerMobileJobsAlertDevice({ requestPermission: true });
+  }
+
+  async function pauseMobileJobsAlerts() {
+    const identity = await loadJobsAlertIdentity();
+
+    if (!identity.public_id || !identity.device_secret) {
+      throw new Error('No jobs alert device is linked on this app yet.');
+    }
+
+    const response = await fetchJson(`/api/jobs/alerts/devices/${encodeURIComponent(identity.public_id)}/pause`, {
+      method: 'POST',
+      body: JSON.stringify({
+        device_secret: identity.device_secret,
+      }),
+    }, null);
+
+    return normalizeJobsAlertPayload({
+      ...response?.data,
+      device: {
+        ...(response?.data?.device || {}),
+        device_secret: identity.device_secret,
+      },
+    });
+  }
+
+  async function resumeMobileJobsAlerts() {
+    const identity = await loadJobsAlertIdentity();
+
+    if (!identity.public_id || !identity.device_secret) {
+      throw new Error('No jobs alert device is linked on this app yet.');
+    }
+
+    const response = await fetchJson(`/api/jobs/alerts/devices/${encodeURIComponent(identity.public_id)}/resume`, {
+      method: 'POST',
+      body: JSON.stringify({
+        device_secret: identity.device_secret,
+      }),
+    }, null);
+
+    return normalizeJobsAlertPayload({
+      ...response?.data,
+      device: {
+        ...(response?.data?.device || {}),
+        device_secret: identity.device_secret,
+      },
+    });
+  }
+
+  async function removeMobileJobsAlerts() {
+    const identity = await loadJobsAlertIdentity();
+
+    if (!identity.public_id || !identity.device_secret) {
+      return normalizeJobsAlertPayload({});
+    }
+
+    await fetchJson(`/api/jobs/alerts/devices/${encodeURIComponent(identity.public_id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({
+        device_secret: identity.device_secret,
+      }),
+    }, null);
+
+    await clearJobsAlertIdentity();
+
+    return normalizeJobsAlertPayload({});
+  }
+
   async function pollViniJob(jobId, authToken = token, options = {}) {
     const {
       pollIntervalMs = 1000,
@@ -3419,17 +3830,11 @@ export default function App() {
     Alert.alert('Add photo', 'Choose how you want to add your image.', [
       {
         text: 'Take photo',
-        onPress: () => openPermissionPrompt(
-          resolveImagePermissionPrompt(target, 'camera'),
-          { onAllow: () => requestImagePermissionAndOpen(target, 'camera') },
-        ),
+        onPress: () => requestImagePermissionAndOpen(target, 'camera'),
       },
       {
         text: 'Choose from gallery',
-        onPress: () => openPermissionPrompt(
-          resolveImagePermissionPrompt(target, 'gallery'),
-          { onAllow: () => requestImagePermissionAndOpen(target, 'gallery') },
-        ),
+        onPress: () => requestImagePermissionAndOpen(target, 'gallery'),
       },
       { text: 'Cancel', style: 'cancel' },
     ]);
@@ -3774,8 +4179,6 @@ export default function App() {
         managedByPermissionPrompt: false,
         showFailureMessage: false,
       });
-      await requestCameraPermissionForApp();
-      await requestGalleryPermissionForApp();
       await syncAppPermissionStatuses({ promptShown: true });
     } finally {
       setAppPermissionsBusy(false);
@@ -4602,6 +5005,22 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitMockQuestionReport(payload = {}) {
+    if (!mockAttempt?.id) {
+      throw new Error('Question report is not available right now.');
+    }
+
+    const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/report-question`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    setMessage(data?.message || 'Thanks. Your report has been submitted for review.');
+    refreshBootstrap().catch(() => null);
+
+    return data;
   }
 
   async function openSubmittedMockAttempt(view, attemptId) {
@@ -5561,6 +5980,7 @@ export default function App() {
     registerMockViolation,
     answerMock,
     submitCurrentMock,
+    submitMockQuestionReport,
     saveStudentProfile,
     verifyStudentProfileUpdate,
     resendStudentProfileUpdateOtp,
@@ -5635,6 +6055,7 @@ export default function App() {
     communityReplyDraft,
     setCommunityReplyDraft,
     communityReplyBusy,
+    isViniEnabled,
     viniVisible,
     setViniVisible,
     viniDraft,
@@ -5657,6 +6078,12 @@ export default function App() {
     handleAppPermissionsNotNow,
     openAppPermissionsManager,
     syncAppPermissionStatuses,
+    loadMobileJobsAlertState,
+    enableMobileJobsAlerts,
+    saveMobileJobsAlertPreferences,
+    pauseMobileJobsAlerts,
+    resumeMobileJobsAlerts,
+    removeMobileJobsAlerts,
     openDeviceSettings,
     requestNotificationPermission,
     syncNotificationPermissionState,
@@ -5756,6 +6183,7 @@ function AppBody({
   registerMockViolation,
   answerMock,
   submitCurrentMock,
+  submitMockQuestionReport,
   saveStudentProfile,
   verifyStudentProfileUpdate,
   resendStudentProfileUpdateOtp,
@@ -5832,6 +6260,7 @@ function AppBody({
   communityReplyDraft,
   setCommunityReplyDraft,
   communityReplyBusy,
+  isViniEnabled,
   viniVisible,
   setViniVisible,
   viniDraft,
@@ -5854,6 +6283,12 @@ function AppBody({
   handleAppPermissionsNotNow,
   openAppPermissionsManager,
   syncAppPermissionStatuses,
+  loadMobileJobsAlertState,
+  enableMobileJobsAlerts,
+  saveMobileJobsAlertPreferences,
+  pauseMobileJobsAlerts,
+  resumeMobileJobsAlerts,
+  removeMobileJobsAlerts,
   openDeviceSettings,
   requestNotificationPermission,
   syncNotificationPermissionState,
@@ -5949,6 +6384,7 @@ function AppBody({
   const [deferredHomeReady, setDeferredHomeReady] = useState(false);
   const [homeBannerIndex, setHomeBannerIndex] = useState(0);
   const [homeBannerPaused, setHomeBannerPaused] = useState(false);
+  const [showAllExamCategories, setShowAllExamCategories] = useState(false);
   const scrollRef = useRef(null);
   const homeBannerRef = useRef(null);
   const practiceStripRef = useRef(null);
@@ -6166,21 +6602,67 @@ function AppBody({
     : (homePrimaryMockActionType === 'resume_mock'
       ? 'Resume Test'
       : (homePrimaryMockActionType === 'submitted_mock' ? 'Analyse Result' : 'Start Mock Test'));
-  const normalizedExamCategories = resolvedExamCategories.map((category) => {
-    const categoryExamId = Number(category?.id || category?.payload?.exam_id || 0);
-    const selectedExamId = Number(catalog?.exam_id || 0);
-    const isCurrent = Boolean(
-      category?.is_current
-      || `${category?.status || ''}`.trim().toLowerCase() === 'current exam'
-      || (selectedExamId > 0 && categoryExamId === selectedExamId)
-    );
+  const examCategoryPalettes = [
+    {
+      icon: 'school-outline',
+      accent: '#2563EB',
+      accentSoft: ['#DBEAFE', '#BFDBFE'],
+    },
+    {
+      icon: 'shield-half-outline',
+      accent: '#DC2626',
+      accentSoft: ['#FEE2E2', '#FECACA'],
+    },
+    {
+      icon: 'leaf-outline',
+      accent: '#16A34A',
+      accentSoft: ['#DCFCE7', '#BBF7D0'],
+    },
+    {
+      icon: 'ribbon-outline',
+      accent: '#D97706',
+      accentSoft: ['#FEF3C7', '#FDE68A'],
+    },
+  ];
+  const normalizedExamCategories = resolvedExamCategories.map((category, index) => {
+    const paletteItem = examCategoryPalettes[index % examCategoryPalettes.length];
+    const tone = category?.tone || (category?.is_current ? 'current' : category?.active ? 'active' : 'coming');
 
     return {
-      ...category,
-      is_current: isCurrent,
+      id: category?.id || `exam-category-${index}`,
+      title: `${category?.title || 'Exam Category'}`.trim(),
+      subtitle: `${category?.subtitle || ''}`.trim() || (tone === 'coming' ? 'Category coming soon' : 'Practice-ready exam category'),
+      description: `${category?.description || ''}`.trim(),
+      status: `${category?.status || (tone === 'coming' ? 'Coming Soon' : tone === 'current' ? 'Current Exam' : 'Active')}`.trim(),
+      tone,
+      logoSvg: `${category?.logo_svg || ''}`.trim(),
+      logoUrl: resolveApiAssetUrl(category?.logo_url || ''),
+      icon: paletteItem.icon,
+      accent: paletteItem.accent,
+      accentSoft: paletteItem.accentSoft,
     };
   });
-  const homePrimaryExamCategory = normalizedExamCategories.find((category) => category?.is_current) || normalizedExamCategories[0] || null;
+  const hasExtraExamCategories = normalizedExamCategories.length > 3;
+  const visibleExamCategories = showAllExamCategories || !hasExtraExamCategories
+    ? normalizedExamCategories
+    : normalizedExamCategories.slice(0, 3);
+  const homeExamRailGap = 8;
+  const homeExamRailCardWidth = Math.max(
+    isTinyPhone ? 92 : 104,
+    Math.floor((homeContentWidth - (homeExamRailGap * 2)) / 3),
+  );
+  const homeExamRailCardHeight = Math.max(
+    isTinyPhone ? 118 : 128,
+    Math.min(138, Math.round(homeExamRailCardWidth * 1.08)),
+  );
+  const homeExamLogoWrapSize = Math.max(
+    isTinyPhone ? 36 : 40,
+    Math.min(56, Math.round(homeExamRailCardWidth * 0.34)),
+  );
+  const homeExamLogoSize = Math.max(
+    isTinyPhone ? 22 : 24,
+    Math.round(homeExamLogoWrapSize * 0.88),
+  );
   const homeMockQuestionCount = Number(homePrimaryMock?.question_count || homePrimaryMock?.payload?.question_count || 0);
   const homeMockDurationMinutes = Number(homePrimaryMock?.duration || homePrimaryMock?.duration_minutes || homePrimaryMock?.payload?.duration_minutes || 0);
   const homePrimaryMockMeta = homePrimaryMock?.meta
@@ -6635,15 +7117,26 @@ function AppBody({
     try {
       if (productMeta.type === 'subs') {
         const targetSubscription = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === productId) || null;
-        const firstOffer = targetSubscription?.subscriptionOffers?.[0] || null;
+        const pricingEntry = getGooglePlayPricingEntryForProduct(billingPricingPlans, productMeta);
+        const selectedOffer = findMatchingGooglePlaySubscriptionOffer(targetSubscription, pricingEntry);
+        const subscriptionOffers = getGooglePlaySubscriptionOffers(targetSubscription);
+        const selectedOfferToken = getGooglePlayOfferToken(selectedOffer);
+
+        if (subscriptionOffers.length > 1 && !selectedOfferToken) {
+          setBillingProcessingProductId('');
+          billingProcessingProductIdRef.current = '';
+          setToastMessage('Selected plan price is not available on Google Play right now. Please use the website plan screen.');
+          return;
+        }
+
         await requestGooglePlayPurchase({
           request: {
             google: {
               skus: [productId],
-              ...(firstOffer?.offerTokenAndroid ? {
+              ...(selectedOfferToken ? {
                 subscriptionOffers: [{
                   sku: productId,
-                  offerToken: firstOffer.offerTokenAndroid,
+                  offerToken: selectedOfferToken,
                 }],
               } : {}),
             },
@@ -6854,7 +7347,7 @@ function AppBody({
       return;
     }
 
-    const routeNotificationPath = (rawPath = '') => {
+    const routeNotificationPath = async (rawPath = '') => {
       const normalized = `${rawPath || ''}`.toLowerCase();
 
       if (normalized.includes('/mock')) {
@@ -6888,20 +7381,28 @@ function AppBody({
         return true;
       }
 
+      if (normalized.includes('/jobs')) {
+        const absoluteJobsUrl = /^[a-z][a-z0-9+.\-]*:\/\//i.test(normalizedActionUrl)
+          ? normalizedActionUrl
+          : `${API_ROOT_URL}${normalized.startsWith('/') ? normalized : `/${normalized}`}`;
+        await Linking.openURL(absoluteJobsUrl);
+        return true;
+      }
+
       return false;
     };
 
     try {
       if (/^[a-z][a-z0-9+.\-]*:\/\//i.test(normalizedActionUrl)) {
         const parsed = new URL(normalizedActionUrl);
-        if (routeNotificationPath(parsed.pathname || '')) {
+        if (await routeNotificationPath(parsed.pathname || '')) {
           return;
         }
         await Linking.openURL(normalizedActionUrl);
         return;
       }
 
-      if (routeNotificationPath(normalizedActionUrl)) {
+      if (await routeNotificationPath(normalizedActionUrl)) {
         return;
       }
 
@@ -8399,39 +8900,291 @@ function AppBody({
 
             <View style={[styles.homePremiumSectionHeader, { marginTop: 0, marginBottom: 0, height: SECTION_HEADER_H }]}>
               <Text style={[styles.homePremiumSectionTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 22 }]}>Exam Categories</Text>
-              {normalizedExamCategories.length > 1 ? (
-                <Pressable onPress={openHomeMock}>
-                  <Text style={[styles.homePremiumViewAll, { color: palette.accent, fontSize: 13 }]}>View All</Text>
+              {hasExtraExamCategories ? (
+                <Pressable onPress={() => setShowAllExamCategories((current) => !current)}>
+                  <Text style={[styles.homePremiumViewAll, { color: palette.accent, fontSize: 13 }]}>{showAllExamCategories ? 'Show Less' : 'View All'}</Text>
                 </Pressable>
-              ) : null}
+              ) : <View />}
             </View>
 
-            {homePrimaryExamCategory ? (
-              <Pressable
-                style={({ pressed }) => [styles.homePremiumExamCard, homeSurfaceCardThemeStyle, { height: EXAM_CARD_H, minHeight: EXAM_CARD_H, paddingHorizontal: 12, paddingVertical: 0, borderRadius: 18 }, getCardPressState(pressed)]}
-                onPress={() => handleHomeCategoryPress(homePrimaryExamCategory)}
+            <View style={{ marginTop: 2, minHeight: homeExamRailCardHeight + 10, paddingBottom: 10 }}>
+              {showAllExamCategories ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: homeExamRailGap, paddingBottom: 4 }}>
+                  {visibleExamCategories.map((category) => {
+                    const isComing = category.tone === 'coming';
+                    const accent = category.accent || palette.accent;
+                    const accentSoft = Array.isArray(category.accentSoft) ? category.accentSoft : [palette.accentSoft, palette.panel];
+
+                    return (
+                      <View
+                        key={category.id}
+                        style={[
+                          styles.homePremiumExamRailCard,
+                          homeSurfaceCardThemeStyle,
+                          {
+                            width: homeExamRailCardWidth,
+                            minHeight: homeExamRailCardHeight,
+                            height: homeExamRailCardHeight,
+                            borderRadius: 22,
+                            opacity: isComing ? 0.96 : 1,
+                          },
+                        ]}
+                      >
+                        <LinearGradient
+                          colors={['#FFFFFF', '#FBFCFF']}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 1 }}
+                          style={styles.homePremiumExamRailCardSurface}
+                        >
+                          <View style={styles.homePremiumExamRailStatusRow}>
+                            <View
+                              style={[
+                                styles.homePremiumCurrentBadge,
+                                {
+                                  marginTop: 0,
+                                  minHeight: 18,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 0,
+                                  justifyContent: 'center',
+                                  backgroundColor: isComing ? palette.panelSoft : `${accent}14`,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.homePremiumCurrentBadgeText,
+                                  {
+                                    color: isComing ? palette.textSoft : accent,
+                                    fontSize: 7.4,
+                                  },
+                                ]}
+                              >
+                                {category.status}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View style={styles.homePremiumExamRailCenter}>
+                            <View
+                              style={[
+                                styles.homePremiumExamRailLogoWrap,
+                                (category.logoSvg || category.logoUrl) ? styles.homePremiumExamRailLogoWrapPlain : {
+                                  backgroundColor: accentSoft[0],
+                                },
+                                {
+                                  width: homeExamLogoWrapSize,
+                                  height: homeExamLogoWrapSize,
+                                  borderRadius: Math.max(16, Math.round(homeExamLogoWrapSize * 0.34)),
+                                },
+                              ]}
+                            >
+                              {category.logoSvg ? (
+                                <SvgXml
+                                  xml={category.logoSvg}
+                                  width={homeExamLogoSize}
+                                  height={homeExamLogoSize}
+                                  preserveAspectRatio="xMidYMid meet"
+                                />
+                              ) : category.logoUrl ? (
+                                <SvgUri
+                                  uri={category.logoUrl}
+                                  width={homeExamLogoSize}
+                                  height={homeExamLogoSize}
+                                  preserveAspectRatio="xMidYMid meet"
+                                />
+                              ) : (
+                                <View
+                                  style={[
+                                    styles.homePremiumExamRailLogoPlaceholder,
+                                    {
+                                      width: homeExamLogoSize,
+                                      height: homeExamLogoSize,
+                                      borderRadius: Math.max(10, Math.round(homeExamLogoSize * 0.28)),
+                                    },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.homePremiumExamRailLogoPlaceholderText,
+                                      {
+                                        color: accent,
+                                        fontSize: Math.max(10, Math.round(homeExamLogoSize * 0.28)),
+                                      },
+                                    ]}
+                                  >
+                                    SVG
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+
+                            <Text numberOfLines={2} style={[styles.homePremiumExamRailTitle, homeStrongTextColor, { fontSize: isTinyPhone ? 10 : 10.8, lineHeight: isTinyPhone ? 12 : 13.2 }]}>
+                              {category.title}
+                            </Text>
+                            {category.subtitle ? (
+                              <Text numberOfLines={2} style={[homeMutedTextColor, { fontWeight: '600', textAlign: 'center' }, { fontSize: isTinyPhone ? 6.7 : 7.1, lineHeight: isTinyPhone ? 8.4 : 8.9 }]}>
+                                {category.subtitle}
+                              </Text>
+                            ) : null}
+                            {category.description ? (
+                              <Text numberOfLines={2} style={[styles.homePremiumExamRailSubtitle, homeMutedTextColor, { fontSize: isTinyPhone ? 6.8 : 7.4, lineHeight: isTinyPhone ? 8.8 : 9.4, marginTop: 2 }]}>
+                                {category.description}
+                              </Text>
+                            ) : null}
+                          </View>
+
+                          <View style={styles.homePremiumExamRailFooter}>
+                            <View style={[styles.homePremiumExamRailArrow, { backgroundColor: isComing ? '#F8FAFC' : `${accent}10` }]}>
+                              <Ionicons name="chevron-forward" size={12} color={isComing ? palette.textSoft : accent} />
+                            </View>
+                          </View>
+                        </LinearGradient>
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ paddingRight: 2, gap: homeExamRailGap, paddingBottom: 4 }}
+                style={{ height: homeExamRailCardHeight + 4 }}
               >
-                <View style={[styles.homePremiumExamIcon, { width: 42, height: 42, borderRadius: 13, backgroundColor: palette.accentSoft }]}>
-                  <Ionicons name={homePrimaryExamCategory.icon || 'briefcase-outline'} size={21} color={palette.accent} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={[styles.homePremiumExamTitle, homeStrongTextColor, { fontSize: 15 }]}>{homePrimaryExamCategory.title}</Text>
-                  <Text numberOfLines={1} style={[styles.homePremiumMuted, homeMutedTextColor, { fontSize: 11, lineHeight: 13, marginTop: 1 }]}>{homePrimaryExamCategory.status || 'Exam category available'}</Text>
-                  {homePrimaryExamCategory.is_current ? (
-                    <View style={[styles.homePremiumCurrentBadge, { backgroundColor: palette.accentSoft, marginTop: 4, height: 18, paddingHorizontal: 7, paddingVertical: 0, justifyContent: 'center' }]}>
-                      <Text style={[styles.homePremiumCurrentBadgeText, { color: palette.accent, fontSize: 9 }]}>Current Exam</Text>
+                {visibleExamCategories.map((category) => {
+                  const isComing = category.tone === 'coming';
+                  const accent = category.accent || palette.accent;
+                  const accentSoft = Array.isArray(category.accentSoft) ? category.accentSoft : [palette.accentSoft, palette.panel];
+
+                  return (
+                    <View
+                      key={category.id}
+                      style={[
+                        styles.homePremiumExamRailCard,
+                        homeSurfaceCardThemeStyle,
+                        {
+                          width: homeExamRailCardWidth,
+                          minHeight: homeExamRailCardHeight,
+                          height: homeExamRailCardHeight,
+                          borderRadius: 22,
+                          opacity: isComing ? 0.96 : 1,
+                        },
+                      ]}
+                    >
+                      <LinearGradient
+                        colors={['#FFFFFF', '#FBFCFF']}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.homePremiumExamRailCardSurface}
+                      >
+                        <View style={styles.homePremiumExamRailStatusRow}>
+                          <View
+                            style={[
+                              styles.homePremiumCurrentBadge,
+                              {
+                                marginTop: 0,
+                                minHeight: 18,
+                                paddingHorizontal: 8,
+                                paddingVertical: 0,
+                                justifyContent: 'center',
+                                backgroundColor: isComing ? palette.panelSoft : `${accent}14`,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.homePremiumCurrentBadgeText,
+                                {
+                                  color: isComing ? palette.textSoft : accent,
+                                  fontSize: 7.4,
+                                },
+                              ]}
+                            >
+                              {category.status}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.homePremiumExamRailCenter}>
+                          <View
+                            style={[
+                              styles.homePremiumExamRailLogoWrap,
+                              (category.logoSvg || category.logoUrl) ? styles.homePremiumExamRailLogoWrapPlain : {
+                                backgroundColor: accentSoft[0],
+                              },
+                              {
+                                width: homeExamLogoWrapSize,
+                                height: homeExamLogoWrapSize,
+                                borderRadius: Math.max(16, Math.round(homeExamLogoWrapSize * 0.34)),
+                              },
+                            ]}
+                          >
+                            {category.logoSvg ? (
+                              <SvgXml
+                                xml={category.logoSvg}
+                                width={homeExamLogoSize}
+                                height={homeExamLogoSize}
+                                preserveAspectRatio="xMidYMid meet"
+                              />
+                            ) : category.logoUrl ? (
+                              <SvgUri
+                                uri={category.logoUrl}
+                                width={homeExamLogoSize}
+                                height={homeExamLogoSize}
+                                preserveAspectRatio="xMidYMid meet"
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.homePremiumExamRailLogoPlaceholder,
+                                  {
+                                    width: homeExamLogoSize,
+                                    height: homeExamLogoSize,
+                                    borderRadius: Math.max(10, Math.round(homeExamLogoSize * 0.28)),
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.homePremiumExamRailLogoPlaceholderText,
+                                    {
+                                      color: accent,
+                                      fontSize: Math.max(10, Math.round(homeExamLogoSize * 0.28)),
+                                    },
+                                  ]}
+                                >
+                                  SVG
+                                </Text>
+                              </View>
+                            )}
+                          </View>
+
+                          <Text numberOfLines={2} style={[styles.homePremiumExamRailTitle, homeStrongTextColor, { fontSize: isTinyPhone ? 10 : 10.8, lineHeight: isTinyPhone ? 12 : 13.2 }]}>
+                            {category.title}
+                          </Text>
+                          {category.subtitle ? (
+                            <Text numberOfLines={2} style={[homeMutedTextColor, { fontWeight: '600', textAlign: 'center' }, { fontSize: isTinyPhone ? 6.7 : 7.1, lineHeight: isTinyPhone ? 8.4 : 8.9 }]}>
+                              {category.subtitle}
+                            </Text>
+                          ) : null}
+                          {category.description ? (
+                            <Text numberOfLines={2} style={[styles.homePremiumExamRailSubtitle, homeMutedTextColor, { fontSize: isTinyPhone ? 6.8 : 7.4, lineHeight: isTinyPhone ? 8.8 : 9.4, marginTop: 2 }]}>
+                              {category.description}
+                            </Text>
+                          ) : null}
+                        </View>
+
+                        <View style={styles.homePremiumExamRailFooter}>
+                          <View style={[styles.homePremiumExamRailArrow, { backgroundColor: isComing ? '#F8FAFC' : `${accent}10` }]}>
+                            <Ionicons name="chevron-forward" size={12} color={isComing ? palette.textSoft : accent} />
+                          </View>
+                        </View>
+                      </LinearGradient>
                     </View>
-                  ) : null}
-                </View>
-                <View style={[styles.homePremiumArrowCircle, { width: 32, height: 32, backgroundColor: palette.panelSoft }]}>
-                  <Ionicons name="chevron-forward-outline" size={16} color={palette.textSoft} />
-                </View>
-              </Pressable>
-            ) : (
-              <View style={[styles.homePremiumEmptyCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
-                <Text style={[styles.homePremiumEmptyTitle, homeStrongTextColor]}>Exam categories will appear here</Text>
-              </View>
-            )}
+                  );
+                })}
+              </ScrollView>
+              )}
+            </View>
 
             <Pressable
               style={({ pressed }) => [styles.homePremiumReferBanner, homeSurfaceCardThemeStyle, { height: REFER_H, maxHeight: REFER_H, padding: 10, borderRadius: 18, marginTop: 0, marginBottom: 22 }, getCardPressState(pressed)]}
@@ -8795,6 +9548,13 @@ function AppBody({
             onShowPermissionPrompt={openPermissionPrompt}
             onOpenAppPermissions={openAppPermissionsManager}
             onSyncAppPermissions={syncAppPermissionStatuses}
+            onLoadJobAlertsState={loadMobileJobsAlertState}
+            onEnableJobAlerts={enableMobileJobsAlerts}
+            onSaveJobAlertPreferences={saveMobileJobsAlertPreferences}
+            onPauseJobAlerts={pauseMobileJobsAlerts}
+            onResumeJobAlerts={resumeMobileJobsAlerts}
+            onRemoveJobAlerts={removeMobileJobsAlerts}
+            onOpenDeviceSettings={openDeviceSettings}
             branding={currentBranding}
           />
         )}
@@ -8855,7 +9615,7 @@ function AppBody({
         })}
       </View>
 
-      {!practiceSession && screen !== 'community' && (
+      {isViniEnabled && !practiceSession && screen !== 'community' && (
         <Animated.View
           pointerEvents="box-none"
           style={[
@@ -9201,6 +9961,7 @@ function AppBody({
         onClose={closeMockAttemptShell}
         onAnswer={(answerId, payload) => answerMock(answerId, payload)}
         onSubmit={submitCurrentMock}
+        onReportQuestion={submitMockQuestionReport}
         onReattempt={() => {
           if (mockAttempt?.can_reattempt === false) {
             setMessage('This mock already has 2 submitted attempts. Review Attempt 1 and Attempt 2 from the result screen.');
@@ -9283,19 +10044,21 @@ function AppBody({
 
       </SafeAreaView>
 
-      <ViniChatModalNative
-        visible={viniVisible}
-        palette={palette}
-        themeStyles={themeStyles}
-        coachPrompt={bootstrap?.coach?.listen_prompt}
-        coinsBalance={coinsBalance}
-        messages={viniMessages}
-        draft={viniDraft}
-        onDraftChange={setViniDraft}
-        onClose={() => setViniVisible(false)}
-        onSend={sendViniMessage}
-        sending={viniSending}
-      />
+      {isViniEnabled ? (
+        <ViniChatModalNative
+          visible={viniVisible}
+          palette={palette}
+          themeStyles={themeStyles}
+          coachPrompt={bootstrap?.coach?.listen_prompt}
+          coinsBalance={coinsBalance}
+          messages={viniMessages}
+          draft={viniDraft}
+          onDraftChange={setViniDraft}
+          onClose={() => setViniVisible(false)}
+          onSend={sendViniMessage}
+          sending={viniSending}
+        />
+      ) : null}
     </View>
   );
 }
@@ -9465,8 +10228,10 @@ function GooglePlayBillingModal({
                   ? Math.max(0, Math.round(((mrpAmount - referralAmount) / mrpAmount) * 100))
                   : 0;
                 const cardProcessing = processingProductId === card.productId;
-                const requiresMatchingOffer = hasReferral && Number.isFinite(standardAmount) && Number.isFinite(activeAmount) && activeAmount < standardAmount;
-                const supportsDisplayedPrice = !requiresMatchingOffer || googlePlayProductSupportsAmount(card.product, activeAmount);
+                const availableSubscriptionOffers = getGooglePlaySubscriptionOffers(card.product);
+                const selectedSubscriptionOffer = findMatchingGooglePlaySubscriptionOffer(card.product, card.pricing);
+                const requiresMatchingOffer = availableSubscriptionOffers.length > 1;
+                const supportsDisplayedPrice = !requiresMatchingOffer || Boolean(getGooglePlayOfferToken(selectedSubscriptionOffer));
                 const disablePurchase = busy || cardProcessing || !connected || premiumActive || !supportsDisplayedPrice;
                 const ribbonSaveAmount = hasReferral ? referralSaveAmount : saveAmount;
                 const referralSourceLabel = hasReferral ? getReferralSourceLabel(pricingSource) : null;
@@ -9475,7 +10240,7 @@ function GooglePlayBillingModal({
                   : premiumActive
                     ? 'Premium Active'
                     : !supportsDisplayedPrice
-                      ? 'Use Website For Referral Price'
+                      ? 'Use Website For This Price'
                       : `Continue ${card.title}`;
 
                 return (
@@ -9567,7 +10332,7 @@ function GooglePlayBillingModal({
 
                     {!supportsDisplayedPrice ? (
                       <Text style={styles.billingOfferNoticeText}>
-                        Referral price preview is shown here. Complete this purchase on the website until the matching Google Play offer is configured.
+                        Displayed plan price is shown here. Complete this purchase on the website until the matching Google Play offer is configured.
                       </Text>
                     ) : null}
                   </View>
@@ -11201,6 +11966,13 @@ function ProfileScreen({
   onShowPermissionPrompt,
   onOpenAppPermissions,
   onSyncAppPermissions,
+  onLoadJobAlertsState,
+  onEnableJobAlerts,
+  onSaveJobAlertPreferences,
+  onPauseJobAlerts,
+  onResumeJobAlerts,
+  onRemoveJobAlerts,
+  onOpenDeviceSettings,
   branding = null,
 }) {
   const { width: screenWidth } = useWindowDimensions();
@@ -11573,27 +12345,11 @@ function ProfileScreen({
     Alert.alert('Profile photo', 'Choose how you want to update your profile photo.', [
       {
         text: 'Take photo',
-        onPress: () => onShowPermissionPrompt?.({
-          icon: 'camera-outline',
-          title: 'Allow camera access',
-          body: 'Camera access allow karein taaki aap profile photo capture kar saken.',
-          allowLabel: 'Allow camera',
-          denyLabel: 'Not now',
-        }, {
-          onAllow: () => requestProfileImageFromSource('camera'),
-        }),
+        onPress: () => requestProfileImageFromSource('camera'),
       },
       {
         text: 'Choose from gallery',
-        onPress: () => onShowPermissionPrompt?.({
-          icon: 'images-outline',
-          title: 'Allow photo access',
-          body: 'Photo access allow karein taaki aap profile photo select aur upload kar saken.',
-          allowLabel: 'Allow photos',
-          denyLabel: 'Not now',
-        }, {
-          onAllow: () => requestProfileImageFromSource('gallery'),
-        }),
+        onPress: () => requestProfileImageFromSource('gallery'),
       },
       { text: 'Cancel', style: 'cancel' },
     ]);
@@ -11915,6 +12671,23 @@ function ProfileScreen({
     );
   }
 
+  if (subScreen === 'job-alerts') {
+    return (
+      <JobsAlertSettingsNative
+        onBack={() => setSubScreen('main')}
+        onToast={onToast}
+        onLoadState={onLoadJobAlertsState}
+        onEnable={onEnableJobAlerts}
+        onSavePreferences={onSaveJobAlertPreferences}
+        onPause={onPauseJobAlerts}
+        onResume={onResumeJobAlerts}
+        onRemove={onRemoveJobAlerts}
+        onOpenDeviceSettings={onOpenDeviceSettings}
+        branding={branding}
+      />
+    );
+  }
+
   return (
     <View style={[styles.profileScreen, { gap: 10, paddingBottom: 0 }]}>
       <AppPageBannerNative
@@ -12109,6 +12882,7 @@ function ProfileScreen({
       >
         <ProfileListRowNative icon="create-outline" label="Edit Profile" palette={palette} onPress={() => setSubScreen('edit')} iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
         <ProfileListRowNative icon="key-outline" label="Change Password" palette={palette} onPress={() => setSubScreen('password')} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
+        <ProfileListRowNative icon="notifications-outline" label="Job Alerts" palette={palette} onPress={() => setSubScreen('job-alerts')} border iconColor="#F97316" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
         <ProfileListRowNative icon="shield-checkmark-outline" label="App Permissions" palette={palette} onPress={() => onOpenAppPermissions?.()} border iconColor="#2563EB" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
       </ProfileSectionNative>
 
@@ -12312,6 +13086,633 @@ function ProfileSectionNative({ title, palette, children, style = null }) {
     <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }, style]}>
       <Text style={[styles.profileSectionTitle, { color: palette.textStrong }]}>{title}</Text>
       {children}
+    </View>
+  );
+}
+
+function JobsAlertSettingsNative({
+  onBack,
+  onToast,
+  onLoadState,
+  onEnable,
+  onSavePreferences,
+  onPause,
+  onResume,
+  onRemove,
+  onOpenDeviceSettings,
+  branding = null,
+}) {
+  const { width: screenWidth } = useWindowDimensions();
+  const { themeMode, palette } = useThemeMode();
+  const isDarkTheme = themeMode === 'dark';
+  const resolvedContentPadding = screenWidth < 390 ? 14 : 18;
+  const [workspace, setWorkspace] = useState(() => normalizeJobsAlertPayload({}));
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const heroCardStyle = isDarkTheme
+    ? {
+      backgroundColor: 'rgba(15,23,42,0.92)',
+      borderColor: 'rgba(148,163,184,0.16)',
+      shadowColor: '#020617',
+    }
+    : {
+      backgroundColor: '#FFFFFF',
+      borderColor: '#E5E7EB',
+      shadowColor: '#0F172A',
+    };
+  const neutralCardStyle = isDarkTheme
+    ? {
+      backgroundColor: 'rgba(15,23,42,0.88)',
+      borderColor: 'rgba(148,163,184,0.16)',
+      shadowColor: '#020617',
+    }
+    : {
+      backgroundColor: '#FFFFFF',
+      borderColor: '#E5E7EB',
+      shadowColor: '#0F172A',
+    };
+
+  const device = workspace?.device || null;
+  const options = workspace?.options || createEmptyJobsAlertOptions();
+  const preferences = workspace?.preferences || createEmptyJobsAlertPreferences();
+  const meta = workspace?.meta || {};
+  const hasLinkedDevice = Boolean(device?.public_id);
+  const isPaused = Boolean(device?.is_paused);
+  const permissionStatus = `${device?.permission_status || 'default'}`.trim().toLowerCase();
+  const isPermissionGranted = permissionStatus === 'granted';
+  const isActive = Boolean(device?.is_active) && !isPaused;
+  const canOpenSettings = permissionStatus === 'denied' || permissionStatus === 'revoked';
+
+  const selectionGroups = useMemo(() => ([
+    {
+      key: 'event_types',
+      label: 'Alert types',
+      helper: 'Pick the update stages that matter to you.',
+      items: Array.isArray(options?.event_types)
+        ? options.event_types.map((option) => ({
+          key: `${option?.key || ''}`,
+          value: `${option?.key || ''}`,
+          label: `${option?.label || option?.key || ''}`,
+        })).filter((item) => item.key && item.label)
+        : [],
+    },
+    {
+      key: 'states',
+      label: 'States',
+      helper: 'Get alerts only for the states you are preparing for.',
+      items: Array.isArray(options?.states)
+        ? options.states.map((value) => ({
+          key: `${value || ''}`,
+          value: `${value || ''}`,
+          label: `${value || ''}`,
+        })).filter((item) => item.key)
+        : [],
+    },
+    {
+      key: 'organizations',
+      label: 'Organizations',
+      helper: 'Follow boards and commissions like SSC, HSSC, UPSC or state departments.',
+      items: Array.isArray(options?.organizations)
+        ? options.organizations.map((value) => ({
+          key: `${value || ''}`,
+          value: `${value || ''}`,
+          label: `${value || ''}`,
+        })).filter((item) => item.key)
+        : [],
+    },
+    {
+      key: 'departments',
+      label: 'Departments',
+      helper: 'Narrow alerts to police, education, railways, health, banking and more.',
+      items: Array.isArray(options?.departments)
+        ? options.departments.map((value) => ({
+          key: `${value || ''}`,
+          value: `${value || ''}`,
+          label: `${value || ''}`,
+        })).filter((item) => item.key)
+        : [],
+    },
+    {
+      key: 'categories',
+      label: 'Categories',
+      helper: 'Follow recruitment groups such as Graduate, 12th Pass, Police or Clerk.',
+      items: Array.isArray(options?.categories)
+        ? options.categories.map((value) => ({
+          key: `${value || ''}`,
+          value: `${value || ''}`,
+          label: `${value || ''}`,
+        })).filter((item) => item.key)
+        : [],
+    },
+    {
+      key: 'exams',
+      label: 'Exams',
+      helper: 'Track named exams like CET, SSC CGL, Haryana Police and similar flows.',
+      items: Array.isArray(options?.exams)
+        ? options.exams.map((value) => ({
+          key: `${value || ''}`,
+          value: `${value || ''}`,
+          label: `${value || ''}`,
+        })).filter((item) => item.key)
+        : [],
+    },
+    {
+      key: 'districts',
+      label: 'Districts',
+      helper: 'Useful when a recruitment or update is district specific.',
+      items: Array.isArray(options?.districts)
+        ? options.districts.map((value) => ({
+          key: `${value || ''}`,
+          value: `${value || ''}`,
+          label: `${value || ''}`,
+        })).filter((item) => item.key)
+        : [],
+    },
+  ]), [options]);
+
+  const recruitmentItems = useMemo(() => (
+    Array.isArray(options?.recruitments)
+      ? options.recruitments.map((item) => ({
+        key: `${item?.id || ''}`,
+        value: Number(item?.id || 0),
+        label: `${item?.title || 'Recruitment'}`,
+        helper: [item?.organization, item?.stage].filter(Boolean).join(' • '),
+      })).filter((item) => item.value > 0)
+      : []
+  ), [options]);
+
+  useEffect(() => {
+    let active = true;
+
+    const load = async () => {
+      setLoading(true);
+      setErrorMessage('');
+
+      try {
+        const snapshot = typeof onLoadState === 'function'
+          ? await onLoadState()
+          : normalizeJobsAlertPayload({});
+
+        if (!active) {
+          return;
+        }
+
+        setWorkspace(normalizeJobsAlertPayload(snapshot));
+        setDirty(false);
+      } catch (error) {
+        if (!active) {
+          return;
+        }
+
+        setErrorMessage(error?.message || 'Job alerts could not be loaded right now.');
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    load();
+
+    return () => {
+      active = false;
+    };
+  }, [onLoadState]);
+
+  const setPreferenceField = (field, value) => {
+    setWorkspace((current) => normalizeJobsAlertPayload({
+      ...current,
+      preferences: {
+        ...(current?.preferences || createEmptyJobsAlertPreferences()),
+        [field]: value,
+      },
+    }));
+    setDirty(true);
+  };
+
+  const toggleAllJobs = () => {
+    setPreferenceField('all_jobs', !preferences.all_jobs);
+  };
+
+  const toggleMultiSelect = (field, rawValue) => {
+    const currentItems = Array.isArray(preferences?.[field]) ? preferences[field] : [];
+    const normalizedValue = typeof rawValue === 'number' ? rawValue : `${rawValue || ''}`.trim();
+
+    if (normalizedValue === '' || normalizedValue === 0) {
+      return;
+    }
+
+    const alreadySelected = currentItems.some((item) => `${item}` === `${normalizedValue}`);
+    const nextItems = alreadySelected
+      ? currentItems.filter((item) => `${item}` !== `${normalizedValue}`)
+      : [...currentItems, normalizedValue];
+
+    setPreferenceField(field, nextItems);
+  };
+
+  const runAction = async (actionKey, runner, successMessage = '') => {
+    setBusyAction(actionKey);
+    setErrorMessage('');
+
+    try {
+      const response = await runner();
+      const normalized = normalizeJobsAlertPayload(response || {});
+      setWorkspace((current) => normalizeJobsAlertPayload({
+        ...current,
+        ...normalized,
+        meta: Object.keys(normalized.meta || {}).length > 0 ? normalized.meta : (current?.meta || {}),
+        options: Object.keys(normalized.options || {}).length > 0 ? normalized.options : (current?.options || {}),
+      }));
+      setDirty(false);
+
+      if (successMessage) {
+        onToast?.(successMessage);
+      }
+    } catch (error) {
+      const message = error?.message || 'Action failed. Please try again.';
+      setErrorMessage(message);
+      onToast?.(message);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const openManagePage = async () => {
+    const manageUrl = `${meta?.manage_url || ''}`.trim();
+
+    if (!manageUrl) {
+      onToast?.('Manage page is not configured yet.');
+      return;
+    }
+
+    try {
+      await Linking.openURL(manageUrl);
+    } catch (error) {
+      onToast?.(error?.message || 'Manage page could not be opened.');
+    }
+  };
+
+  const statusTone = (() => {
+    if (isActive && isPermissionGranted) {
+      return {
+        label: 'Active on this device',
+        bg: isDarkTheme ? 'rgba(16,185,129,0.16)' : '#ECFDF5',
+        border: isDarkTheme ? 'rgba(16,185,129,0.28)' : '#A7F3D0',
+        text: '#047857',
+        icon: 'notifications',
+      };
+    }
+
+    if (isPaused) {
+      return {
+        label: 'Paused',
+        bg: isDarkTheme ? 'rgba(249,115,22,0.16)' : '#FFF7ED',
+        border: isDarkTheme ? 'rgba(249,115,22,0.28)' : '#FDBA74',
+        text: '#C2410C',
+        icon: 'pause-circle',
+      };
+    }
+
+    if (canOpenSettings) {
+      return {
+        label: 'Permission blocked',
+        bg: isDarkTheme ? 'rgba(239,68,68,0.16)' : '#FEF2F2',
+        border: isDarkTheme ? 'rgba(239,68,68,0.28)' : '#FECACA',
+        text: '#DC2626',
+        icon: 'warning-outline',
+      };
+    }
+
+    return {
+      label: hasLinkedDevice ? 'Device linked, alerts inactive' : 'No device linked yet',
+      bg: isDarkTheme ? 'rgba(59,130,246,0.16)' : '#EFF6FF',
+      border: isDarkTheme ? 'rgba(59,130,246,0.28)' : '#BFDBFE',
+      text: '#2563EB',
+      icon: 'phone-portrait-outline',
+    };
+  })();
+
+  const formatLastSeen = (value) => {
+    if (!value) {
+      return 'Not synced yet';
+    }
+
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) {
+      return 'Not synced yet';
+    }
+
+    return parsed.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const renderOptionChip = (field, item) => {
+    const selectedItems = Array.isArray(preferences?.[field]) ? preferences[field] : [];
+    const selected = selectedItems.some((entry) => `${entry}` === `${item.value}`);
+
+    return (
+      <Pressable
+        key={`${field}-${item.key}`}
+        style={({ pressed }) => [
+          styles.jobsAlertChip,
+          {
+            backgroundColor: selected ? (isDarkTheme ? 'rgba(91,33,182,0.26)' : '#F3E8FF') : (isDarkTheme ? 'rgba(15,23,42,0.72)' : '#F8FAFC'),
+            borderColor: selected ? '#7C3AED' : palette.borderStrong,
+          },
+          getButtonPressState(pressed),
+        ]}
+        onPress={() => toggleMultiSelect(field, item.value)}
+      >
+        <Text style={[styles.jobsAlertChipLabel, { color: selected ? '#5B21B6' : palette.textStrong }]}>
+          {item.label}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  const renderOptionSection = (group) => {
+    if (!Array.isArray(group.items) || group.items.length === 0) {
+      return null;
+    }
+
+    const selectedCount = Array.isArray(preferences?.[group.key]) ? preferences[group.key].length : 0;
+
+    return (
+      <ProfileSectionNative
+        key={group.key}
+        title={group.label}
+        palette={palette}
+        style={{ minHeight: 120, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <View style={styles.jobsAlertSectionMeta}>
+          <Text style={[styles.jobsAlertSectionHelper, { color: palette.textSoft }]}>{group.helper}</Text>
+          <Text style={[styles.jobsAlertSectionCount, { color: palette.textSoft }]}>{selectedCount} selected</Text>
+        </View>
+        <View style={styles.jobsAlertChipWrap}>
+          {group.items.map((item) => renderOptionChip(group.key, item))}
+        </View>
+      </ProfileSectionNative>
+    );
+  };
+
+  return (
+    <View style={[styles.profileScreen, { gap: 10, paddingBottom: 0 }]}>
+      <AppPageBannerNative
+        title="Job Alerts"
+        subtitle="Control anonymous mobile alerts for jobs, results, admit cards and answer keys."
+        branding={branding}
+        tone="profile"
+        rightContent={<HeaderThemeToggleButton />}
+        bleed
+        bleedInset={resolvedContentPadding}
+        subtitleLines={2}
+        icon="notifications-outline"
+        heightOverride={54}
+        titleFontSize={20}
+        titleFontWeight="800"
+        innerPaddingVertical={6}
+        marginBottomOverride={0}
+      />
+
+      <View style={styles.profileSubHeader}>
+        <Pressable style={({ pressed }) => [styles.backButton, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }, getButtonPressState(pressed)]} onPress={onBack}>
+          <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
+          <Text style={[styles.backButtonText, { color: palette.textStrong }]}>Back</Text>
+        </Pressable>
+        <Text style={[styles.profileSubTitle, { color: palette.textStrong }]}>Alerts on this device</Text>
+      </View>
+
+      <View style={[styles.profileCard, { borderRadius: 22, padding: 15, minHeight: 170, ...heroCardStyle }]}>
+        <View style={styles.jobsAlertStatusRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.jobsAlertEyebrow, { color: palette.accent }]}>ANONYMOUS DEVICE ALERTS</Text>
+            <Text style={[styles.jobsAlertHeroTitle, { color: palette.textStrong }]}>Stay updated without login</Text>
+            <Text style={[styles.jobsAlertHeroBody, { color: palette.textSoft }]}>
+              This phone can receive mobile push alerts for fresh vacancies, admit cards, answer keys, results and exam-date changes.
+            </Text>
+          </View>
+          <View style={[styles.jobsAlertStatusBadge, { backgroundColor: statusTone.bg, borderColor: statusTone.border }]}>
+            <Ionicons name={statusTone.icon} size={15} color={statusTone.text} />
+            <Text style={[styles.jobsAlertStatusBadgeText, { color: statusTone.text }]}>{statusTone.label}</Text>
+          </View>
+        </View>
+
+        <View style={styles.jobsAlertMetricGrid}>
+          <View style={[styles.jobsAlertMetricTile, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.jobsAlertMetricLabel, { color: palette.textSoft }]}>Platform</Text>
+            <Text style={[styles.jobsAlertMetricValue, { color: palette.textStrong }]}>{device?.platform || buildJobsAlertPlatformLabel()}</Text>
+          </View>
+          <View style={[styles.jobsAlertMetricTile, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.jobsAlertMetricLabel, { color: palette.textSoft }]}>Permission</Text>
+            <Text style={[styles.jobsAlertMetricValue, { color: palette.textStrong }]}>{permissionStatus || 'default'}</Text>
+          </View>
+          <View style={[styles.jobsAlertMetricTile, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.jobsAlertMetricLabel, { color: palette.textSoft }]}>Last sync</Text>
+            <Text style={[styles.jobsAlertMetricValue, { color: palette.textStrong }]}>{formatLastSeen(device?.last_seen_at)}</Text>
+          </View>
+          <View style={[styles.jobsAlertMetricTile, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+            <Text style={[styles.jobsAlertMetricLabel, { color: palette.textSoft }]}>Subscription ID</Text>
+            <Text numberOfLines={1} style={[styles.jobsAlertMetricValue, { color: palette.textStrong }]}>{device?.masked_push_token || 'Not linked yet'}</Text>
+          </View>
+        </View>
+
+        {errorMessage ? (
+          <View style={[styles.jobsAlertInlineNotice, { backgroundColor: isDarkTheme ? 'rgba(127,29,29,0.24)' : '#FEF2F2', borderColor: isDarkTheme ? 'rgba(248,113,113,0.28)' : '#FECACA' }]}>
+            <Ionicons name="alert-circle-outline" size={16} color="#DC2626" />
+            <Text style={[styles.jobsAlertInlineNoticeText, { color: '#DC2626' }]}>{errorMessage}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      <ProfileSectionNative
+        title="Quick Actions"
+        palette={palette}
+        style={{ minHeight: 108, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <View style={styles.jobsAlertActionGrid}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.jobsAlertActionButton,
+              { backgroundColor: palette.accent, borderColor: palette.accent, opacity: busyAction ? 0.85 : 1 },
+              getButtonPressState(pressed),
+            ]}
+            disabled={busyAction !== ''}
+            onPress={() => runAction('enable', () => onEnable?.(), hasLinkedDevice ? 'Mobile jobs alerts refreshed for this device.' : 'Mobile jobs alerts enabled for this device.')}
+          >
+            <Ionicons name="notifications-outline" size={17} color="#FFFFFF" />
+            <Text style={styles.jobsAlertPrimaryActionText}>{busyAction === 'enable' ? 'Syncing...' : (hasLinkedDevice ? 'Refresh Device' : 'Enable Alerts')}</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.jobsAlertActionButton,
+              { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
+              getButtonPressState(pressed),
+            ]}
+            disabled={busyAction !== ''}
+            onPress={() => runAction('save', () => onSavePreferences?.(preferences), 'Job alert preferences saved.')}
+          >
+            <Ionicons name="save-outline" size={17} color={palette.textStrong} />
+            <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>{busyAction === 'save' ? 'Saving...' : 'Save Preferences'}</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.jobsAlertActionButton,
+              { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong, opacity: hasLinkedDevice ? 1 : 0.55 },
+              getButtonPressState(pressed),
+            ]}
+            disabled={busyAction !== '' || !hasLinkedDevice}
+            onPress={() => runAction('pause', () => (isPaused ? onResume?.() : onPause?.()), isPaused ? 'Mobile jobs alerts resumed.' : 'Mobile jobs alerts paused.')}
+          >
+            <Ionicons name={isPaused ? 'play-circle-outline' : 'pause-circle-outline'} size={17} color={palette.textStrong} />
+            <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>{busyAction === 'pause' ? (isPaused ? 'Resuming...' : 'Pausing...') : (isPaused ? 'Resume Alerts' : 'Pause Alerts')}</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.jobsAlertActionButton,
+              { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
+              getButtonPressState(pressed),
+            ]}
+            disabled={busyAction !== ''}
+            onPress={() => onOpenDeviceSettings?.()}
+          >
+            <Ionicons name="settings-outline" size={17} color={palette.textStrong} />
+            <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>{canOpenSettings ? 'Open System Settings' : 'Device Settings'}</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.jobsAlertActionButton,
+              { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
+              getButtonPressState(pressed),
+            ]}
+            disabled={busyAction !== ''}
+            onPress={openManagePage}
+          >
+            <Ionicons name="open-outline" size={17} color={palette.textStrong} />
+            <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>Open Web Manage</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.jobsAlertActionButton,
+              { backgroundColor: isDarkTheme ? 'rgba(127,29,29,0.24)' : '#FEF2F2', borderColor: isDarkTheme ? 'rgba(248,113,113,0.24)' : '#FECACA', opacity: hasLinkedDevice ? 1 : 0.55 },
+              getButtonPressState(pressed),
+            ]}
+            disabled={busyAction !== '' || !hasLinkedDevice}
+            onPress={() => runAction('remove', () => onRemove?.(), 'This device was removed from mobile job alerts.')}
+          >
+            <Ionicons name="trash-outline" size={17} color="#DC2626" />
+            <Text style={[styles.jobsAlertSecondaryActionText, { color: '#DC2626' }]}>{busyAction === 'remove' ? 'Removing...' : 'Remove Device'}</Text>
+          </Pressable>
+        </View>
+      </ProfileSectionNative>
+
+      <ProfileSectionNative
+        title="Coverage"
+        palette={palette}
+        style={{ minHeight: 96, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <Pressable
+          style={({ pressed }) => [
+            styles.jobsAlertAllJobsCard,
+            {
+              backgroundColor: preferences.all_jobs ? (isDarkTheme ? 'rgba(91,33,182,0.24)' : '#F3E8FF') : palette.panelSoft,
+              borderColor: preferences.all_jobs ? '#7C3AED' : palette.borderStrong,
+            },
+            getButtonPressState(pressed),
+          ]}
+          onPress={toggleAllJobs}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.jobsAlertAllJobsTitle, { color: palette.textStrong }]}>All job alerts</Text>
+            <Text style={[styles.jobsAlertAllJobsBody, { color: palette.textSoft }]}>
+              Turn this on to receive every published vacancy, admit card, result, answer key and major lifecycle alert.
+            </Text>
+          </View>
+          <View style={[styles.jobsAlertCheckCircle, { backgroundColor: preferences.all_jobs ? '#7C3AED' : 'transparent', borderColor: preferences.all_jobs ? '#7C3AED' : palette.borderStrong }]}>
+            {preferences.all_jobs ? <Ionicons name="checkmark" size={16} color="#FFFFFF" /> : null}
+          </View>
+        </Pressable>
+      </ProfileSectionNative>
+
+      <ProfileSectionNative
+        title="Specific Recruitments"
+        palette={palette}
+        style={{ minHeight: 148, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 12, ...neutralCardStyle }}
+      >
+        <View style={styles.jobsAlertSectionMeta}>
+          <Text style={[styles.jobsAlertSectionHelper, { color: palette.textSoft }]}>
+            Follow the exact recruitments you care about. These selections stay stored against this anonymous device.
+          </Text>
+          <Text style={[styles.jobsAlertSectionCount, { color: palette.textSoft }]}>
+            {(Array.isArray(preferences?.recruitment_ids) ? preferences.recruitment_ids.length : 0)} selected
+          </Text>
+        </View>
+        <View style={styles.jobsAlertRecruitmentStack}>
+          {recruitmentItems.length > 0 ? recruitmentItems.map((item) => {
+            const selected = Array.isArray(preferences?.recruitment_ids)
+              ? preferences.recruitment_ids.some((entry) => `${entry}` === `${item.value}`)
+              : false;
+
+            return (
+              <Pressable
+                key={`recruitment-${item.key}`}
+                style={({ pressed }) => [
+                  styles.jobsAlertRecruitmentCard,
+                  {
+                    backgroundColor: selected ? (isDarkTheme ? 'rgba(91,33,182,0.22)' : '#F8F7FF') : palette.panelSoft,
+                    borderColor: selected ? '#7C3AED' : palette.borderStrong,
+                  },
+                  getButtonPressState(pressed),
+                ]}
+                onPress={() => toggleMultiSelect('recruitment_ids', item.value)}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.jobsAlertRecruitmentTitle, { color: palette.textStrong }]}>{item.label}</Text>
+                  <Text style={[styles.jobsAlertRecruitmentMeta, { color: palette.textSoft }]}>{item.helper || 'Recruitment follow'}</Text>
+                </View>
+                <View style={[styles.jobsAlertCheckCircle, { backgroundColor: selected ? '#7C3AED' : 'transparent', borderColor: selected ? '#7C3AED' : palette.borderStrong }]}>
+                  {selected ? <Ionicons name="checkmark" size={16} color="#FFFFFF" /> : null}
+                </View>
+              </Pressable>
+            );
+          }) : (
+            <View style={[styles.jobsAlertEmptyCard, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
+              <Text style={[styles.jobsAlertEmptyTitle, { color: palette.textStrong }]}>No public recruitments available yet</Text>
+              <Text style={[styles.jobsAlertEmptyBody, { color: palette.textSoft }]}>As soon as live jobs exist in the portal, they will appear here for device-level following.</Text>
+            </View>
+          )}
+        </View>
+      </ProfileSectionNative>
+
+      {selectionGroups.map((group) => renderOptionSection(group))}
+
+      {loading ? (
+        <View style={[styles.profileCard, { borderRadius: 20, paddingVertical: 28, alignItems: 'center', ...neutralCardStyle }]}>
+          <ActivityIndicator size="small" color={palette.accent} />
+          <Text style={{ marginTop: 10, color: palette.textSoft, fontSize: 12.5 }}>Loading device alert settings...</Text>
+        </View>
+      ) : null}
+
+      {dirty ? (
+        <View style={[styles.profileCard, { borderRadius: 20, padding: 14, ...neutralCardStyle }]}>
+          <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '800' }}>Unsaved changes</Text>
+          <Text style={{ color: palette.textSoft, fontSize: 12.5, lineHeight: 18, marginTop: 6 }}>
+            Your alert targeting has changed on this device. Save once to push the latest preferences to the backend.
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -16650,7 +18051,7 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   );
 }
 
-function MockExamModalNative({ visible, attempt, loading = false, errorMessage = '', mode = 'live', busy, submittedView = 'result', palette, onClose, onRetry, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
+function MockExamModalNative({ visible, attempt, loading = false, errorMessage = '', mode = 'live', busy, submittedView = 'result', palette, onClose, onRetry, onAnswer, onSubmit, onPause, onReportQuestion, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = screenWidth >= 768;
@@ -16678,6 +18079,11 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
   const stripContentWidthRef = useRef(0);
   const [submittedTab, setSubmittedTab] = useState(submittedView);
   const [reviewAnswerId, setReviewAnswerId] = useState(null);
+  const [questionReportOpen, setQuestionReportOpen] = useState(false);
+  const [questionReportIssueType, setQuestionReportIssueType] = useState('wrong_question');
+  const [questionReportMoreInfo, setQuestionReportMoreInfo] = useState('');
+  const [questionReportSubmitting, setQuestionReportSubmitting] = useState(false);
+  const [questionReportError, setQuestionReportError] = useState('');
   const [aiThinking, setAiThinking] = useState(false);
   const [aiTypedText, setAiTypedText] = useState('');
   const [resultAiOpen, setResultAiOpen] = useState(false);
@@ -16714,6 +18120,11 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
     setWarningText('');
     setSubmittedTab(submittedView || 'result');
     setReviewAnswerId((current) => current && answers.some((item) => item.id === current) ? current : (answers?.[0]?.id || null));
+    setQuestionReportOpen(false);
+    setQuestionReportIssueType('wrong_question');
+    setQuestionReportMoreInfo('');
+    setQuestionReportSubmitting(false);
+    setQuestionReportError('');
     setAiThinking(false);
     setAiTypedText('');
     setResultAiOpen(false);
@@ -17132,6 +18543,30 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
     }, 700);
   };
 
+  const submitQuestionReport = async () => {
+    if (!reviewCurrent || typeof onReportQuestion !== 'function') {
+      return;
+    }
+
+    setQuestionReportSubmitting(true);
+    setQuestionReportError('');
+
+    try {
+      await onReportQuestion({
+        answer_id: reviewCurrent.id,
+        issue_type: questionReportIssueType,
+        more_info: questionReportMoreInfo.trim(),
+      });
+      setQuestionReportOpen(false);
+      setQuestionReportIssueType('wrong_question');
+      setQuestionReportMoreInfo('');
+    } catch (error) {
+      setQuestionReportError(error?.message || 'Unable to submit the question report right now.');
+    } finally {
+      setQuestionReportSubmitting(false);
+    }
+  };
+
   const triggerResultAiExplain = () => {
     const resultSummary = buildMockResultSummaryNative(attempt);
     const lines = resultSummary.askAiLines || [];
@@ -17499,9 +18934,31 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                     {[attempt?.attempt_label || null, `Time Spent ${formatMockClockNative(reviewCurrent?.time_spent_seconds || 0)}`].filter(Boolean).join(' • ')}
                   </Text>
                 </View>
-                <Pressable style={({ pressed }) => [{ paddingHorizontal: 14, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('result')}>
-                  <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
-                </Pressable>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Pressable
+                    style={({ pressed }) => [{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 20,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(248, 113, 113, 0.3)',
+                    }, getButtonPressState(pressed)]}
+                    onPress={() => {
+                      setQuestionReportIssueType('wrong_question');
+                      setQuestionReportMoreInfo('');
+                      setQuestionReportError('');
+                      setQuestionReportOpen(true);
+                    }}
+                  >
+                    <Ionicons name="warning-outline" size={18} color="#F87171" />
+                  </Pressable>
+                  <Pressable style={({ pressed }) => [{ paddingHorizontal: 14, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} onPress={() => setSubmittedTab('result')}>
+                    <Text style={{ color: palette.textStrong, fontSize: 12, fontWeight: '700' }}>Analyse Result</Text>
+                  </Pressable>
+                </View>
               </View>
 
               <View style={{ flex: 1, marginTop: 0, borderRadius: 24, padding: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
@@ -17607,6 +19064,143 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                   })}
                 </ScrollView>
               </View>
+              {questionReportOpen ? (
+                <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingHorizontal: 20, paddingVertical: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15, 23, 42, 0.72)' }}>
+                  <View style={{ width: '100%', maxWidth: 420, borderRadius: 24, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: 'rgba(248, 113, 113, 0.24)' }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: '#F87171', fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 }}>Report Question</Text>
+                        <Text style={{ marginTop: 8, color: palette.textStrong, fontSize: 20, fontWeight: '800' }}>Tell admin what is wrong</Text>
+                      </View>
+                      <Pressable
+                        style={({ pressed }) => [{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 19,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: palette.panelAlt,
+                          borderWidth: 1,
+                          borderColor: palette.borderStrong,
+                        }, getButtonPressState(pressed)]}
+                        onPress={() => {
+                          setQuestionReportOpen(false);
+                          setQuestionReportError('');
+                        }}
+                      >
+                        <Ionicons name="close" size={18} color={palette.textSoft} />
+                      </Pressable>
+                    </View>
+
+                    <View style={{ marginTop: 18, gap: 10 }}>
+                      {MOCK_QUESTION_REPORT_OPTIONS.map((option) => {
+                        const active = questionReportIssueType === option.value;
+
+                        return (
+                          <Pressable
+                            key={option.value}
+                            style={({ pressed }) => [{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 12,
+                              borderRadius: 18,
+                              paddingHorizontal: 14,
+                              paddingVertical: 13,
+                              backgroundColor: active ? 'rgba(248, 113, 113, 0.08)' : palette.panelAlt,
+                              borderWidth: 1,
+                              borderColor: active ? 'rgba(248, 113, 113, 0.32)' : palette.border,
+                            }, getButtonPressState(pressed)]}
+                            onPress={() => setQuestionReportIssueType(option.value)}
+                          >
+                            <View style={{
+                              width: 20,
+                              height: 20,
+                              borderRadius: 10,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              borderWidth: 1,
+                              borderColor: active ? '#F87171' : palette.borderStrong,
+                              backgroundColor: active ? '#F87171' : 'transparent',
+                            }}>
+                              {active ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFFFFF' }} /> : null}
+                            </View>
+                            <Text style={{ flex: 1, color: palette.textStrong, fontSize: 13.5, fontWeight: '700' }}>{option.label}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    <View style={{ marginTop: 18 }}>
+                      <Text style={{ color: palette.textSoft, fontSize: 12.5, fontWeight: '600' }}>More Info (Optional)</Text>
+                      <TextInput
+                        value={questionReportMoreInfo}
+                        onChangeText={setQuestionReportMoreInfo}
+                        placeholder="Add any extra detail for the admin team"
+                        placeholderTextColor={palette.textMuted}
+                        multiline
+                        maxLength={1000}
+                        textAlignVertical="top"
+                        style={{
+                          minHeight: 108,
+                          marginTop: 10,
+                          borderRadius: 18,
+                          paddingHorizontal: 14,
+                          paddingVertical: 12,
+                          backgroundColor: palette.panelAlt,
+                          borderWidth: 1,
+                          borderColor: palette.border,
+                          color: palette.textStrong,
+                          fontSize: 13,
+                        }}
+                      />
+                    </View>
+
+                    {questionReportError ? (
+                      <View style={{ marginTop: 14, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: 'rgba(239, 68, 68, 0.1)', borderWidth: 1, borderColor: 'rgba(239, 68, 68, 0.22)' }}>
+                        <Text style={{ color: '#FCA5A5', fontSize: 12.5, lineHeight: 18 }}>{questionReportError}</Text>
+                      </View>
+                    ) : null}
+
+                    <View style={{ marginTop: 18, flexDirection: 'row', gap: 10 }}>
+                      <Pressable
+                        style={({ pressed }) => [{
+                          flex: 1,
+                          height: 46,
+                          borderRadius: 14,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: palette.panelAlt,
+                          borderWidth: 1,
+                          borderColor: palette.borderStrong,
+                        }, getButtonPressState(pressed)]}
+                        onPress={() => {
+                          setQuestionReportOpen(false);
+                          setQuestionReportError('');
+                        }}
+                      >
+                        <Text style={{ color: palette.textStrong, fontSize: 13, fontWeight: '700' }}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        style={({ pressed }) => [{
+                          flex: 1,
+                          height: 46,
+                          borderRadius: 14,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: palette.accent,
+                          opacity: questionReportSubmitting ? 0.7 : 1,
+                        }, getButtonPressState(pressed)]}
+                        disabled={questionReportSubmitting}
+                        onPress={submitQuestionReport}
+                      >
+                        <Text style={{ color: palette.inverse, fontSize: 13, fontWeight: '800' }}>
+                          {questionReportSubmitting ? 'Submitting...' : 'Submit'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
+              ) : null}
             </View>
           ) : (
             <View style={{ flex: 1, backgroundColor: palette.appBg }}>
@@ -22944,6 +24538,91 @@ const styles = StyleSheet.create({
     shadowRadius: 15,
     elevation: 3,
   },
+  homePremiumExamRailCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 15,
+    elevation: 3,
+    overflow: 'hidden',
+  },
+  homePremiumExamRailCardSurface: {
+    flex: 1,
+    paddingHorizontal: 8,
+    paddingTop: 6,
+    paddingBottom: 7,
+  },
+  homePremiumExamRailStatusRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  homePremiumExamRailCenter: {
+    flexGrow: 1,
+    flexShrink: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingHorizontal: 2,
+  },
+  homePremiumExamRailLogoWrap: {
+    width: 50,
+    height: 50,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+    shadowColor: '#FFFFFF',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+  },
+  homePremiumExamRailLogoWrapPlain: {
+    backgroundColor: 'transparent',
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
+  homePremiumExamRailLogoPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(71, 85, 105, 0.35)',
+    backgroundColor: 'rgba(255, 255, 255, 0.82)',
+  },
+  homePremiumExamRailLogoPlaceholderText: {
+    fontWeight: '900',
+    letterSpacing: 1.3,
+    textTransform: 'uppercase',
+  },
+  homePremiumExamRailTitle: {
+    color: '#111827',
+    fontSize: 12,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  homePremiumExamRailSubtitle: {
+    marginTop: 3,
+    color: '#64748B',
+    fontSize: 8,
+    lineHeight: 10.5,
+    textAlign: 'center',
+  },
+  homePremiumExamRailFooter: {
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+    marginTop: 4,
+  },
+  homePremiumExamRailArrow: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   homePremiumExamIcon: {
     width: 58,
     height: 58,
@@ -23770,6 +25449,223 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 15,
     fontWeight: '700',
+  },
+  jobsAlertStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  jobsAlertEyebrow: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  jobsAlertHeroTitle: {
+    marginTop: 6,
+    fontSize: 20,
+    lineHeight: 24,
+    fontWeight: '900',
+  },
+  jobsAlertHeroBody: {
+    marginTop: 8,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  jobsAlertStatusBadge: {
+    minHeight: 34,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  jobsAlertStatusBadgeText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '800',
+  },
+  jobsAlertMetricGrid: {
+    marginTop: 14,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  jobsAlertMetricTile: {
+    flexGrow: 1,
+    flexBasis: '47%',
+    minWidth: 0,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    gap: 5,
+  },
+  jobsAlertMetricLabel: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  jobsAlertMetricValue: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '800',
+  },
+  jobsAlertInlineNotice: {
+    marginTop: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  jobsAlertInlineNoticeText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: '600',
+  },
+  jobsAlertActionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  jobsAlertActionButton: {
+    minHeight: 44,
+    flexBasis: '47%',
+    flexGrow: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  jobsAlertPrimaryActionText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: '800',
+  },
+  jobsAlertSecondaryActionText: {
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: '800',
+  },
+  jobsAlertAllJobsCard: {
+    minHeight: 74,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  jobsAlertAllJobsTitle: {
+    fontSize: 14,
+    lineHeight: 18,
+    fontWeight: '800',
+  },
+  jobsAlertAllJobsBody: {
+    marginTop: 5,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  jobsAlertCheckCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  jobsAlertSectionMeta: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 12,
+  },
+  jobsAlertSectionHelper: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  jobsAlertSectionCount: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '800',
+  },
+  jobsAlertRecruitmentStack: {
+    gap: 10,
+  },
+  jobsAlertRecruitmentCard: {
+    minHeight: 72,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  jobsAlertRecruitmentTitle: {
+    fontSize: 13.5,
+    lineHeight: 18,
+    fontWeight: '800',
+  },
+  jobsAlertRecruitmentMeta: {
+    marginTop: 5,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  jobsAlertChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  jobsAlertChip: {
+    minHeight: 40,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  jobsAlertChipLabel: {
+    fontSize: 12.5,
+    lineHeight: 16,
+    fontWeight: '700',
+  },
+  jobsAlertEmptyCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  jobsAlertEmptyTitle: {
+    fontSize: 13.5,
+    lineHeight: 18,
+    fontWeight: '800',
+  },
+  jobsAlertEmptyBody: {
+    marginTop: 6,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   communityScreen: {
     flex: 1,

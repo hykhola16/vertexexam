@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\PurchaseTransaction;
 use App\Services\Payments\GooglePlayBillingService;
+use App\Services\RestoreWriteGuardService;
 use Illuminate\Console\Command;
 
 class SyncPartnerPlayBillingRefundsCommand extends Command
@@ -12,8 +13,17 @@ class SyncPartnerPlayBillingRefundsCommand extends Command
 
     protected $description = 'Refresh Google Play partner-linked subscription transactions and apply safe commission clawbacks on refund signals.';
 
-    public function handle(GooglePlayBillingService $googlePlayBillingService): int
+    public function handle(
+        GooglePlayBillingService $googlePlayBillingService,
+        RestoreWriteGuardService $writeGuardService,
+    ): int
     {
+        if ($writeGuardService->isWritePauseActive()) {
+            $this->warn('Partner Play Billing refund sync skipped because a destructive restore write pause is active.');
+
+            return self::SUCCESS;
+        }
+
         $chunkSize = max(10, (int) $this->option('chunk'));
         $checked = 0;
 

@@ -12,6 +12,7 @@
             'revenue' => ['label' => 'Revenue', 'tone' => 'green', 'accent' => '#10B981', 'icon' => 'rupee'],
             'community_posts' => ['label' => 'Community Posts', 'tone' => 'orange', 'accent' => '#F97316', 'icon' => 'message'],
             'community_replies' => ['label' => 'Community Replies', 'tone' => 'blue', 'accent' => '#2563EB', 'icon' => 'reply'],
+            'reported_questions' => ['label' => 'Reported Questions', 'tone' => 'orange', 'accent' => '#FB7185', 'icon' => 'question'],
         ];
 
         $dashboardIcon = static function (string $icon): string {
@@ -118,6 +119,30 @@
                 </div>
             </div>
         </section>
+
+        <section class="admin-card admin-dashboard__community-card section-card">
+            <div class="admin-dashboard__section-head">
+                <div class="admin-dashboard__section-copy">
+                    <p class="admin-dashboard__card-title">Full Backup & Restore</p>
+                    <p class="admin-dashboard__card-copy">One centralized system snapshot for main admin, partner, jobs, students, payments, settings, alerts, and analytics.</p>
+                </div>
+                <a href="{{ $backup_snapshot['route'] }}" class="admin-dashboard__community-cta">Open Backup Center</a>
+            </div>
+            <div class="admin-dashboard__insight-grid community-grid">
+                <div class="admin-dashboard__inner-card admin-dashboard__community-inner">
+                    <span class="admin-dashboard__community-icon">{!! $dashboardIcon('clipboard') !!}</span>
+                    <p class="admin-dashboard__inner-label">Latest Package</p>
+                    <p class="admin-dashboard__inner-title">{{ $backup_snapshot['latest_package_label'] }}</p>
+                    <p class="admin-dashboard__inner-copy">{{ $backup_snapshot['latest_package_at'] }} · {{ $backup_snapshot['package_count'] }} package(s) tracked locally.</p>
+                </div>
+                <div class="admin-dashboard__inner-card admin-dashboard__community-inner">
+                    <span class="admin-dashboard__community-icon">{!! $dashboardIcon('share') !!}</span>
+                    <p class="admin-dashboard__inner-label">System Readiness</p>
+                    <p class="admin-dashboard__inner-title">{{ $backup_snapshot['database_backup_status'] }}</p>
+                    <p class="admin-dashboard__inner-copy">Storage used {{ $backup_snapshot['storage_used_label'] }} · Next schedule {{ $backup_snapshot['next_scheduled_backup'] }} · {{ $backup_snapshot['restore_access'] }}</p>
+                </div>
+            </div>
+        </section>
         </div>
 
         <div class="admin-dashboard__right-column">
@@ -184,6 +209,63 @@
                     </div>
                     <span class="admin-dashboard__mini-stat-icon">{!! $dashboardIcon('reply') !!}</span>
                 </div>
+            </div>
+        </section>
+
+        <section class="admin-card admin-dashboard__health-card section-card">
+            <div class="admin-dashboard__section-head admin-dashboard__section-head--compact">
+                <div class="admin-dashboard__section-copy">
+                    <p class="admin-dashboard__card-title">Reported Questions</p>
+                    <p class="admin-dashboard__card-copy">Student-reported issues from submitted solution review screens.</p>
+                </div>
+                <a href="{{ $reported_question_snapshot['route'] }}" class="admin-dashboard__community-cta">Open Inbox</a>
+            </div>
+            <div class="admin-dashboard__mini-stat-grid">
+                <div class="admin-dashboard__mini-stat-card">
+                    <div>
+                        <p class="admin-dashboard__mini-stat-label">Open Questions</p>
+                        <p class="admin-dashboard__mini-stat-value">{{ $reported_question_snapshot['open_questions'] }}</p>
+                    </div>
+                    <span class="admin-dashboard__mini-stat-icon">{!! $dashboardIcon('question') !!}</span>
+                </div>
+                <div class="admin-dashboard__mini-stat-card">
+                    <div>
+                        <p class="admin-dashboard__mini-stat-label">Open Reports</p>
+                        <p class="admin-dashboard__mini-stat-value">{{ $reported_question_snapshot['open_reports'] }}</p>
+                        <p class="mt-1 text-xs text-slate-400">{{ $reported_question_snapshot['reported_students'] }} students</p>
+                    </div>
+                    <span class="admin-dashboard__mini-stat-icon">{!! $dashboardIcon('clipboard') !!}</span>
+                </div>
+            </div>
+        </section>
+
+        <section class="admin-card admin-dashboard__health-card section-card">
+            <div class="admin-dashboard__section-head admin-dashboard__section-head--compact">
+                <div class="admin-dashboard__section-copy">
+                    <p class="admin-dashboard__card-title">Ask Vini UI</p>
+                    <p class="admin-dashboard__card-copy">One-click control for the Ask Vini buttons and modal entry points across student web and app UI.</p>
+                </div>
+                <span class="admin-live-pill {{ $vini_snapshot['enabled'] ? '' : 'bg-slate-500/20 text-slate-200' }}">
+                    {{ $vini_snapshot['enabled'] ? 'Enabled' : 'Disabled' }}
+                </span>
+            </div>
+            <div class="space-y-4">
+                <div class="admin-dashboard__mini-stat-card">
+                    <div>
+                        <p class="admin-dashboard__mini-stat-label">Current State</p>
+                        <p class="admin-dashboard__mini-stat-value">{{ $vini_snapshot['enabled'] ? 'Visible' : 'Hidden' }}</p>
+                        <p class="mt-1 text-xs text-slate-400">Applies to the Ask Vini floating button, mentor Vini card, and chat modal access in student UI.</p>
+                    </div>
+                    <span class="admin-dashboard__mini-stat-icon">{!! $dashboardIcon('question') !!}</span>
+                </div>
+                <form method="POST" action="{{ $vini_snapshot['toggle_route'] }}">
+                    @csrf
+                    @method('PATCH')
+                    <input type="hidden" name="enabled" value="{{ $vini_snapshot['enabled'] ? 0 : 1 }}">
+                    <button type="submit" class="{{ $vini_snapshot['enabled'] ? 'secondary-cta' : 'primary-cta' }}">
+                        {{ $vini_snapshot['enabled'] ? 'Disable Ask Vini UI' : 'Enable Ask Vini UI' }}
+                    </button>
+                </form>
             </div>
         </section>
         </div>

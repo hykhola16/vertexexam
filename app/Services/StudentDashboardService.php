@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\MarketingAsset;
+use App\Models\HomeExamCategory;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
 use App\Models\TaxonomyExam;
@@ -253,6 +254,9 @@ class StudentDashboardService
             'referral' => $referral,
             'platform' => [
                 'branding' => $platformSettings->publicBranding(),
+                'vini' => [
+                    'enabled' => (bool) config('vini.enabled', true),
+                ],
                 'onesignal' => [
                     'enabled' => (bool) config('services.onesignal.enabled')
                         && filled((string) config('services.onesignal.app_id')),
@@ -260,11 +264,21 @@ class StudentDashboardService
                         ? (string) config('services.onesignal.app_id')
                         : null,
                 ],
+                'jobs_alerts' => [
+                    'enabled' => (bool) config('jobs_alerts.enabled'),
+                    'mobile_push_enabled' => (bool) config('jobs_alerts.mobile_push_enabled'),
+                    'manage_url' => route('jobs.alerts.manage'),
+                ],
             ],
             'ui' => [
                 'home' => [
                     'banners' => $this->buildHomeBanners($user, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $diagnosticState, $freeModeExperience, $ongoingSession, $notificationFeed, $readiness, $platform),
-                    'exam_categories' => $this->buildExamCategories($taxonomyExams, $selectedExam?->id),
+                    'exam_categories' => $this->buildExamCategories(
+                        HomeExamCategory::query()
+                            ->orderByRaw("CASE state WHEN 'current' THEN 0 WHEN 'active' THEN 1 ELSE 2 END")
+                            ->orderBy('id')
+                            ->get()
+                    ),
                 ],
                 'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $user, $diagnosticState),
                 'mock_center' => $this->buildMockCenterUi($user, $selectedExam, $mockLibrary, $mockCenterAttemptHistory),
@@ -1336,30 +1350,42 @@ class StudentDashboardService
         ];
     }
 
-    protected function buildExamCategories(Collection $exams, ?int $selectedExamId): array
+    protected function buildExamCategories(Collection $categories): array
     {
-        $orderedExams = $selectedExamId
-            ? $exams
-                ->filter(fn (TaxonomyExam $exam) => (int) $exam->id === (int) $selectedExamId)
-                ->concat($exams->reject(fn (TaxonomyExam $exam) => (int) $exam->id === (int) $selectedExamId))
-            : $exams;
-
-        return $orderedExams
-            ->take(4)
-            ->map(function (TaxonomyExam $exam) use ($selectedExamId) {
-                $active = (int) ($exam->subjects_count ?? 0) > 0;
-                $isCurrent = (int) $selectedExamId === (int) $exam->id;
+        return $categories
+            ->values()
+            ->map(function (HomeExamCategory $category) {
+                $tone = in_array($category->state, ['current', 'active', 'coming'], true)
+                    ? $category->state
+                    : 'coming';
+                $active = $tone !== 'coming';
+                $isCurrent = $tone === 'current';
+                $title = trim((string) $category->name);
+                $subtitle = trim((string) ($category->subtitle ?: ''));
 
                 return [
-                    'id' => $exam->id,
-                    'title' => $exam->name,
-                    'status' => $active ? ($isCurrent ? 'Current Exam' : 'Active') : 'Coming Soon',
+                    'id' => $category->id,
+                    'title' => $title !== '' ? $title : 'Exam Category',
+                    'subtitle' => $subtitle !== ''
+                        ? $subtitle
+                        : ($isCurrent
+                            ? 'Your current preparation track'
+                            : ($active ? 'Practice-ready exam category' : 'Category coming soon')),
+                    'description' => '',
+                    'status' => match ($tone) {
+                        'current' => 'Current Exam',
+                        'active' => 'Active Exam',
+                        default => 'Coming Soon',
+                    },
+                    'tone' => $tone,
                     'active' => $active,
                     'is_current' => $isCurrent,
-                    'subject_count' => (int) ($exam->subjects_count ?? 0),
+                    'subject_count' => 0,
                     'question_count' => 0,
-                    'action_type' => $active ? 'mock_center' : 'none',
-                    'payload' => ['exam_id' => $exam->id],
+                    'action_type' => 'none',
+                    'payload' => null,
+                    'logo_url' => $this->assetUrl($category->logoUrl()),
+                    'logo_svg' => $category->logoSvgMarkup(),
                 ];
             })
             ->values()

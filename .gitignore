@@ -32,6 +32,7 @@
 /docs
 
 # Local QA artifacts and runtime probes
+/artifacts/
 /artifacts/app-guest.png
 /artifacts/bulk-questions-page.png
 /artifacts/bulk-questions-qa.mjs
@@ -49,3 +50,10 @@
 
 # Local temp/cache files
 /bootstrap/cache/*.tmp
+
+# Temporary local screenshots and generated backups
+/current-*.png
+/mock-*.png
+/result-screen-*.png
+/subject-standing-*.png
+/public/images/referrals/refer-and-earn-poster.generated-backup.png

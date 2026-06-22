@@ -224,6 +224,31 @@ class PlatformSettingsTest extends TestCase
         $this->assertSame(25, data_get($record->value, 'mock_subject_time_overrides.science.hard'));
     }
 
+    public function test_admin_can_toggle_ask_vini_ui_from_dashboard_control(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+        ]);
+
+        $response = $this->actingAs($admin)->patch(route('admin.settings.vini.toggle'), [
+            'enabled' => 0,
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status', 'Ask Vini is now disabled across the student UI.');
+
+        $this->assertFalse(app(\App\Services\PlatformSettingsService::class)->section('vini')['enabled']);
+
+        $response = $this->actingAs($admin)->patch(route('admin.settings.vini.toggle'), [
+            'enabled' => 1,
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status', 'Ask Vini is now enabled across the student UI.');
+
+        $this->assertTrue(app(\App\Services\PlatformSettingsService::class)->section('vini')['enabled']);
+    }
+
     public function test_smtp_certificate_mismatch_returns_a_friendly_validation_error(): void
     {
         $admin = User::factory()->create([

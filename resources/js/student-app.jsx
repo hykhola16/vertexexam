@@ -6,6 +6,7 @@ import {
     ArrowRight,
     ArrowLeft,
     Activity,
+    AlertTriangle,
     BadgeInfo,
     Bell,
     BookOpen,
@@ -91,6 +92,7 @@ import {
     loadViniSync,
     markAllNotificationsRead,
     pauseMock,
+    reportMockQuestion,
     registerMockViolation,
     resumeMock,
     subscribeToStudentSessionUpdates,
@@ -142,6 +144,12 @@ const revisionCategories = [
     ['Skipped', 'skipped'],
     ['Due Revision', 'due'],
     ['Mock Errors', 'mock_error'],
+];
+const mockQuestionReportOptions = [
+    ['wrong_question', 'Wrong Question'],
+    ['formatting_issue', 'Formatting Issue'],
+    ['image_not_visible', 'Image Not Visible'],
+    ['other', 'Other'],
 ];
 
 const mockOverviewAttempts = [];
@@ -1975,6 +1983,13 @@ function AppScaffold(props) {
     const isHomeRoute = location.pathname === '/';
     const isMentorRoute = location.pathname === '/mentor';
     const isFullBleedStudentRoute = isPracticeRoute || isMockRoute || isCommunityRoute || isProfileRoute || isHomeRoute || isMentorRoute;
+    const isViniEnabled = bootstrap?.platform?.vini?.enabled !== false;
+
+    useEffect(() => {
+        if (!isViniEnabled && viniOpen) {
+            setViniOpen(false);
+        }
+    }, [isViniEnabled, viniOpen]);
 
     return (
         <div className={clsx('student-shell min-h-screen', (isPracticeRoute || isCommunityRoute || isProfileRoute) ? 'bg-[#f8f9fc] pb-28 lg:pb-0' : 'pb-28 lg:pb-0')} data-theme-mode={theme}>
@@ -2002,7 +2017,7 @@ function AppScaffold(props) {
                             theme={theme}
                             onToggleTheme={onToggleTheme}
                             onShowNotice={setNotice}
-                            onOpenVini={() => setViniOpen(true)}
+                            onOpenVini={isViniEnabled ? () => setViniOpen(true) : undefined}
                             onOpenNotifications={openNotifications}
                             notificationUnreadCount={notificationUnreadCount}
                         />
@@ -2016,7 +2031,7 @@ function AppScaffold(props) {
                             onStart={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
                             onStartDiagnostic={() => runMockCardAction(bootstrap?.ui?.trial_experience?.diagnostic_card || null)}
                             onOpenUpgrade={(notice) => openUpgradePortal(notice)}
-                            onOpenVini={() => setViniOpen(true)}
+                            onOpenVini={isViniEnabled ? () => setViniOpen(true) : undefined}
                             onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
                             onOpenNotifications={openNotifications}
                             notificationUnreadCount={notificationUnreadCount}
@@ -2132,7 +2147,7 @@ function AppScaffold(props) {
 
             <BottomNav currentPath={location.pathname} theme={theme} />
 
-            {!practiceSession && !(isCommunityRoute && community.thread) && (
+            {isViniEnabled && !practiceSession && !(isCommunityRoute && community.thread) && (
                 <div className="pointer-events-none fixed bottom-[4.15rem] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 px-1 lg:bottom-24 lg:w-full lg:max-w-none lg:px-8">
                     <div className="flex justify-end lg:mx-auto lg:max-w-[1120px]">
                         <button
@@ -2152,7 +2167,7 @@ function AppScaffold(props) {
                 </div>
             )}
 
-            {viniOpen && (
+            {isViniEnabled && viniOpen && (
                 <ViniChatModal
                     open={viniOpen}
                     onClose={() => setViniOpen(false)}
@@ -2224,6 +2239,12 @@ function AppScaffold(props) {
                         setMockSubmittedView('result');
                         setMockAttempt(null);
                     })}
+                    onReportQuestion={async (payload) => {
+                        const response = await reportMockQuestion(mockAttempt.id, payload);
+                        setNotice(response?.message || 'Thanks. Your report has been submitted for review.');
+                        await refreshBootstrap(true);
+                        return response;
+                    }}
                     onRegisterViolation={() => onAction(async () => setMockAttempt(await registerMockViolation(mockAttempt.id)))}
                     onSwitchSubmittedAttempt={onOpenSubmittedAttempt}
                     onOpenMentor={() => onAction(async () => {
@@ -2714,6 +2735,7 @@ function NotificationsSheetWeb({ visible, notifications, unreadCount, onClose, o
 function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStartPractice, onStartMockId, theme = 'light', onToggleTheme, onShowNotice, onOpenVini, onOpenNotifications, notificationUnreadCount = 0 }) {
     const [bannerIndex, setBannerIndex] = useState(0);
     const [bannerPaused, setBannerPaused] = useState(false);
+    const [showAllExamCategories, setShowAllExamCategories] = useState(false);
     const homeUi = bootstrap.ui?.home || {};
     const catalog = bootstrap.catalog || {};
     const overview = bootstrap.overview || {};
@@ -2731,6 +2753,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const freeHomeBanner = freeModeExperience?.home_banner || null;
     const diagnosticCard = trialExperience?.diagnostic_card || null;
     const mentorLocked = Boolean(trialExperience?.mentor_locked && diagnosticCard);
+    const viniEnabled = typeof onOpenVini === 'function';
     const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length
         ? homeUi.exam_categories
         : homeExamCategories;
@@ -2787,46 +2810,48 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     const displayHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
         ? homeUi.banners
         : fallbackHomeBanners;
-    const derivedCategories = [];
+    const examCategoryPalettes = [
+        {
+            bgColor: 'bg-gradient-to-br from-blue-50 to-blue-100',
+            badgeBg: 'bg-blue-100',
+            badgeText: 'text-blue-700',
+        },
+        {
+            bgColor: 'bg-gradient-to-br from-red-50 to-red-100',
+            badgeBg: 'bg-red-100',
+            badgeText: 'text-red-700',
+        },
+        {
+            bgColor: 'bg-gradient-to-br from-green-50 to-green-100',
+            badgeBg: 'bg-green-100',
+            badgeText: 'text-green-700',
+        },
+        {
+            bgColor: 'bg-gradient-to-br from-amber-50 to-amber-100',
+            badgeBg: 'bg-amber-100',
+            badgeText: 'text-amber-700',
+        },
+    ];
+    const displayExamCategories = resolvedExamCategories.map((category, index) => {
+        const tone = category?.tone || (category?.is_current ? 'current' : category?.active ? 'active' : 'coming');
+        const palette = examCategoryPalettes[index % examCategoryPalettes.length];
 
-    if (selectedExamName) {
-        derivedCategories.push({
-            id: 'current-exam',
-            title: selectedExamName,
-            subtitle: 'Current Exam',
-            status: 'Current Exam',
-            active: true,
-            action_type: 'mock_center',
-        });
-    }
-
-    if (subjectCount > 0) {
-        derivedCategories.push({
-            id: 'practice-subjects',
-            title: 'Practice by Subject',
-            subtitle: 'Practice specific subjects to improve your score',
-            status: '',
-            active: false,
-            action_type: 'practice',
-        });
-    }
-
-    const displayExamCategories = (resolvedExamCategories.length ? resolvedExamCategories : derivedCategories)
-        .map((category) => {
-            const categoryExamId = Number(category?.id || category?.payload?.exam_id || 0);
-            const selectedExamId = Number(catalog.exam_id || 0);
-            const isCurrent = Boolean(
-                category?.is_current
-                || `${category?.status || ''}`.trim().toLowerCase() === 'current exam'
-                || (selectedExamId > 0 && categoryExamId === selectedExamId)
-            );
-
-            return {
-                ...category,
-                is_current: isCurrent,
-            };
-        })
-        .sort((left, right) => Number(Boolean(right?.is_current)) - Number(Boolean(left?.is_current)));
+        return {
+            ...category,
+            tone,
+            subtitle: `${category?.subtitle || ''}`.trim() || (tone === 'coming' ? 'Category coming soon' : 'Practice-ready exam category'),
+            description: `${category?.description || ''}`.trim(),
+            status: `${category?.status || (tone === 'coming' ? 'Coming Soon' : tone === 'current' ? 'Current Exam' : 'Active')}`.trim(),
+            logoUrl: resolveStudentPublicUrl(category?.logo_url || ''),
+            bgColor: palette.bgColor,
+            badgeBg: palette.badgeBg,
+            badgeText: palette.badgeText,
+        };
+    });
+    const hasExtraExamCategories = displayExamCategories.length > 3;
+    const visibleExamCategories = showAllExamCategories || !hasExtraExamCategories
+        ? displayExamCategories
+        : displayExamCategories.slice(0, 3);
     const readinessScore = Math.round(Number(readiness.score || 0));
     const referralCoins = Number(bootstrap.referral?.coins || 0);
     const referralSubtitle = referralCoins > 0
@@ -3028,7 +3053,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
             return;
         }
 
-        if (category?.active && category?.action_type !== 'none') {
+        if ((category?.active || category?.tone === 'current') && category?.action_type !== 'none') {
             openHomeMock();
             return;
         }
@@ -3250,50 +3275,70 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
 
                         <section className="ve-home-section">
                         <div className="ve-home-section__header">
-                            <h2 className="ve-home-section__title">Exam Categories</h2>
-                        </div>
-                        {displayExamCategories.length ? (
-                            <div className="ve-home-categories-list">
-                                {displayExamCategories.map((category, index) => {
-                                    const normalized = `${category.title || ''} ${category.subtitle || ''}`.toLowerCase();
-                                    const Icon = normalized.includes('subject')
-                                        ? BookOpen
-                                        : normalized.includes('exam')
-                                            ? ClipboardList
-                                            : [ClipboardList, BookOpen, Layers3, Gauge][index % 4];
-                                    const badgeText = category.is_current
-                                        ? 'Current Exam'
-                                        : (category.active ? (category.status || 'Active') : (category.badge || category.status || ''));
-
-                                    return (
-                                        <button
-                                            key={category.id || category.title || `category-${index}`}
-                                            type="button"
-                                            className="ve-home-category-card"
-                                            onClick={() => handleCategoryPress(category)}
-                                        >
-                                            <span className="ve-home-category-card__icon">
-                                                <Icon className="h-5 w-5" />
-                                            </span>
-                                            <span className="ve-home-category-card__copy">
-                                                <span className="ve-home-category-card__title">{category.title || 'Current Exam'}</span>
-                                                <span className="ve-home-category-card__subtitle">
-                                                    {category.subtitle || category.description || (category.is_current ? 'Current Exam' : 'Practice specific subjects to improve your score')}
-                                                </span>
-                                                {badgeText ? (
-                                                    <span className="ve-home-category-card__badge">{badgeText}</span>
-                                                ) : null}
-                                            </span>
-                                            <span className="ve-home-category-card__arrow">
-                                                <ChevronRight className="h-4 w-4" />
-                                            </span>
-                                        </button>
-                                    );
-                                })}
+                            <div>
+                                <h2 className="ve-home-section__title">Explore Exams</h2>
+                                <p className="ve-home-exam-section-subtitle">Choose your target exam and start preparing</p>
                             </div>
-                        ) : (
-                            <div className="ve-home-empty-card">No live exam categories are available right now.</div>
-                        )}
+                            {hasExtraExamCategories ? (
+                                <button
+                                    type="button"
+                                    className="ve-home-section__link"
+                                    onClick={() => setShowAllExamCategories((current) => !current)}
+                                >
+                                    {showAllExamCategories ? 'Show Less' : 'View All'}
+                                </button>
+                            ) : null}
+                        </div>
+                        <div className="ve-home-exam-grid" aria-label="Exam categories">
+                            {visibleExamCategories.map((category) => {
+                                const isActive = category.tone === 'active' || category.tone === 'current';
+                                const isComing = category.tone === 'coming';
+
+                                return (
+                                    <article
+                                        key={category.id || category.title}
+                                        className={clsx(
+                                            've-home-exam-card',
+                                            isActive && 've-home-exam-card--active',
+                                            isComing && 've-home-exam-card--coming'
+                                        )}
+                                        aria-disabled={isComing}
+                                    >
+                                        <div className="ve-home-exam-card__header">
+                                            <div className={clsx(
+                                                've-home-exam-card__logo-container',
+                                                category.logoUrl ? 've-home-exam-card__logo-container--plain' : category.bgColor
+                                            )}>
+                                                {category.logoUrl ? (
+                                                    <img src={category.logoUrl} alt={category.title} className="ve-home-exam-card__logo-image" />
+                                                ) : (
+                                                    <div className="ve-home-exam-card__logo-placeholder">SVG</div>
+                                                )}
+                                            </div>
+                                            <span className={clsx('ve-home-exam-card__badge', category.badgeBg, category.badgeText)}>
+                                                {category.status}
+                                            </span>
+                                        </div>
+                                        
+                                        <div className="ve-home-exam-card__content">
+                                            <h3 className="ve-home-exam-card__title">{category.title}</h3>
+                                            {category.subtitle ? (
+                                                <p className="ve-home-exam-card__subtitle">{category.subtitle}</p>
+                                            ) : null}
+                                            {category.description ? (
+                                                <p className="ve-home-exam-card__description">{category.description}</p>
+                                            ) : null}
+                                        </div>
+                                        
+                                        {isComing && (
+                                            <div className="ve-home-exam-card__coming-overlay">
+                                                <span className="ve-home-exam-card__coming-text">Coming Soon</span>
+                                            </div>
+                                        )}
+                                    </article>
+                                );
+                            })}
+                        </div>
                         </section>
 
                         {renderReferralCard('ve-home-mobile-only')}
@@ -3334,7 +3379,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                 }
                             }}
                         >
-                            {mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : 'Ask Vini Anything'}
+                            {mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : (viniEnabled ? 'Ask Vini Anything' : coachPrimaryLabel)}
                             <ArrowRight className="h-4 w-4" />
                         </button>
                         </section>
@@ -3886,7 +3931,8 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                 />
                             </div>
 
-                            <section className="ve-mentor-vini-card">
+                            {onOpenVini ? (
+                                <section className="ve-mentor-vini-card">
                                 <div className="flex items-start justify-between gap-4">
                                     <div className="ve-mentor-vini-card__copy">
                                         <p className="ve-mentor-vini-card__eyebrow">AI Coach - Vini</p>
@@ -3903,7 +3949,8 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                     Ask Vini Anything
                                     <ArrowRight className="h-4 w-4" />
                                 </button>
-                            </section>
+                                </section>
+                            ) : null}
 
                             {mentorQuickStats.length ? (
                                 <section className="ve-mentor-quick-card">
@@ -5720,21 +5767,21 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
 
                         {showAiGeneratorCard ? (
                             <div className="mb-4 rounded-[24px] border border-[#dbe4f0] bg-white p-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-                                <div className="flex items-start justify-between gap-4">
+                                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                                     <div className="min-w-0 flex-1">
                                         <div className="inline-flex items-center gap-2 rounded-full bg-[#eef2ff] px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em] text-[#4338ca]">
                                             <Sparkles className="h-3.5 w-3.5" />
                                             AI Mock
                                         </div>
                                         <h4 className="mt-3 text-[20px] font-black text-[#0f172a]">{aiMockCard.title || 'Generate AI Mock'}</h4>
-                                        <p className="mt-2 max-w-2xl text-[14px] leading-6 text-[#64748b]">
+                                        <p className="mt-2 w-full max-w-none text-[14px] leading-6 text-[#64748b]">
                                             {aiMockCard.description || 'Create a fresh full-length mock from the active HSSC CET Group D question pool.'}
                                         </p>
                                         {aiMockCard.disabled_reason ? (
                                             <p className="mt-2 text-[13px] font-semibold text-[#2563eb]">{aiMockCard.disabled_reason}</p>
                                         ) : null}
                                     </div>
-                                    <div className="shrink-0">
+                                    <div className="shrink-0 lg:pt-1">
                                         <button
                                             type="button"
                                             disabled={busy || (!aiMockCard.locked && !aiMockCard.can_generate)}
@@ -5747,15 +5794,18 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                                                 onGenerateAiMock?.();
                                             }}
                                             className={clsx(
-                                                'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black transition duration-150 active:scale-[0.98]',
+                                                'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black text-white transition duration-150 active:scale-[0.98]',
                                                 aiMockCard.locked
-                                                    ? 'bg-[#0f63f6] text-white'
+                                                    ? 'bg-[#0f63f6]'
                                                     : aiMockCard.can_generate
-                                                        ? 'bg-[#0f63f6] text-white'
-                                                        : 'cursor-not-allowed bg-[#e2e8f0] text-[#64748b]'
+                                                        ? 'bg-[#0f63f6]'
+                                                        : 'cursor-not-allowed bg-[#e2e8f0]'
                                             )}
+                                            style={{ color: '#ffffff' }}
                                         >
-                                            {aiMockCard.cta_label || 'Generate AI Mock'}
+                                            <span className="text-white" style={{ color: '#ffffff' }}>
+                                                {aiMockCard.cta_label || 'Generate AI Mock'}
+                                            </span>
                                         </button>
                                     </div>
                                 </div>
@@ -9070,6 +9120,30 @@ function buildProfileWebsiteUrl(path) {
     }
 }
 
+function resolveStudentPublicUrl(path) {
+    const rawPath = `${path || ''}`.trim();
+    if (!rawPath) {
+        return null;
+    }
+
+    if (/^(https?:)?\/\//i.test(rawPath) || /^(data:|blob:)/i.test(rawPath)) {
+        return rawPath;
+    }
+
+    const studentApiBase = document
+        .querySelector('meta[name="student-api-base"]')
+        ?.getAttribute('content')
+        ?.replace(/\/$/, '') || '';
+
+    const publicRoot = studentApiBase.replace(/\/student-api$/i, '');
+
+    if (!publicRoot) {
+        return rawPath;
+    }
+
+    return `${publicRoot}${rawPath.startsWith('/') ? rawPath : `/${rawPath}`}`;
+}
+
 function resolveQuestionDiagramUrl(diagram) {
     const raw = `${diagram?.url || ''}`.trim();
     if (!raw) {
@@ -10743,7 +10817,7 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
     );
 }
 
-function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'light', onClose, onAnswer, onSubmit, onPause, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
+function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'light', onClose, onAnswer, onSubmit, onPause, onReportQuestion, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
     const [currentAnswerId, setCurrentAnswerId] = useState(() => {
         const firstPending = attempt.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
         return firstPending?.id || attempt.answers?.[0]?.id || null;
@@ -10767,6 +10841,11 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const [submittedTab, setSubmittedTab] = useState(submittedView);
     const [reviewAnswerId, setReviewAnswerId] = useState(() => attempt.answers?.[0]?.id || null);
     const [reviewFilter, setReviewFilter] = useState('all');
+    const [questionReportOpen, setQuestionReportOpen] = useState(false);
+    const [questionReportIssueType, setQuestionReportIssueType] = useState('wrong_question');
+    const [questionReportMoreInfo, setQuestionReportMoreInfo] = useState('');
+    const [questionReportSubmitting, setQuestionReportSubmitting] = useState(false);
+    const [questionReportError, setQuestionReportError] = useState('');
     const [aiThinking, setAiThinking] = useState(false);
     const [aiTypedText, setAiTypedText] = useState('');
     const [resultAiOpen, setResultAiOpen] = useState(false);
@@ -10799,6 +10878,11 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
         setSubmittedTab(submittedView || 'result');
         setReviewFilter('all');
         setReviewAnswerId((current) => current && answers.some((item) => item.id === current) ? current : (answers[0]?.id || null));
+        setQuestionReportOpen(false);
+        setQuestionReportIssueType('wrong_question');
+        setQuestionReportMoreInfo('');
+        setQuestionReportError('');
+        setQuestionReportSubmitting(false);
         setAiThinking(false);
         setAiTypedText('');
         setResultAiOpen(false);
@@ -11142,6 +11226,37 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
         }, 1500);
     };
 
+    const openQuestionReportModal = () => {
+        setQuestionReportIssueType('wrong_question');
+        setQuestionReportMoreInfo('');
+        setQuestionReportError('');
+        setQuestionReportOpen(true);
+    };
+
+    const submitQuestionReport = async () => {
+        if (!reviewCurrent || typeof onReportQuestion !== 'function') {
+            return;
+        }
+
+        setQuestionReportSubmitting(true);
+        setQuestionReportError('');
+
+        try {
+            await onReportQuestion({
+                answer_id: reviewCurrent.id,
+                issue_type: questionReportIssueType,
+                more_info: questionReportMoreInfo.trim(),
+            });
+            setQuestionReportOpen(false);
+            setQuestionReportIssueType('wrong_question');
+            setQuestionReportMoreInfo('');
+        } catch (error) {
+            setQuestionReportError(getApiErrorMessage(error, 'Unable to submit the question report right now.'));
+        } finally {
+            setQuestionReportSubmitting(false);
+        }
+    };
+
     const submittedResultSummary = attempt.status === 'submitted' ? buildMockResultSummaryV2(attempt) : null;
     const smartInsightSections = useMemo(
         () => formatSmartInsightSections(submittedResultSummary?.smartInsights || []),
@@ -11318,7 +11433,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                     <div className="ve-subject-standing__grid">
                         {entry.rows.map((row) => (
                             <article key={row.key} className="ve-subject-card">
-                                <div className="ve-subject-card__row">
+                                <div className="ve-subject-card__row ve-subject-card__row--standing">
                                     <div className="ve-subject-card__subject">
                                         <div className={clsx('ve-subject-card__badge', `is-${row.badge.tone}`)}>{row.badge.label}</div>
                                         <div className="ve-subject-card__subject-copy">
@@ -11447,7 +11562,19 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                         {[attempt?.attempt_label || null, `Time Spent ${formatExamClock(reviewCurrent?.time_spent_seconds || 0)}`].filter(Boolean).join(' • ')}
                                     </p>
                                 </div>
-                                <button type="button" onClick={() => setSubmittedTab('result')} className="secondary-cta justify-center">Analyse Result</button>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={openQuestionReportModal}
+                                        className="inline-flex h-10 w-10 items-center justify-center rounded-full border transition duration-100 hover:brightness-105 active:scale-[0.97]"
+                                        style={{ background: 'rgba(251, 113, 133, 0.12)', borderColor: 'rgba(251, 113, 133, 0.28)', color: '#fb7185' }}
+                                        aria-label="Report this question"
+                                        title="Report this question"
+                                    >
+                                        <AlertTriangle className="h-4 w-4" />
+                                    </button>
+                                    <button type="button" onClick={() => setSubmittedTab('result')} className="secondary-cta justify-center">Analyse Result</button>
+                                </div>
                             </div>
                             <div className="mt-3 flex flex-wrap gap-2">
                                 {[
@@ -11548,6 +11675,90 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                             </div>
                         </div>
                     </div>
+                    {questionReportOpen ? (
+                        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/65 px-4 py-6">
+                            <div className="w-full max-w-md rounded-[28px] border p-5 shadow-2xl" style={{ background: 'var(--panel-strong)', borderColor: 'rgba(251, 113, 133, 0.24)' }}>
+                                <div className="flex items-start justify-between gap-3">
+                                    <div>
+                                        <p className="text-xs font-semibold uppercase tracking-[0.24em]" style={{ color: '#fb7185' }}>Report Question</p>
+                                        <h3 className="mt-2 text-xl font-semibold" style={{ color: 'var(--text-strong)' }}>Tell admin what is wrong</h3>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setQuestionReportOpen(false); setQuestionReportError(''); }}
+                                        className="inline-flex h-10 w-10 items-center justify-center rounded-full border transition duration-100 active:scale-[0.97]"
+                                        style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}
+                                        aria-label="Close report question modal"
+                                    >
+                                        <X className="h-4 w-4" />
+                                    </button>
+                                </div>
+
+                                <div className="mt-5 space-y-3">
+                                    {mockQuestionReportOptions.map(([value, label]) => {
+                                        const active = questionReportIssueType === value;
+
+                                        return (
+                                            <button
+                                                key={value}
+                                                type="button"
+                                                onClick={() => setQuestionReportIssueType(value)}
+                                                className="flex w-full items-center gap-3 rounded-[20px] border px-4 py-3 text-left transition duration-100 active:scale-[0.99]"
+                                                style={{
+                                                    background: active ? 'rgba(251, 113, 133, 0.08)' : 'var(--surface)',
+                                                    borderColor: active ? 'rgba(251, 113, 133, 0.34)' : 'var(--border)',
+                                                    color: 'var(--text-strong)',
+                                                }}
+                                            >
+                                                <span
+                                                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border"
+                                                    style={{
+                                                        borderColor: active ? '#fb7185' : 'var(--border-strong)',
+                                                        background: active ? '#fb7185' : 'transparent',
+                                                    }}
+                                                >
+                                                    {active ? <span className="h-2.5 w-2.5 rounded-full bg-white" /> : null}
+                                                </span>
+                                                <span className="text-sm font-semibold">{label}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                <label className="mt-5 block text-sm" style={{ color: 'var(--text-soft)' }}>
+                                    <span>More Info (Optional)</span>
+                                    <textarea
+                                        value={questionReportMoreInfo}
+                                        onChange={(event) => setQuestionReportMoreInfo(event.target.value)}
+                                        rows={4}
+                                        maxLength={1000}
+                                        className="admin-input mt-2 w-full"
+                                        placeholder="Add any extra detail for the admin team"
+                                    />
+                                </label>
+
+                                {questionReportError ? (
+                                    <div className="mt-4 rounded-2xl border px-4 py-3 text-sm" style={{ background: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.24)', color: '#fecaca' }}>
+                                        {questionReportError}
+                                    </div>
+                                ) : null}
+
+                                <div className="mt-5 flex gap-3">
+                                    <button type="button" onClick={() => { setQuestionReportOpen(false); setQuestionReportError(''); }} className="secondary-cta flex-1 justify-center">
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={questionReportSubmitting}
+                                        onClick={submitQuestionReport}
+                                        className="primary-cta flex-1 justify-center disabled:opacity-60"
+                                    >
+                                        {questionReportSubmitting ? 'Submitting...' : 'Submit'}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    ) : null}
                 </div>
             </FullscreenPlayer>
         );
@@ -11768,7 +11979,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                         <aside className="ve-mock-result-side">
                             {showSmartInsightsLayout ? (
                                 <>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+                                    <div className="ve-mock-result-side__topic-grid">
                                         <section className="ve-mock-result-card ve-mock-result-card--split">
                                             <div className="ve-mock-result-card__header">
                                                 <h2><CircleAlert className="h-4 w-4" /> Weak Topics</h2>
@@ -11812,7 +12023,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                 </div>
 
                                 {totalSmartInsightEntries > 0 ? (
-                                <section className="ve-mock-result-card ve-mock-result-card--split">
+                                <section className="ve-mock-result-card ve-mock-result-card--split ve-mock-result-card--smart-insights">
                                     <div className="ve-mock-result-card__header ve-mock-result-card__header--smart">
                                         <h2><Sparkles className="h-4 w-4" /> Smart Insights</h2>
                                         <button
