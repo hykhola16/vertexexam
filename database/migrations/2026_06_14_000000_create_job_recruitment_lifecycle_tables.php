@@ -147,7 +147,11 @@ return new class extends Migration
             Schema::create('job_recruitment_answer_key_releases', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('recruitment_id')->constrained('job_recruitments')->cascadeOnDelete();
-            $table->foreignId('recruitment_update_id')->nullable()->constrained('job_recruitment_updates')->nullOnDelete();
+            $table->foreignId('recruitment_update_id')->nullable();
+            $table->foreign('recruitment_update_id', 'jk_answer_key_release_update_fk')
+                ->references('id')
+                ->on('job_recruitment_updates')
+                ->nullOnDelete();
             $table->string('release_type', 80);
             $table->string('release_title', 220);
             $table->date('release_date')->nullable();
