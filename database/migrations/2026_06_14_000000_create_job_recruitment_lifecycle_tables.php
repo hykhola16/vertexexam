@@ -329,7 +329,11 @@ return new class extends Migration
             Schema::create('job_recruitment_related_recruitments', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('recruitment_id')->constrained('job_recruitments')->cascadeOnDelete();
-            $table->foreignId('related_recruitment_id')->constrained('job_recruitments')->cascadeOnDelete();
+            $table->foreignId('related_recruitment_id');
+            $table->foreign('related_recruitment_id', 'jk_related_recruits_related_fk')
+                ->references('id')
+                ->on('job_recruitments')
+                ->cascadeOnDelete();
             $table->unsignedInteger('sort_order')->default(1);
             $table->timestamps();
 
