@@ -7,6 +7,7 @@ use App\Models\Partner;
 use App\Models\RegistrationVerification;
 use App\Models\TaxonomyExam;
 use App\Models\User;
+use App\Services\PartnerPricingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
@@ -141,6 +142,57 @@ class RegistrationTest extends TestCase
             'partner_id' => $partner->id,
             'referral_code' => $partner->referral_code,
         ]);
+    }
+
+    public function test_pending_partner_referral_code_is_accepted_but_pricing_stays_inactive_until_approval(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+        $partner = Partner::query()->create([
+            'partner_uid' => 'VEX-PART-100003',
+            'name' => 'Pending Partner',
+            'email' => 'pending-partner@example.com',
+            'phone_country_code' => '+91',
+            'phone' => '9000000003',
+            'normalized_phone' => '919000000003',
+            'password' => 'Password@123',
+            'referral_code' => 'PENDING9',
+            'status' => 'pending_admin_review',
+        ]);
+
+        $this->post('/register', [
+            'name' => 'Test User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543211',
+            'email' => 'pending-student@example.com',
+            'referral_code' => $partner->referral_code,
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => '1',
+        ]);
+
+        $verification = RegistrationVerification::query()->latest('id')->firstOrFail();
+        $verification->forceFill([
+            'otp_hash' => Hash::make('123456'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        $this->post(route('register.verify', $verification->public_token), [
+            'otp' => '123456',
+        ])->assertRedirect(route('dashboard', absolute: false));
+
+        $user = User::query()->where('email', 'pending-student@example.com')->firstOrFail();
+
+        $this->assertDatabaseHas('partner_referred_users', [
+            'partner_id' => $partner->id,
+            'user_id' => $user->id,
+            'referral_code' => $partner->referral_code,
+        ]);
+
+        $pricingState = app(PartnerPricingService::class)->pricingStateForUser($user->fresh());
+
+        $this->assertFalse($pricingState['active']);
+        $this->assertSame('default_discount', $pricingState['source']);
     }
 
     public function test_resend_is_blocked_until_cooldown_ends(): void

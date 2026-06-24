@@ -25,7 +25,7 @@ class PartnerPricingService
             ->latest('id')
             ->first();
 
-        if ($partnerReferral && $partnerReferral->partner) {
+        if ($partnerReferral && $partnerReferral->partner && $partnerReferral->partner->status === 'approved') {
             $active = $partnerReferral->eligible_for_lifetime_commission
                 || ($partnerReferral->expires_at && $partnerReferral->expires_at->isFuture());
 

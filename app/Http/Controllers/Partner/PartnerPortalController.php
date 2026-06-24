@@ -29,7 +29,7 @@ class PartnerPortalController extends Controller
     {
         $partner = Partner::query()
             ->where('referral_code', strtoupper(trim($referralCode)))
-            ->where('status', 'approved')
+            ->whereIn('status', ['agreement_pending', 'pending_admin_review', 'approved'])
             ->firstOrFail();
 
         $partnerAttributionService->captureReferral($request, $partner);

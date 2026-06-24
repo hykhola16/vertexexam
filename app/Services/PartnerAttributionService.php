@@ -22,7 +22,7 @@ class PartnerAttributionService
 
     public function captureReferral(Request $request, Partner $partner): void
     {
-        if (! $partner->isApproved() || $partner->status === 'suspended') {
+        if (! $this->isRegistrationEligiblePartner($partner)) {
             return;
         }
 
@@ -90,10 +90,7 @@ class PartnerAttributionService
             return null;
         }
 
-        return Partner::query()
-            ->where('referral_code', $code)
-            ->where('status', 'approved')
-            ->first();
+        return $this->findRegistrationEligiblePartnerByCode($code);
     }
 
     public function attachRegisteredUser(User $user, ?string $partnerCode, array $context = []): ?PartnerReferredUser
@@ -103,10 +100,7 @@ class PartnerAttributionService
             return null;
         }
 
-        $partner = Partner::query()
-            ->where('referral_code', $code)
-            ->where('status', 'approved')
-            ->first();
+        $partner = $this->findRegistrationEligiblePartnerByCode($code);
 
         if (! $partner) {
             return null;
@@ -229,5 +223,18 @@ class PartnerAttributionService
         }
 
         return substr($digits, 0, min(3, strlen($digits))).'***'.substr($digits, -3);
+    }
+
+    protected function findRegistrationEligiblePartnerByCode(string $code): ?Partner
+    {
+        return Partner::query()
+            ->where('referral_code', $code)
+            ->whereIn('status', ['agreement_pending', 'pending_admin_review', 'approved'])
+            ->first();
+    }
+
+    protected function isRegistrationEligiblePartner(Partner $partner): bool
+    {
+        return in_array($partner->status, ['agreement_pending', 'pending_admin_review', 'approved'], true);
     }
 }

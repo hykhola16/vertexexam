@@ -212,7 +212,7 @@ class RegistrationVerificationService
     {
         $cookieCode = $this->normalizeReferralCode($partnerReferralCode);
 
-        if ($cookieCode !== null && $this->approvedPartnerExists($cookieCode)) {
+        if ($cookieCode !== null && $this->registrationEligiblePartnerExists($cookieCode)) {
             return $cookieCode;
         }
 
@@ -447,7 +447,7 @@ class RegistrationVerificationService
         }
 
         $studentExists = User::query()->where('referral_code', $code)->exists();
-        $partnerExists = $this->approvedPartnerExists($code);
+        $partnerExists = $this->registrationEligiblePartnerExists($code);
 
         if (! $studentExists && ! $partnerExists) {
             throw ValidationException::withMessages([
@@ -469,11 +469,11 @@ class RegistrationVerificationService
         return $code !== '' ? $code : null;
     }
 
-    protected function approvedPartnerExists(string $code): bool
+    protected function registrationEligiblePartnerExists(string $code): bool
     {
         return Partner::query()
             ->where('referral_code', $code)
-            ->where('status', 'approved')
+            ->whereIn('status', ['agreement_pending', 'pending_admin_review', 'approved'])
             ->exists();
     }
 
