@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Mail\RegistrationOtpMail;
+use App\Models\Partner;
 use App\Models\RegistrationVerification;
 use App\Models\User;
 use App\Services\WhatsApp\PhoneNumberFormatter;
@@ -41,6 +42,7 @@ class RegistrationVerificationService
         $normalizedPhone = $this->phoneNumberFormatter->normalize($data['phone'], $countryCode);
         $localPhone = preg_replace('/\D+/', '', (string) $data['phone']);
         $countryDigits = preg_replace('/\D+/', '', $countryCode);
+        $resolvedReferral = $this->resolveReferralInput($data['referral_code'] ?? null);
 
         if ($countryDigits !== '' && str_starts_with($localPhone, $countryDigits) && strlen($localPhone) > strlen($countryDigits) + 6) {
             $localPhone = substr($localPhone, strlen($countryDigits));
@@ -71,7 +73,7 @@ class RegistrationVerificationService
                 $data['selected_exam_id'] ?? null,
                 'registration_verifications'
             ),
-            'referral_code' => $data['referral_code'] ?? null,
+            'referral_code' => $resolvedReferral['code'],
             'password_hash' => Hash::make((string) $data['password']),
             'terms_accepted_at' => now(),
             'verify_attempt_count' => 0,
@@ -79,6 +81,7 @@ class RegistrationVerificationService
             'verified_at' => null,
         ]);
         $this->setSelectedTaxonomyExamId($verification, $data['selected_exam_id'] ?? null);
+        $this->setResolvedReferralKind($verification, $resolvedReferral['kind']);
         $this->ensureShortToken($verification);
 
         [$channel, $destination] = $this->dispatchOtp($verification);
@@ -114,6 +117,7 @@ class RegistrationVerificationService
     public function verify(RegistrationVerification $verification, string $otp, ?string $partnerReferralCode = null): User
     {
         $this->ensurePending($verification);
+        $resolvedPartnerReferralCode = $this->resolvedPartnerReferralCode($verification, $partnerReferralCode);
 
         if ($verification->otp_expires_at->isPast()) {
             throw ValidationException::withMessages([
@@ -136,7 +140,7 @@ class RegistrationVerificationService
         }
 
         try {
-            return DB::transaction(function () use ($verification, $partnerReferralCode) {
+            return DB::transaction(function () use ($verification, $resolvedPartnerReferralCode) {
                 $this->ensureVerificationDestinationsRemainAvailable($verification);
 
                 $user = User::create([
@@ -148,7 +152,7 @@ class RegistrationVerificationService
                         $this->selectedTaxonomyExamId($verification) ?? $verification->selected_exam_id,
                         'users'
                     ),
-                    'referred_by_code' => $partnerReferralCode ? null : $verification->referral_code,
+                    'referred_by_code' => $resolvedPartnerReferralCode ? null : ($this->storedReferralKind($verification) === 'student' ? $verification->referral_code : null),
                     'password' => $verification->password_hash,
                 ]);
 
@@ -202,6 +206,21 @@ class RegistrationVerificationService
         return $stored
             ? $this->examCatalogBridge->resolveTaxonomyExamId($stored, false)
             : $this->examCatalogBridge->resolveTaxonomyExamId($verification->selected_exam_id, false);
+    }
+
+    public function resolvedPartnerReferralCode(RegistrationVerification $verification, ?string $partnerReferralCode = null): ?string
+    {
+        $cookieCode = $this->normalizeReferralCode($partnerReferralCode);
+
+        if ($cookieCode !== null && $this->approvedPartnerExists($cookieCode)) {
+            return $cookieCode;
+        }
+
+        if ($this->storedReferralKind($verification) === 'partner') {
+            return $this->normalizeReferralCode($verification->referral_code);
+        }
+
+        return null;
     }
 
     protected function dispatchOtp(RegistrationVerification $verification): array
@@ -414,5 +433,61 @@ class RegistrationVerificationService
         $meta = (array) ($verification->meta ?? []);
         $meta['selected_taxonomy_exam_id'] = $this->examCatalogBridge->resolveTaxonomyExamId($selectedExamId, false);
         $verification->meta = $meta;
+    }
+
+    protected function resolveReferralInput(mixed $value): array
+    {
+        $code = $this->normalizeReferralCode($value);
+
+        if ($code === null) {
+            return [
+                'code' => null,
+                'kind' => null,
+            ];
+        }
+
+        $studentExists = User::query()->where('referral_code', $code)->exists();
+        $partnerExists = $this->approvedPartnerExists($code);
+
+        if (! $studentExists && ! $partnerExists) {
+            throw ValidationException::withMessages([
+                'referral_code' => 'This referral code is invalid.',
+            ]);
+        }
+
+        return [
+            'code' => $code,
+            // Partner precedence keeps partner portal codes working even when students type them manually.
+            'kind' => $partnerExists ? 'partner' : 'student',
+        ];
+    }
+
+    protected function normalizeReferralCode(mixed $value): ?string
+    {
+        $code = strtoupper(preg_replace('/[^A-Z0-9]/', '', trim((string) $value)));
+
+        return $code !== '' ? $code : null;
+    }
+
+    protected function approvedPartnerExists(string $code): bool
+    {
+        return Partner::query()
+            ->where('referral_code', $code)
+            ->where('status', 'approved')
+            ->exists();
+    }
+
+    protected function setResolvedReferralKind(RegistrationVerification $verification, ?string $kind): void
+    {
+        $meta = (array) ($verification->meta ?? []);
+        $meta['referral_kind'] = $kind;
+        $verification->meta = $meta;
+    }
+
+    protected function storedReferralKind(RegistrationVerification $verification): ?string
+    {
+        $kind = data_get($verification->meta ?? [], 'referral_kind');
+
+        return in_array($kind, ['partner', 'student'], true) ? $kind : null;
     }
 }

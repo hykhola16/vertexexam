@@ -3,6 +3,7 @@
 namespace Tests\Feature\Api;
 
 use App\Mail\RegistrationOtpMail;
+use App\Models\Partner;
 use App\Models\RegistrationVerification;
 use App\Models\TaxonomyExam;
 use App\Models\User;
@@ -77,6 +78,57 @@ class MobileRegistrationTest extends TestCase
         ]);
         $this->assertDatabaseHas('personal_access_tokens', [
             'tokenable_type' => 'App\\Models\\User',
+        ]);
+    }
+
+    public function test_mobile_registration_accepts_partner_referral_code_without_cookie(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+        $partner = Partner::query()->create([
+            'partner_uid' => 'VEX-PART-100002',
+            'name' => 'Mobile Partner',
+            'email' => 'mobile-partner@example.com',
+            'phone_country_code' => '+91',
+            'phone' => '9000000002',
+            'normalized_phone' => '919000000002',
+            'password' => 'Password@123',
+            'referral_code' => 'MOBPART9',
+            'status' => 'approved',
+        ]);
+
+        $startResponse = $this->postJson('/api/mobile/register', [
+            'name' => 'Mobile User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543210',
+            'email' => 'mobile@example.com',
+            'referral_code' => $partner->referral_code,
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => true,
+        ]);
+
+        $verificationToken = $startResponse->json('verification.verification_token');
+        $verification = RegistrationVerification::query()->where('public_token', $verificationToken)->firstOrFail();
+        $verification->forceFill([
+            'otp_hash' => Hash::make('654321'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        $this->postJson('/api/mobile/register/verify', [
+            'verification_token' => $verificationToken,
+            'otp' => '654321',
+        ])->assertStatus(201)
+            ->assertJsonPath('status', 'verified')
+            ->assertJsonPath('user.email', 'mobile@example.com');
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'mobile@example.com',
+            'referred_by_code' => null,
+        ]);
+        $this->assertDatabaseHas('partner_referred_users', [
+            'partner_id' => $partner->id,
+            'referral_code' => $partner->referral_code,
         ]);
     }
 

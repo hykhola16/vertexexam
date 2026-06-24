@@ -7,6 +7,7 @@ use App\Models\Partner;
 use App\Models\PartnerAgreement;
 use App\Models\PartnerAuditLog;
 use App\Models\PartnerRegistrationVerification;
+use App\Models\User;
 use App\Services\WhatsApp\PhoneNumberFormatter;
 use App\Services\WhatsApp\WhatsAppManager;
 use Illuminate\Database\QueryException;
@@ -323,6 +324,12 @@ class PartnerRegistrationService
         }
 
         if (Partner::query()->where('referral_code', $referralCode)->exists()) {
+            throw ValidationException::withMessages([
+                'referral_code' => 'This referral code is already taken.',
+            ]);
+        }
+
+        if (User::query()->where('referral_code', $referralCode)->exists()) {
             throw ValidationException::withMessages([
                 'referral_code' => 'This referral code is already taken.',
             ]);

@@ -50,23 +50,17 @@ use App\Http\Controllers\Partner\PartnerRegistrationController;
 use App\Http\Controllers\Partner\PartnerSessionController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReferralLandingController;
+use App\Http\Controllers\SiteRouteController;
 use App\Http\Controllers\Student\StudentShellController;
 use App\Http\Controllers\UpgradeAccessController;
 use App\Services\FooterPageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    $footerPageService = app(FooterPageService::class);
-
-    return view('welcome', [
-        'supportFooterPages' => $footerPageService->footerPagesForSection('support'),
-        'legalFooterPages' => $footerPageService->footerPagesForSection('legal'),
-        'footerPageUrlResolver' => fn ($page) => $footerPageService->resolvePublicUrl($page),
-    ]);
-})->name('home');
+Route::get('/', [SiteRouteController::class, 'home'])->name('home');
+Route::get('/health', [SiteRouteController::class, 'health'])->name('health');
 Route::middleware(['auth', 'admin'])->prefix('jobs/admin')->name('jobs.admin.')->group(function () {
-    Route::get('/', fn () => redirect()->route('jobs.admin.dashboard'))->name('home');
+    Route::get('/', [SiteRouteController::class, 'jobsAdminHome'])->name('home');
     Route::get('/dashboard', JobsAdminDashboardController::class)->name('dashboard');
     Route::get('/job-posts', [JobsAdminWorkspaceController::class, 'show'])->defaults('section', 'job-posts')->name('job-posts.index');
     Route::get('/categories', [JobsAdminWorkspaceController::class, 'show'])->defaults('section', 'categories')->name('categories.index');
@@ -164,17 +158,7 @@ Route::post('/partner/login', [PartnerSessionController::class, 'store'])->middl
 Route::get('/footer-pages/{footerPage:slug}', [LegalPageController::class, 'show'])->name('footer-pages.show');
 Route::get('/upgrade', UpgradeAccessController::class)->name('upgrade.access');
 
-Route::get('/partner/admin', function () {
-    $user = request()->user();
-
-    if (! $user) {
-        return redirect()->route('partner.admin.login');
-    }
-
-    return $user->isAdmin()
-        ? redirect()->route('partner.admin.dashboard')
-        : redirect()->route('student.app');
-})->name('partner.admin.home');
+Route::get('/partner/admin', [SiteRouteController::class, 'partnerAdminHome'])->name('partner.admin.home');
 
 Route::prefix('partner/admin')->name('partner.admin.')->group(function () {
     Route::middleware('guest')->group(function () {
@@ -202,24 +186,10 @@ Route::prefix('partner/admin')->name('partner.admin.')->group(function () {
     });
 });
 
-Route::get('/admin', function () {
-    $user = request()->user();
-
-    if (! $user) {
-        return redirect()->route('admin.login');
-    }
-
-    return $user->isAdmin()
-        ? redirect()->route('admin.dashboard')
-        : redirect()->route('student.app');
-})->name('admin.home');
+Route::get('/admin', [SiteRouteController::class, 'adminHome'])->name('admin.home');
 
 Route::middleware(['auth', 'touch-last-seen', 'impersonation.context', 'single.student.session'])->group(function () {
-    Route::get('/dashboard', function () {
-        return request()->user()?->isAdmin()
-            ? redirect()->route('admin.dashboard')
-            : redirect()->route('student.app');
-    })->name('dashboard');
+    Route::get('/dashboard', [SiteRouteController::class, 'dashboard'])->name('dashboard');
 
     Route::get('/upgrade/plans', [BillingController::class, 'index'])->name('billing.plans');
     Route::get('/upgrade/history', [BillingController::class, 'history'])->name('billing.history');
@@ -316,36 +286,36 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::post('/backups/restores/{restore}/cancel', [AdminBackupRestoreController::class, 'cancel'])->name('backups.restores.cancel');
         Route::get('/backups/restores/{restore}/report', [AdminBackupRestoreController::class, 'report'])->name('backups.restores.report');
     });
-    Route::get('/exams', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.index');
-    Route::post('/exams', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.store');
-    Route::put('/exams/{exam}', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.update');
-    Route::delete('/exams/{exam}', fn () => redirect()->route('admin.taxonomy.exams.index')->with('status', 'Exam management now lives in the content taxonomy workspace.'))->name('exams.destroy');
-    Route::post('/exams/{exam}/subjects', fn () => redirect()->route('admin.taxonomy.subjects.index')->with('status', 'Subjects now live in the content taxonomy workspace.'))->name('exams.subjects.store');
-    Route::put('/subjects/{subject}', fn () => redirect()->route('admin.taxonomy.subjects.index')->with('status', 'Subjects now live in the content taxonomy workspace.'))->name('subjects.update');
-    Route::delete('/subjects/{subject}', fn () => redirect()->route('admin.taxonomy.subjects.index')->with('status', 'Subjects now live in the content taxonomy workspace.'))->name('subjects.destroy');
-    Route::get('/topics', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.index');
-    Route::post('/topics', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.store');
-    Route::post('/topics/bulk', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.bulk');
-    Route::post('/subjects/{subject}/topics', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('subjects.topics.store');
-    Route::put('/topics/{topic}', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.update');
-    Route::delete('/topics/{topic}', fn () => redirect()->route('admin.taxonomy.master-topics.index')->with('status', 'Master topics now live in the content taxonomy workspace.'))->name('topics.destroy');
+    Route::get('/exams', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.exams.index')->defaults('status', 'Exam management now lives in the content taxonomy workspace.')->name('exams.index');
+    Route::post('/exams', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.exams.index')->defaults('status', 'Exam management now lives in the content taxonomy workspace.')->name('exams.store');
+    Route::put('/exams/{exam}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.exams.index')->defaults('status', 'Exam management now lives in the content taxonomy workspace.')->name('exams.update');
+    Route::delete('/exams/{exam}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.exams.index')->defaults('status', 'Exam management now lives in the content taxonomy workspace.')->name('exams.destroy');
+    Route::post('/exams/{exam}/subjects', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.subjects.index')->defaults('status', 'Subjects now live in the content taxonomy workspace.')->name('exams.subjects.store');
+    Route::put('/subjects/{subject}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.subjects.index')->defaults('status', 'Subjects now live in the content taxonomy workspace.')->name('subjects.update');
+    Route::delete('/subjects/{subject}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.subjects.index')->defaults('status', 'Subjects now live in the content taxonomy workspace.')->name('subjects.destroy');
+    Route::get('/topics', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.master-topics.index')->defaults('status', 'Master topics now live in the content taxonomy workspace.')->name('topics.index');
+    Route::post('/topics', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.master-topics.index')->defaults('status', 'Master topics now live in the content taxonomy workspace.')->name('topics.store');
+    Route::post('/topics/bulk', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.master-topics.index')->defaults('status', 'Master topics now live in the content taxonomy workspace.')->name('topics.bulk');
+    Route::post('/subjects/{subject}/topics', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.master-topics.index')->defaults('status', 'Master topics now live in the content taxonomy workspace.')->name('subjects.topics.store');
+    Route::put('/topics/{topic}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.master-topics.index')->defaults('status', 'Master topics now live in the content taxonomy workspace.')->name('topics.update');
+    Route::delete('/topics/{topic}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.master-topics.index')->defaults('status', 'Master topics now live in the content taxonomy workspace.')->name('topics.destroy');
 
-    Route::get('/questions', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.index');
-    Route::post('/questions', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.store');
-    Route::put('/questions/{question}', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.update');
-    Route::delete('/questions/{question}', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.destroy');
-    Route::post('/questions/bulk-status', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Questions now live in the content taxonomy workspace.'))->name('questions.bulk-status');
-    Route::get('/questions/export', fn () => redirect()->route('admin.taxonomy.questions.index')->with('status', 'Question exports now live in the content taxonomy workspace.'))->name('questions.export');
-    Route::get('/mocks', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.index');
-    Route::get('/mocks/create', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.create');
-    Route::post('/mocks', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.store');
-    Route::get('/mocks/{mockTest}/edit', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.edit');
-    Route::put('/mocks/{mockTest}', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.update');
-    Route::post('/mocks/{mockTest}/duplicate', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.duplicate');
-    Route::post('/mocks/{mockTest}/status', fn () => redirect()->route('admin.taxonomy.mocks.index'))->name('mocks.status');
-    Route::get('/question-imports', fn () => redirect()->route('admin.taxonomy.questions.bulk.index')->with('status', 'Bulk question import now lives in the content taxonomy workspace.'))->name('question-imports.index');
-    Route::post('/question-imports/preview', fn () => redirect()->route('admin.taxonomy.questions.bulk.index')->with('status', 'Bulk question import now lives in the content taxonomy workspace.'))->name('question-imports.preview');
-    Route::post('/question-imports/{questionImportBatch}/commit', fn () => redirect()->route('admin.taxonomy.questions.bulk.index')->with('status', 'Bulk question import now lives in the content taxonomy workspace.'))->name('question-imports.commit');
+    Route::get('/questions', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.index')->defaults('status', 'Questions now live in the content taxonomy workspace.')->name('questions.index');
+    Route::post('/questions', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.index')->defaults('status', 'Questions now live in the content taxonomy workspace.')->name('questions.store');
+    Route::put('/questions/{question}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.index')->defaults('status', 'Questions now live in the content taxonomy workspace.')->name('questions.update');
+    Route::delete('/questions/{question}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.index')->defaults('status', 'Questions now live in the content taxonomy workspace.')->name('questions.destroy');
+    Route::post('/questions/bulk-status', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.index')->defaults('status', 'Questions now live in the content taxonomy workspace.')->name('questions.bulk-status');
+    Route::get('/questions/export', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.index')->defaults('status', 'Question exports now live in the content taxonomy workspace.')->name('questions.export');
+    Route::get('/mocks', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.mocks.index')->name('mocks.index');
+    Route::get('/mocks/create', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.mocks.index')->name('mocks.create');
+    Route::post('/mocks', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.mocks.index')->name('mocks.store');
+    Route::get('/mocks/{mockTest}/edit', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.mocks.index')->name('mocks.edit');
+    Route::put('/mocks/{mockTest}', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.mocks.index')->name('mocks.update');
+    Route::post('/mocks/{mockTest}/duplicate', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.mocks.index')->name('mocks.duplicate');
+    Route::post('/mocks/{mockTest}/status', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.mocks.index')->name('mocks.status');
+    Route::get('/question-imports', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.bulk.index')->defaults('status', 'Bulk question import now lives in the content taxonomy workspace.')->name('question-imports.index');
+    Route::post('/question-imports/preview', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.bulk.index')->defaults('status', 'Bulk question import now lives in the content taxonomy workspace.')->name('question-imports.preview');
+    Route::post('/question-imports/{questionImportBatch}/commit', [SiteRouteController::class, 'legacyAdminRedirect'])->defaults('target', 'admin.taxonomy.questions.bulk.index')->defaults('status', 'Bulk question import now lives in the content taxonomy workspace.')->name('question-imports.commit');
 
     Route::get('/students', [StudentController::class, 'index'])->name('students.index');
     Route::get('/students/{user}', [StudentController::class, 'show'])->name('students.show');
@@ -441,15 +411,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::delete('/questions/bulk/preview/{rowIndex}', [TaxonomyWorkspaceController::class, 'bulkQuestionsPreviewDestroy'])->name('questions.bulk.preview.destroy');
     });
 
-    Route::any('/taxonomy-v2/{path?}', function (Request $request, ?string $path = null) {
-        $target = '/admin/taxonomy'.($path ? '/'.$path : '');
-
-        if ($request->getQueryString()) {
-            $target .= '?'.$request->getQueryString();
-        }
-
-        return redirect($target);
-    })->where('path', '.*');
+    Route::any('/taxonomy-v2/{path?}', [SiteRouteController::class, 'taxonomyV2'])->where('path', '.*');
 
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
     Route::put('/settings/branding', [SettingsController::class, 'updateBranding'])->name('settings.branding.update');

@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Models\Referral;
 use App\Models\ReferralReward;
+use App\Models\Partner;
 use App\Models\User;
 use App\Services\PlatformSettingsService;
 use App\Services\ReferralRewardService;
@@ -110,7 +111,14 @@ class AppServiceProvider extends ServiceProvider
 
         User::creating(function (User $user): void {
             if (! $user->referral_code) {
-                $user->referral_code = strtoupper(Str::random(8));
+                do {
+                    $code = strtoupper(Str::random(8));
+                } while (
+                    User::query()->where('referral_code', $code)->exists()
+                    || Partner::query()->where('referral_code', $code)->exists()
+                );
+
+                $user->referral_code = $code;
             }
 
             if (! $user->trial_started_at) {

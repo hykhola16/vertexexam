@@ -3,6 +3,7 @@
 namespace Tests\Feature\Auth;
 
 use App\Mail\RegistrationOtpMail;
+use App\Models\Partner;
 use App\Models\RegistrationVerification;
 use App\Models\TaxonomyExam;
 use App\Models\User;
@@ -93,6 +94,53 @@ class RegistrationTest extends TestCase
             'selected_exam_id' => $exam->id,
         ]);
         $this->assertSame('verified', $verification->fresh()->status);
+    }
+
+    public function test_partner_referral_code_can_be_entered_during_web_registration(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+        $partner = Partner::query()->create([
+            'partner_uid' => 'VEX-PART-100001',
+            'name' => 'Portal Partner',
+            'email' => 'partner@example.com',
+            'phone_country_code' => '+91',
+            'phone' => '9000000001',
+            'normalized_phone' => '919000000001',
+            'password' => 'Password@123',
+            'referral_code' => 'PARTNER9',
+            'status' => 'approved',
+        ]);
+
+        $this->post('/register', [
+            'name' => 'Test User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543210',
+            'email' => 'test@example.com',
+            'referral_code' => $partner->referral_code,
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => '1',
+        ]);
+
+        $verification = RegistrationVerification::query()->latest('id')->firstOrFail();
+        $verification->forceFill([
+            'otp_hash' => Hash::make('123456'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        $this->post(route('register.verify', $verification->public_token), [
+            'otp' => '123456',
+        ])->assertRedirect(route('dashboard', absolute: false));
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'test@example.com',
+            'referred_by_code' => null,
+        ]);
+        $this->assertDatabaseHas('partner_referred_users', [
+            'partner_id' => $partner->id,
+            'referral_code' => $partner->referral_code,
+        ]);
     }
 
     public function test_resend_is_blocked_until_cooldown_ends(): void

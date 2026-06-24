@@ -61,7 +61,7 @@ class AuthController extends Controller
             'phone' => ['required', 'string', 'max:25'],
             'selected_exam_id' => ['required', 'exists:taxonomy_exams,id'],
             'password' => ['required', 'confirmed', Password::defaults()],
-            'referral_code' => ['nullable', 'string', 'exists:users,referral_code'],
+            'referral_code' => ['nullable', 'string', 'max:32', 'regex:/^[A-Za-z0-9]+$/'],
             'accepted_legal' => ['accepted'],
             'verification_token' => ['nullable', 'string', 'exists:registration_verifications,public_token'],
         ]);
@@ -96,9 +96,13 @@ class AuthController extends Controller
             'otp' => ['required', 'digits:6'],
         ]);
 
-        $partnerReferralCode = $partnerAttributionService->currentPartnerCode($request);
+        $verification = $registrationVerificationService->fromToken($data['verification_token']);
+        $partnerReferralCode = $registrationVerificationService->resolvedPartnerReferralCode(
+            $verification,
+            $partnerAttributionService->currentPartnerCode($request)
+        );
         $user = $registrationVerificationService->verify(
-            $registrationVerificationService->fromToken($data['verification_token']),
+            $verification,
             $data['otp'],
             $partnerReferralCode,
         );

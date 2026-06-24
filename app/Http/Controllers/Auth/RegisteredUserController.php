@@ -53,7 +53,7 @@ class RegisteredUserController extends Controller
             'country_code' => ['nullable', 'string', 'max:8'],
             'phone' => ['required', 'string', 'max:25'],
             'selected_exam_id' => ['required', 'exists:taxonomy_exams,id'],
-            'referral_code' => ['nullable', 'string', 'exists:users,referral_code'],
+            'referral_code' => ['nullable', 'string', 'max:32', 'regex:/^[A-Za-z0-9]+$/'],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'accepted_legal' => ['accepted'],
             'verification_token' => ['nullable', 'string', 'exists:registration_verifications,public_token'],
@@ -94,7 +94,10 @@ class RegisteredUserController extends Controller
         ]);
 
         $verification = $registrationVerificationService->fromToken($token);
-        $partnerReferralCode = $partnerAttributionService->currentPartnerCode($request);
+        $partnerReferralCode = $registrationVerificationService->resolvedPartnerReferralCode(
+            $verification,
+            $partnerAttributionService->currentPartnerCode($request)
+        );
         $user = $registrationVerificationService->verify($verification, $data['otp'], $partnerReferralCode);
         $partnerAttributionService->attachRegisteredUser($user, $partnerReferralCode, [
             'ip_address' => $request->ip(),
