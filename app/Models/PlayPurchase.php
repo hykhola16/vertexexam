@@ -14,6 +14,7 @@ class PlayPurchase extends Model
         'user_id',
         'product_id',
         'purchase_token',
+        'purchase_token_hash',
         'purchase_type',
         'amount',
         'coins_added',

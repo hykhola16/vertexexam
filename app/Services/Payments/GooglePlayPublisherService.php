@@ -13,7 +13,6 @@ use Google\Client;
 use Google\Service\AndroidPublisher;
 use Google\Service\AndroidPublisher\ProductPurchase;
 use Google\Service\AndroidPublisher\ProductPurchasesAcknowledgeRequest;
-use Google\Service\AndroidPublisher\SubscriptionPurchase;
 use Google\Service\AndroidPublisher\SubscriptionPurchaseV2;
 use Google\Service\AndroidPublisher\SubscriptionPurchasesAcknowledgeRequest;
 use Illuminate\Support\Facades\File;
@@ -28,12 +27,9 @@ class GooglePlayPublisherService
         return (string) config('google_play.package_name');
     }
 
-    public function verifySubscription(string $packageName, string $productId, string $purchaseToken): array
+    public function verifySubscriptionV2(string $packageName, string $purchaseToken): SubscriptionPurchaseV2
     {
-        return [
-            'legacy' => $this->publisher()->purchases_subscriptions->get($packageName, $productId, $purchaseToken),
-            'v2' => $this->publisher()->purchases_subscriptionsv2->get($packageName, $purchaseToken),
-        ];
+        return $this->publisher()->purchases_subscriptionsv2->get($packageName, $purchaseToken);
     }
 
     public function acknowledgeSubscription(string $packageName, string $productId, string $purchaseToken): void

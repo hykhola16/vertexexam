@@ -13,9 +13,11 @@ use App\Support\Mocks\MockExamRules;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class TaxonomyBulkQuestionImportService
 {
@@ -169,7 +171,7 @@ class TaxonomyBulkQuestionImportService
     /**
      * @param  array<string, mixed>  $preview
      * @param  array<string, mixed>  $fallbackOptions
-     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null, skipped:int, errors:int}
+     * @return array{imported:int, category_slugs:array<int, string>, question_ids:array<int, int>, mock_id:int|null, skipped:int, errors:int, search_warning:?string}
      */
     public function commitPreview(array $preview, array $fallbackOptions = []): array
     {
@@ -190,96 +192,137 @@ class TaxonomyBulkQuestionImportService
             ]);
         }
 
-        $result = DB::transaction(function () use ($rows, $options): array {
-            $questionIds = [];
-            $categorySlugs = [];
-            $importedRows = [];
-            $createdCounts = [
-                'exams' => 0,
-                'subjects' => 0,
-                'master_topics' => 0,
-                'category_topics' => 0,
-            ];
-            $skipped = 0;
+        $result = TaxonomyQuestion::withoutSyncingToSearch(function () use ($rows, $options): array {
+            return DB::transaction(function () use ($rows, $options): array {
+                $questionIds = [];
+                $categorySlugs = [];
+                $importedRows = [];
+                $createdCounts = [
+                    'exams' => 0,
+                    'subjects' => 0,
+                    'master_topics' => 0,
+                    'category_topics' => 0,
+                ];
+                $skipped = 0;
 
-            foreach ($rows as $row) {
-                $normalized = $row['normalized'];
-                $context = $this->resolveOrCreateTaxonomyContext($normalized, $createdCounts);
-                $category = $context['category'];
+                foreach ($rows as $row) {
+                    $normalized = $row['normalized'];
+                    $context = $this->resolveOrCreateTaxonomyContext($normalized, $createdCounts);
+                    $category = $context['category'];
 
-                if ($this->questionExistsAtCommit($normalized, $category)) {
-                    $skipped++;
+                    if ($this->questionExistsAtCommit($normalized, $category)) {
+                        $skipped++;
 
-                    continue;
+                        continue;
+                    }
+
+                    $question = TaxonomyQuestion::query()->create([
+                        'taxonomy_category_topic_id' => $category->id,
+                        'question_uid' => $normalized['question_uid'],
+                        'question_text' => $this->resolveQuestionText($normalized),
+                        'language' => $this->resolveStoredLanguage($normalized),
+                        'difficulty' => $normalized['difficulty'],
+                        'source_name' => $normalized['source'],
+                        'is_pyq' => $this->isPyqImport($options),
+                        'pyq_year' => null,
+                        'payload' => $this->applyOptionalFifthOptionDefaults([
+                            'question_text_en' => $normalized['question_text_en'],
+                            'question_text_hi' => $normalized['question_text_hi'],
+                            'option_a_en' => $normalized['option_a_en'],
+                            'option_b_en' => $normalized['option_b_en'],
+                            'option_c_en' => $normalized['option_c_en'],
+                            'option_d_en' => $normalized['option_d_en'],
+                            'option_e_en' => $normalized['option_e_en'] ?? null,
+                            'option_a_hi' => $normalized['option_a_hi'],
+                            'option_b_hi' => $normalized['option_b_hi'],
+                            'option_c_hi' => $normalized['option_c_hi'],
+                            'option_d_hi' => $normalized['option_d_hi'],
+                            'option_e_hi' => $normalized['option_e_hi'] ?? null,
+                            'correct_option' => $normalized['correct_option'],
+                            'explanation_en' => $normalized['explanation_en'],
+                            'explanation_hi' => $normalized['explanation_hi'],
+                            'exam' => $context['exam']->name,
+                            'subject' => $context['subject']->name,
+                            'master_topic' => $context['master_topic']->name,
+                            'category_topic' => $context['category']->name,
+                            'category_slug' => $context['category']->slug,
+                            'difficulty' => $normalized['difficulty'],
+                            'source' => $normalized['source'],
+                            'tag' => $normalized['tag'],
+                            'is_active' => $normalized['is_active'],
+                        ], (bool) $context['exam']->supports_optional_fifth_option),
+                        'is_active' => $normalized['is_active'],
+                    ]);
+
+                    $questionIds[] = $question->id;
+                    $categorySlugs[] = $category->slug;
+                    $importedRows[] = [
+                        'normalized' => $normalized,
+                        'category' => $category,
+                        'question_id' => $question->id,
+                    ];
                 }
 
-                $question = TaxonomyQuestion::query()->create([
-                    'taxonomy_category_topic_id' => $category->id,
-                    'question_uid' => $normalized['question_uid'],
-                    'question_text' => $this->resolveQuestionText($normalized),
-                    'language' => $this->resolveStoredLanguage($normalized),
-                    'difficulty' => $normalized['difficulty'],
-                    'source_name' => $normalized['source'],
-                    'is_pyq' => $this->isPyqImport($options),
-                    'pyq_year' => null,
-                    'payload' => $this->applyOptionalFifthOptionDefaults([
-                        'question_text_en' => $normalized['question_text_en'],
-                        'question_text_hi' => $normalized['question_text_hi'],
-                        'option_a_en' => $normalized['option_a_en'],
-                        'option_b_en' => $normalized['option_b_en'],
-                        'option_c_en' => $normalized['option_c_en'],
-                        'option_d_en' => $normalized['option_d_en'],
-                        'option_e_en' => $normalized['option_e_en'] ?? null,
-                        'option_a_hi' => $normalized['option_a_hi'],
-                        'option_b_hi' => $normalized['option_b_hi'],
-                        'option_c_hi' => $normalized['option_c_hi'],
-                        'option_d_hi' => $normalized['option_d_hi'],
-                        'option_e_hi' => $normalized['option_e_hi'] ?? null,
-                        'correct_option' => $normalized['correct_option'],
-                        'explanation_en' => $normalized['explanation_en'],
-                        'explanation_hi' => $normalized['explanation_hi'],
-                        'exam' => $context['exam']->name,
-                        'subject' => $context['subject']->name,
-                        'master_topic' => $context['master_topic']->name,
-                        'category_topic' => $context['category']->name,
-                        'category_slug' => $context['category']->slug,
-                        'difficulty' => $normalized['difficulty'],
-                        'source' => $normalized['source'],
-                        'tag' => $normalized['tag'],
-                        'is_active' => $normalized['is_active'],
-                    ], (bool) $context['exam']->supports_optional_fifth_option),
-                    'is_active' => $normalized['is_active'],
-                ]);
+                $mockId = null;
 
-                $questionIds[] = $question->id;
-                $categorySlugs[] = $category->slug;
-                $importedRows[] = [
-                    'normalized' => $normalized,
-                    'category' => $category,
-                    'question_id' => $question->id,
+                if (($options['create_pyq_mock'] ?? false) === true && $questionIds !== []) {
+                    $mockId = $this->createPyqMock($importedRows, $options);
+                } elseif (($options['append_to_mock_id'] ?? null) && $questionIds !== []) {
+                    $mockId = $this->appendToPyqMock($importedRows, $options);
+                }
+
+                return [
+                    'imported' => count($questionIds),
+                    'category_slugs' => array_values(array_unique($categorySlugs)),
+                    'question_ids' => $questionIds,
+                    'mock_id' => $mockId,
+                    'skipped' => $skipped,
+                    'errors' => 0,
+                    'created_counts' => $createdCounts,
                 ];
-            }
-
-            $mockId = null;
-
-            if (($options['create_pyq_mock'] ?? false) === true && $questionIds !== []) {
-                $mockId = $this->createPyqMock($importedRows, $options);
-            } elseif (($options['append_to_mock_id'] ?? null) && $questionIds !== []) {
-                $mockId = $this->appendToPyqMock($importedRows, $options);
-            }
-
-            return [
-                'imported' => count($questionIds),
-                'category_slugs' => array_values(array_unique($categorySlugs)),
-                'question_ids' => $questionIds,
-                'mock_id' => $mockId,
-                'skipped' => $skipped,
-                'errors' => 0,
-                'created_counts' => $createdCounts,
-            ];
+            });
         });
 
+        $result['search_warning'] = $this->syncImportedQuestionsToSearch($result['question_ids']);
+
         return $result;
+    }
+
+    /**
+     * @param  array<int, int>  $questionIds
+     */
+    protected function syncImportedQuestionsToSearch(array $questionIds): ?string
+    {
+        if ($questionIds === []) {
+            return null;
+        }
+
+        try {
+            TaxonomyQuestion::query()
+                ->with('categoryTopic.masterTopic.subject.exam')
+                ->whereIn('id', $questionIds)
+                ->get()
+                ->each(function (TaxonomyQuestion $question): void {
+                    if ($question->shouldBeSearchable()) {
+                        $question->searchable();
+
+                        return;
+                    }
+
+                    $question->unsearchable();
+                });
+
+            return null;
+        } catch (Throwable $exception) {
+            Log::warning('Taxonomy bulk import search sync failed after commit.', [
+                'question_ids' => $questionIds,
+                'search_index' => (new TaxonomyQuestion())->searchableAs(),
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return 'Questions imported, but search index sync is unavailable right now. Search results may lag until Meilisearch is back.';
+        }
     }
 
     /**

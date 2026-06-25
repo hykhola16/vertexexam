@@ -738,6 +738,10 @@ class TaxonomyWorkspaceController extends Controller
             $status .= ' Fixed-order PYQ mock created successfully.';
         }
 
+        if (filled($result['search_warning'] ?? null)) {
+            $status .= ' '.$result['search_warning'];
+        }
+
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
             ->with('status', $status);
@@ -797,14 +801,20 @@ class TaxonomyWorkspaceController extends Controller
 
         $request->session()->forget($this->bulkQuestionPreviewSessionKey($taxonomyMock));
 
+        $status = sprintf(
+            'Imported %d questions into %s. Skipped %d duplicates.',
+            $result['imported'],
+            $taxonomyMock->name,
+            $result['skipped']
+        );
+
+        if (filled($result['search_warning'] ?? null)) {
+            $status .= ' '.$result['search_warning'];
+        }
+
         return redirect()
             ->route('admin.taxonomy.mocks.show', $taxonomyMock)
-            ->with('status', sprintf(
-                'Imported %d questions into %s. Skipped %d duplicates.',
-                $result['imported'],
-                $taxonomyMock->name,
-                $result['skipped']
-            ));
+            ->with('status', $status);
     }
 
     public function mockQuestionsImportSampleExcel(TaxonomyMock $taxonomyMock): StreamedResponse

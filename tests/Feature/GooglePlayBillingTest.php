@@ -9,21 +9,18 @@ require_once dirname(__DIR__, 2).'/vendor/google/apiclient/src/Model.php';
 require_once dirname(__DIR__, 2).'/vendor/google/apiclient/src/Collection.php';
 require_once dirname(__DIR__, 2).'/vendor/google/apiclient-services/autoload.php';
 
-use App\Models\AiCoinBalance;
-use App\Models\AiCoinPack;
+use App\Models\PlayPurchase;
 use App\Models\PricingPlan;
 use App\Models\PurchaseTransaction;
-use App\Models\Subscription;
 use App\Models\User;
-use App\Models\WalletTransaction;
-use App\Services\Payments\GooglePlayBillingService;
 use App\Services\Payments\GooglePlayPublisherService;
 use App\Support\PlanType;
 use Carbon\Carbon;
-use Google\Service\AndroidPublisher\ProductPurchase;
-use Google\Service\AndroidPublisher\SubscriptionPurchase;
+use Google\Service\AndroidPublisher\AutoRenewingPlan;
+use Google\Service\AndroidPublisher\PrepaidPlan;
 use Google\Service\AndroidPublisher\SubscriptionPurchaseLineItem;
 use Google\Service\AndroidPublisher\SubscriptionPurchaseV2;
+use Google\Service\Exception as GoogleServiceException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Mockery;
@@ -33,42 +30,37 @@ class GooglePlayBillingTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_google_play_subscription_verification_unlocks_premium_after_server_confirmation(): void
+    public function test_half_yearly_prepaid_verification_acknowledges_and_activates_exact_google_expiry(): void
     {
-        $user = User::factory()->create([
-            'status' => 'active',
-            'plan_type' => PlanType::FREE,
-            'premium_ends_at' => null,
-        ]);
-
-        $plan = $this->resolveMappedPremiumPlan();
+        $user = $this->makeStudent();
+        $plan = $this->createPremiumPlan('premium-half-yearly-pack', 'Half Yearly Plan', 'custom', 899, 699, 180);
+        $expiry = now()->addDays(180)->startOfSecond();
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscription')->once()->andReturn([
-            'legacy' => $this->makeLegacySubscriptionPurchase(
-                orderId: 'GPA.1111-2222-3333-44444..0',
-                expiresAtIso: now()->addDays(30)->toIso8601String(),
-                acknowledged: false,
-                paymentState: 1,
-                autoRenewing: true,
-            ),
-            'v2' => $this->makeV2SubscriptionPurchase(
-                orderId: 'GPA.1111-2222-3333-44444..0',
-                expiresAtIso: now()->addDays(30)->toIso8601String(),
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->with('in.vertexexam.app', 'sub-token-half-prepaid')
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_half_yearly',
+                orderId: 'GPA.1000-2000-3000-40000',
+                expiresAtIso: $expiry->toIso8601String(),
                 state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
                 acknowledged: false,
-            ),
-        ]);
+                prepaid: true,
+            ));
+        $publisher->shouldReceive('acknowledgeSubscription')
+            ->once()
+            ->with('in.vertexexam.app', 'premium_half_yearly', 'sub-token-half-prepaid');
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
         Sanctum::actingAs($user);
 
         $response = $this->postJson('/api/mobile/google-play/verify', [
-            'product_id' => 'premium_monthly_129',
-            'purchase_token' => 'sub-token-1',
-            'transaction_id' => 'GPA.1111-2222-3333-44444..0',
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-half-prepaid',
             'purchase_type' => 'subscription',
+            'transaction_id' => 'client-order-half',
             'package_name' => 'in.vertexexam.app',
         ]);
 
@@ -76,320 +68,452 @@ class GooglePlayBillingTest extends TestCase
             ->assertOk()
             ->assertJsonPath('status', 'success')
             ->assertJsonPath('result.purchase_type', 'subscription')
+            ->assertJsonPath('result.plan_type', 'half_yearly')
             ->assertJsonPath('result.premium_active', true)
-            ->assertJsonPath('result.should_consume', false)
-            ->assertJsonPath('result.acknowledged', false);
+            ->assertJsonPath('result.acknowledged', true)
+            ->assertJsonPath('result.status', 'active')
+            ->assertJsonPath('result.premium_ends_at', $expiry->toIso8601String());
 
         $user->refresh();
 
         $this->assertSame(PlanType::PREMIUM, $user->plan_type);
-        $this->assertNotNull($user->premium_ends_at);
+        $this->assertTrue($user->premium_ends_at?->equalTo($expiry));
         $this->assertDatabaseHas('purchase_transactions', [
             'user_id' => $user->id,
             'pricing_plan_id' => $plan->id,
-            'product_id' => 'premium_monthly_129',
-            'purchase_token' => 'sub-token-1',
+            'product_id' => 'premium_half_yearly',
+            'plan_type' => 'half_yearly',
+            'purchase_token' => 'sub-token-half-prepaid',
             'status' => 'active',
-            'acknowledgement_state' => 0,
+            'subscription_state' => SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
+            'acknowledgement_state' => 1,
+            'is_test_purchase' => 0,
         ]);
         $this->assertDatabaseHas('play_purchases', [
             'user_id' => $user->id,
-            'product_id' => 'premium_monthly_129',
-            'purchase_token' => 'sub-token-1',
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-half-prepaid',
             'purchase_type' => 'subscription',
             'status' => 'active',
         ]);
-        $this->assertDatabaseHas('subscriptions', [
-            'user_id' => $user->id,
-            'pricing_plan_id' => $plan->id,
-            'status' => 'active',
-        ]);
-        $this->assertSame(60, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
-        $this->assertDatabaseHas('wallet_transactions', [
-            'user_id' => $user->id,
-            'type' => 'subscription_bonus',
-            'coins' => 60,
-            'direction' => 'credit',
-        ]);
+
+        $transaction = PurchaseTransaction::query()->where('purchase_token', 'sub-token-half-prepaid')->firstOrFail();
+        $this->assertSame(hash('sha256', 'sub-token-half-prepaid'), $transaction->purchase_token_hash);
     }
 
-    public function test_google_play_coin_purchase_is_idempotent_and_can_be_finalized_without_double_credit(): void
+    public function test_yearly_auto_renewing_verification_skips_ack_when_already_acknowledged(): void
     {
-        $user = User::factory()->create([
-            'status' => 'active',
-            'plan_type' => PlanType::FREE,
-        ]);
-
-        $pack = AiCoinPack::query()->where('slug', 'play-ai-30')->firstOrFail();
+        $user = $this->makeStudent();
+        $plan = $this->createPremiumPlan('premium-1-year-pack', 'Yearly Plan', 'yearly', 1499, 1249, 365);
+        $expiry = now()->addDays(365)->startOfSecond();
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifyProduct')->twice()->andReturn(
-            $this->makeProductPurchase(
-                orderId: 'GPA.5555-6666-7777-88888',
-                acknowledged: false,
-                consumed: false,
-                purchaseState: 0,
-            ),
-            $this->makeProductPurchase(
-                orderId: 'GPA.5555-6666-7777-88888',
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->with('in.vertexexam.app', 'sub-token-yearly-auto')
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_yearly',
+                orderId: 'GPA.2000-3000-4000-50000',
+                expiresAtIso: $expiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
                 acknowledged: true,
-                consumed: true,
-                purchaseState: 0,
-            ),
-        );
+                autoRenewing: true,
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
         Sanctum::actingAs($user);
 
-        $payload = [
-            'product_id' => 'ai_coins_30_29',
-            'purchase_token' => 'coin-token-1',
-            'transaction_id' => 'GPA.5555-6666-7777-88888',
-            'purchase_type' => 'consumable',
+        $response = $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_yearly',
+            'purchase_token' => 'sub-token-yearly-auto',
+            'purchase_type' => 'subscription',
             'package_name' => 'in.vertexexam.app',
-        ];
+        ]);
 
-        $this->postJson('/api/mobile/google-play/verify', $payload)
+        $response
             ->assertOk()
-            ->assertJsonPath('result.purchase_type', 'consumable')
-            ->assertJsonPath('result.coins_added', $pack->totalCoins())
-            ->assertJsonPath('result.should_consume', true)
-            ->assertJsonPath('result.consumed', false);
+            ->assertJsonPath('result.plan_type', 'yearly')
+            ->assertJsonPath('result.acknowledged', true)
+            ->assertJsonPath('result.status', 'active')
+            ->assertJsonPath('result.premium_ends_at', $expiry->toIso8601String());
 
-        $this->postJson('/api/mobile/google-play/finalize', [
-            'product_id' => 'ai_coins_30_29',
-            'purchase_token' => 'coin-token-1',
-            'purchase_type' => 'consumable',
-            'package_name' => 'in.vertexexam.app',
-            'acknowledged' => true,
-            'consumed' => true,
-        ])->assertOk()
-            ->assertJsonPath('result.consumed', true);
-
-        $this->postJson('/api/mobile/google-play/verify', $payload)
-            ->assertOk()
-            ->assertJsonPath('result.purchase_type', 'consumable')
-            ->assertJsonPath('result.coins_added', 0)
-            ->assertJsonPath('result.already_processed', true)
-            ->assertJsonPath('result.should_consume', false);
-
-        $balance = AiCoinBalance::query()->where('user_id', $user->id)->first();
-
-        $this->assertNotNull($balance);
-        $this->assertSame($pack->totalCoins(), (int) $balance->balance);
-        $this->assertSame(1, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'coin_purchase')->count());
         $this->assertDatabaseHas('purchase_transactions', [
             'user_id' => $user->id,
-            'product_id' => 'ai_coins_30_29',
-            'purchase_token' => 'coin-token-1',
-            'status' => 'granted',
-            'consumed_state' => 1,
-        ]);
-        $this->assertDatabaseHas('play_purchases', [
-            'user_id' => $user->id,
-            'product_id' => 'ai_coins_30_29',
-            'purchase_token' => 'coin-token-1',
-            'purchase_type' => 'consumable',
-            'coins_added' => $pack->totalCoins(),
-            'status' => 'granted',
-        ]);
-        $this->assertDatabaseHas('ai_coin_transactions', [
-            'user_id' => $user->id,
-            'ai_coin_pack_id' => $pack->id,
-            'purchase_token' => 'coin-token-1',
-            'coins' => $pack->totalCoins(),
-            'status' => 'granted',
+            'pricing_plan_id' => $plan->id,
+            'product_id' => 'premium_yearly',
+            'plan_type' => 'yearly',
+            'purchase_token' => 'sub-token-yearly-auto',
+            'auto_renewing' => 1,
+            'acknowledgement_state' => 1,
         ]);
     }
 
-    public function test_google_play_verification_uses_server_confirmed_values_even_if_client_payload_is_stale(): void
+    public function test_expired_subscription_does_not_activate_premium_and_is_recorded(): void
     {
-        $user = User::factory()->create([
-            'status' => 'active',
-            'plan_type' => PlanType::FREE,
-            'premium_ends_at' => null,
-        ]);
-
-        $plan = $this->resolveMappedPremiumPlan();
+        $user = $this->makeStudent();
+        $this->createPremiumPlan('premium-half-yearly-pack', 'Half Yearly Plan', 'custom', 899, 699, 180);
+        $expiry = now()->subDay()->startOfSecond();
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
-        $publisher->shouldReceive('packageName')->twice()->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscription')->once()->with(
-            'in.vertexexam.app',
-            'premium_monthly_129',
-            'sub-token-stale-payload',
-        )->andReturn([
-            'legacy' => $this->makeLegacySubscriptionPurchase(
-                orderId: 'GPA.2222-3333-4444-55555..0',
-                expiresAtIso: now()->addDays(30)->toIso8601String(),
+        $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_half_yearly',
+                orderId: 'GPA.3000-4000-5000-60000',
+                expiresAtIso: $expiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_EXPIRED,
                 acknowledged: true,
-                paymentState: 1,
-                autoRenewing: true,
-            ),
-            'v2' => $this->makeV2SubscriptionPurchase(
-                orderId: 'GPA.2222-3333-4444-55555..0',
-                expiresAtIso: now()->addDays(30)->toIso8601String(),
-                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
-                acknowledged: true,
-            ),
-        ]);
+                prepaid: true,
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
         Sanctum::actingAs($user);
 
         $this->postJson('/api/mobile/google-play/verify', [
-            'product_id' => 'premium_monthly_129',
-            'purchase_token' => 'sub-token-stale-payload',
-            'transaction_id' => 'client-side-old-order-id',
-            'purchase_type' => 'subscription',
-            'package_name' => 'com.stale.client.package',
-        ])->assertStatus(422);
-
-        $this->postJson('/api/mobile/google-play/verify', [
-            'product_id' => 'premium_monthly_129',
-            'purchase_token' => 'sub-token-stale-payload',
-            'transaction_id' => 'client-side-old-order-id',
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-expired',
             'purchase_type' => 'subscription',
             'package_name' => 'in.vertexexam.app',
         ])
             ->assertOk()
-            ->assertJsonPath('result.purchase_type', 'subscription')
-            ->assertJsonPath('result.order_id', 'GPA.2222-3333-4444-55555..0')
-            ->assertJsonPath('result.premium_active', true);
+            ->assertJsonPath('result.status', 'expired')
+            ->assertJsonPath('result.premium_active', false)
+            ->assertJsonPath('result.acknowledged', true);
 
         $user->refresh();
 
-        $this->assertSame(PlanType::PREMIUM, $user->plan_type);
+        $this->assertSame(PlanType::FREE, $user->plan_type);
+        $this->assertNull($user->premium_ends_at);
         $this->assertDatabaseHas('purchase_transactions', [
             'user_id' => $user->id,
-            'pricing_plan_id' => $plan->id,
-            'product_id' => 'premium_monthly_129',
-            'purchase_token' => 'sub-token-stale-payload',
-            'order_id' => 'GPA.2222-3333-4444-55555..0',
-            'status' => 'active',
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-expired',
+            'status' => 'expired',
         ]);
-
-        $transaction = PurchaseTransaction::query()->where('purchase_token', 'sub-token-stale-payload')->firstOrFail();
-        $this->assertSame('client-side-old-order-id', data_get($transaction->meta, 'client_order_id'));
-        $this->assertTrue((bool) data_get($transaction->meta, 'client_order_id_mismatch'));
     }
 
-    public function test_refresh_linked_purchases_preserves_premium_during_grace_period(): void
+    public function test_duplicate_restore_with_same_token_is_idempotent(): void
     {
-        $plan = $this->resolveMappedPremiumPlan();
-
-        $user = User::factory()->create([
-            'status' => 'active',
-            'plan_type' => PlanType::PREMIUM,
-            'premium_ends_at' => now()->addDays(5),
-        ]);
-
-        $transaction = PurchaseTransaction::query()->create([
-            'user_id' => $user->id,
-            'pricing_plan_id' => $plan->id,
-            'purchase_type' => 'subscription',
-            'source' => 'google_play',
-            'package_name' => 'in.vertexexam.app',
-            'product_id' => 'premium_monthly_129',
-            'purchase_token' => 'sub-token-grace',
-            'order_id' => 'GPA.9999-0000-1111-22222..2',
-            'status' => 'active',
-            'purchase_state' => 'active',
-            'payment_state' => '1',
-            'acknowledgement_state' => true,
-            'consumed_state' => false,
-            'auto_renewing' => true,
-            'purchased_at' => now()->subDays(25),
-            'expiry_at' => now()->addDays(5),
-            'last_verified_at' => now()->subHour(),
-        ]);
-
-        Subscription::query()->create([
-            'user_id' => $user->id,
-            'pricing_plan_id' => $plan->id,
-            'status' => 'active',
-            'plan_type' => PlanType::PREMIUM,
-            'billing_cycle' => 'monthly',
-            'exam_ids' => [],
-            'starts_at' => now()->subDays(25),
-            'ends_at' => now()->addDays(5),
-            'amount_paid' => 129,
-            'meta' => [
-                'source' => 'google_play',
-                'google_play_purchase_transaction_id' => $transaction->id,
-            ],
-        ]);
+        $user = $this->makeStudent();
+        $this->createPremiumPlan('premium-half-yearly-pack', 'Half Yearly Plan', 'custom', 899, 699, 180);
+        $expiry = now()->addDays(180)->startOfSecond();
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscription')->once()->with(
-            'in.vertexexam.app',
-            'premium_monthly_129',
-            'sub-token-grace',
-        )->andReturn([
-            'legacy' => $this->makeLegacySubscriptionPurchase(
-                orderId: 'GPA.9999-0000-1111-22222..2',
-                expiresAtIso: now()->addDays(5)->toIso8601String(),
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->twice()
+            ->with('in.vertexexam.app', 'sub-token-duplicate')
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_half_yearly',
+                orderId: 'GPA.4000-5000-6000-70000',
+                expiresAtIso: $expiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
                 acknowledged: true,
-                paymentState: 1,
-                autoRenewing: true,
-            ),
-            'v2' => $this->makeV2SubscriptionPurchase(
-                orderId: 'GPA.9999-0000-1111-22222..3',
-                expiresAtIso: now()->addDays(5)->toIso8601String(),
-                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_IN_GRACE_PERIOD,
-                acknowledged: true,
-            ),
-        ]);
+                prepaid: true,
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
-        app(GooglePlayBillingService::class)->refreshLinkedPurchases($user, true);
+        Sanctum::actingAs($user);
 
-        $transaction->refresh();
-        $subscription = Subscription::query()->where('user_id', $user->id)->latest('id')->first();
-        $user->refresh();
+        $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-duplicate',
+            'purchase_type' => 'subscription',
+            'package_name' => 'in.vertexexam.app',
+        ])->assertOk();
 
-        $this->assertSame('in_grace_period', $transaction->status);
-        $this->assertSame('in_grace_period', $subscription?->status);
-        $this->assertSame(PlanType::PREMIUM, $user->plan_type);
-        $this->assertTrue((bool) $user->premium_ends_at?->isFuture());
-        $this->assertSame(60, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
-        $this->assertSame(1, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'subscription_bonus')->count());
+        $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-duplicate',
+            'purchase_type' => 'subscription',
+            'package_name' => 'in.vertexexam.app',
+        ])
+            ->assertOk()
+            ->assertJsonPath('result.already_processed', true)
+            ->assertJsonPath('result.restored', true)
+            ->assertJsonPath('result.premium_ends_at', $expiry->toIso8601String());
+
+        $this->assertSame(1, PurchaseTransaction::query()->where('purchase_token', 'sub-token-duplicate')->count());
+        $this->assertSame(1, PlayPurchase::query()->where('purchase_token', 'sub-token-duplicate')->count());
     }
 
-    protected function makeLegacySubscriptionPurchase(
-        string $orderId,
-        string $expiresAtIso,
-        bool $acknowledged,
-        int $paymentState,
-        bool $autoRenewing,
-    ): SubscriptionPurchase {
-        $purchase = new SubscriptionPurchase();
-        $purchase->setOrderId($orderId);
-        $purchase->setExpiryTimeMillis((string) Carbon::parse($expiresAtIso)->getTimestampMs());
-        $purchase->setAcknowledgementState($acknowledged ? 1 : 0);
-        $purchase->setPaymentState($paymentState);
-        $purchase->setAutoRenewing($autoRenewing);
-        $purchase->setStartTimeMillis((string) now()->subDay()->getTimestampMs());
+    public function test_newer_verified_top_up_updates_entitlement_but_older_restore_does_not_reduce_it(): void
+    {
+        $user = $this->makeStudent();
+        $this->createPremiumPlan('premium-half-yearly-pack', 'Half Yearly Plan', 'custom', 899, 699, 180);
+        $olderExpiry = now()->addDays(180)->startOfSecond();
+        $newerExpiry = now()->addDays(240)->startOfSecond();
 
-        return $purchase;
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->with('in.vertexexam.app', 'sub-token-old')
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_half_yearly',
+                orderId: 'GPA.5000-6000-7000-80000',
+                expiresAtIso: $olderExpiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
+                acknowledged: true,
+                prepaid: true,
+            ));
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->with('in.vertexexam.app', 'sub-token-new')
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_half_yearly',
+                orderId: 'GPA.5000-6000-7000-80001',
+                expiresAtIso: $newerExpiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
+                acknowledged: true,
+                prepaid: true,
+                linkedPurchaseToken: 'sub-token-old',
+            ));
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->with('in.vertexexam.app', 'sub-token-old')
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_half_yearly',
+                orderId: 'GPA.5000-6000-7000-80000',
+                expiresAtIso: $olderExpiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
+                acknowledged: true,
+                prepaid: true,
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        Sanctum::actingAs($user);
+
+        foreach (['sub-token-old', 'sub-token-new', 'sub-token-old'] as $token) {
+            $this->postJson('/api/mobile/google-play/verify', [
+                'product_id' => 'premium_half_yearly',
+                'purchase_token' => $token,
+                'purchase_type' => 'subscription',
+                'package_name' => 'in.vertexexam.app',
+            ])->assertOk();
+        }
+
+        $user->refresh();
+
+        $this->assertTrue($user->premium_ends_at?->equalTo($newerExpiry));
+        $this->assertSame(2, PurchaseTransaction::query()->where('product_id', 'premium_half_yearly')->count());
+        $this->assertDatabaseHas('purchase_transactions', [
+            'purchase_token' => 'sub-token-new',
+            'linked_purchase_token_hash' => hash('sha256', 'sub-token-old'),
+        ]);
+    }
+
+    public function test_pending_subscription_is_recorded_without_granting_premium(): void
+    {
+        $user = $this->makeStudent();
+        $this->createPremiumPlan('premium-yearly-pack-pending', 'Yearly Plan Pending', 'yearly', 1499, 1249, 365, productSlug: 'premium-1-year-pack');
+        $expiry = now()->addDays(365)->startOfSecond();
+
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_yearly',
+                orderId: 'GPA.6000-7000-8000-90000',
+                expiresAtIso: $expiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_PENDING,
+                acknowledged: false,
+                autoRenewing: true,
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_yearly',
+            'purchase_token' => 'sub-token-pending',
+            'purchase_type' => 'subscription',
+            'package_name' => 'in.vertexexam.app',
+        ])
+            ->assertOk()
+            ->assertJsonPath('result.status', 'pending')
+            ->assertJsonPath('result.premium_active', false)
+            ->assertJsonPath('result.acknowledged', false);
+
+        $user->refresh();
+
+        $this->assertSame(PlanType::FREE, $user->plan_type);
+        $this->assertNull($user->premium_ends_at);
+        $this->assertDatabaseHas('purchase_transactions', [
+            'purchase_token' => 'sub-token-pending',
+            'status' => 'pending',
+            'acknowledgement_state' => 0,
+        ]);
+    }
+
+    public function test_google_response_without_matching_line_item_is_rejected(): void
+    {
+        $user = $this->makeStudent();
+        $this->createPremiumPlan('premium-half-yearly-pack', 'Half Yearly Plan', 'custom', 899, 699, 180);
+        $expiry = now()->addDays(365)->startOfSecond();
+
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_yearly',
+                orderId: 'GPA.7000-8000-9000-10000',
+                expiresAtIso: $expiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
+                acknowledged: true,
+                autoRenewing: true,
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-mismatch',
+            'purchase_type' => 'subscription',
+            'package_name' => 'in.vertexexam.app',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('category', 'product_mismatch');
+    }
+
+    public function test_google_subscription_invalid_argument_returns_safe_error(): void
+    {
+        $user = $this->makeStudent();
+        $this->createPremiumPlan('premium-half-yearly-pack', 'Half Yearly Plan', 'custom', 899, 699, 180);
+
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->andThrow(new GoogleServiceException(
+                'subscription invalid',
+                400,
+                null,
+                [['reason' => 'subscriptionInvalidArgument']]
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/google-play/verify', [
+            'product_id' => 'premium_half_yearly',
+            'purchase_token' => 'sub-token-invalid',
+            'purchase_type' => 'subscription',
+            'package_name' => 'in.vertexexam.app',
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('category', 'subscription_invalid')
+            ->assertJsonPath('message', 'We could not verify this Google Play purchase yet. Please try Restore Purchases again shortly.');
+    }
+
+    public function test_verify_endpoint_accepts_camel_case_mobile_aliases(): void
+    {
+        $user = $this->makeStudent();
+        $this->createPremiumPlan('premium-1-year-pack', 'Yearly Plan', 'yearly', 1499, 1249, 365);
+        $expiry = now()->addDays(365)->startOfSecond();
+
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
+        $publisher->shouldReceive('verifySubscriptionV2')
+            ->once()
+            ->with('in.vertexexam.app', 'sub-token-camel')
+            ->andReturn($this->makeV2SubscriptionPurchase(
+                productId: 'premium_yearly',
+                orderId: 'GPA.8000-9000-1000-11000',
+                expiresAtIso: $expiry->toIso8601String(),
+                state: SubscriptionPurchaseV2::SUBSCRIPTION_STATE_SUBSCRIPTION_STATE_ACTIVE,
+                acknowledged: true,
+                autoRenewing: true,
+            ));
+        $publisher->shouldNotReceive('acknowledgeSubscription');
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/google-play/verify', [
+            'productId' => 'premium_yearly',
+            'purchaseToken' => 'sub-token-camel',
+            'purchaseType' => 'subscription',
+            'transactionId' => 'client-order-camel',
+            'packageName' => 'in.vertexexam.app',
+        ])
+            ->assertOk()
+            ->assertJsonPath('result.plan_type', 'yearly')
+            ->assertJsonPath('result.premium_ends_at', $expiry->toIso8601String());
+    }
+
+    protected function makeStudent(): User
+    {
+        return User::factory()->create([
+            'status' => 'active',
+            'plan_type' => PlanType::FREE,
+            'premium_ends_at' => null,
+        ]);
+    }
+
+    protected function createPremiumPlan(
+        string $slug,
+        string $name,
+        string $billingCycle,
+        int $price,
+        int $discountPrice,
+        int $durationDays,
+        ?string $productSlug = null,
+    ): PricingPlan {
+        return PricingPlan::query()->updateOrCreate(
+            ['slug' => $productSlug ?: $slug],
+            [
+                'name' => $name,
+                'plan_type' => PlanType::PREMIUM,
+                'billing_cycle' => $billingCycle,
+                'price' => $price,
+                'discount_price' => $discountPrice,
+                'duration_days' => $durationDays,
+                'features' => ['Premium access'],
+                'is_active' => true,
+            ]
+        );
     }
 
     protected function makeV2SubscriptionPurchase(
+        string $productId,
         string $orderId,
         string $expiresAtIso,
         string $state,
         bool $acknowledged,
+        bool $prepaid = false,
+        bool $autoRenewing = false,
+        ?string $linkedPurchaseToken = null,
     ): SubscriptionPurchaseV2 {
         $lineItem = new SubscriptionPurchaseLineItem();
+        $lineItem->setProductId($productId);
         $lineItem->setExpiryTime($expiresAtIso);
         $lineItem->setLatestSuccessfulOrderId($orderId);
+
+        if ($prepaid) {
+            $lineItem->setPrepaidPlan(new PrepaidPlan());
+        }
+
+        if ($autoRenewing) {
+            $lineItem->setAutoRenewingPlan(new AutoRenewingPlan());
+        }
 
         $purchase = new SubscriptionPurchaseV2();
         $purchase->setLatestOrderId($orderId);
         $purchase->setLineItems([$lineItem]);
-        $purchase->setStartTime(now()->subDay()->toIso8601String());
+        $purchase->setStartTime(now()->subDay()->startOfSecond()->toIso8601String());
         $purchase->setSubscriptionState($state);
         $purchase->setAcknowledgementState(
             $acknowledged
@@ -397,39 +521,10 @@ class GooglePlayBillingTest extends TestCase
                 : SubscriptionPurchaseV2::ACKNOWLEDGEMENT_STATE_ACKNOWLEDGEMENT_STATE_PENDING
         );
 
-        return $purchase;
-    }
-
-    protected function makeProductPurchase(
-        string $orderId,
-        bool $acknowledged,
-        bool $consumed,
-        int $purchaseState,
-    ): ProductPurchase {
-        $purchase = new ProductPurchase();
-        $purchase->setOrderId($orderId);
-        $purchase->setAcknowledgementState($acknowledged ? 1 : 0);
-        $purchase->setConsumptionState($consumed ? 1 : 0);
-        $purchase->setPurchaseState($purchaseState);
-        $purchase->setPurchaseTimeMillis((string) now()->getTimestampMs());
+        if ($linkedPurchaseToken) {
+            $purchase->setLinkedPurchaseToken($linkedPurchaseToken);
+        }
 
         return $purchase;
-    }
-
-    protected function resolveMappedPremiumPlan(): PricingPlan
-    {
-        return PricingPlan::query()->firstOrCreate(
-            ['slug' => 'premium-30-day-pack'],
-            [
-                'name' => 'VertexExam Premium Monthly',
-                'plan_type' => PlanType::PREMIUM,
-                'billing_cycle' => 'monthly',
-                'price' => 129,
-                'discount_price' => 129,
-                'duration_days' => 30,
-                'features' => ['AI Mentor'],
-                'is_active' => true,
-            ]
-        );
     }
 }

@@ -7,6 +7,8 @@ return [
         'premium_half_yearly' => [
             'type' => 'subscription',
             'pricing_plan_slug' => 'premium-half-yearly-pack',
+            'internal_plan' => 'half_yearly',
+            'display_name' => 'Half Yearly',
             'billing_cycle' => 'custom',
             'duration_days' => 180,
             'bonus_coins' => 0,
@@ -16,6 +18,8 @@ return [
         'premium_yearly' => [
             'type' => 'subscription',
             'pricing_plan_slug' => 'premium-1-year-pack',
+            'internal_plan' => 'yearly',
+            'display_name' => 'Yearly',
             'billing_cycle' => 'yearly',
             'duration_days' => 365,
             'bonus_coins' => 0,
@@ -25,6 +29,8 @@ return [
         'premium_monthly_129' => [
             'type' => 'subscription',
             'pricing_plan_slug' => 'premium-30-day-pack',
+            'internal_plan' => 'monthly',
+            'display_name' => 'Monthly',
             'billing_cycle' => 'monthly',
             'duration_days' => 30,
             'bonus_coins' => 0,

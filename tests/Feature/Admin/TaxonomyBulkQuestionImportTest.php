@@ -133,6 +133,64 @@ class TaxonomyBulkQuestionImportTest extends TestCase
         ]);
     }
 
+    public function test_commit_still_succeeds_when_search_sync_is_unavailable(): void
+    {
+        config()->set('scout.driver', 'meilisearch');
+        config()->set('scout.queue', false);
+        config()->set('scout.meilisearch.host', 'http://127.0.0.1:65500');
+
+        $admin = $this->admin();
+
+        $payload = json_encode([
+            [
+                'question_uid' => 'ENG-SAFE-001',
+                'exam' => 'SSC CGL',
+                'subject' => 'English',
+                'master_topic' => 'Grammar',
+                'category_topic' => 'Parts of Speech',
+                'question_text_en' => 'Choose the noun in the sentence.',
+                'question_text_hi' => '',
+                'option_a_en' => 'Run',
+                'option_b_en' => 'School',
+                'option_c_en' => 'Quickly',
+                'option_d_en' => 'Blue',
+                'option_a_hi' => '',
+                'option_b_hi' => '',
+                'option_c_hi' => '',
+                'option_d_hi' => '',
+                'correct_option' => 'B',
+                'explanation_en' => 'School is a noun.',
+                'explanation_hi' => '',
+                'difficulty' => 'easy',
+                'source' => 'Unit Test',
+                'tag' => 'eng',
+                'is_active' => true,
+            ],
+        ], JSON_THROW_ON_ERROR);
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
+                'json_payload' => $payload,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $response = $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.commit'));
+
+        $response
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('admin.taxonomy.questions.bulk.index'))
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, 'search index sync is unavailable right now'));
+
+        $this->assertDatabaseHas('taxonomy_questions', [
+            'question_uid' => 'ENG-SAFE-001',
+            'language' => 'english',
+        ]);
+    }
+
     public function test_preview_enforces_subject_language_rules(): void
     {
         $admin = $this->admin();
@@ -295,8 +353,8 @@ class TaxonomyBulkQuestionImportTest extends TestCase
     {
         $admin = $this->admin();
         $csv = implode("\n", [
-            'question_uid,exam,exam_slug,subject,subject_slug,master_topic,master_topic_slug,category_topic,category_slug,question_text_en,question_text_hi,option_a_en,option_b_en,option_c_en,option_d_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,correct_option,explanation_en,explanation_hi,difficulty,source,tag,is_active',
-            'ENG-002,"SSC CGL","","English","","Vocabulary","","Synonyms","","Choose the synonym of happy.","","Joyful","Sad","Angry","Tired","","","","","A","Joyful means happy.","","easy","CSV Import","english","true"',
+            'question_uid,exam,exam_slug,subject,subject_slug,master_topic,master_topic_slug,category_topic,category_slug,question_text_en,question_text_hi,option_a_en,option_b_en,option_c_en,option_d_en,option_e_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,option_e_hi,correct_option,explanation_en,explanation_hi,difficulty,source,tag,is_active',
+            'ENG-002,"SSC CGL","","English","","Vocabulary","","Synonyms","","Choose the synonym of happy.","","Joyful","Sad","Angry","Tired","","","","","","","A","Joyful means happy.","","easy","CSV Import","english","true"',
         ]);
 
         $file = UploadedFile::fake()->createWithContent('taxonomy-questions.csv', $csv);
