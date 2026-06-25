@@ -27,7 +27,7 @@ class GooglePlayPublisherService
         return (string) config('google_play.package_name');
     }
 
-    public function verifySubscriptionV2(string $packageName, string $purchaseToken): SubscriptionPurchaseV2
+    public function verifySubscription(string $packageName, string $productId, string $purchaseToken): SubscriptionPurchaseV2
     {
         return $this->publisher()->purchases_subscriptionsv2->get($packageName, $purchaseToken);
     }

@@ -296,7 +296,7 @@ class GooglePlayBillingService
         ]);
 
         try {
-            $v2Purchase = $this->publisherService->verifySubscriptionV2($packageName, $purchaseToken);
+            $v2Purchase = $this->publisherService->verifySubscription($packageName, $canonicalProductId, $purchaseToken);
         } catch (GoogleServiceException $exception) {
             $this->throwSubscriptionVerificationException(
                 $exception,

@@ -38,9 +38,9 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
-            ->with('in.vertexexam.app', 'sub-token-half-prepaid')
+            ->with('in.vertexexam.app', 'premium_half_yearly', 'sub-token-half-prepaid')
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_half_yearly',
                 orderId: 'GPA.1000-2000-3000-40000',
@@ -109,9 +109,9 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
-            ->with('in.vertexexam.app', 'sub-token-yearly-auto')
+            ->with('in.vertexexam.app', 'premium_yearly', 'sub-token-yearly-auto')
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_yearly',
                 orderId: 'GPA.2000-3000-4000-50000',
@@ -158,7 +158,7 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_half_yearly',
@@ -204,9 +204,9 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->twice()
-            ->with('in.vertexexam.app', 'sub-token-duplicate')
+            ->with('in.vertexexam.app', 'premium_half_yearly', 'sub-token-duplicate')
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_half_yearly',
                 orderId: 'GPA.4000-5000-6000-70000',
@@ -251,9 +251,9 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
-            ->with('in.vertexexam.app', 'sub-token-old')
+            ->with('in.vertexexam.app', 'premium_half_yearly', 'sub-token-old')
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_half_yearly',
                 orderId: 'GPA.5000-6000-7000-80000',
@@ -262,9 +262,9 @@ class GooglePlayBillingTest extends TestCase
                 acknowledged: true,
                 prepaid: true,
             ));
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
-            ->with('in.vertexexam.app', 'sub-token-new')
+            ->with('in.vertexexam.app', 'premium_half_yearly', 'sub-token-new')
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_half_yearly',
                 orderId: 'GPA.5000-6000-7000-80001',
@@ -274,9 +274,9 @@ class GooglePlayBillingTest extends TestCase
                 prepaid: true,
                 linkedPurchaseToken: 'sub-token-old',
             ));
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
-            ->with('in.vertexexam.app', 'sub-token-old')
+            ->with('in.vertexexam.app', 'premium_half_yearly', 'sub-token-old')
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_half_yearly',
                 orderId: 'GPA.5000-6000-7000-80000',
@@ -317,7 +317,7 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_yearly',
@@ -362,7 +362,7 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_yearly',
@@ -394,7 +394,7 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
             ->andThrow(new GoogleServiceException(
                 'subscription invalid',
@@ -426,9 +426,9 @@ class GooglePlayBillingTest extends TestCase
 
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('packageName')->andReturn('in.vertexexam.app');
-        $publisher->shouldReceive('verifySubscriptionV2')
+        $publisher->shouldReceive('verifySubscription')
             ->once()
-            ->with('in.vertexexam.app', 'sub-token-camel')
+            ->with('in.vertexexam.app', 'premium_yearly', 'sub-token-camel')
             ->andReturn($this->makeV2SubscriptionPurchase(
                 productId: 'premium_yearly',
                 orderId: 'GPA.8000-9000-1000-11000',
