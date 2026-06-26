@@ -16,6 +16,27 @@ class TaxonomyBulkQuestionImportTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function bulkPreview(string $sessionKey = 'admin.taxonomy.questions.bulk.preview'): ?array
+    {
+        $stored = session($sessionKey);
+
+        if (is_array($stored)) {
+            return $stored;
+        }
+
+        if (! is_string($stored) || trim($stored) === '') {
+            return null;
+        }
+
+        $path = storage_path('app/taxonomy-question-preview-batches/'.$stored.'.json');
+
+        if (! is_file($path)) {
+            return null;
+        }
+
+        return json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+    }
+
     public function test_preview_shows_partial_results_and_commit_imports_only_valid_rows(): void
     {
         $admin = $this->admin();
@@ -106,7 +127,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ->assertSessionHasNoErrors()
             ->assertRedirect(route('admin.taxonomy.questions.bulk.index'));
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
 
         $this->assertSame(3, data_get($preview, 'summary.total'));
         $this->assertSame(1, data_get($preview, 'summary.ready'));
@@ -254,7 +275,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $rows = data_get($preview, 'rows', []);
 
         $this->assertSame('error', $rows[0]['status']);
@@ -302,7 +323,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $this->assertSame(1, data_get($preview, 'summary.errors'));
 
         $this
@@ -337,7 +358,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $updatedPreview = session('admin.taxonomy.questions.bulk.preview');
+        $updatedPreview = $this->bulkPreview();
         $this->assertSame(1, data_get($updatedPreview, 'summary.ready'));
         $this->assertSame(0, data_get($updatedPreview, 'summary.errors'));
 
@@ -346,7 +367,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ->delete(route('admin.taxonomy.questions.bulk.preview.destroy', 0))
             ->assertSessionHasNoErrors();
 
-        $this->assertNull(session('admin.taxonomy.questions.bulk.preview'));
+        $this->assertNull($this->bulkPreview());
     }
 
     public function test_csv_preview_and_commit_support_exam_wise_schema(): void
@@ -367,7 +388,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $this->assertSame(1, data_get($preview, 'summary.ready'));
 
         $this
@@ -427,7 +448,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $this->assertSame(1, data_get($preview, 'summary.ready'));
         $this->assertSame(0, data_get($preview, 'summary.duplicates'));
         $this->assertSame('question_uid already exists and will be updated on import.', data_get($preview, 'rows.0.duplicate_reason'));
@@ -495,7 +516,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $this->assertSame(1, data_get($preview, 'summary.ready'));
         $this->assertSame('question_uid already exists and will be updated on import.', data_get($preview, 'rows.0.duplicate_reason'));
 
@@ -586,7 +607,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $this->assertSame(1, data_get($preview, 'summary.ready'));
 
         $this
@@ -684,7 +705,7 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $rows = data_get($preview, 'rows', []);
 
         $this->assertSame('error', $rows[0]['status']);

@@ -18,6 +18,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -125,7 +126,7 @@ class TaxonomyWorkspaceController extends Controller
             'mock' => $taxonomyMock->load('exam', 'creator'),
             'mockQuestions' => $mockQuestions,
             'filters' => $filters,
-            'previewBatch' => $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock)),
+            'previewBatch' => $this->resolveBulkQuestionPreview($request, $taxonomyMock),
             'mockImportDefaults' => $this->mockImportDefaults($taxonomyMock),
         ]);
     }
@@ -654,7 +655,7 @@ class TaxonomyWorkspaceController extends Controller
             'recentQuestions' => $recentQuestions,
             'schemaTemplate' => $this->bulkQuestionSchemaTemplate(),
             'csvTemplateHeader' => $this->bulkQuestionCsvTemplateHeader(),
-            'previewBatch' => $request->session()->get($this->bulkQuestionPreviewSessionKey()),
+            'previewBatch' => $this->resolveBulkQuestionPreview($request),
         ]);
     }
 
@@ -662,7 +663,7 @@ class TaxonomyWorkspaceController extends Controller
     {
         $options = $this->validateBulkQuestionImportRequest($request, null);
         $preview = $this->buildBulkQuestionPreview($request, $service, $options);
-        $request->session()->put($this->bulkQuestionPreviewSessionKey(), $preview);
+        $this->storeBulkQuestionPreview($request, $preview);
 
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
@@ -676,7 +677,7 @@ class TaxonomyWorkspaceController extends Controller
 
     public function bulkQuestionsCommit(Request $request, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey());
+        $preview = $this->resolveBulkQuestionPreview($request);
 
         if (! is_array($preview)) {
             return redirect()
@@ -690,7 +691,7 @@ class TaxonomyWorkspaceController extends Controller
             'created_by' => $request->user()?->id,
         ]);
 
-        $request->session()->forget($this->bulkQuestionPreviewSessionKey());
+        $this->forgetBulkQuestionPreview($request);
 
         $status = sprintf(
             'Imported %d questions. Skipped %d duplicates across %d category buckets.',
@@ -734,7 +735,7 @@ class TaxonomyWorkspaceController extends Controller
 
         $options = $this->validateBulkQuestionImportRequest($request, $taxonomyMock);
         $preview = $this->buildBulkQuestionPreview($request, $service, $options);
-        $request->session()->put($this->bulkQuestionPreviewSessionKey($taxonomyMock), $preview);
+        $this->storeBulkQuestionPreview($request, $preview, $taxonomyMock);
 
         return redirect()
             ->route('admin.taxonomy.mocks.show', $taxonomyMock)
@@ -749,7 +750,7 @@ class TaxonomyWorkspaceController extends Controller
 
     public function mockQuestionsImportCommit(Request $request, TaxonomyMock $taxonomyMock, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+        $preview = $this->resolveBulkQuestionPreview($request, $taxonomyMock);
 
         if (! is_array($preview)) {
             return redirect()
@@ -764,7 +765,7 @@ class TaxonomyWorkspaceController extends Controller
             'append_to_mock_id' => $taxonomyMock->id,
         ]);
 
-        $request->session()->forget($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+        $this->forgetBulkQuestionPreview($request, $taxonomyMock);
 
         $status = sprintf(
             'Imported %d questions into %s. Skipped %d duplicates.',
@@ -791,7 +792,7 @@ class TaxonomyWorkspaceController extends Controller
 
     public function bulkQuestionsPreviewUpdate(Request $request, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey());
+        $preview = $this->resolveBulkQuestionPreview($request);
 
         if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
             return redirect()
@@ -804,7 +805,7 @@ class TaxonomyWorkspaceController extends Controller
         $rawRows = $preview['raw_rows'];
         $rawRows[$rowIndex] = $this->validateBulkQuestionPreviewRow($request);
         $rebuiltPreview = $service->previewRows(array_values($rawRows), $preview['options'] ?? []);
-        $request->session()->put($this->bulkQuestionPreviewSessionKey(), $rebuiltPreview);
+        $this->storeBulkQuestionPreview($request, $rebuiltPreview);
 
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
@@ -813,7 +814,7 @@ class TaxonomyWorkspaceController extends Controller
 
     public function bulkQuestionsPreviewDestroy(Request $request, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey());
+        $preview = $this->resolveBulkQuestionPreview($request);
 
         if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
             return redirect()->route('admin.taxonomy.questions.bulk.index');
@@ -824,7 +825,7 @@ class TaxonomyWorkspaceController extends Controller
         $rawRows = array_values($rawRows);
 
         if ($rawRows === []) {
-            $request->session()->forget($this->bulkQuestionPreviewSessionKey());
+            $this->forgetBulkQuestionPreview($request);
 
             return redirect()
                 ->route('admin.taxonomy.questions.bulk.index')
@@ -832,7 +833,7 @@ class TaxonomyWorkspaceController extends Controller
         }
 
         $rebuiltPreview = $service->previewRows($rawRows, $preview['options'] ?? []);
-        $request->session()->put($this->bulkQuestionPreviewSessionKey(), $rebuiltPreview);
+        $this->storeBulkQuestionPreview($request, $rebuiltPreview);
 
         return redirect()
             ->route('admin.taxonomy.questions.bulk.index')
@@ -841,7 +842,7 @@ class TaxonomyWorkspaceController extends Controller
 
     public function mockQuestionsImportPreviewUpdate(Request $request, TaxonomyMock $taxonomyMock, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+        $preview = $this->resolveBulkQuestionPreview($request, $taxonomyMock);
 
         if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
             return redirect()
@@ -854,7 +855,7 @@ class TaxonomyWorkspaceController extends Controller
         $rawRows = $preview['raw_rows'];
         $rawRows[$rowIndex] = $this->validateBulkQuestionPreviewRow($request);
         $rebuiltPreview = $service->previewRows(array_values($rawRows), $preview['options'] ?? []);
-        $request->session()->put($this->bulkQuestionPreviewSessionKey($taxonomyMock), $rebuiltPreview);
+        $this->storeBulkQuestionPreview($request, $rebuiltPreview, $taxonomyMock);
 
         return redirect()
             ->route('admin.taxonomy.mocks.show', $taxonomyMock)
@@ -863,7 +864,7 @@ class TaxonomyWorkspaceController extends Controller
 
     public function mockQuestionsImportPreviewDestroy(Request $request, TaxonomyMock $taxonomyMock, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        $preview = $request->session()->get($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+        $preview = $this->resolveBulkQuestionPreview($request, $taxonomyMock);
 
         if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
             return redirect()->route('admin.taxonomy.mocks.show', $taxonomyMock);
@@ -874,7 +875,7 @@ class TaxonomyWorkspaceController extends Controller
         $rawRows = array_values($rawRows);
 
         if ($rawRows === []) {
-            $request->session()->forget($this->bulkQuestionPreviewSessionKey($taxonomyMock));
+            $this->forgetBulkQuestionPreview($request, $taxonomyMock);
 
             return redirect()
                 ->route('admin.taxonomy.mocks.show', $taxonomyMock)
@@ -882,7 +883,7 @@ class TaxonomyWorkspaceController extends Controller
         }
 
         $rebuiltPreview = $service->previewRows($rawRows, $preview['options'] ?? []);
-        $request->session()->put($this->bulkQuestionPreviewSessionKey($taxonomyMock), $rebuiltPreview);
+        $this->storeBulkQuestionPreview($request, $rebuiltPreview, $taxonomyMock);
 
         return redirect()
             ->route('admin.taxonomy.mocks.show', $taxonomyMock)
@@ -1593,6 +1594,86 @@ JSON;
             : 'admin.taxonomy.questions.bulk.preview';
     }
 
+    protected function bulkQuestionPreviewStorageDirectory(): string
+    {
+        return storage_path('app/taxonomy-question-preview-batches');
+    }
+
+    protected function bulkQuestionPreviewStoragePath(string $token): string
+    {
+        return $this->bulkQuestionPreviewStorageDirectory().DIRECTORY_SEPARATOR.$token.'.json';
+    }
+
+    protected function resolveBulkQuestionPreview(Request $request, ?TaxonomyMock $taxonomyMock = null): ?array
+    {
+        $sessionKey = $this->bulkQuestionPreviewSessionKey($taxonomyMock);
+        $stored = $request->session()->get($sessionKey);
+
+        if (is_array($stored) && $stored !== []) {
+            $this->storeBulkQuestionPreview($request, $stored, $taxonomyMock);
+
+            return $stored;
+        }
+
+        if (! is_string($stored) || trim($stored) === '') {
+            return null;
+        }
+
+        $path = $this->bulkQuestionPreviewStoragePath($stored);
+
+        if (! File::exists($path)) {
+            $request->session()->forget($sessionKey);
+
+            return null;
+        }
+
+        try {
+            $preview = json_decode((string) File::get($path), true, 512, JSON_THROW_ON_ERROR);
+        } catch (Throwable) {
+            $request->session()->forget($sessionKey);
+
+            return null;
+        }
+
+        return is_array($preview) ? $preview : null;
+    }
+
+    protected function storeBulkQuestionPreview(Request $request, array $preview, ?TaxonomyMock $taxonomyMock = null): void
+    {
+        $sessionKey = $this->bulkQuestionPreviewSessionKey($taxonomyMock);
+        $storedToken = $request->session()->get($sessionKey);
+        $token = is_string($storedToken) && trim($storedToken) !== ''
+            ? $storedToken
+            : Str::uuid()->toString();
+        $directory = $this->bulkQuestionPreviewStorageDirectory();
+        $encodedPreview = json_encode($preview, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+
+        if ($encodedPreview === false) {
+            throw new \RuntimeException('Unable to encode bulk question preview.');
+        }
+
+        File::ensureDirectoryExists($directory);
+        File::put($this->bulkQuestionPreviewStoragePath($token), $encodedPreview);
+
+        $request->session()->put($sessionKey, $token);
+    }
+
+    protected function forgetBulkQuestionPreview(Request $request, ?TaxonomyMock $taxonomyMock = null): void
+    {
+        $sessionKey = $this->bulkQuestionPreviewSessionKey($taxonomyMock);
+        $stored = $request->session()->get($sessionKey);
+
+        if (is_string($stored) && trim($stored) !== '') {
+            $path = $this->bulkQuestionPreviewStoragePath($stored);
+
+            if (File::exists($path)) {
+                File::delete($path);
+            }
+        }
+
+        $request->session()->forget($sessionKey);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -1601,7 +1682,7 @@ JSON;
         $isExistingPyqMockImport = $taxonomyMock !== null;
         $data = $request->validate([
             'json_payload' => ['nullable', 'string', 'required_without:payload_file'],
-            'payload_file' => ['nullable', 'file', 'required_without:json_payload', 'mimes:json,csv,txt,xlsx,xls'],
+            'payload_file' => ['nullable', 'file', 'required_without:json_payload', 'extensions:json,csv,txt,xlsx,xls'],
             'import_mode' => [
                 Rule::requiredIf(! $isExistingPyqMockImport),
                 'nullable',

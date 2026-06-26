@@ -19,6 +19,7 @@ class TaxonomyQuestionViewService
             'id' => $question->id,
             'subject_id' => $subject?->id,
             'topic_id' => $masterTopic?->id,
+            'language' => $question->language,
             'difficulty' => $question->difficulty,
             'question_text' => $this->resolveQuestionText($payload, $preferredLanguage, $question->question_text),
             'question_text_en' => $this->resolveQuestionVariant($payload, 'question_text_en', $question->question_text),

@@ -9536,7 +9536,7 @@ function PracticePlayer({ session, busy, onClose, onAnswer, onComplete, theme = 
 
     return (
         <FullscreenPlayer title="Practice Session" subtitle={`${session.mode} • ${answered}/${session.question_count}`} onClose={onClose}>
-            <QuestionView
+            <BilingualQuestionView
                 item={current}
                 index={index}
                 total={session.question_count}
@@ -9783,7 +9783,7 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
 
     return (
         <FullscreenPlayer title="Mock Attempt" subtitle={`${attempt.mock_test?.title || 'Mock'} • ${index + 1}/${attempt.answers.length}`} onClose={onClose}>
-            <QuestionView
+            <BilingualQuestionView
                 item={current}
                 index={index}
                 total={attempt.answers.length}
@@ -9821,6 +9821,136 @@ function QuestionView({ item, index, total, onAnswer, onSkip, onBookmark, theme 
                             <span>{option.option_text}</span>
                         </button>
                     ))}
+                </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+                <button type="button" onClick={onSkip} className="secondary-cta justify-center">Skip / Review</button>
+                <button type="button" onClick={onBookmark} className="secondary-cta justify-center">Bookmark</button>
+            </div>
+        </div>
+    );
+}
+
+function BilingualQuestionView({ item, index, total, onAnswer, onSkip, onBookmark, theme = 'light' }) {
+    const question = item.question;
+    const aiScrollRef = useRef(null);
+    const aiTypingTimerRef = useRef(null);
+    const [aiThinking, setAiThinking] = useState(false);
+    const [aiTypedText, setAiTypedText] = useState('');
+    const questionLanguage = String(question?.language || '').trim().toLowerCase();
+    const questionHasEnglish = Boolean(String(question?.question_text_en || question?.explanation_en || '').trim());
+    const questionHasHindi = Boolean(String(question?.question_text_hi || question?.explanation_hi || '').trim());
+    const questionIsBilingual = questionLanguage === 'bilingual' || (!questionLanguage && questionHasEnglish && questionHasHindi);
+
+    useEffect(() => () => {
+        if (aiTypingTimerRef.current) {
+            window.clearInterval(aiTypingTimerRef.current);
+            aiTypingTimerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => {
+        if (aiTypingTimerRef.current) {
+            window.clearInterval(aiTypingTimerRef.current);
+            aiTypingTimerRef.current = null;
+        }
+        setAiThinking(false);
+        setAiTypedText('');
+    }, [item?.id]);
+
+    const resolveQuestionAiExplanation = (language = 'auto') => {
+        const englishText = String(question?.explanation_en || question?.explanation || question?.explanation_hi || '').trim();
+        const hindiText = String(question?.explanation_hi || question?.explanation || question?.explanation_en || '').trim();
+
+        if (language === 'en') {
+            return englishText || 'Stored English explanation is not available for this question yet.';
+        }
+
+        if (language === 'hi') {
+            return hindiText || 'इस प्रश्न के लिए stored Hindi explanation अभी उपलब्ध नहीं है।';
+        }
+
+        return String(question?.explanation || '').trim() || englishText || hindiText || 'Stored explanation is not available for this question yet.';
+    };
+
+    const triggerAiExplain = (language = 'auto') => {
+        const explanation = resolveQuestionAiExplanation(language);
+
+        if (aiTypingTimerRef.current) {
+            window.clearInterval(aiTypingTimerRef.current);
+            aiTypingTimerRef.current = null;
+        }
+
+        setAiThinking(true);
+        setAiTypedText('');
+
+        window.setTimeout(() => {
+            setAiThinking(false);
+            let cursor = 0;
+            aiTypingTimerRef.current = window.setInterval(() => {
+                cursor += 2;
+                setAiTypedText(explanation.slice(0, cursor));
+                aiScrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+
+                if (cursor >= explanation.length) {
+                    window.clearInterval(aiTypingTimerRef.current);
+                    aiTypingTimerRef.current = null;
+                }
+            }, 32);
+
+            aiScrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        }, 700);
+    };
+
+    return (
+        <div className="space-y-4">
+            <div
+                className="rounded-full border px-4 py-2 text-xs uppercase tracking-[0.25em]"
+                style={{ borderColor: 'var(--border)', background: 'var(--surface-soft)', color: 'var(--text-soft)' }}
+            >
+                Question {index + 1} of {total}
+            </div>
+            <div
+                className="rounded-3xl border p-5"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
+            >
+                <p className="text-xs uppercase tracking-[0.2em]" style={{ color: 'var(--warning)' }}>{question.subject?.name || 'Subject'} â€¢ {question.topic?.name || 'Topic'}</p>
+                <h3 className="mt-3 text-lg font-semibold leading-8" style={{ color: 'var(--text-strong)' }}>{question.question_text}</h3>
+                <QuestionDiagram diagram={question.diagram} />
+                <div className="mt-5 space-y-3">
+                    {question.options.map((option) => (
+                        <button key={option.id} type="button" onClick={() => onAnswer(option.id)} className="option-card">
+                            <span className="option-key">{option.option_key}</span>
+                            <span>{option.option_text}</span>
+                        </button>
+                    ))}
+                </div>
+                <div ref={aiScrollRef} className="mt-4 space-y-3">
+                    {questionIsBilingual ? (
+                        <div className="grid w-full max-w-sm grid-cols-2 gap-3">
+                            <button type="button" onClick={() => triggerAiExplain('hi')} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
+                                Explain with AI HI
+                            </button>
+                            <button type="button" onClick={() => triggerAiExplain('en')} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
+                                Explain with AI EN
+                            </button>
+                        </div>
+                    ) : (
+                        <button type="button" onClick={() => triggerAiExplain()} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
+                            Explain with AI
+                        </button>
+                    )}
+                    {aiThinking ? (
+                        <div className="inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}>
+                            <Sparkles className="h-4 w-4 animate-pulse" />
+                            AI is Thinking...
+                        </div>
+                    ) : null}
+                    {aiTypedText ? (
+                        <div className="rounded-2xl border p-4 text-sm leading-7" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-main)' }}>
+                            {aiTypedText}
+                        </div>
+                    ) : null}
                 </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -11298,9 +11428,10 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const isLightTheme = theme === 'light';
     const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
     const reviewQuestion = reviewCurrent?.question ?? {};
+    const reviewQuestionLanguage = String(reviewQuestion.language || '').trim().toLowerCase();
     const reviewQuestionHasEnglish = Boolean(String(reviewQuestion.question_text_en || reviewQuestion.explanation_en || '').trim());
     const reviewQuestionHasHindi = Boolean(String(reviewQuestion.question_text_hi || reviewQuestion.explanation_hi || '').trim());
-    const reviewQuestionIsBilingual = reviewQuestionHasEnglish && reviewQuestionHasHindi;
+    const reviewQuestionIsBilingual = reviewQuestionLanguage === 'bilingual' || (!reviewQuestionLanguage && reviewQuestionHasEnglish && reviewQuestionHasHindi);
     const submitLock = attempt?.submit_lock || {};
     const liveElapsedSeconds = Math.max(
         Number(attempt?.elapsed_seconds || 0),

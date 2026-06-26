@@ -670,12 +670,6 @@ const defaultPlatformBranding = {
 };
 
 const APP_PERMISSIONS_STORAGE_KEY_PREFIX = 'vertexexam.app.permissions.v1';
-const APP_PERMISSIONS_MODAL_COPY = {
-  title: 'Enable app permissions',
-  body: 'VertexExam uses notifications for exam alerts and reminders. Camera and gallery permission will be asked only when you first use photo features.',
-  allowLabel: 'Continue',
-  denyLabel: 'Not Now',
-};
 
 function createDefaultAppPermissionsState() {
   return {
@@ -718,7 +712,7 @@ function resolveMediaPermissionStatus(permission) {
 }
 
 function usesAndroidSystemPhotoPicker() {
-  return Platform.OS === 'android' && Number(Platform.Version || 0) >= 33;
+  return false;
 }
 
 function resolveNotificationPermissionStatus(granted, canAskAgain) {
@@ -2563,8 +2557,6 @@ export default function App() {
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
   const [notificationPermissionStatus, setNotificationPermissionStatus] = useState(Platform.OS === 'web' ? 'granted' : 'idle');
   const [appPermissionsState, setAppPermissionsState] = useState(() => createDefaultAppPermissionsState());
-  const [appPermissionsModalVisible, setAppPermissionsModalVisible] = useState(false);
-  const [appPermissionsBusy, setAppPermissionsBusy] = useState(false);
   const [permissionPromptBusy, setPermissionPromptBusy] = useState(false);
   const [permissionPrompt, setPermissionPrompt] = useState(null);
   const viniRealtimeBufferRef = useRef(new Map());
@@ -4188,47 +4180,78 @@ export default function App() {
     }
   }
 
-  async function handleAppPermissionsAllow() {
-    setAppPermissionsBusy(true);
-
-    try {
-      await persistAppPermissionsState({ promptShown: true });
-      await requestNotificationPermission({
-        managedByPermissionPrompt: false,
-        showFailureMessage: false,
-      });
-      await syncAppPermissionStatuses({ promptShown: true });
-    } finally {
-      setAppPermissionsBusy(false);
-      setAppPermissionsModalVisible(false);
-    }
-  }
-
-  async function handleAppPermissionsNotNow() {
-    await persistAppPermissionsState({ promptShown: true });
-    setAppPermissionsModalVisible(false);
-  }
-
   async function openAppPermissionsManager(options = {}) {
     const userId = `${bootstrap?.user?.id || ''}`.trim();
+    const {
+      openSettingsIfBlocked = true,
+      showFailureMessage = true,
+      markPromptShown = true,
+    } = options;
 
     if (!userId) {
       setMessage('Permissions will be available after login.');
       return;
     }
 
-    const storedState = await loadStoredAppPermissionsState(userId);
-    appPermissionsStateRef.current = storedState;
-    setAppPermissionsState(storedState);
-    await syncAppPermissionStatuses({
-      promptShown: storedState.promptShown,
-      skipStorage: false,
-      applyUserSubscription: true,
-    });
-    if (options.forcePromptShown === true) {
-      await persistAppPermissionsState({ promptShown: true });
+    try {
+      const storedState = await loadStoredAppPermissionsState(userId);
+      appPermissionsStateRef.current = storedState;
+      setAppPermissionsState(storedState);
+      const notificationState = await syncNotificationPermissionState({
+        applyUserSubscription: true,
+        persist: true,
+      });
+
+      await syncAppPermissionStatuses({
+        promptShown: storedState.promptShown,
+        skipStorage: false,
+        applyUserSubscription: true,
+      });
+
+      if (!notificationState?.supported) {
+        if (markPromptShown) {
+          await persistAppPermissionsState({ promptShown: true });
+        }
+        return false;
+      }
+
+      if (notificationState.granted) {
+        if (markPromptShown && !storedState.promptShown) {
+          await persistAppPermissionsState({ promptShown: true });
+        }
+        return true;
+      }
+
+      if (notificationState.canAskAgain === false) {
+        if (markPromptShown) {
+          await persistAppPermissionsState({ promptShown: true });
+        }
+
+        if (openSettingsIfBlocked) {
+          await openDeviceSettings();
+        } else if (showFailureMessage) {
+          setMessage('Notifications are blocked in system settings. Open Settings to enable them.');
+        }
+
+        return false;
+      }
+
+      const granted = await requestNotificationPermission({
+        managedByPermissionPrompt: false,
+        showFailureMessage,
+      });
+
+      if (markPromptShown) {
+        await persistAppPermissionsState({ promptShown: true });
+      }
+
+      return granted;
+    } catch (error) {
+      if (showFailureMessage) {
+        setMessage(error?.message || 'Notifications could not be enabled.');
+      }
+      return false;
     }
-    setAppPermissionsModalVisible(true);
   }
 
   useEffect(() => {
@@ -5186,7 +5209,6 @@ export default function App() {
     appPermissionsHydratedUserRef.current = '';
     appPermissionsStateRef.current = createDefaultAppPermissionsState();
     setAppPermissionsState(createDefaultAppPermissionsState());
-    setAppPermissionsModalVisible(false);
     disconnectViniRealtime();
     viniPersistenceReadyRef.current = false;
     setViniMessages([]);
@@ -5961,6 +5983,8 @@ export default function App() {
     bootstrapError,
     screen,
     setScreen,
+    profileExamSwitchTarget,
+    setProfileExamSwitchTarget,
     busy,
     setBusy,
     message,
@@ -6087,13 +6111,8 @@ export default function App() {
     handlePermissionPromptDeny,
     openPermissionPrompt,
     registerNotificationActionHandler,
-    appPermissionsModalVisible,
     appPermissionsState,
-    appPermissionsBusy,
     setAppPermissionsState,
-    setAppPermissionsModalVisible,
-    handleAppPermissionsAllow,
-    handleAppPermissionsNotNow,
     openAppPermissionsManager,
     syncAppPermissionStatuses,
     loadMobileJobsAlertState,
@@ -6170,6 +6189,8 @@ function AppBody({
   setMessage,
   loginAlert,
   setLoginAlert,
+  profileExamSwitchTarget,
+  setProfileExamSwitchTarget,
   practiceSession,
   setPracticeSession,
   practiceSessionVisible,
@@ -6292,13 +6313,8 @@ function AppBody({
   handlePermissionPromptDeny,
   openPermissionPrompt,
   registerNotificationActionHandler,
-  appPermissionsModalVisible,
   appPermissionsState,
-  appPermissionsBusy,
   setAppPermissionsState,
-  setAppPermissionsModalVisible,
-  handleAppPermissionsAllow,
-  handleAppPermissionsNotNow,
   openAppPermissionsManager,
   syncAppPermissionStatuses,
   loadMobileJobsAlertState,
@@ -6406,6 +6422,7 @@ function AppBody({
   const scrollRef = useRef(null);
   const homeBannerRef = useRef(null);
   const practiceStripRef = useRef(null);
+  const practiceScrollRef = useRef(null);
   const practiceStripViewportWidthRef = useRef(0);
   const practiceStripContentWidthRef = useRef(0);
   const practiceAiTypingTimerRef = useRef(null);
@@ -6587,6 +6604,11 @@ function AppBody({
     || practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped)
     || practiceSession?.session_questions?.[0];
   const practiceAiExplainTone = getAiExplainToneNative(palette);
+  const practiceQuestionLanguage = String(currentQuestion?.question?.language || '').trim().toLowerCase();
+  const practiceQuestionHasEnglish = Boolean(String(currentQuestion?.question?.question_text_en || currentQuestion?.question?.explanation_en || '').trim());
+  const practiceQuestionHasHindi = Boolean(String(currentQuestion?.question?.question_text_hi || currentQuestion?.question?.explanation_hi || '').trim());
+  const practiceQuestionIsBilingual = practiceQuestionLanguage === 'bilingual'
+    || (!practiceQuestionLanguage && practiceQuestionHasEnglish && practiceQuestionHasHindi);
   const currentMockQuestion = mockAttempt?.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review) || mockAttempt?.answers?.[0];
   const showSoonMessage = () => setToastMessage('Test attempt will be available soon');
   const isMockSubscreen = mockView !== 'overview';
@@ -6609,6 +6631,46 @@ function AppBody({
   const pausedMockHero = resolvedFullMocks.find((item) => item?.action_type === 'resume_mock')
     || null;
   const latestSubmittedMock = resolvedFullMocks.find((item) => item?.action_type === 'submitted_mock') || null;
+  const triggerPracticeAiExplain = (language = 'auto') => {
+    const englishText = String(currentQuestion?.question?.explanation_en || currentQuestion?.question?.explanation || currentQuestion?.question?.explanation_hi || '').trim();
+    const hindiText = String(currentQuestion?.question?.explanation_hi || currentQuestion?.question?.explanation || currentQuestion?.question?.explanation_en || '').trim();
+    const explanation = language === 'en'
+      ? (englishText || 'AI explanation is not available for this question yet.')
+      : language === 'hi'
+        ? (hindiText || 'इस प्रश्न के लिए AI explanation अभी उपलब्ध नहीं है।')
+        : buildBilingualExplanationText(
+          currentQuestion?.question?.explanation,
+          currentQuestion?.question?.explanation_en,
+          currentQuestion?.question?.explanation_hi,
+          'AI explanation is not available for this question yet.',
+        );
+
+    if (practiceAiTypingTimerRef.current) {
+      clearInterval(practiceAiTypingTimerRef.current);
+      practiceAiTypingTimerRef.current = null;
+    }
+
+    setPracticeAiThinking(true);
+    setPracticeAiTypedText('');
+
+    setTimeout(() => {
+      setPracticeAiThinking(false);
+      let cursor = 0;
+
+      practiceAiTypingTimerRef.current = setInterval(() => {
+        cursor += 2;
+        setPracticeAiTypedText(explanation.slice(0, cursor));
+        practiceScrollRef.current?.scrollToEnd({ animated: true });
+
+        if (cursor >= explanation.length) {
+          clearInterval(practiceAiTypingTimerRef.current);
+          practiceAiTypingTimerRef.current = null;
+        }
+      }, 30);
+
+      practiceScrollRef.current?.scrollToEnd({ animated: true });
+    }, 700);
+  };
   const mockHeroItem = pausedMockHero
     || latestSubmittedMock
     || resolvedFullMocks[0]
@@ -7682,7 +7744,11 @@ function AppBody({
         }
 
         if (!nextState.promptShown) {
-          setAppPermissionsModalVisible(true);
+          await openAppPermissionsManager({
+            openSettingsIfBlocked: false,
+            showFailureMessage: false,
+            markPromptShown: true,
+          });
         }
       })
       .catch(() => {
@@ -9770,7 +9836,7 @@ function AppBody({
             ) : currentQuestion ? (
               <>
                 <View style={{ flex: 1, marginTop: 0, borderRadius: 24, paddingHorizontal: 16, paddingTop: 13, paddingBottom: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong }}>
-                  <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
+                  <ScrollView ref={practiceScrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
                     <View style={{ gap: 0 }}>
                     {getBilingualTextLines(
                       currentQuestion.question.question_text,
@@ -9815,51 +9881,57 @@ function AppBody({
                     </View>
                     {currentQuestion.selected_option_id !== null ? (
                       <>
-                        <Pressable
-                          style={({ pressed }) => [{
-                            alignSelf: 'flex-start',
-                            marginTop: 14,
-                            paddingHorizontal: 14,
-                            paddingVertical: 10,
-                            borderRadius: 999,
-                            backgroundColor: practiceAiExplainTone.backgroundColor,
-                            borderWidth: 1,
-                            borderColor: practiceAiExplainTone.borderColor,
-                          }, getButtonPressState(pressed)]}
-                          onPress={() => {
-                            const explanation = buildBilingualExplanationText(
-                              currentQuestion?.question?.explanation,
-                              currentQuestion?.question?.explanation_en,
-                              currentQuestion?.question?.explanation_hi,
-                              'AI explanation is not available for this question yet.',
-                            );
-
-                            if (practiceAiTypingTimerRef.current) {
-                              clearInterval(practiceAiTypingTimerRef.current);
-                              practiceAiTypingTimerRef.current = null;
-                            }
-
-                            setPracticeAiThinking(true);
-                            setPracticeAiTypedText('');
-
-                            setTimeout(() => {
-                              setPracticeAiThinking(false);
-                              let cursor = 0;
-
-                              practiceAiTypingTimerRef.current = setInterval(() => {
-                                cursor += 2;
-                                setPracticeAiTypedText(explanation.slice(0, cursor));
-
-                                if (cursor >= explanation.length) {
-                                  clearInterval(practiceAiTypingTimerRef.current);
-                                  practiceAiTypingTimerRef.current = null;
-                                }
-                              }, 30);
-                            }, 700);
-                          }}
-                        >
-                          <Text style={{ color: practiceAiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI</Text>
-                        </Pressable>
+                        <View style={{ marginTop: 14, flexDirection: practiceQuestionIsBilingual ? 'row' : 'column', gap: 8, alignSelf: 'flex-start' }}>
+                          {practiceQuestionIsBilingual ? (
+                            <>
+                              <Pressable
+                                style={({ pressed }) => [{
+                                  minWidth: 126,
+                                  alignSelf: 'flex-start',
+                                  paddingHorizontal: 14,
+                                  paddingVertical: 10,
+                                  borderRadius: 999,
+                                  backgroundColor: practiceAiExplainTone.backgroundColor,
+                                  borderWidth: 1,
+                                  borderColor: practiceAiExplainTone.borderColor,
+                                }, getButtonPressState(pressed)]}
+                                onPress={() => triggerPracticeAiExplain('hi')}
+                              >
+                                <Text style={{ color: practiceAiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI HI</Text>
+                              </Pressable>
+                              <Pressable
+                                style={({ pressed }) => [{
+                                  minWidth: 126,
+                                  alignSelf: 'flex-start',
+                                  paddingHorizontal: 14,
+                                  paddingVertical: 10,
+                                  borderRadius: 999,
+                                  backgroundColor: practiceAiExplainTone.backgroundColor,
+                                  borderWidth: 1,
+                                  borderColor: practiceAiExplainTone.borderColor,
+                                }, getButtonPressState(pressed)]}
+                                onPress={() => triggerPracticeAiExplain('en')}
+                              >
+                                <Text style={{ color: practiceAiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI EN</Text>
+                              </Pressable>
+                            </>
+                          ) : (
+                            <Pressable
+                              style={({ pressed }) => [{
+                                alignSelf: 'flex-start',
+                                paddingHorizontal: 14,
+                                paddingVertical: 10,
+                                borderRadius: 999,
+                                backgroundColor: practiceAiExplainTone.backgroundColor,
+                                borderWidth: 1,
+                                borderColor: practiceAiExplainTone.borderColor,
+                              }, getButtonPressState(pressed)]}
+                              onPress={() => triggerPracticeAiExplain('auto')}
+                            >
+                              <Text style={{ color: practiceAiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI</Text>
+                            </Pressable>
+                          )}
+                        </View>
                         {practiceAiThinking ? (
                           <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                             <ActivityIndicator color={palette.accent} size="small" />
@@ -10061,16 +10133,6 @@ function AppBody({
         busy={permissionPromptBusy}
         onAllow={handlePermissionPromptAllow}
         onDeny={handlePermissionPromptDeny}
-      />
-
-      <AppPermissionsModalNative
-        visible={appPermissionsModalVisible}
-        palette={palette}
-        permissionsState={appPermissionsState}
-        busy={appPermissionsBusy}
-        onAllow={handleAppPermissionsAllow}
-        onDeny={handleAppPermissionsNotNow}
-        onOpenSettings={openDeviceSettings}
       />
 
       <NotificationsModalNative
@@ -10500,113 +10562,6 @@ function PermissionPromptModalNative({ visible, palette, prompt, busy = false, o
                 disabled={busy}
               >
                 <Text style={styles.permissionPromptPrimaryText}>{busy ? 'Please wait...' : (prompt?.allowLabel || 'Continue')}</Text>
-              </Pressable>
-            </View>
-          </View>
-        </SafeAreaView>
-      </View>
-    </Modal>
-  );
-}
-
-function AppPermissionsModalNative({
-  visible,
-  palette,
-  permissionsState,
-  busy = false,
-  onAllow,
-  onDeny,
-  onOpenSettings,
-}) {
-  const rows = [
-    ['notifications-outline', 'Notifications', permissionsState?.notification || 'idle'],
-    ['camera-outline', 'Camera', permissionsState?.camera || 'idle'],
-    ['images-outline', 'Gallery / Photos', permissionsState?.gallery || 'idle'],
-  ];
-
-  const formatStatus = (status) => {
-    switch (`${status || ''}`.toLowerCase()) {
-      case 'granted':
-        return 'Granted';
-      case 'promptable':
-        return 'Can enable';
-      case 'idle':
-        return 'Not asked yet';
-      case 'denied':
-        return 'Denied';
-      case 'unsupported':
-      case 'unavailable':
-        return 'Unavailable';
-      default:
-        return 'Not enabled';
-    }
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={busy ? undefined : onDeny}>
-      <View style={styles.permissionPromptOverlay}>
-        <Pressable style={styles.permissionPromptBackdrop} onPress={busy ? undefined : onDeny} />
-        <SafeAreaView style={styles.permissionPromptSafe}>
-          <View style={[styles.appPermissionsCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-            <View style={[styles.appPermissionsIconWrap, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
-              <Ionicons name="shield-checkmark-outline" size={28} color={palette.accent} />
-            </View>
-            <Text style={[styles.permissionPromptTitle, { color: palette.textStrong }]}>{APP_PERMISSIONS_MODAL_COPY.title}</Text>
-            <Text style={[styles.permissionPromptBody, { color: palette.textSoft }]}>{APP_PERMISSIONS_MODAL_COPY.body}</Text>
-
-            <View style={styles.appPermissionsStatusList}>
-              {rows.map(([icon, label, status]) => (
-                <View key={label} style={[styles.appPermissionsStatusRow, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
-                  <View style={styles.appPermissionsStatusMain}>
-                    <View style={[styles.appPermissionsStatusIcon, { backgroundColor: palette.overlay }]}>
-                      <Ionicons name={icon} size={18} color={palette.textStrong} />
-                    </View>
-                    <Text style={[styles.appPermissionsStatusLabel, { color: palette.textStrong }]}>{label}</Text>
-                  </View>
-                  <Text style={[styles.appPermissionsStatusValue, { color: status === 'granted' ? palette.accent : palette.textSoft }]}>
-                    {formatStatus(status)}
-                  </Text>
-                </View>
-              ))}
-            </View>
-
-            <View style={styles.appPermissionsFooterActions}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.permissionPromptSecondaryButton,
-                  { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong, flex: 1 },
-                  getButtonPressState(pressed),
-                ]}
-                onPress={onOpenSettings}
-                disabled={busy}
-              >
-                <Text style={[styles.permissionPromptSecondaryText, { color: palette.textStrong }]}>Open Settings</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.permissionPromptActions}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.permissionPromptSecondaryButton,
-                  { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
-                  getButtonPressState(pressed),
-                ]}
-                onPress={onDeny}
-                disabled={busy}
-              >
-                <Text style={[styles.permissionPromptSecondaryText, { color: palette.textStrong }]}>{APP_PERMISSIONS_MODAL_COPY.denyLabel}</Text>
-              </Pressable>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.permissionPromptPrimaryButton,
-                  { backgroundColor: palette.accent },
-                  busy ? styles.permissionPromptPrimaryButtonDisabled : null,
-                  getButtonPressState(pressed),
-                ]}
-                onPress={onAllow}
-                disabled={busy}
-              >
-                <Text style={styles.permissionPromptPrimaryText}>{busy ? 'Please wait...' : APP_PERMISSIONS_MODAL_COPY.allowLabel}</Text>
               </Pressable>
             </View>
           </View>
@@ -13021,7 +12976,7 @@ function ProfileScreen({
         <ProfileListRowNative icon="create-outline" label="Edit Profile" palette={palette} onPress={() => setSubScreen('edit')} iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
         <ProfileListRowNative icon="key-outline" label="Change Password" palette={palette} onPress={() => setSubScreen('password')} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
         <ProfileListRowNative icon="notifications-outline" label="Job Alerts" palette={palette} onPress={() => setSubScreen('job-alerts')} border iconColor="#F97316" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
-        <ProfileListRowNative icon="shield-checkmark-outline" label="App Permissions" palette={palette} onPress={() => onOpenAppPermissions?.()} border iconColor="#2563EB" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
+        <ProfileListRowNative icon="notifications-outline" label="App Notifications" palette={palette} onPress={() => onOpenAppPermissions?.()} border iconColor="#2563EB" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
       </ProfileSectionNative>
 
       <ProfileSectionNative
@@ -18648,13 +18603,24 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
 
   const reviewCurrent = attempt.answers?.find((item) => item.id === reviewAnswerId) || attempt.answers?.[0] || null;
   const reviewIndex = attempt.answers?.findIndex((item) => item.id === reviewCurrent?.id) ?? 0;
-  const triggerAiExplain = () => {
-    const explanation = buildBilingualExplanationText(
-      reviewCurrent?.question?.explanation,
-      reviewCurrent?.question?.explanation_en,
-      reviewCurrent?.question?.explanation_hi,
-      'Stored explanation is not available for this question yet.',
-    );
+  const reviewQuestionLanguage = String(reviewCurrent?.question?.language || '').trim().toLowerCase();
+  const reviewQuestionHasEnglish = Boolean(String(reviewCurrent?.question?.question_text_en || reviewCurrent?.question?.explanation_en || '').trim());
+  const reviewQuestionHasHindi = Boolean(String(reviewCurrent?.question?.question_text_hi || reviewCurrent?.question?.explanation_hi || '').trim());
+  const reviewQuestionIsBilingual = reviewQuestionLanguage === 'bilingual'
+    || (!reviewQuestionLanguage && reviewQuestionHasEnglish && reviewQuestionHasHindi);
+  const triggerAiExplain = (language = 'auto') => {
+    const englishText = String(reviewCurrent?.question?.explanation_en || reviewCurrent?.question?.explanation || reviewCurrent?.question?.explanation_hi || '').trim();
+    const hindiText = String(reviewCurrent?.question?.explanation_hi || reviewCurrent?.question?.explanation || reviewCurrent?.question?.explanation_en || '').trim();
+    const explanation = language === 'en'
+      ? (englishText || 'Stored English explanation is not available for this question yet.')
+      : language === 'hi'
+        ? (hindiText || 'इस प्रश्न के लिए stored Hindi explanation अभी उपलब्ध नहीं है।')
+        : buildBilingualExplanationText(
+          reviewCurrent?.question?.explanation,
+          reviewCurrent?.question?.explanation_en,
+          reviewCurrent?.question?.explanation_hi,
+          'Stored explanation is not available for this question yet.',
+        );
 
     if (aiTypingTimerRef.current) {
       clearInterval(aiTypingTimerRef.current);
@@ -19128,9 +19094,22 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                       );
                     })}
                   </View>
-                  <Pressable style={({ pressed }) => [{ alignSelf: 'flex-start', marginTop: 14, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: aiExplainTone.backgroundColor, borderWidth: 1, borderColor: aiExplainTone.borderColor }, getButtonPressState(pressed)]} onPress={triggerAiExplain}>
-                    <Text style={{ color: aiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI</Text>
-                  </Pressable>
+                  <View style={{ marginTop: 14, flexDirection: reviewQuestionIsBilingual ? 'row' : 'column', gap: 8, alignSelf: 'flex-start' }}>
+                    {reviewQuestionIsBilingual ? (
+                      <>
+                        <Pressable style={({ pressed }) => [{ minWidth: 126, alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: aiExplainTone.backgroundColor, borderWidth: 1, borderColor: aiExplainTone.borderColor }, getButtonPressState(pressed)]} onPress={() => triggerAiExplain('hi')}>
+                          <Text style={{ color: aiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI HI</Text>
+                        </Pressable>
+                        <Pressable style={({ pressed }) => [{ minWidth: 126, alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: aiExplainTone.backgroundColor, borderWidth: 1, borderColor: aiExplainTone.borderColor }, getButtonPressState(pressed)]} onPress={() => triggerAiExplain('en')}>
+                          <Text style={{ color: aiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI EN</Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Pressable style={({ pressed }) => [{ alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: aiExplainTone.backgroundColor, borderWidth: 1, borderColor: aiExplainTone.borderColor }, getButtonPressState(pressed)]} onPress={() => triggerAiExplain('auto')}>
+                        <Text style={{ color: aiExplainTone.textColor, fontSize: 12, fontWeight: '700' }}>Explain with AI</Text>
+                      </Pressable>
+                    )}
+                  </View>
                   {aiThinking ? (
                     <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <ActivityIndicator color={palette.accent} size="small" />

@@ -16,6 +16,27 @@ class TaxonomyBulkPyqImportTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function bulkPreview(string $sessionKey = 'admin.taxonomy.questions.bulk.preview'): ?array
+    {
+        $stored = session($sessionKey);
+
+        if (is_array($stored)) {
+            return $stored;
+        }
+
+        if (! is_string($stored) || trim($stored) === '') {
+            return null;
+        }
+
+        $path = storage_path('app/taxonomy-question-preview-batches/'.$stored.'.json');
+
+        if (! is_file($path)) {
+            return null;
+        }
+
+        return json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -135,7 +156,7 @@ class TaxonomyBulkPyqImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
         $this->assertSame(2, data_get($preview, 'summary.ready'));
         $this->assertTrue((bool) data_get($preview, 'can_commit'));
 
@@ -213,7 +234,7 @@ class TaxonomyBulkPyqImportTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
 
-        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $preview = $this->bulkPreview();
 
         $this->assertFalse((bool) data_get($preview, 'can_commit'));
         $this->assertNotEmpty(data_get($preview, 'global_errors', []));
