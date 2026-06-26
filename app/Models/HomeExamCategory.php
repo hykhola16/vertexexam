@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
 
@@ -14,8 +15,14 @@ class HomeExamCategory extends Model
         'name',
         'subtitle',
         'state',
+        'taxonomy_exam_id',
         'logo_path',
     ];
+
+    public function exam(): BelongsTo
+    {
+        return $this->belongsTo(TaxonomyExam::class, 'taxonomy_exam_id');
+    }
 
     public function logoUrl(): ?string
     {

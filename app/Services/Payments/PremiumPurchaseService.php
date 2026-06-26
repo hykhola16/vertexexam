@@ -6,6 +6,7 @@ use App\Models\PaymentOrder;
 use App\Models\Subscription;
 use App\Services\ExamCatalogBridgeService;
 use App\Services\ReferralRewardService;
+use App\Services\PlatformSettingsService;
 use App\Services\WhatsApp\WhatsAppManager;
 use App\Support\PlanType;
 use Carbon\Carbon;
@@ -17,6 +18,8 @@ class PremiumPurchaseService
         protected WhatsAppManager $whatsAppManager,
         protected ReferralRewardService $referralRewardService,
         protected ExamCatalogBridgeService $examCatalogBridge,
+        protected PlatformSettingsService $platformSettingsService,
+        protected CoinWalletService $coinWalletService,
     ) {
     }
 
@@ -175,6 +178,7 @@ class PremiumPurchaseService
         ]);
 
         $this->referralRewardService->markPremiumConversion($user->id, $paymentOrder->id);
+        $this->creditMonthlyActivationCoins($user, $plan, $paymentOrder);
     }
 
     protected function resolveExamIds($user, $plan): array
@@ -188,5 +192,27 @@ class PremiumPurchaseService
         }
 
         return $user->selected_exam_id ? [(int) $user->selected_exam_id] : [];
+    }
+
+    protected function creditMonthlyActivationCoins($user, $plan, PaymentOrder $paymentOrder): void
+    {
+        $coins = (int) $this->platformSettingsService->get(
+            'vini.premium_monthly_credits',
+            config('vini.credits.premium_monthly', 50)
+        );
+
+        if ($coins <= 0 || $this->coinWalletService->hasSubscriptionBonus($user)) {
+            return;
+        }
+
+        $this->coinWalletService->creditSubscriptionBonus(
+            $user,
+            $coins,
+            $paymentOrder,
+            sprintf(
+                'Initial monthly AI coins credited for %s premium activation.',
+                $plan->name
+            )
+        );
     }
 }

@@ -10,9 +10,11 @@ require_once dirname(__DIR__, 2).'/vendor/google/apiclient/src/Collection.php';
 require_once dirname(__DIR__, 2).'/vendor/google/apiclient-services/autoload.php';
 
 use App\Models\PlayPurchase;
+use App\Models\AiCoinBalance;
 use App\Models\PricingPlan;
 use App\Models\PurchaseTransaction;
 use App\Models\User;
+use App\Models\WalletTransaction;
 use App\Services\Payments\GooglePlayPublisherService;
 use App\Support\PlanType;
 use Carbon\Carbon;
@@ -96,6 +98,16 @@ class GooglePlayBillingTest extends TestCase
             'purchase_type' => 'subscription',
             'status' => 'active',
         ]);
+        $this->assertDatabaseHas('wallet_transactions', [
+            'user_id' => $user->id,
+            'type' => 'subscription_bonus',
+            'coins' => 50,
+            'direction' => 'credit',
+            'reference_type' => PurchaseTransaction::class,
+            'reference_id' => PurchaseTransaction::query()->where('purchase_token', 'sub-token-half-prepaid')->value('id'),
+        ]);
+        $this->assertSame(50, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
+        $this->assertSame(0, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'vini_monthly_refill')->count());
 
         $transaction = PurchaseTransaction::query()->where('purchase_token', 'sub-token-half-prepaid')->firstOrFail();
         $this->assertSame(hash('sha256', 'sub-token-half-prepaid'), $transaction->purchase_token_hash);

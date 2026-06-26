@@ -381,6 +381,136 @@ class TaxonomyBulkQuestionImportTest extends TestCase
         ]);
     }
 
+    public function test_duplicate_question_uid_updates_existing_row_instead_of_skipping_it(): void
+    {
+        $admin = $this->admin();
+        [$scienceCategory, ] = $this->seedQuestionTree();
+
+        TaxonomyQuestion::query()->create([
+            'taxonomy_category_topic_id' => $scienceCategory->id,
+            'question_uid' => 'SCI-UPSERT-001',
+            'question_text' => 'Which organelle is the powerhouse of the cell?',
+            'language' => 'bilingual',
+            'difficulty' => 'easy',
+            'source_name' => 'Original Source',
+            'payload' => [
+                'question_text_en' => 'Which organelle is the powerhouse of the cell?',
+                'question_text_hi' => 'कोशिका का पावरहाउस किसे कहते हैं?',
+                'option_a_en' => 'Nucleus',
+                'option_b_en' => 'Mitochondria',
+                'option_c_en' => 'Ribosome',
+                'option_d_en' => 'Golgi body',
+                'option_a_hi' => 'नाभिक',
+                'option_b_hi' => 'माइटोकॉन्ड्रिया',
+                'option_c_hi' => 'राइबोसोम',
+                'option_d_hi' => 'गोल्जी बॉडी',
+                'correct_option' => 'B',
+                'explanation_en' => 'Original explanation.',
+                'explanation_hi' => 'मूल व्याख्या।',
+                'tag' => 'bio',
+            ],
+            'is_active' => true,
+        ]);
+
+        $csv = implode("\n", [
+            'question_uid,exam,exam_slug,subject,subject_slug,master_topic,master_topic_slug,category_topic,category_slug,question_text_en,question_text_hi,option_a_en,option_b_en,option_c_en,option_d_en,option_e_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,option_e_hi,correct_option,explanation_en,explanation_hi,difficulty,source,tag,is_active',
+            'SCI-UPSERT-001,"SSC CGL",ssc-cgl,"General Science",general-science,Biology,biology,Cell Structure,cell-structure,"Which organelle is the powerhouse of the cell?","कोशिका का पावरहाउस किसे कहते हैं?","Updated Nucleus","Mitochondria","Ribosome","Golgi body","","नाभिक","माइटोकॉन्ड्रिया","राइबोसोम","गोल्जी बॉडी","","B","Updated explanation.","अपडेटेड व्याख्या।","easy","Updated Source","bio","true"',
+        ]);
+
+        $file = UploadedFile::fake()->createWithContent('taxonomy-questions.csv', $csv);
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
+                'payload_file' => $file,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $this->assertSame(1, data_get($preview, 'summary.ready'));
+        $this->assertSame(0, data_get($preview, 'summary.duplicates'));
+        $this->assertSame('question_uid already exists and will be updated on import.', data_get($preview, 'rows.0.duplicate_reason'));
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.commit'))
+            ->assertSessionHasNoErrors();
+
+        $question = TaxonomyQuestion::query()->where('question_uid', 'SCI-UPSERT-001')->firstOrFail();
+
+        $this->assertSame('Updated Nucleus', data_get($question->payload, 'option_a_en'));
+        $this->assertSame('Updated explanation.', data_get($question->payload, 'explanation_en'));
+        $this->assertSame('Updated Source', $question->source_name);
+        $this->assertSame('bilingual', $question->language);
+        $this->assertSame(1, TaxonomyQuestion::query()->where('question_uid', 'SCI-UPSERT-001')->count());
+    }
+
+    public function test_exported_question_workbook_round_trips_back_into_bulk_import(): void
+    {
+        $admin = $this->admin();
+        [$scienceCategory, ] = $this->seedQuestionTree();
+
+        TaxonomyQuestion::query()->create([
+            'taxonomy_category_topic_id' => $scienceCategory->id,
+            'question_uid' => 'SCI-EXPORT-001',
+            'question_text' => 'What is force?',
+            'language' => 'bilingual',
+            'difficulty' => 'easy',
+            'source_name' => 'Physics Book',
+            'payload' => [
+                'question_text_en' => 'What is force?',
+                'question_text_hi' => 'बल क्या है?',
+                'option_a_en' => 'Push or pull',
+                'option_b_en' => 'Energy',
+                'option_c_en' => 'Light',
+                'option_d_en' => 'Sound',
+                'option_a_hi' => 'धक्का या खींचाव',
+                'option_b_hi' => 'ऊर्जा',
+                'option_c_hi' => 'प्रकाश',
+                'option_d_hi' => 'ध्वनि',
+                'correct_option' => 'A',
+                'explanation_en' => 'Force is a push or pull.',
+                'explanation_hi' => 'बल धक्का या खींचाव है।',
+                'tag' => 'physics',
+            ],
+            'is_active' => true,
+        ]);
+
+        $exportResponse = $this
+            ->actingAs($admin)
+            ->get(route('admin.taxonomy.questions.export.excel', [
+                'subject_id' => $scienceCategory->masterTopic->subject->id,
+            ]));
+
+        $exportResponse->assertOk();
+
+        $file = UploadedFile::fake()->createWithContent('taxonomy-questions.xlsx', $exportResponse->streamedContent());
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
+                'payload_file' => $file,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $this->assertSame(1, data_get($preview, 'summary.ready'));
+        $this->assertSame('question_uid already exists and will be updated on import.', data_get($preview, 'rows.0.duplicate_reason'));
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.commit'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('taxonomy_questions', [
+            'question_uid' => 'SCI-EXPORT-001',
+            'language' => 'bilingual',
+        ]);
+        $this->assertSame(1, TaxonomyQuestion::query()->where('question_uid', 'SCI-EXPORT-001')->count());
+    }
+
     public function test_bulk_import_allows_same_category_slug_in_different_exams(): void
     {
         $admin = $this->admin();
@@ -570,5 +700,68 @@ class TaxonomyBulkQuestionImportTest extends TestCase
             'role' => 'admin',
             'status' => 'active',
         ]);
+    }
+
+    /**
+     * @return array{0:TaxonomyCategoryTopic,1:TaxonomyCategoryTopic}
+     */
+    protected function seedQuestionTree(): array
+    {
+        $exam = TaxonomyExam::query()->create([
+            'name' => 'SSC CGL',
+            'slug' => 'ssc-cgl',
+            'is_active' => true,
+        ]);
+
+        $scienceSubject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => 'General Science',
+            'slug' => 'general-science',
+            'is_active' => true,
+        ]);
+
+        $scienceMaster = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $scienceSubject->id,
+            'name' => 'Biology',
+            'slug' => 'biology',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $scienceCategory = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $scienceMaster->id,
+            'name' => 'Cell Structure',
+            'slug' => 'cell-structure',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $englishSubject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => 'English',
+            'slug' => 'english',
+            'is_active' => true,
+        ]);
+
+        $englishMaster = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $englishSubject->id,
+            'name' => 'Vocabulary',
+            'slug' => 'vocabulary',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $englishCategory = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $englishMaster->id,
+            'name' => 'Synonyms',
+            'slug' => 'synonyms',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        return [
+            $scienceCategory->fresh('masterTopic.subject'),
+            $englishCategory->fresh('masterTopic.subject'),
+        ];
     }
 }

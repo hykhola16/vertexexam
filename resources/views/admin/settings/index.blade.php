@@ -1004,6 +1004,7 @@
                         'free' => 'Use this block to control limits for users who have not unlocked any paid plan.',
                         'premium' => 'Use this block to control the full paid experience for premium students.',
                     ][$rule->plan_type] ?? 'Use this block to control access rules for this plan.';
+                    $dailyPracticeTotal = (int) $rule->daily_random_practice_limit + (int) $rule->daily_subject_practice_limit;
                 @endphp
                 <section class="rounded-[24px] border border-white/8 bg-white/5 p-5">
                     <div class="mb-4 flex items-center justify-between">
@@ -1039,6 +1040,11 @@
                                 <input class="admin-input" type="number" name="daily_subject_practice_limit" value="{{ $rule->daily_subject_practice_limit }}">
                                 <small class="mt-2 block text-xs text-slate-400">Question count allowed in subject-wise practice each day.</small>
                             </label>
+                        </div>
+                        <div class="rounded-2xl border border-white/8 bg-white/5 px-4 py-3 text-sm text-slate-200">
+                            <span class="block text-[10px] uppercase tracking-[0.2em] text-slate-400">Total Daily Practice Limit</span>
+                            <strong class="mt-1 block text-base text-white">{{ $dailyPracticeTotal }} Q/Day</strong>
+                            <small class="mt-1 block text-xs text-slate-400">Random + subject practice combined.</small>
                         </div>
                         <div class="grid grid-cols-2 gap-3">
                             <label class="rounded-2xl border border-white/8 bg-white/5 px-4 py-3 text-sm text-slate-200">

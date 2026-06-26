@@ -272,12 +272,14 @@ class StudentDashboardService
             ],
             'ui' => [
                 'home' => [
-                    'banners' => $this->buildHomeBanners($user, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $diagnosticState, $freeModeExperience, $ongoingSession, $notificationFeed, $readiness, $platform),
-                    'exam_categories' => $this->buildExamCategories(
-                        HomeExamCategory::query()
-                            ->orderByRaw("CASE state WHEN 'current' THEN 0 WHEN 'active' THEN 1 ELSE 2 END")
-                            ->orderBy('id')
-                            ->get()
+                'banners' => $this->buildHomeBanners($user, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $diagnosticState, $freeModeExperience, $ongoingSession, $notificationFeed, $readiness, $platform),
+                'exam_categories' => $this->buildExamCategories(
+                    $user,
+                    HomeExamCategory::query()
+                        ->with('exam')
+                        ->orderByRaw("CASE state WHEN 'current' THEN 0 WHEN 'active' THEN 1 ELSE 2 END")
+                        ->orderBy('id')
+                        ->get()
                     ),
                 ],
                 'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $user, $diagnosticState),
@@ -1350,16 +1352,26 @@ class StudentDashboardService
         ];
     }
 
-    protected function buildExamCategories(Collection $categories): array
+    protected function buildExamCategories(User $user, Collection $categories): array
     {
+        $currentExamId = $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id);
+
         return $categories
             ->values()
-            ->map(function (HomeExamCategory $category) {
-                $tone = in_array($category->state, ['current', 'active', 'coming'], true)
-                    ? $category->state
-                    : 'coming';
-                $active = $tone !== 'coming';
-                $isCurrent = $tone === 'current';
+            ->map(function (HomeExamCategory $category) use ($currentExamId) {
+                $linkedExam = $category->exam;
+                $linkedExamId = $linkedExam?->id ? (int) $linkedExam->id : null;
+                $hasLinkedExam = $linkedExamId !== null;
+                $isCurrent = $hasLinkedExam && $currentExamId !== null && $linkedExamId === (int) $currentExamId;
+                $tone = $isCurrent ? 'current' : ($hasLinkedExam ? 'active' : 'coming');
+                $status = $isCurrent
+                    ? 'Active'
+                    : ($hasLinkedExam ? 'Change Now' : 'Coming Soon');
+                $subtitleFallback = $hasLinkedExam
+                    ? ($isCurrent
+                        ? 'Your current preparation track'
+                        : 'Linked exam available in your profile')
+                    : 'Category coming soon';
                 $title = trim((string) $category->name);
                 $subtitle = trim((string) ($category->subtitle ?: ''));
 
@@ -1368,22 +1380,24 @@ class StudentDashboardService
                     'title' => $title !== '' ? $title : 'Exam Category',
                     'subtitle' => $subtitle !== ''
                         ? $subtitle
-                        : ($isCurrent
-                            ? 'Your current preparation track'
-                            : ($active ? 'Practice-ready exam category' : 'Category coming soon')),
+                        : $subtitleFallback,
                     'description' => '',
-                    'status' => match ($tone) {
-                        'current' => 'Current Exam',
-                        'active' => 'Active Exam',
-                        default => 'Coming Soon',
-                    },
+                    'status' => $status,
                     'tone' => $tone,
-                    'active' => $active,
+                    'active' => $hasLinkedExam,
                     'is_current' => $isCurrent,
+                    'exam_id' => $linkedExamId,
+                    'exam_name' => $linkedExam?->name,
+                    'exam_slug' => $linkedExam?->slug,
+                    'cta_label' => $hasLinkedExam && ! $isCurrent ? 'Change Now' : null,
+                    'action_type' => $hasLinkedExam && ! $isCurrent ? 'switch_exam' : 'none',
+                    'payload' => $hasLinkedExam && ! $isCurrent ? [
+                        'selected_exam_id' => $linkedExamId,
+                        'selected_exam_name' => $linkedExam?->name,
+                        'selected_exam_slug' => $linkedExam?->slug,
+                    ] : null,
                     'subject_count' => 0,
                     'question_count' => 0,
-                    'action_type' => 'none',
-                    'payload' => null,
                     'logo_url' => $this->assetUrl($category->logoUrl()),
                     'logo_svg' => $category->logoSvgMarkup(),
                 ];

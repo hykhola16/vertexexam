@@ -319,7 +319,7 @@ class AiQuestionWorkspaceController extends Controller
         ]);
 
         $questions = AiGeneratedQuestion::query()
-            ->with(['subject', 'masterTopic', 'categoryTopic'])
+            ->with(['exam', 'subject', 'masterTopic', 'categoryTopic'])
             ->where('ai_question_job_id', $aiQuestionJob->id)
             ->when($filters['subject_id'] ?? null, fn ($query, $subjectId) => $query->where('taxonomy_subject_id', $subjectId))
             ->when($filters['category_job_id'] ?? null, fn ($query, $categoryJobId) => $query->where('ai_question_job_category_id', $categoryJobId))
@@ -331,63 +331,72 @@ class AiQuestionWorkspaceController extends Controller
             ->get();
 
         $rows = $questions->map(function (AiGeneratedQuestion $question) use ($aiQuestionJob) {
+            $exam = $question->exam;
+            $subject = $question->subject;
+            $masterTopic = $question->masterTopic;
+            $categoryTopic = $question->categoryTopic;
+
             return [
-                'job_name' => $aiQuestionJob->job_name,
-                'exam' => $aiQuestionJob->exam?->name,
-                'subject' => $question->subject?->name,
-                'master_topic' => $question->masterTopic?->name,
-                'category_topic' => $question->categoryTopic?->name,
-                'category_slug' => $question->categoryTopic?->slug,
-                'status' => $question->status,
-                'question_uid' => $question->question_uid,
+                'question_uid' => (string) ($question->question_uid ?? ''),
+                'exam' => (string) ($exam?->name ?? $aiQuestionJob->exam?->name ?? ''),
+                'exam_slug' => (string) ($exam?->slug ?? $aiQuestionJob->exam?->slug ?? ''),
+                'subject' => (string) ($subject?->name ?? ''),
+                'subject_slug' => (string) ($subject?->slug ?? ''),
+                'master_topic' => (string) ($masterTopic?->name ?? ''),
+                'master_topic_slug' => (string) ($masterTopic?->slug ?? ''),
+                'category_topic' => (string) ($categoryTopic?->name ?? ''),
+                'category_slug' => (string) ($categoryTopic?->slug ?? ''),
                 'question_text_en' => $question->question_text_en,
                 'question_text_hi' => $question->question_text_hi,
                 'option_a_en' => $question->option_a_en,
                 'option_b_en' => $question->option_b_en,
                 'option_c_en' => $question->option_c_en,
                 'option_d_en' => $question->option_d_en,
+                'option_e_en' => '',
                 'option_a_hi' => $question->option_a_hi,
                 'option_b_hi' => $question->option_b_hi,
                 'option_c_hi' => $question->option_c_hi,
                 'option_d_hi' => $question->option_d_hi,
+                'option_e_hi' => '',
                 'correct_option' => $question->correct_option,
                 'explanation_en' => $question->explanation_en,
                 'explanation_hi' => $question->explanation_hi,
                 'difficulty' => $question->difficulty,
-                'source_name' => $question->source_name,
+                'source' => $question->source_name,
                 'tag' => $question->tag,
-                'review_notes' => $question->review_notes,
-                'validation_flags' => collect((array) ($question->validation_flags ?? []))->implode(' | '),
+                'is_active' => $question->is_active ? 'true' : 'false',
             ];
         })->values();
 
         $headers = array_keys($rows->first() ?? [
-            'job_name' => '',
+            'question_uid' => '',
             'exam' => '',
+            'exam_slug' => '',
             'subject' => '',
+            'subject_slug' => '',
             'master_topic' => '',
+            'master_topic_slug' => '',
             'category_topic' => '',
             'category_slug' => '',
-            'status' => '',
-            'question_uid' => '',
             'question_text_en' => '',
             'question_text_hi' => '',
             'option_a_en' => '',
             'option_b_en' => '',
             'option_c_en' => '',
             'option_d_en' => '',
+            'option_e_en' => '',
             'option_a_hi' => '',
             'option_b_hi' => '',
             'option_c_hi' => '',
             'option_d_hi' => '',
+            'option_e_hi' => '',
             'correct_option' => '',
             'explanation_en' => '',
             'explanation_hi' => '',
             'difficulty' => '',
-            'source_name' => '',
+            'source' => '',
             'tag' => '',
-            'review_notes' => '',
-            'validation_flags' => '',
+            'is_active' => '',
         ]);
 
         $normalizedFormat = Str::lower($format);

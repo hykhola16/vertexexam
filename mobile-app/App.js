@@ -2448,6 +2448,7 @@ export default function App() {
   const [publicBranding, setPublicBranding] = useState(defaultPlatformBranding);
   const [screen, setScreen] = useState('home');
   const screenRef = useRef('home');
+  const [profileExamSwitchTarget, setProfileExamSwitchTarget] = useState(null);
   const bootstrapRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -6644,14 +6645,25 @@ function AppBody({
   const normalizedExamCategories = resolvedExamCategories.map((category, index) => {
     const paletteItem = examCategoryPalettes[index % examCategoryPalettes.length];
     const tone = category?.tone || (category?.is_current ? 'current' : category?.active ? 'active' : 'coming');
+    const isCurrent = tone === 'current';
+    const isComing = tone === 'coming';
+    const hasLinkedExam = Boolean(category?.exam_id);
 
     return {
       id: category?.id || `exam-category-${index}`,
       title: `${category?.title || 'Exam Category'}`.trim(),
-      subtitle: `${category?.subtitle || ''}`.trim() || (tone === 'coming' ? 'Category coming soon' : 'Practice-ready exam category'),
+      subtitle: `${category?.subtitle || ''}`.trim() || (isComing ? 'Category coming soon' : isCurrent ? 'Your current preparation track' : 'Linked exam available in your profile'),
       description: `${category?.description || ''}`.trim(),
-      status: `${category?.status || (tone === 'coming' ? 'Coming Soon' : tone === 'current' ? 'Current Exam' : 'Active')}`.trim(),
+      status: `${category?.status || (isComing ? 'Coming Soon' : 'Active')}`.trim(),
       tone,
+      active: hasLinkedExam,
+      is_current: isCurrent,
+      exam_id: category?.exam_id ? String(category.exam_id) : '',
+      exam_name: `${category?.exam_name || ''}`.trim(),
+      exam_slug: `${category?.exam_slug || ''}`.trim(),
+      action_type: `${category?.action_type || ''}`.trim(),
+      cta_label: `${category?.cta_label || ''}`.trim(),
+      payload: category?.payload || null,
       logoSvg: `${category?.logo_svg || ''}`.trim(),
       logoUrl: resolveApiAssetUrl(category?.logo_url || ''),
       icon: paletteItem.icon,
@@ -7518,10 +7530,20 @@ function AppBody({
     setMockView('full');
   };
   const handleHomeCategoryPress = (category) => {
+    if (category?.action_type === 'switch_exam' && category?.exam_id) {
+      setProfileExamSwitchTarget({
+        id: String(category.exam_id),
+        label: `${category.exam_name || category.title || 'Target Exam'}`.trim(),
+      });
+      setScreen('profile');
+      return;
+    }
+
     if (category.active && category.action_type !== 'none') {
       openHomeMock();
       return;
     }
+
     setToastMessage('Coming Soon');
   };
   const handleBannerPress = (banner) => {
@@ -8933,8 +8955,9 @@ function AppBody({
                     const accentSoft = Array.isArray(category.accentSoft) ? category.accentSoft : [palette.accentSoft, palette.panel];
 
                     return (
-                      <View
+                      <Pressable
                         key={category.id}
+                        onPress={() => handleHomeCategoryPress(category)}
                         style={[
                           styles.homePremiumExamRailCard,
                           homeSurfaceCardThemeStyle,
@@ -9056,7 +9079,7 @@ function AppBody({
                             </View>
                           </View>
                         </LinearGradient>
-                      </View>
+                      </Pressable>
                     );
                   })}
                 </View>
@@ -9073,8 +9096,9 @@ function AppBody({
                   const accentSoft = Array.isArray(category.accentSoft) ? category.accentSoft : [palette.accentSoft, palette.panel];
 
                   return (
-                    <View
+                    <Pressable
                       key={category.id}
+                      onPress={() => handleHomeCategoryPress(category)}
                       style={[
                         styles.homePremiumExamRailCard,
                         homeSurfaceCardThemeStyle,
@@ -9196,7 +9220,7 @@ function AppBody({
                           </View>
                         </View>
                       </LinearGradient>
-                    </View>
+                    </Pressable>
                   );
                 })}
               </ScrollView>
@@ -9553,6 +9577,8 @@ function AppBody({
           <ProfileScreen
             bootstrap={bootstrap}
             busy={busy}
+            pendingExamSwitch={profileExamSwitchTarget}
+            onClearPendingExamSwitch={() => setProfileExamSwitchTarget(null)}
             onSaveProfile={saveStudentProfile}
             onVerifyProfileUpdate={verifyStudentProfileUpdate}
             onResendProfileUpdateOtp={resendStudentProfileUpdateOtp}
@@ -11826,6 +11852,36 @@ function buildReferralInvitePayloadNative(user = {}, branding = null) {
   };
 }
 
+function normalizeProfilePhoneValue(phone, countryCode = '+91') {
+  const rawPhone = `${phone || ''}`.trim();
+  let digits = rawPhone.replace(/\D+/g, '');
+  const countryDigits = `${countryCode || '+91'}`.replace(/\D+/g, '');
+
+  if (!digits) {
+    return '';
+  }
+
+  if (rawPhone.startsWith('+')) {
+    return digits;
+  }
+
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+
+  if (countryDigits && digits.startsWith(countryDigits) && digits.length > countryDigits.length + 6) {
+    return digits;
+  }
+
+  const localDigits = digits.replace(/^0+/, '');
+
+  if (!localDigits) {
+    return '';
+  }
+
+  return countryDigits ? `${countryDigits}${localDigits}` : localDigits;
+}
+
 function resolveApiAssetUrl(path) {
   const value = `${path || ''}`.trim();
   if (!value) {
@@ -11971,6 +12027,8 @@ function buildNativeImageUploadPayload(asset, fallbackName) {
 function ProfileScreen({
   bootstrap,
   busy,
+  pendingExamSwitch = null,
+  onClearPendingExamSwitch,
   onSaveProfile,
   onVerifyProfileUpdate,
   onResendProfileUpdateOtp,
@@ -12032,7 +12090,9 @@ function ProfileScreen({
   const [accountDeletionRequest, setAccountDeletionRequest] = useState(bootstrap.user.account_deletion_request || null);
   const [profileUpdateVerification, setProfileUpdateVerification] = useState(bootstrap.user.profile_update_verification || null);
   const [profileOtp, setProfileOtp] = useState('');
-  const profilePhoneChanged = `${profileForm.phone || ''}`.trim() !== `${bootstrap.user.phone || ''}`.trim();
+  const committedExamIdRef = useRef(String(bootstrap.catalog.exam_id || bootstrap.user.selected_exam_id || ''));
+  const profilePhoneChanged = normalizeProfilePhoneValue(profileForm.phone, bootstrap.user.phone_country_code)
+    !== normalizeProfilePhoneValue(bootstrap.user.phone, bootstrap.user.phone_country_code);
   const profilePrimaryActionLabel = profileUpdateVerification
     ? 'Submit Changes'
     : (profilePhoneChanged ? 'Send OTP' : 'Submit Changes');
@@ -12107,6 +12167,64 @@ function ProfileScreen({
     backgroundColor: palette.panelSoft,
     borderColor: palette.borderStrong,
   };
+
+  useEffect(() => {
+    const nextCommittedExamId = String(bootstrap.catalog.exam_id || bootstrap.user.selected_exam_id || '');
+    if (nextCommittedExamId) {
+      committedExamIdRef.current = nextCommittedExamId;
+    }
+  }, [bootstrap.catalog.exam_id, bootstrap.user.selected_exam_id]);
+
+  const requestExamChange = (nextExamId) => {
+    const normalizedExamId = String(nextExamId || '').trim();
+    if (!normalizedExamId) {
+      return;
+    }
+
+    const matchedExam = examOptions.find((exam) => String(exam.value) === normalizedExamId);
+    if (!matchedExam) {
+      onToast('Selected exam is not available right now.');
+      return;
+    }
+
+    if (String(committedExamIdRef.current || '') === normalizedExamId) {
+      setProfileForm((current) => ({ ...current, selected_exam_id: normalizedExamId }));
+      return;
+    }
+
+    setProfileForm((current) => ({ ...current, selected_exam_id: normalizedExamId }));
+    Alert.alert(
+      'Change exam?',
+      `Are you sure you want to change your target exam to ${matchedExam.label}?`,
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+          onPress: () => setProfileForm((current) => ({
+            ...current,
+            selected_exam_id: String(committedExamIdRef.current || ''),
+          })),
+        },
+        {
+          text: 'Accept',
+          onPress: () => {
+            submitProfile({ selected_exam_id: normalizedExamId });
+          },
+        },
+      ],
+      { cancelable: true }
+    );
+  };
+
+  useEffect(() => {
+    if (!pendingExamSwitch?.id) {
+      return;
+    }
+
+    setSubScreen('edit');
+    requestExamChange(pendingExamSwitch.id);
+    onClearPendingExamSwitch?.();
+  }, [onClearPendingExamSwitch, pendingExamSwitch?.id]);
 
   const openExternalUrl = async (url, fallbackMessage) => {
     if (!url) {
@@ -12372,13 +12490,14 @@ function ProfileScreen({
     ]);
   };
 
-  const submitProfile = async () => {
+  const submitProfile = async (overrides = {}) => {
+    const selectedExamId = overrides.selected_exam_id ?? profileForm.selected_exam_id;
     const body = new FormData();
     body.append('name', profileForm.name);
     body.append('phone', profileForm.phone);
     body.append('state', profileForm.state);
     body.append('district', profileForm.district);
-    body.append('selected_exam_id', profileForm.selected_exam_id);
+    body.append('selected_exam_id', selectedExamId);
     body.append('preferred_language', bootstrap.user.preferred_language || 'english');
     if (bootstrap.user.target_exam_date) {
       body.append('target_exam_date', bootstrap.user.target_exam_date);
@@ -12428,6 +12547,7 @@ function ProfileScreen({
           district: refreshedDistrict,
           selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
         });
+        committedExamIdRef.current = String(refreshedCatalog?.exam_id || refreshedUser?.selected_exam_id || profileForm.selected_exam_id || '');
         setAvatarPreview(resolveApiAssetUrl(refreshedUser?.avatar_url || ''));
       }
 
@@ -12481,6 +12601,7 @@ function ProfileScreen({
           district: refreshedDistrict,
           selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
         });
+        committedExamIdRef.current = String(refreshedCatalog?.exam_id || refreshedUser?.selected_exam_id || profileForm.selected_exam_id || '');
       }
       setProfileUpdateVerification(null);
       setProfileOtp('');
@@ -12600,7 +12721,7 @@ function ProfileScreen({
             <ProfileSelectField
               label="Target Exam"
               value={profileForm.selected_exam_id}
-              onChange={(selected_exam_id) => setProfileForm((current) => ({ ...current, selected_exam_id }))}
+              onChange={requestExamChange}
               options={examOptions.map((item) => item.value)}
               labels={Object.fromEntries(examOptions.map((item) => [item.value, item.label]))}
               palette={palette}
@@ -12632,7 +12753,7 @@ function ProfileScreen({
         <Pressable
           style={({ pressed }) => [styles.profilePrimaryButton, { backgroundColor: palette.accent }, getButtonPressState(pressed)]}
           disabled={busy}
-          onPress={profileUpdateVerification ? submitProfileOtp : submitProfile}
+          onPress={profilePhoneChanged && profileUpdateVerification ? submitProfileOtp : submitProfile}
         >
           <Text style={styles.profilePrimaryButtonText}>{busy ? profilePrimaryActionBusyLabel : profilePrimaryActionLabel}</Text>
         </Pressable>

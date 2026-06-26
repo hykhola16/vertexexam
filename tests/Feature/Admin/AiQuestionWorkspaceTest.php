@@ -220,6 +220,10 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $this->assertIsString($sheetXml);
         $this->assertStringContainsString('What is the capital of Haryana?', $sheetXml);
+        $this->assertStringContainsString('question_uid', $sheetXml);
+        $this->assertStringContainsString('exam_slug', $sheetXml);
+        $this->assertStringContainsString('option_e_en', $sheetXml);
+        $this->assertStringContainsString('is_active', $sheetXml);
     }
 
     public function test_admin_can_run_next_ai_batch_using_gemini_settings(): void

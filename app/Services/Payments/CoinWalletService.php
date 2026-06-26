@@ -81,17 +81,34 @@ class CoinWalletService
 
     public function creditSubscriptionBonus(User $user, int $coins, PaymentOrder $paymentOrder, string $description): void
     {
+        $this->creditSubscriptionBonusForReference(
+            $user,
+            $coins,
+            $description,
+            PaymentOrder::class,
+            $paymentOrder->id
+        );
+    }
+
+    public function creditSubscriptionBonusForReference(
+        User $user,
+        int $coins,
+        string $description,
+        string $referenceType,
+        int $referenceId
+    ): void
+    {
         $coins = max(0, $coins);
 
         if ($coins === 0) {
             return;
         }
 
-        DB::transaction(function () use ($user, $coins, $paymentOrder, $description) {
+        DB::transaction(function () use ($user, $coins, $description, $referenceType, $referenceId) {
             $existingLedger = WalletTransaction::query()
-                ->where('reference_type', PaymentOrder::class)
-                ->where('reference_id', $paymentOrder->id)
                 ->where('type', 'subscription_bonus')
+                ->where('reference_type', $referenceType)
+                ->where('reference_id', $referenceId)
                 ->exists();
 
             if ($existingLedger) {
@@ -103,8 +120,58 @@ class CoinWalletService
                 'type' => 'subscription_bonus',
                 'coins' => $coins,
                 'direction' => 'credit',
-                'reference_type' => PaymentOrder::class,
-                'reference_id' => $paymentOrder->id,
+                'reference_type' => $referenceType,
+                'reference_id' => $referenceId,
+                'description' => $description,
+            ]);
+
+            $this->syncBalanceSnapshot($user);
+        });
+    }
+
+    public function hasSubscriptionBonus(User $user): bool
+    {
+        return WalletTransaction::query()
+            ->where('user_id', $user->id)
+            ->where('type', 'subscription_bonus')
+            ->exists();
+    }
+
+    public function creditMonthlySubscriptionRefill(
+        User $user,
+        int $coins,
+        string $cycleKey,
+        string $description,
+        ?string $referenceType = null,
+        ?int $referenceId = null
+    ): void
+    {
+        $coins = max(0, $coins);
+
+        if ($coins === 0) {
+            return;
+        }
+
+        DB::transaction(function () use ($user, $coins, $cycleKey, $description, $referenceType, $referenceId) {
+            $existingLedger = WalletTransaction::query()
+                ->where('user_id', $user->id)
+                ->where('type', 'vini_monthly_refill')
+                ->when(filled($referenceType), fn ($query) => $query->where('reference_type', $referenceType))
+                ->when(filled($referenceId), fn ($query) => $query->where('reference_id', $referenceId))
+                ->where('description', $description)
+                ->exists();
+
+            if ($existingLedger) {
+                return;
+            }
+
+            WalletTransaction::query()->create([
+                'user_id' => $user->id,
+                'type' => 'vini_monthly_refill',
+                'coins' => $coins,
+                'direction' => 'credit',
+                'reference_type' => $referenceType,
+                'reference_id' => $referenceId,
                 'description' => $description,
             ]);
 

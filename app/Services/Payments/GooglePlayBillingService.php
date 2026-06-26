@@ -15,6 +15,7 @@ use App\Services\PlanService;
 use App\Services\PartnerClawbackService;
 use App\Services\PartnerCommissionService;
 use App\Services\ReferralRewardService;
+use App\Services\PlatformSettingsService;
 use App\Support\PlanType;
 use Carbon\Carbon;
 use Google\Service\Exception as GoogleServiceException;
@@ -45,6 +46,7 @@ class GooglePlayBillingService
         protected PlanService $planService,
         protected PartnerClawbackService $partnerClawbackService,
         protected PartnerCommissionService $partnerCommissionService,
+        protected PlatformSettingsService $platformSettingsService,
     ) {
     }
 
@@ -541,6 +543,7 @@ class GooglePlayBillingService
         $transaction->save();
 
         $this->syncSubscriptionEntitlement($user, $plan, $transaction, $status, $verified['expiry_at'], $shouldGrant);
+        $this->grantInitialActivationCoins($user, $transaction, $status);
         $this->grantSubscriptionBonusCoins($user, $transaction, $productConfig, $status, $verified['order_id'], $verified['expiry_at']);
         $this->syncPlayPurchaseLedger(
             $user,
@@ -1242,6 +1245,37 @@ class GooglePlayBillingService
         $transaction->forceFill(['meta' => $meta])->save();
 
         $this->coinWalletService->syncBalanceSnapshot($user);
+    }
+
+    protected function grantInitialActivationCoins(User $user, PurchaseTransaction $transaction, string $status): void
+    {
+        if (! in_array($status, self::ENTITLEMENT_ACTIVE_STATUSES, true)) {
+            return;
+        }
+
+        if ($this->coinWalletService->hasSubscriptionBonus($user)) {
+            return;
+        }
+
+        $coins = (int) $this->platformSettingsService->get(
+            'vini.premium_monthly_credits',
+            config('vini.credits.premium_monthly', 50)
+        );
+
+        if ($coins <= 0) {
+            return;
+        }
+
+        $this->coinWalletService->creditSubscriptionBonusForReference(
+            $user,
+            $coins,
+            sprintf(
+                'Initial monthly AI coins credited for Google Play premium activation (%s).',
+                $transaction->product_id
+            ),
+            PurchaseTransaction::class,
+            $transaction->id
+        );
     }
 
     protected function productConfig(string $productId): ?array

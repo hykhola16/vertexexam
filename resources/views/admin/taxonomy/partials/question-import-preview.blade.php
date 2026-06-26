@@ -7,7 +7,7 @@
         <div class="bulk-entry-card__head">
             <div class="bulk-entry-card__copy">
                 <p class="bulk-entry-card__title">{{ $previewTitle ?? 'Preview summary' }}</p>
-                <p class="bulk-entry-card__subtitle">{{ $previewSubtitle ?? 'Review exact counts before import. Rows with errors or duplicates stay out of the final import.' }}</p>
+                <p class="bulk-entry-card__subtitle">{{ $previewSubtitle ?? 'Review exact counts before import. Rows with errors stay out; rows with matching question UID update the existing question.' }}</p>
             </div>
 
             <div class="bulk-entry-actions">

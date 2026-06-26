@@ -350,5 +350,5 @@ Schedule::command(ReconcileJobNotificationCampaignsCommand::class)->everyFiveMin
 Schedule::command(AggregateJobNotificationAnalyticsCommand::class)->hourly();
 Schedule::command(EvaluateJobNotificationHealthCommand::class)->everyFiveMinutes();
 Schedule::command(CleanupJobNotificationAnalyticsCommand::class)->weeklyOn(1, '03:15');
-Schedule::command(RefillViniCreditsCommand::class)->monthlyOn(1, '01:00');
+Schedule::command(RefillViniCreditsCommand::class)->dailyAt('01:00');
 Schedule::command(BuildViniWeeklyInsightsCommand::class)->weeklyOn(1, '02:00');

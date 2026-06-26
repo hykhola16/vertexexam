@@ -35,6 +35,7 @@ import {
     Layers3,
     Lock,
     LogOut,
+    Mail,
     MessageSquare,
     Moon,
     MoreHorizontal,
@@ -46,6 +47,7 @@ import {
     Rocket,
     Search,
     Send,
+    ReceiptText,
     ShieldCheck,
     Sparkles,
     Sun,
@@ -474,6 +476,36 @@ function appendClientAssetVersion(url, version = Date.now()) {
 
     const separator = url.includes('?') ? '&' : '?';
     return `${url}${separator}refresh=${version}`;
+}
+
+function normalizeProfilePhoneValue(phone, countryCode = '+91') {
+    const rawPhone = `${phone || ''}`.trim();
+    let digits = rawPhone.replace(/\D+/g, '');
+    const countryDigits = `${countryCode || '+91'}`.replace(/\D+/g, '');
+
+    if (!digits) {
+        return '';
+    }
+
+    if (rawPhone.startsWith('+')) {
+        return digits;
+    }
+
+    if (digits.startsWith('00')) {
+        digits = digits.slice(2);
+    }
+
+    if (countryDigits && digits.startsWith(countryDigits) && digits.length > countryDigits.length + 6) {
+        return digits;
+    }
+
+    const localDigits = digits.replace(/^0+/, '');
+
+    if (!localDigits) {
+        return '';
+    }
+
+    return countryDigits ? `${countryDigits}${localDigits}` : localDigits;
 }
 
 function normalizeNotificationItem(notification = {}) {
@@ -2839,9 +2871,9 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         return {
             ...category,
             tone,
-            subtitle: `${category?.subtitle || ''}`.trim() || (tone === 'coming' ? 'Category coming soon' : 'Practice-ready exam category'),
+            subtitle: `${category?.subtitle || ''}`.trim() || (tone === 'coming' ? 'Category coming soon' : tone === 'current' ? 'Your current preparation track' : 'Linked exam available in your profile'),
             description: `${category?.description || ''}`.trim(),
-            status: `${category?.status || (tone === 'coming' ? 'Coming Soon' : tone === 'current' ? 'Current Exam' : 'Active')}`.trim(),
+            status: `${category?.status || (tone === 'coming' ? 'Coming Soon' : 'Active')}`.trim(),
             logoUrl: resolveStudentPublicUrl(category?.logo_url || ''),
             bgColor: palette.bgColor,
             badgeBg: palette.badgeBg,
@@ -3043,6 +3075,11 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     };
 
     const handleCategoryPress = (category) => {
+        if (category?.action_type === 'switch_exam' && category?.exam_id) {
+            navigate(`/profile?switch_exam_id=${encodeURIComponent(category.exam_id)}`);
+            return;
+        }
+
         if (category?.action_type === 'practice') {
             if (category?.payload && onStartPractice) {
                 onStartPractice(category.payload);
@@ -3293,6 +3330,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                             {visibleExamCategories.map((category) => {
                                 const isActive = category.tone === 'active' || category.tone === 'current';
                                 const isComing = category.tone === 'coming';
+                                const canSwitch = category.action_type === 'switch_exam' && !isComing;
 
                                 return (
                                     <article
@@ -3329,6 +3367,17 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                                 <p className="ve-home-exam-card__description">{category.description}</p>
                                             ) : null}
                                         </div>
+
+                                        {canSwitch ? (
+                                            <button
+                                                type="button"
+                                                className="ve-home-exam-card__action"
+                                                onClick={() => handleCategoryPress(category)}
+                                            >
+                                                {category.cta_label || 'Change Now'}
+                                                <ArrowRight className="h-4 w-4" />
+                                            </button>
+                                        ) : null}
                                         
                                         {isComing && (
                                             <div className="ve-home-exam-card__coming-overlay">
@@ -7838,6 +7887,8 @@ function ProfilePage({
     onOpenNotifications,
     notificationUnreadCount = 0,
 }) {
+    const location = useLocation();
+    const navigate = useNavigate();
     const initialState = profileStateDistricts[bootstrap.user.state] ? bootstrap.user.state : '';
     const initialDistrict = initialState && profileStateDistricts[initialState]?.includes(bootstrap.user.district || '')
         ? bootstrap.user.district
@@ -7872,7 +7923,10 @@ function ProfilePage({
         confirmation: '',
     });
     const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
+    const [examChangeConfirmVisible, setExamChangeConfirmVisible] = useState(false);
+    const [examChangeTarget, setExamChangeTarget] = useState(null);
     const editAvatarInputRef = useRef(null);
+    const committedExamIdRef = useRef(String(bootstrap.catalog.exam_id || bootstrap.user.selected_exam_id || ''));
     const isPremium = bootstrap.user.plan_type === 'premium';
     const examOptions = getProfileExamOptions(bootstrap);
     const districtOptions = useMemo(() => profileStateDistricts[profileForm.state] || [], [profileForm.state]);
@@ -7883,14 +7937,52 @@ function ProfilePage({
     const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const profileName = bootstrap.user?.name || 'Student';
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
-    const selectedExamLabel = bootstrap.user?.selected_exam ? `${bootstrap.user.selected_exam} Aspirant` : '--';
+    const selectedExamOption = examOptions.find((exam) => String(exam.value) === String(profileForm.selected_exam_id));
+    const selectedExamLabel = selectedExamOption
+        ? `${selectedExamOption.label} Aspirant`
+        : (bootstrap.user?.selected_exam ? `${bootstrap.user.selected_exam} Aspirant` : '--');
     const planLabel = formatProfilePlanLabel(bootstrap.user.plan_type);
     const planEndsAt = formatProfileDateLabel(bootstrap.user.premium_ends_at || bootstrap.user.trial_ends_at || null);
     const coinsBalance = toNonNegativeNumber(bootstrap.user?.coins_left ?? bootstrap.user?.coins ?? bootstrap.wallet?.coins_balance ?? bootstrap.referral?.coins ?? null, null);
     const coinsLine = formatCoins(bootstrap.user, bootstrap.wallet);
+
+    useEffect(() => {
+        const nextCommittedExamId = String(bootstrap.catalog.exam_id || bootstrap.user.selected_exam_id || '');
+        if (nextCommittedExamId) {
+            committedExamIdRef.current = nextCommittedExamId;
+        }
+    }, [bootstrap.catalog.exam_id, bootstrap.user.selected_exam_id]);
+
+    useEffect(() => {
+        const params = new URLSearchParams(location.search || '');
+        const switchExamId = params.get('switch_exam_id');
+        if (!switchExamId) {
+            return;
+        }
+
+        const matchedExam = examOptions.find((exam) => String(exam.value) === String(switchExamId));
+        if (!matchedExam) {
+            navigate('/profile', { replace: true });
+            return;
+        }
+
+        if (String(committedExamIdRef.current || '') === String(matchedExam.value || '')) {
+            navigate('/profile', { replace: true });
+            return;
+        }
+
+        setScreen('edit');
+        setProfileForm((current) => ({ ...current, selected_exam_id: String(matchedExam.value) }));
+        setExamChangeTarget(matchedExam);
+        setExamChangeConfirmVisible(true);
+        navigate('/profile', { replace: true });
+    }, [examOptions, location.search, navigate]);
+
     const dailyLimitLabel = getProfileDailyLimitLabel(bootstrap.plan_rule);
     const termsUrl = buildProfileWebsiteUrl('/terms-and-conditions');
     const privacyUrl = buildProfileWebsiteUrl('/privacy-policy');
+    const contactUsUrl = buildProfileWebsiteUrl('/contact-us');
+    const refundCancellationUrl = buildProfileWebsiteUrl('/refund-and-cancellation');
     const supportEmail = `${branding?.support_email || bootstrap?.platform?.branding?.support_email || ''}`.trim();
     const supportWhatsapp = `${branding?.support_whatsapp || bootstrap?.platform?.branding?.support_whatsapp || ''}`.trim();
     const faqUrl = `${branding?.faq_url || bootstrap?.platform?.branding?.faq_url || ''}`.trim();
@@ -7930,7 +8022,20 @@ function ProfilePage({
             return;
         }
 
-        window.open(url, '_blank', 'noopener,noreferrer');
+        try {
+            const parsedUrl = new URL(url, window.location.origin);
+            if (parsedUrl.origin === window.location.origin) {
+                window.location.assign(parsedUrl.toString());
+                return;
+            }
+        } catch {
+            // Fall through to popup/open handling below.
+        }
+
+        const opened = window.open(url, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+            window.location.assign(url);
+        }
     };
 
     const handleManagePlan = () => {
@@ -7940,6 +8045,51 @@ function ProfilePage({
         }
 
         onOpenUpgrade?.('Account upgrades are managed securely on the website.');
+    };
+
+    const requestExamChange = (nextExamId) => {
+        const normalizedExamId = String(nextExamId || '').trim();
+        if (!normalizedExamId) {
+            return;
+        }
+
+        const matchedExam = examOptions.find((exam) => String(exam.value) === normalizedExamId);
+        if (!matchedExam) {
+            setNotice('Selected exam is not available right now.');
+            return;
+        }
+
+        if (String(committedExamIdRef.current || '') === normalizedExamId) {
+            setExamChangeConfirmVisible(false);
+            setExamChangeTarget(null);
+            setProfileForm((current) => ({ ...current, selected_exam_id: normalizedExamId }));
+            return;
+        }
+
+        setProfileForm((current) => ({ ...current, selected_exam_id: normalizedExamId }));
+        setExamChangeTarget(matchedExam);
+        setExamChangeConfirmVisible(true);
+    };
+
+    const cancelExamChange = () => {
+        setProfileForm((current) => ({ ...current, selected_exam_id: String(committedExamIdRef.current || '') }));
+        setExamChangeTarget(null);
+        setExamChangeConfirmVisible(false);
+    };
+
+    const confirmExamChange = async () => {
+        if (!examChangeTarget?.value) {
+            cancelExamChange();
+            return;
+        }
+
+        setExamChangeConfirmVisible(false);
+
+        try {
+            await submitProfile({ selected_exam_id: String(examChangeTarget.value) });
+        } finally {
+            setExamChangeTarget(null);
+        }
     };
 
     const handleContactSupport = () => {
@@ -7963,6 +8113,20 @@ function ProfilePage({
         }
 
         setNotice('Issue reporting is not configured yet.');
+    };
+
+    const handleBillingHelp = () => {
+        if (refundCancellationUrl) {
+            openExternalUrl(refundCancellationUrl, 'Refund and cancellation page is not available right now.');
+            return;
+        }
+
+        if (supportEmail) {
+            openExternalUrl(`mailto:${supportEmail}?subject=${encodeURIComponent('Refund / Cancellation / Billing Help')}`, 'Billing help contact is not configured yet.');
+            return;
+        }
+
+        setNotice('Billing help contact is not configured yet.');
     };
 
     const handleShareReferral = async () => {
@@ -8039,7 +8203,8 @@ function ProfilePage({
         return () => window.clearTimeout(timeout);
     }, [notice]);
 
-    const profilePhoneChanged = `${profileForm.phone || ''}`.trim() !== `${bootstrap.user.phone || ''}`.trim();
+    const profilePhoneChanged = normalizeProfilePhoneValue(profileForm.phone, bootstrap.user.phone_country_code)
+        !== normalizeProfilePhoneValue(bootstrap.user.phone, bootstrap.user.phone_country_code);
     const profilePrimaryActionLabel = profileUpdateVerification
         ? 'Submit Changes'
         : (profilePhoneChanged ? 'Send OTP' : 'Submit Changes');
@@ -8056,13 +8221,14 @@ function ProfilePage({
         setAvatarUploadProgress(null);
     };
 
-    const submitProfile = async () => {
+    const submitProfile = async (overrides = {}) => {
+        const selectedExamId = overrides.selected_exam_id ?? profileForm.selected_exam_id;
         const payload = new FormData();
         payload.append('name', profileForm.name);
         payload.append('phone', profileForm.phone);
         payload.append('state', profileForm.state);
         payload.append('district', profileForm.district);
-        payload.append('selected_exam_id', profileForm.selected_exam_id);
+        payload.append('selected_exam_id', selectedExamId);
         payload.append('preferred_language', bootstrap.user.preferred_language || 'english');
         if (bootstrap.user.target_exam_date) {
             payload.append('target_exam_date', bootstrap.user.target_exam_date);
@@ -8108,6 +8274,7 @@ function ProfilePage({
                     district: refreshedInitialDistrict,
                     selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
                 });
+                committedExamIdRef.current = String(refreshedCatalog?.exam_id || refreshedUser?.selected_exam_id || profileForm.selected_exam_id || '');
                 const latestAvatarUrl = appendClientAssetVersion(refreshedUser?.avatar_url || '', Date.now());
                 if (latestAvatarUrl) {
                     setAvatarPreview(latestAvatarUrl);
@@ -8165,6 +8332,7 @@ function ProfilePage({
                     district: refreshedInitialDistrict,
                     selected_exam_id: String(refreshedCatalog?.exam_id || profileForm.selected_exam_id || ''),
                 });
+                committedExamIdRef.current = String(refreshedCatalog?.exam_id || refreshedUser?.selected_exam_id || profileForm.selected_exam_id || '');
             }
             setAvatarFile(null);
             setProfileUpdateVerification(null);
@@ -8316,7 +8484,7 @@ function ProfilePage({
                     <button
                         type="button"
                         disabled={busy || profileOtpBusy}
-                        onClick={profileUpdateVerification ? submitProfileOtp : submitProfile}
+                        onClick={profilePhoneChanged && profileUpdateVerification ? submitProfileOtp : submitProfile}
                         className="w-full rounded-[14px] px-4 py-3 text-sm font-semibold text-white transition duration-150 active:scale-[0.98]"
                         style={{ background: 'var(--accent)' }}
                     >
@@ -8355,7 +8523,12 @@ function ProfilePage({
                         options={districtOptions.map((district) => ({ value: district, label: district }))}
                         disabled={!profileForm.state}
                     />
-                    <ProfileSelect label="Target Exam" value={profileForm.selected_exam_id} onChange={(value) => setProfileForm((current) => ({ ...current, selected_exam_id: value }))} options={examOptions} />
+                    <ProfileSelect
+                        label="Target Exam"
+                        value={profileForm.selected_exam_id}
+                        onChange={(value) => requestExamChange(value)}
+                        options={examOptions}
+                    />
                     <p className="rounded-[14px] border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900">
                         WhatsApp OTP is required only when you change your mobile number.
                     </p>
@@ -8602,6 +8775,16 @@ function ProfilePage({
 
                         <section className="ve-profile-card">
                             <h3 className="ve-profile-card__title">Support</h3>
+                            {supportEmail ? (
+                                <button type="button" className="ve-profile-row" onClick={() => openExternalUrl(`mailto:${supportEmail}`, 'Support contact is not configured yet.')}>
+                                    <span className="ve-profile-row__icon is-teal"><Mail className="h-[18px] w-[18px]" /></span>
+                                    <span className="ve-profile-row__copy">
+                                        <strong>{supportEmail}</strong>
+                                        <small>Support email address</small>
+                                    </span>
+                                    <ChevronRight className="ve-profile-row__chevron" />
+                                </button>
+                            ) : null}
                             <button type="button" className="ve-profile-row" onClick={handleContactSupport}>
                                 <span className="ve-profile-row__icon is-blue"><MessageSquare className="h-[18px] w-[18px]" /></span>
                                 <span className="ve-profile-row__copy">
@@ -8615,6 +8798,14 @@ function ProfilePage({
                                 <span className="ve-profile-row__copy">
                                     <strong>Report an Issue</strong>
                                     <small>Report bugs or suggest improvements</small>
+                                </span>
+                                <ChevronRight className="ve-profile-row__chevron" />
+                            </button>
+                            <button type="button" className="ve-profile-row is-bordered" onClick={handleBillingHelp}>
+                                <span className="ve-profile-row__icon is-purple"><ReceiptText className="h-[18px] w-[18px]" /></span>
+                                <span className="ve-profile-row__copy">
+                                    <strong>Refund / Cancellation Help</strong>
+                                    <small>Help for billing and refunds</small>
                                 </span>
                                 <ChevronRight className="ve-profile-row__chevron" />
                             </button>
@@ -8651,6 +8842,22 @@ function ProfilePage({
                                 <span className="ve-profile-row__copy">
                                     <strong>Privacy Policy</strong>
                                     <small>Read our privacy policy</small>
+                                </span>
+                                <ChevronRight className="ve-profile-row__chevron" />
+                            </button>
+                            <button type="button" className="ve-profile-row is-bordered" onClick={() => openExternalUrl(contactUsUrl, 'Contact us page is not available.')}>
+                                <span className="ve-profile-row__icon is-blue"><MessageSquare className="h-[18px] w-[18px]" /></span>
+                                <span className="ve-profile-row__copy">
+                                    <strong>Contact Us</strong>
+                                    <small>Open the contact page</small>
+                                </span>
+                                <ChevronRight className="ve-profile-row__chevron" />
+                            </button>
+                            <button type="button" className="ve-profile-row is-bordered" onClick={() => openExternalUrl(refundCancellationUrl, 'Refund and cancellation page is not available.')}>
+                                <span className="ve-profile-row__icon is-orange"><ReceiptText className="h-[18px] w-[18px]" /></span>
+                                <span className="ve-profile-row__copy">
+                                    <strong>Refund / Cancellation Help</strong>
+                                    <small>Read refund and billing help</small>
                                 </span>
                                 <ChevronRight className="ve-profile-row__chevron" />
                             </button>
@@ -8822,6 +9029,26 @@ function ProfilePage({
                                 </div>
                             </>
                         )}
+                    </div>
+                </div>
+            ) : null}
+
+            {examChangeConfirmVisible && examChangeTarget ? (
+                <div className="ve-profile-modal">
+                    <div className="ve-profile-modal__backdrop" onClick={cancelExamChange} />
+                    <div className="ve-profile-modal__panel">
+                        <h3 className="ve-profile-modal__title">Change exam?</h3>
+                        <p className="ve-profile-modal__copy">
+                            Are you sure you want to change your target exam to {examChangeTarget.label}?
+                        </p>
+                        <div className="ve-profile-modal__actions">
+                            <button type="button" className="ve-profile-modal__button is-cancel" onClick={cancelExamChange}>
+                                Cancel
+                            </button>
+                            <button type="button" className="ve-profile-modal__button is-primary" onClick={confirmExamChange}>
+                                Accept
+                            </button>
+                        </div>
                     </div>
                 </div>
             ) : null}
@@ -9058,6 +9285,7 @@ function getProfileDailyLimitLabel(planRule = {}) {
     const mockLimit = toNonNegativeNumber(planRule?.daily_mock_limit, 0);
     const weeklyMockLimit = toNonNegativeNumber(planRule?.weekly_mock_limit, 0);
 
+    if (subjectLimit > 0 && randomLimit > 0) return `${subjectLimit + randomLimit} Q/Day`;
     if (subjectLimit > 0) return `${subjectLimit} Q/Day`;
     if (randomLimit > 0) return `${randomLimit} Q/Day`;
     if (mockLimit > 0) return `${mockLimit} Mock/Day`;

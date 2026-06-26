@@ -11,6 +11,7 @@ use App\Services\ExamCatalogBridgeService;
 use App\Services\PartnerClawbackService;
 use App\Services\PartnerCommissionService;
 use App\Services\ReferralRewardService;
+use App\Services\PlatformSettingsService;
 use App\Support\PlanType;
 use Carbon\Carbon;
 use Illuminate\Support\Arr;
@@ -28,6 +29,7 @@ class UpgradePurchaseService
         protected ExamCatalogBridgeService $examCatalogBridge,
         protected PartnerClawbackService $partnerClawbackService,
         protected PartnerCommissionService $partnerCommissionService,
+        protected PlatformSettingsService $platformSettingsService,
     ) {
     }
 
@@ -278,6 +280,8 @@ class UpgradePurchaseService
 
         $this->referralRewardService->markPremiumConversion($user->id, $paymentOrder->id);
 
+        $this->creditMonthlyActivationCoins($user, $plan, $paymentOrder);
+
         $paymentTransaction = PaymentTransaction::query()
             ->where('payment_order_id', $paymentOrder->id)
             ->first();
@@ -344,5 +348,27 @@ class UpgradePurchaseService
     protected function bonusCoinsForPlan(PricingPlan $plan): int
     {
         return max(0, (int) (self::WEBSITE_PLAN_BONUS_COINS[$plan->slug] ?? 0));
+    }
+
+    protected function creditMonthlyActivationCoins($user, PricingPlan $plan, PaymentOrder $paymentOrder): void
+    {
+        $coins = (int) $this->platformSettingsService->get(
+            'vini.premium_monthly_credits',
+            config('vini.credits.premium_monthly', 50)
+        );
+
+        if ($coins <= 0 || $this->coinWalletService->hasSubscriptionBonus($user)) {
+            return;
+        }
+
+        $this->coinWalletService->creditSubscriptionBonus(
+            $user,
+            $coins,
+            $paymentOrder,
+            sprintf(
+                'Initial monthly AI coins credited for %s premium activation.',
+                $plan->name
+            )
+        );
     }
 }

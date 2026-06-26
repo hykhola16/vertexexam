@@ -13,7 +13,11 @@ use App\Models\Referral;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WalletTransaction;
+use App\Jobs\RefillViniCreditsMonthly;
 use App\Services\Payments\UpgradePurchaseService;
+use App\Services\Payments\CoinWalletService;
+use App\Services\PlatformSettingsService;
+use App\Services\SubscriptionService;
 use App\Support\PlanType;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -83,10 +87,73 @@ class UpgradePurchaseServiceTest extends TestCase
             'type' => 'subscription',
             'status' => 'success',
         ]);
+        $this->assertDatabaseHas('wallet_transactions', [
+            'user_id' => $user->id,
+            'type' => 'subscription_bonus',
+            'coins' => 50,
+            'direction' => 'credit',
+            'reference_type' => PaymentOrder::class,
+            'reference_id' => $order->id,
+        ]);
+        $this->assertSame(50, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
         $this->assertInstanceOf(Subscription::class, Subscription::query()->first());
     }
 
-    public function test_featured_website_monthly_plan_grants_bonus_coins_once(): void
+    public function test_premium_subscription_activation_does_not_grant_monthly_refill_immediately(): void
+    {
+        $user = User::factory()->create([
+            'status' => 'active',
+            'plan_type' => PlanType::FREE,
+        ]);
+
+        $plan = PricingPlan::query()->firstOrCreate([
+            'slug' => 'premium-half-yearly-pack-refill-test',
+        ], [
+            'name' => 'Premium Half Yearly',
+            'slug' => 'premium-half-yearly-pack-refill-test',
+            'plan_type' => 'premium',
+            'billing_cycle' => 'custom',
+            'price' => 699,
+            'discount_price' => 699,
+            'duration_days' => 180,
+            'features' => ['AI Mentor'],
+            'is_active' => true,
+        ]);
+
+        $order = PaymentOrder::query()->create([
+            'user_id' => $user->id,
+            'pricing_plan_id' => $plan->id,
+            'gateway' => 'cashfree',
+            'order_id' => 'TESTSUBMONTHLY123',
+            'purchase_type' => 'subscription',
+            'checkout_context' => 'website',
+            'status' => 'checkout_ready',
+            'currency' => 'INR',
+            'amount' => 699,
+            'expires_at' => now()->addMinutes(30),
+            'meta' => ['purchase_name' => $plan->name],
+        ]);
+
+        $payload = [
+            'data' => [
+                'payment' => [
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 699,
+                    'cf_payment_id' => 'cf_sub_monthly_123',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                ],
+            ],
+        ];
+
+        app(UpgradePurchaseService::class)->syncFromWebhook($order, $payload);
+        app(UpgradePurchaseService::class)->syncFromWebhook($order->fresh(), $payload);
+
+        $this->assertSame(0, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'vini_monthly_refill')->count());
+        $this->assertSame(50, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
+    }
+
+    public function test_featured_website_monthly_plan_does_not_grant_monthly_refill_immediately(): void
     {
         $user = User::factory()->create([
             'status' => 'active',
@@ -136,15 +203,59 @@ class UpgradePurchaseServiceTest extends TestCase
         app(UpgradePurchaseService::class)->syncFromWebhook($order, $payload);
         app(UpgradePurchaseService::class)->syncFromWebhook($order->fresh(), $payload);
 
+        $this->assertSame(0, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'vini_monthly_refill')->count());
+        $this->assertSame(50, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
+    }
+
+    public function test_monthly_refill_job_credits_active_premium_after_thirty_days(): void
+    {
+        $user = User::factory()->create([
+            'status' => 'active',
+            'plan_type' => PlanType::PREMIUM,
+            'premium_ends_at' => now()->addDays(60),
+        ]);
+
+        $plan = PricingPlan::query()->create([
+            'name' => 'Premium Monthly',
+            'slug' => 'premium-monthly-anniversary-test',
+            'plan_type' => 'premium',
+            'billing_cycle' => 'monthly',
+            'price' => 99,
+            'discount_price' => 99,
+            'duration_days' => 30,
+            'features' => ['AI Mentor'],
+            'is_active' => true,
+        ]);
+
+        Subscription::query()->create([
+            'user_id' => $user->id,
+            'pricing_plan_id' => $plan->id,
+            'status' => 'active',
+            'plan_type' => PlanType::PREMIUM,
+            'billing_cycle' => 'monthly',
+            'exam_ids' => [],
+            'starts_at' => now()->subDays(31),
+            'ends_at' => now()->addDays(29),
+            'amount_paid' => 99,
+            'meta' => ['source' => 'cashfree'],
+        ]);
+
+        app(RefillViniCreditsMonthly::class)->handle(
+            app(PlatformSettingsService::class),
+            app(SubscriptionService::class),
+            app(CoinWalletService::class)
+        );
+
         $this->assertDatabaseHas('wallet_transactions', [
             'user_id' => $user->id,
-            'type' => 'subscription_bonus',
-            'reference_type' => PaymentOrder::class,
-            'reference_id' => $order->id,
-            'coins' => 60,
+            'type' => 'vini_monthly_refill',
+            'coins' => 50,
+            'direction' => 'credit',
+            'reference_type' => Subscription::class,
+            'reference_id' => Subscription::query()->where('user_id', $user->id)->value('id'),
         ]);
-        $this->assertSame(1, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'subscription_bonus')->count());
-        $this->assertSame(60, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
+        $this->assertSame(1, WalletTransaction::query()->where('user_id', $user->id)->where('type', 'vini_monthly_refill')->count());
+        $this->assertSame(100, (int) AiCoinBalance::query()->where('user_id', $user->id)->value('balance'));
     }
 
     public function test_successful_coin_payment_credits_wallet_balance(): void

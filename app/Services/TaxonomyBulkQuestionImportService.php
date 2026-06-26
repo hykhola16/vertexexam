@@ -124,10 +124,13 @@ class TaxonomyBulkQuestionImportService
         foreach ($rows as $index => $row) {
             if ($row['errors'] === []) {
                 $normalized = $row['normalized'];
+                $existingQuestionId = filled($normalized['question_uid'] ?? null) && $existingUidMap->has($normalized['question_uid'])
+                    ? (int) $existingUidMap->get($normalized['question_uid'])->id
+                    : null;
 
-                if ($normalized['question_uid'] && $existingUidMap->has($normalized['question_uid'])) {
-                    $rows[$index]['status'] = 'duplicate';
-                    $rows[$index]['duplicate_reason'] = 'question_uid already exists in the taxonomy bank.';
+                if ($existingQuestionId) {
+                    $rows[$index]['duplicate_reason'] = 'question_uid already exists and will be updated on import.';
+                    $rows[$index]['matched_ids']['existing_question_id'] = $existingQuestionId;
                 } else {
                     $batchFingerprint = $this->duplicateFingerprint($row);
 
@@ -143,6 +146,7 @@ class TaxonomyBulkQuestionImportService
 
                 if (
                     $rows[$index]['status'] === 'ready'
+                    && ! $existingQuestionId
                     && $this->matchesExistingQuestion($row, $existingQuestionsByCategory->get($row['matched_ids']['category_id'] ?? 0, collect()))
                 ) {
                     $rows[$index]['status'] = 'duplicate';
@@ -209,50 +213,19 @@ class TaxonomyBulkQuestionImportService
                     $normalized = $row['normalized'];
                     $context = $this->resolveOrCreateTaxonomyContext($normalized, $createdCounts);
                     $category = $context['category'];
+                    $existingQuestion = filled($normalized['question_uid'] ?? null)
+                        ? TaxonomyQuestion::query()->where('question_uid', $normalized['question_uid'])->first()
+                        : null;
 
-                    if ($this->questionExistsAtCommit($normalized, $category)) {
+                    if (! $existingQuestion && $this->questionExistsAtCommit($normalized, $category)) {
                         $skipped++;
 
                         continue;
                     }
 
-                    $question = TaxonomyQuestion::query()->create([
-                        'taxonomy_category_topic_id' => $category->id,
-                        'question_uid' => $normalized['question_uid'],
-                        'question_text' => $this->resolveQuestionText($normalized),
-                        'language' => $this->resolveStoredLanguage($normalized),
-                        'difficulty' => $normalized['difficulty'],
-                        'source_name' => $normalized['source'],
-                        'is_pyq' => $this->isPyqImport($options),
-                        'pyq_year' => null,
-                        'payload' => $this->applyOptionalFifthOptionDefaults([
-                            'question_text_en' => $normalized['question_text_en'],
-                            'question_text_hi' => $normalized['question_text_hi'],
-                            'option_a_en' => $normalized['option_a_en'],
-                            'option_b_en' => $normalized['option_b_en'],
-                            'option_c_en' => $normalized['option_c_en'],
-                            'option_d_en' => $normalized['option_d_en'],
-                            'option_e_en' => $normalized['option_e_en'] ?? null,
-                            'option_a_hi' => $normalized['option_a_hi'],
-                            'option_b_hi' => $normalized['option_b_hi'],
-                            'option_c_hi' => $normalized['option_c_hi'],
-                            'option_d_hi' => $normalized['option_d_hi'],
-                            'option_e_hi' => $normalized['option_e_hi'] ?? null,
-                            'correct_option' => $normalized['correct_option'],
-                            'explanation_en' => $normalized['explanation_en'],
-                            'explanation_hi' => $normalized['explanation_hi'],
-                            'exam' => $context['exam']->name,
-                            'subject' => $context['subject']->name,
-                            'master_topic' => $context['master_topic']->name,
-                            'category_topic' => $context['category']->name,
-                            'category_slug' => $context['category']->slug,
-                            'difficulty' => $normalized['difficulty'],
-                            'source' => $normalized['source'],
-                            'tag' => $normalized['tag'],
-                            'is_active' => $normalized['is_active'],
-                        ], (bool) $context['exam']->supports_optional_fifth_option),
-                        'is_active' => $normalized['is_active'],
-                    ]);
+                    $question = $existingQuestion
+                        ? $this->updateQuestionFromNormalized($existingQuestion, $normalized, $context, $options)
+                        : $this->createQuestionFromNormalized($normalized, $context, $options);
 
                     $questionIds[] = $question->id;
                     $categorySlugs[] = $category->slug;
@@ -920,16 +893,6 @@ class TaxonomyBulkQuestionImportService
      */
     protected function questionExistsAtCommit(array $normalized, TaxonomyCategoryTopic $category): bool
     {
-        if (filled($normalized['question_uid'] ?? null)) {
-            $existsByUid = TaxonomyQuestion::query()
-                ->where('question_uid', $normalized['question_uid'])
-                ->exists();
-
-            if ($existsByUid) {
-                return true;
-            }
-        }
-
         return TaxonomyQuestion::query()
             ->where('taxonomy_category_topic_id', $category->id)
             ->get(['id', 'question_text', 'payload'])
@@ -939,6 +902,72 @@ class TaxonomyBulkQuestionImportService
                 return $this->fingerprintValue($payload['question_text_en'] ?? $question->question_text) === $this->fingerprintValue($normalized['question_text_en'] ?? '')
                     && $this->fingerprintValue($payload['question_text_hi'] ?? '') === $this->fingerprintValue($normalized['question_text_hi'] ?? '');
             });
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     * @param  array{exam:TaxonomyExam,subject:TaxonomySubject,master_topic:TaxonomyMasterTopic,category:TaxonomyCategoryTopic}  $context
+     */
+    protected function createQuestionFromNormalized(array $normalized, array $context, array $options): TaxonomyQuestion
+    {
+        return TaxonomyQuestion::query()->create($this->questionAttributesFromNormalized($normalized, $context, $options));
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     * @param  array{exam:TaxonomyExam,subject:TaxonomySubject,master_topic:TaxonomyMasterTopic,category:TaxonomyCategoryTopic}  $context
+     */
+    protected function updateQuestionFromNormalized(TaxonomyQuestion $question, array $normalized, array $context, array $options): TaxonomyQuestion
+    {
+        $question->fill($this->questionAttributesFromNormalized($normalized, $context, $options))->save();
+
+        return $question->refresh();
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     * @param  array{exam:TaxonomyExam,subject:TaxonomySubject,master_topic:TaxonomyMasterTopic,category:TaxonomyCategoryTopic}  $context
+     * @return array<string, mixed>
+     */
+    protected function questionAttributesFromNormalized(array $normalized, array $context, array $options): array
+    {
+        return [
+            'taxonomy_category_topic_id' => $context['category']->id,
+            'question_uid' => $this->normalizeOptionalString($normalized['question_uid'] ?? null),
+            'question_text' => $this->resolveQuestionText($normalized),
+            'language' => $this->resolveStoredLanguage($normalized),
+            'difficulty' => $normalized['difficulty'],
+            'source_name' => $normalized['source'],
+            'is_pyq' => $this->isPyqImport($options),
+            'pyq_year' => null,
+            'payload' => $this->applyOptionalFifthOptionDefaults([
+                'question_text_en' => $normalized['question_text_en'],
+                'question_text_hi' => $normalized['question_text_hi'],
+                'option_a_en' => $normalized['option_a_en'],
+                'option_b_en' => $normalized['option_b_en'],
+                'option_c_en' => $normalized['option_c_en'],
+                'option_d_en' => $normalized['option_d_en'],
+                'option_e_en' => $normalized['option_e_en'] ?? null,
+                'option_a_hi' => $normalized['option_a_hi'],
+                'option_b_hi' => $normalized['option_b_hi'],
+                'option_c_hi' => $normalized['option_c_hi'],
+                'option_d_hi' => $normalized['option_d_hi'],
+                'option_e_hi' => $normalized['option_e_hi'] ?? null,
+                'correct_option' => $normalized['correct_option'],
+                'explanation_en' => $normalized['explanation_en'],
+                'explanation_hi' => $normalized['explanation_hi'],
+                'exam' => $context['exam']->name,
+                'subject' => $context['subject']->name,
+                'master_topic' => $context['master_topic']->name,
+                'category_topic' => $context['category']->name,
+                'category_slug' => $context['category']->slug,
+                'difficulty' => $normalized['difficulty'],
+                'source' => $normalized['source'],
+                'tag' => $normalized['tag'],
+                'is_active' => $normalized['is_active'],
+            ], (bool) $context['exam']->supports_optional_fifth_option),
+            'is_active' => $normalized['is_active'],
+        ];
     }
 
     /**
@@ -1673,27 +1702,23 @@ class TaxonomyBulkQuestionImportService
             return [];
         }
 
-        $sharedStrings = simplexml_load_string($sharedXml);
-
-        if (! $sharedStrings) {
+        $dom = new \DOMDocument();
+        if (! $dom->loadXML($sharedXml)) {
             return [];
         }
 
-        $namespaces = $sharedStrings->getNamespaces(true);
-        $children = $sharedStrings->children($namespaces[''] ?? null);
+        $xpath = new \DOMXPath($dom);
         $values = [];
 
-        foreach ($children->si as $item) {
+        foreach ($xpath->query('//*[local-name()="si"]') ?? [] as $item) {
             $parts = [];
 
-            if (isset($item->t)) {
-                $parts[] = (string) $item->t;
+            foreach ($xpath->query('./*[local-name()="t"]', $item) ?? [] as $textNode) {
+                $parts[] = (string) $textNode->textContent;
             }
 
-            if (isset($item->r)) {
-                foreach ($item->r as $run) {
-                    $parts[] = (string) $run->t;
-                }
+            foreach ($xpath->query('./*[local-name()="r"]/*[local-name()="t"]', $item) ?? [] as $runNode) {
+                $parts[] = (string) $runNode->textContent;
             }
 
             $values[] = implode('', $parts);
@@ -1708,31 +1733,32 @@ class TaxonomyBulkQuestionImportService
      */
     protected function extractWorksheetRows(string $sheetXml, array $sharedStrings): array
     {
-        $worksheet = simplexml_load_string($sheetXml);
+        $dom = new \DOMDocument();
 
-        if (! $worksheet) {
+        if (! $dom->loadXML($sheetXml)) {
             throw ValidationException::withMessages([
                 'json_payload' => 'The uploaded .xlsx worksheet could not be parsed.',
             ]);
         }
 
-        $namespaces = $worksheet->getNamespaces(true);
-        $children = $worksheet->children($namespaces[''] ?? null);
+        $xpath = new \DOMXPath($dom);
         $rows = [];
 
-        foreach ($children->sheetData->row ?? [] as $rowNode) {
+        foreach ($xpath->query('//*[local-name()="sheetData"]/*[local-name()="row"]') ?? [] as $rowNode) {
             $values = [];
 
-            foreach ($rowNode->c as $cell) {
-                $reference = (string) ($cell['r'] ?? '');
+            foreach ($xpath->query('./*[local-name()="c"]', $rowNode) ?? [] as $cell) {
+                $reference = (string) $cell->getAttribute('r');
                 $columnIndex = $this->spreadsheetColumnIndex($reference);
-                $cellType = (string) ($cell['t'] ?? '');
+                $cellType = (string) $cell->getAttribute('t');
                 $value = null;
 
                 if ($cellType === 'inlineStr') {
-                    $value = isset($cell->is->t) ? (string) $cell->is->t : '';
+                    $valueNode = $xpath->query('./*[local-name()="is"]/*[local-name()="t"]', $cell)->item(0);
+                    $value = $valueNode ? (string) $valueNode->textContent : '';
                 } else {
-                    $rawValue = isset($cell->v) ? (string) $cell->v : '';
+                    $rawNode = $xpath->query('./*[local-name()="v"]', $cell)->item(0);
+                    $rawValue = $rawNode ? (string) $rawNode->textContent : '';
                     $value = match ($cellType) {
                         's' => $sharedStrings[(int) $rawValue] ?? '',
                         'b' => $rawValue === '1' ? 'true' : 'false',

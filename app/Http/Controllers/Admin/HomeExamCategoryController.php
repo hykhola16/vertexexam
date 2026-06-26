@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\HomeExamCategory;
+use App\Models\TaxonomyExam;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,29 +18,41 @@ class HomeExamCategoryController extends Controller
     public function index(Request $request): View
     {
         $categories = HomeExamCategory::query()
+            ->with('exam')
             ->orderByRaw("CASE state WHEN 'current' THEN 0 WHEN 'active' THEN 1 ELSE 2 END")
             ->latest('id')
             ->paginate(20)
             ->appends($request->except(['page', 'edit']));
 
+        $exams = TaxonomyExam::query()
+            ->orderByDesc('is_active')
+            ->orderBy('name')
+            ->get(['id', 'name', 'slug', 'is_active']);
+
         $editingCategory = $request->filled('edit')
-            ? HomeExamCategory::query()->find($request->integer('edit'))
+            ? HomeExamCategory::query()->with('exam')->find($request->integer('edit'))
             : null;
 
         return view('admin.exam-categories.index', [
             'categories' => $categories,
             'editingCategory' => $editingCategory,
+            'exams' => $exams,
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $data = $this->validateCategory($request);
+        $linkedExamId = filled($data['taxonomy_exam_id'] ?? null) ? (int) $data['taxonomy_exam_id'] : null;
+        $state = $linkedExamId
+            ? ($data['state'] === 'current' ? 'current' : 'active')
+            : 'coming';
 
         $category = HomeExamCategory::query()->create([
             'name' => $data['name'],
             'subtitle' => ($data['subtitle'] ?? null) ?: null,
-            'state' => $data['state'],
+            'state' => $state,
+            'taxonomy_exam_id' => $linkedExamId,
         ]);
 
         if (($data['logo_svg'] ?? null) instanceof UploadedFile) {
@@ -54,11 +67,16 @@ class HomeExamCategoryController extends Controller
     public function update(Request $request, HomeExamCategory $homeExamCategory): RedirectResponse
     {
         $data = $this->validateCategory($request);
+        $linkedExamId = filled($data['taxonomy_exam_id'] ?? null) ? (int) $data['taxonomy_exam_id'] : null;
+        $state = $linkedExamId
+            ? ($data['state'] === 'current' ? 'current' : 'active')
+            : 'coming';
 
         $homeExamCategory->update([
             'name' => $data['name'],
             'subtitle' => ($data['subtitle'] ?? null) ?: null,
-            'state' => $data['state'],
+            'state' => $state,
+            'taxonomy_exam_id' => $linkedExamId,
         ]);
 
         if (($data['logo_svg'] ?? null) instanceof UploadedFile) {
@@ -90,6 +108,7 @@ class HomeExamCategoryController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'subtitle' => ['nullable', 'string', 'max:255'],
             'state' => ['required', Rule::in(['current', 'active', 'coming'])],
+            'taxonomy_exam_id' => ['nullable', 'integer', 'exists:taxonomy_exams,id'],
             'logo_svg' => ['nullable', 'file', 'extensions:svg', 'max:1024'],
             'remove_logo' => ['nullable', 'boolean'],
         ]);

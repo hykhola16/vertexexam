@@ -10,7 +10,7 @@ class RefillViniCreditsCommand extends Command
 {
     protected $signature = 'vini:refill-credits';
 
-    protected $description = 'Refill monthly Vini AI coins for premium users.';
+    protected $description = 'Refill premium Vini AI coins for users whose 30-day cycle is due.';
 
     public function handle(RestoreWriteGuardService $writeGuardService): int
     {
