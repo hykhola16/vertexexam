@@ -1,0 +1,457 @@
+<?php
+
+namespace Tests\Feature\Admin;
+
+use App\Models\AiGeneratedQuestion;
+use App\Models\AiQuestionJob;
+use App\Models\SystemSetting;
+use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
+use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
+use App\Models\User;
+use App\Jobs\ProcessAiQuestionGenerationJob;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+use ZipArchive;
+
+class AiQuestionWorkspaceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_admin_can_create_an_ai_question_job_with_even_category_allocation(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.store'), [
+            'job_name' => 'Haryana GK Batch 1',
+            'taxonomy_exam_id' => $exam->id,
+            'language_mode' => 'bilingual',
+            'explanation_mode' => 'required',
+            'options_count' => 4,
+            'batch_size' => 20,
+            'cooldown_seconds' => 30,
+            'subject_plans' => [
+                [
+                    'taxonomy_subject_id' => $subject->id,
+                    'enabled' => 1,
+                    'target_questions' => 5,
+                    'rule_text' => 'Generate only factual Haryana GK questions.',
+                ],
+            ],
+        ]);
+
+        $job = AiQuestionJob::query()->first();
+
+        $response->assertRedirect(route('admin.ai-questions.show', $job));
+        $this->assertNotNull($job);
+        $this->assertSame(5, $job->target_total_questions);
+        $this->assertCount(2, $job->subjects()->first()->categories);
+        $this->assertSame([3, 2], $job->categories()->orderBy('ai_question_job_categories.sort_order')->pluck('allocated_questions')->all());
+    }
+
+    public function test_admin_create_queues_background_ai_generation(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.store'), [
+            'job_name' => 'Haryana GK Batch Queue',
+            'taxonomy_exam_id' => $exam->id,
+            'language_mode' => 'bilingual',
+            'explanation_mode' => 'required',
+            'options_count' => 4,
+            'batch_size' => 20,
+            'cooldown_seconds' => 30,
+            'subject_plans' => [
+                [
+                    'taxonomy_subject_id' => $subject->id,
+                    'enabled' => 1,
+                    'target_questions' => 5,
+                    'rule_text' => 'Generate only factual Haryana GK questions.',
+                ],
+            ],
+        ]);
+
+        $job = AiQuestionJob::query()->first();
+
+        $response->assertRedirect(route('admin.ai-questions.show', $job));
+        Queue::assertPushed(ProcessAiQuestionGenerationJob::class, function (ProcessAiQuestionGenerationJob $queuedJob) use ($job) {
+            return $queuedJob->aiQuestionJobId === $job->id;
+        });
+    }
+
+    public function test_subject_target_enables_subject_plan_even_when_checkbox_is_missing(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.store'), [
+            'job_name' => 'Haryana GK Batch 1',
+            'taxonomy_exam_id' => $exam->id,
+            'language_mode' => 'bilingual',
+            'explanation_mode' => 'required',
+            'options_count' => 4,
+            'batch_size' => 20,
+            'cooldown_seconds' => 30,
+            'subject_plans' => [
+                [
+                    'taxonomy_subject_id' => $subject->id,
+                    'target_questions' => 5,
+                    'rule_text' => 'Generate only factual Haryana GK questions.',
+                ],
+            ],
+        ]);
+
+        $job = AiQuestionJob::query()->first();
+
+        $response->assertRedirect(route('admin.ai-questions.show', $job));
+        $this->assertNotNull($job);
+        $this->assertSame(5, $job->target_total_questions);
+    }
+
+    public function test_admin_can_review_and_import_manual_ai_question_batch_into_bank(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject);
+        $category = $job->categories()->orderBy('sort_order')->firstOrFail();
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.categories.manual-batches.store', [$job, $category]), [
+            'json_payload' => json_encode([
+                'questions' => [
+                    $this->sampleQuestionRow(),
+                ],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('ai_generated_questions', 1);
+
+        $generatedQuestion = AiGeneratedQuestion::query()->firstOrFail();
+        $this->assertSame('generated', $generatedQuestion->status);
+
+        $approveResponse = $this->actingAs($admin)->post(route('admin.ai-questions.questions.approve', [$job, $generatedQuestion]), []);
+        $approveResponse->assertRedirect();
+
+        $this->assertDatabaseHas('ai_generated_questions', [
+            'id' => $generatedQuestion->id,
+            'status' => 'approved',
+        ]);
+
+        $importResponse = $this->actingAs($admin)->post(route('admin.ai-questions.import-approved', $job));
+        $importResponse->assertRedirect();
+
+        $generatedQuestion->refresh();
+
+        $this->assertDatabaseCount('taxonomy_questions', 1);
+        $this->assertSame('imported', $generatedQuestion->status);
+        $this->assertNotNull($generatedQuestion->bank_question_id);
+
+        $bankQuestion = TaxonomyQuestion::query()->firstOrFail();
+        $this->assertSame('What is the capital of Haryana?', $bankQuestion->question_text);
+    }
+
+    public function test_admin_can_export_ai_questions_as_a_real_xlsx_workbook(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject);
+        $category = $job->categories()->orderBy('sort_order')->firstOrFail();
+
+        $this->actingAs($admin)->post(route('admin.ai-questions.categories.manual-batches.store', [$job, $category]), [
+            'json_payload' => json_encode([
+                'questions' => [
+                    $this->sampleQuestionRow(),
+                ],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+
+        $response = $this->actingAs($admin)->get(route('admin.ai-questions.export', [$job, 'xlsx']));
+
+        $response->assertOk();
+        $response->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+        $content = $response->streamedContent();
+        $tmpFile = tempnam(sys_get_temp_dir(), 'ai-questions-export-');
+        file_put_contents($tmpFile, $content);
+
+        $zip = new ZipArchive();
+        $this->assertTrue($zip->open($tmpFile));
+        $this->assertNotFalse($zip->locateName('xl/workbook.xml'));
+        $this->assertNotFalse($zip->locateName('xl/worksheets/sheet1.xml'));
+        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+        unlink($tmpFile);
+
+        $this->assertIsString($sheetXml);
+        $this->assertStringContainsString('What is the capital of Haryana?', $sheetXml);
+    }
+
+    public function test_admin_can_run_next_ai_batch_using_gemini_settings(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject);
+
+        SystemSetting::query()->create([
+            'group' => 'platform_settings',
+            'key' => 'platform_settings.ai_questions',
+            'value' => [
+                'active_provider' => 'gemini',
+                'openai_api_key' => '',
+                'openai_model' => 'gpt-4.1-mini',
+                'openai_endpoint' => 'https://api.openai.com/v1/chat/completions',
+                'openai_timeout' => 40,
+                'openai_temperature' => 0.3,
+                'openai_max_output_tokens' => 8192,
+                'gemini_api_key' => 'gemini-test-key',
+                'gemini_model' => 'gemini-2.5-flash-lite',
+                'gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
+                'gemini_timeout' => 40,
+                'gemini_temperature' => 0.3,
+                'gemini_max_output_tokens' => 8192,
+                'prompt_version' => 'v1',
+            ],
+        ]);
+
+        Http::fake([
+            '*' => Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => json_encode([
+                                'questions' => [
+                                    $this->sampleQuestionRow(),
+                                ],
+                            ], JSON_THROW_ON_ERROR),
+                        ]],
+                    ],
+                ]],
+                'usageMetadata' => [
+                    'promptTokenCount' => 100,
+                    'candidatesTokenCount' => 200,
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.run-next-batch', $job));
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('ai_generated_questions', 1);
+        $this->assertDatabaseHas('ai_question_batches', [
+            'ai_question_job_id' => $job->id,
+            'status' => 'completed',
+            'api_provider' => 'gemini',
+        ]);
+    }
+
+    public function test_admin_can_run_next_ai_batch_with_gemini_retry_on_transient_503(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject);
+
+        SystemSetting::query()->create([
+            'group' => 'platform_settings',
+            'key' => 'platform_settings.ai_questions',
+            'value' => [
+                'active_provider' => 'gemini',
+                'openai_api_key' => '',
+                'openai_model' => 'gpt-4.1-mini',
+                'openai_endpoint' => 'https://api.openai.com/v1/chat/completions',
+                'openai_timeout' => 40,
+                'openai_temperature' => 0.3,
+                'openai_max_output_tokens' => 8192,
+                'gemini_api_key' => 'gemini-test-key',
+                'gemini_model' => 'gemini-2.5-flash-lite',
+                'gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
+                'gemini_timeout' => 40,
+                'gemini_temperature' => 0.3,
+                'gemini_max_output_tokens' => 8192,
+                'prompt_version' => 'v1',
+            ],
+        ]);
+
+        Http::fake([
+            '*' => Http::sequence()
+                ->push('temporary unavailable', 503)
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => json_encode([
+                                    'questions' => [
+                                        $this->sampleQuestionRow(),
+                                    ],
+                                ], JSON_THROW_ON_ERROR),
+                            ]],
+                        ],
+                    ]],
+                    'usageMetadata' => [
+                        'promptTokenCount' => 100,
+                        'candidatesTokenCount' => 200,
+                    ],
+                ], 200),
+        ]);
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.run-next-batch', $job));
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('ai_generated_questions', 1);
+        $this->assertDatabaseHas('ai_question_batches', [
+            'ai_question_job_id' => $job->id,
+            'status' => 'completed',
+            'api_provider' => 'gemini',
+        ]);
+        Http::assertSentCount(2);
+    }
+
+    /**
+     * @return array{0:TaxonomyExam,1:TaxonomySubject}
+     */
+    protected function seedExamWithTwoCategories(): array
+    {
+        $exam = TaxonomyExam::query()->create([
+            'name' => 'Haryana Police',
+            'slug' => 'haryana-police',
+            'is_active' => true,
+        ]);
+
+        $subject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'name' => 'Haryana GK',
+            'slug' => 'haryana-gk',
+            'is_active' => true,
+        ]);
+
+        $masterTopicOne = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => 'History',
+            'slug' => 'history',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $masterTopicOne->id,
+            'name' => 'Ancient Haryana',
+            'slug' => 'ancient-haryana',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $masterTopicTwo = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subject->id,
+            'name' => 'Geography',
+            'slug' => 'geography',
+            'sort_order' => 2,
+            'is_active' => true,
+        ]);
+
+        TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $masterTopicTwo->id,
+            'name' => 'Districts',
+            'slug' => 'districts',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        return [$exam, $subject];
+    }
+
+    protected function createSingleQuestionJob(User $admin, TaxonomyExam $exam, TaxonomySubject $subject): AiQuestionJob
+    {
+        $this->actingAs($admin)->post(route('admin.ai-questions.store'), [
+            'job_name' => 'Single Category Batch',
+            'taxonomy_exam_id' => $exam->id,
+            'language_mode' => 'bilingual',
+            'explanation_mode' => 'required',
+            'options_count' => 4,
+            'batch_size' => 1,
+            'cooldown_seconds' => 0,
+            'subject_plans' => [
+                [
+                    'taxonomy_subject_id' => $subject->id,
+                    'enabled' => 1,
+                    'target_questions' => 1,
+                    'rule_text' => 'Stay inside Haryana GK and use factual questions only.',
+                ],
+            ],
+        ]);
+
+        return AiQuestionJob::query()->latest('id')->firstOrFail();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function sampleQuestionRow(): array
+    {
+        return [
+            'question_uid' => '',
+            'question_text_en' => 'What is the capital of Haryana?',
+            'question_text_hi' => 'हरियाणा की राजधानी क्या है?',
+            'option_a_en' => 'Hisar',
+            'option_b_en' => 'Chandigarh',
+            'option_c_en' => 'Karnal',
+            'option_d_en' => 'Rohtak',
+            'option_a_hi' => 'हिसार',
+            'option_b_hi' => 'चंडीगढ़',
+            'option_c_hi' => 'करनाल',
+            'option_d_hi' => 'रोहतक',
+            'correct_option' => 'B',
+            'explanation_en' => 'Chandigarh is the capital of Haryana.',
+            'explanation_hi' => 'चंडीगढ़ हरियाणा की राजधानी है।',
+            'difficulty' => 'easy',
+            'source_name' => 'AI Generated',
+            'tag' => 'capital',
+        ];
+    }
+}

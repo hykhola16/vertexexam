@@ -2,6 +2,7 @@
     @php
         $branding = $settingsSections['branding'];
         $ai = $settingsSections['ai'];
+        $aiQuestions = $settingsSections['ai_questions'];
         $smtp = $settingsSections['smtp'];
         $whatsapp = $settingsSections['whatsapp'];
         $payments = $settingsSections['payments'];
@@ -24,6 +25,7 @@
             @foreach ([
                 ['id' => 'branding', 'label' => 'Website & App Branding'],
                 ['id' => 'ai-provider', 'label' => 'AI API Key & Model'],
+                ['id' => 'ai-questions', 'label' => 'AI Questions Model'],
                 ['id' => 'vini-insights', 'label' => 'Vini Mock Insights'],
                 ['id' => 'smtp', 'label' => 'SMTP Mail'],
                 ['id' => 'whatsapp', 'label' => 'WhatsApp Meta / MSG91'],
@@ -289,6 +291,109 @@
             </div>
 
             <button class="primary-cta">Save AI Settings</button>
+        </form>
+    </section>
+
+    <section id="ai-questions" class="admin-card" style="margin-top:18px;">
+        <div class="admin-section-head">
+            <div class="admin-section-copy">
+                <h3>AI Questions Model</h3>
+                <p class="muted">Bulk AI question generation ke liye dedicated provider, model, endpoint, API key, aur prompt version yahan se control hoga. Ye settings general live AI / Vini settings se alag rakhi gayi hain.</p>
+            </div>
+        </div>
+
+        <form method="POST" action="{{ route('admin.settings.ai-questions.update') }}" class="space-y-5" style="margin-top:18px;">
+            @csrf
+            @method('PUT')
+
+            <div class="grid gap-4 md:grid-cols-3">
+                <label class="admin-filter-field">
+                    <span>Active Provider</span>
+                    <select class="admin-input" name="active_provider">
+                        <option value="gemini" @selected(old('active_provider', $aiQuestions['active_provider']) === 'gemini')>Gemini</option>
+                        <option value="openai" @selected(old('active_provider', $aiQuestions['active_provider']) === 'openai')>OpenAI</option>
+                    </select>
+                </label>
+                <label class="admin-filter-field">
+                    <span>Prompt Version</span>
+                    <input class="admin-input" type="text" name="prompt_version" value="{{ old('prompt_version', $aiQuestions['prompt_version']) }}">
+                </label>
+                <div class="rounded-2xl border border-white/8 bg-white/5 px-4 py-4 text-sm text-slate-300">
+                    Note: AI Questions module 4 options hi generate karega. Exam me optional 5th option active hua to current bank-import layer usse handle karegi.
+                </div>
+            </div>
+
+            <div class="grid gap-6 xl:grid-cols-2">
+                <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">
+                    <p class="text-base font-semibold text-white">OpenAI For AI Questions</p>
+                    <div class="mt-4 space-y-4">
+                        <label class="admin-filter-field">
+                            <span>API Key</span>
+                            <input class="admin-input" type="password" name="openai_api_key" value="{{ old('openai_api_key', $aiQuestions['openai_api_key']) }}">
+                        </label>
+                        <div class="grid gap-4 md:grid-cols-2">
+                            <label class="admin-filter-field">
+                                <span>Model</span>
+                                <input class="admin-input" type="text" name="openai_model" value="{{ old('openai_model', $aiQuestions['openai_model']) }}">
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Endpoint</span>
+                                <input class="admin-input" type="url" name="openai_endpoint" value="{{ old('openai_endpoint', $aiQuestions['openai_endpoint']) }}">
+                            </label>
+                        </div>
+                        <div class="grid gap-4 md:grid-cols-3">
+                            <label class="admin-filter-field">
+                                <span>Timeout</span>
+                                <input class="admin-input" type="number" name="openai_timeout" value="{{ old('openai_timeout', $aiQuestions['openai_timeout']) }}">
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Temperature</span>
+                                <input class="admin-input" type="number" step="0.1" name="openai_temperature" value="{{ old('openai_temperature', $aiQuestions['openai_temperature']) }}">
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Max Tokens</span>
+                                <input class="admin-input" type="number" name="openai_max_output_tokens" value="{{ old('openai_max_output_tokens', $aiQuestions['openai_max_output_tokens']) }}">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="rounded-[24px] border border-white/8 bg-white/5 p-5">
+                    <p class="text-base font-semibold text-white">Gemini For AI Questions</p>
+                    <div class="mt-4 space-y-4">
+                        <label class="admin-filter-field">
+                            <span>API Key</span>
+                            <input class="admin-input" type="password" name="gemini_api_key" value="{{ old('gemini_api_key', $aiQuestions['gemini_api_key']) }}">
+                        </label>
+                        <div class="grid gap-4 md:grid-cols-2">
+                            <label class="admin-filter-field">
+                                <span>Model</span>
+                                <input class="admin-input" type="text" name="gemini_model" value="{{ old('gemini_model', $aiQuestions['gemini_model']) }}">
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Endpoint</span>
+                                <input class="admin-input" type="url" name="gemini_endpoint" value="{{ old('gemini_endpoint', $aiQuestions['gemini_endpoint']) }}">
+                            </label>
+                        </div>
+                        <div class="grid gap-4 md:grid-cols-3">
+                            <label class="admin-filter-field">
+                                <span>Timeout</span>
+                                <input class="admin-input" type="number" name="gemini_timeout" value="{{ old('gemini_timeout', $aiQuestions['gemini_timeout']) }}">
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Temperature</span>
+                                <input class="admin-input" type="number" step="0.1" name="gemini_temperature" value="{{ old('gemini_temperature', $aiQuestions['gemini_temperature']) }}">
+                            </label>
+                            <label class="admin-filter-field">
+                                <span>Max Tokens</span>
+                                <input class="admin-input" type="number" name="gemini_max_output_tokens" value="{{ old('gemini_max_output_tokens', $aiQuestions['gemini_max_output_tokens']) }}">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <button class="primary-cta">Save AI Questions Settings</button>
         </form>
     </section>
 

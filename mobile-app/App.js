@@ -1692,9 +1692,26 @@ function mergeViniMessages(current, incoming) {
 function getFriendlyLoginError(error) {
   const rawMessage = `${error?.message || ''}`.trim();
   const normalized = rawMessage.toLowerCase();
+  const status = getApiErrorStatus(error);
+  const emailError = `${error?.errors?.email?.[0] || ''}`.trim().toLowerCase();
+  const passwordError = `${error?.errors?.password?.[0] || ''}`.trim().toLowerCase();
 
   if (__DEV__) {
       debugLog('Login error:', error);
+  }
+
+  if (status === 422 && (emailError || passwordError)) {
+    if (passwordError.includes('incorrect') || passwordError.includes('wrong')) {
+      return buildLoginAlert(
+        'Wrong password.',
+        'Please check your password and try again.',
+      );
+    }
+
+    return buildLoginAlert(
+      'Wrong email/mobile number or password.',
+      'Please check your details and try again.',
+    );
   }
 
   if (
@@ -1739,7 +1756,7 @@ function getFriendlyLoginError(error) {
   }
 
   return buildLoginAlert(
-    'Unable to connect right now.',
+    'Unable to sign in right now.',
     'Please check your internet and try again.',
   );
 }

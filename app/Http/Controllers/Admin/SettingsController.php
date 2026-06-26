@@ -102,6 +102,30 @@ class SettingsController extends Controller
         return back()->with('status', 'AI provider settings saved.');
     }
 
+    public function updateAiQuestions(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
+    {
+        $data = $request->validate([
+            'active_provider' => ['required', Rule::in(['gemini', 'openai'])],
+            'openai_api_key' => ['nullable', 'string', 'max:400'],
+            'openai_model' => ['required', 'string', 'max:120'],
+            'openai_endpoint' => ['required', 'url', 'max:255'],
+            'openai_timeout' => ['required', 'integer', 'min:5', 'max:180'],
+            'openai_temperature' => ['required', 'numeric', 'between:0,2'],
+            'openai_max_output_tokens' => ['required', 'integer', 'min:256', 'max:65536'],
+            'gemini_api_key' => ['nullable', 'string', 'max:400'],
+            'gemini_model' => ['required', 'string', 'max:120'],
+            'gemini_endpoint' => ['required', 'url', 'max:255'],
+            'gemini_timeout' => ['required', 'integer', 'min:5', 'max:180'],
+            'gemini_temperature' => ['required', 'numeric', 'between:0,2'],
+            'gemini_max_output_tokens' => ['required', 'integer', 'min:256', 'max:65536'],
+            'prompt_version' => ['required', 'string', 'max:40'],
+        ]);
+
+        $platformSettings->save('ai_questions', $data);
+
+        return back()->with('status', 'AI Questions provider settings saved.');
+    }
+
     public function updateSmtp(Request $request, PlatformSettingsService $platformSettings): RedirectResponse
     {
         $data = $request->validate([

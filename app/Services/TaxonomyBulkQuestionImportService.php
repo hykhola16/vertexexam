@@ -645,42 +645,37 @@ class TaxonomyBulkQuestionImportService
             'category_id' => null,
         ];
 
-        $category = null;
-        if (filled($normalized['category_slug'] ?? null)) {
-            $category = TaxonomyCategoryTopic::query()
-                ->with('masterTopic.subject.exam')
-                ->where('slug', (string) $normalized['category_slug'])
-                ->first();
-        }
-
-        if ($category) {
-            $masterTopic = $category->masterTopic;
-            $subject = $masterTopic?->subject;
-            $exam = $subject?->exam;
-
-            $errors = array_merge($errors, $this->ensurePathMatchesExisting($normalized, $exam, $subject, $masterTopic, $category));
-
-            return [
-                'errors' => $errors,
-                'will_create' => $willCreate,
-                'matched_ids' => [
-                    'exam_id' => $exam?->id,
-                    'subject_id' => $subject?->id,
-                    'master_topic_id' => $masterTopic?->id,
-                    'category_id' => $category->id,
-                ],
-                'path' => [
-                    'exam' => $exam?->name,
-                    'subject' => $subject?->name,
-                    'master_topic' => $masterTopic?->name,
-                    'category_topic' => $category->name,
-                ],
-            ];
-        }
-
         if ($this->hasLegacyCategoryOnlyShape($normalized)) {
+            $legacyMatch = $this->findCategoryBySlugAcrossHierarchy((string) $normalized['category_slug']);
+
+            if ($legacyMatch['category']) {
+                $category = $legacyMatch['category'];
+                $masterTopic = $category->masterTopic;
+                $subject = $masterTopic?->subject;
+                $exam = $subject?->exam;
+
+                return [
+                    'errors' => $legacyMatch['errors'],
+                    'will_create' => $willCreate,
+                    'matched_ids' => [
+                        'exam_id' => $exam?->id,
+                        'subject_id' => $subject?->id,
+                        'master_topic_id' => $masterTopic?->id,
+                        'category_id' => $category->id,
+                    ],
+                    'path' => [
+                        'exam' => $exam?->name,
+                        'subject' => $subject?->name,
+                        'master_topic' => $masterTopic?->name,
+                        'category_topic' => $category->name,
+                    ],
+                ];
+            }
+
             return [
-                'errors' => ['category_slug does not exist. Provide exam, subject, master_topic, and category_topic to create a new taxonomy path.'],
+                'errors' => $legacyMatch['errors'] !== []
+                    ? $legacyMatch['errors']
+                    : ['category_slug does not exist. Provide exam, subject, master_topic, and category_topic to create a new taxonomy path.'],
                 'will_create' => $willCreate,
                 'matched_ids' => $matchedIds,
                 'path' => [
@@ -1006,7 +1001,11 @@ class TaxonomyBulkQuestionImportService
             $category = TaxonomyCategoryTopic::query()->create([
                 'taxonomy_master_topic_id' => $masterTopic->id,
                 'name' => (string) $normalized['category_topic'],
-                'slug' => $this->uniqueSlug(TaxonomyCategoryTopic::class, $normalized['category_slug'] ?: $normalized['category_topic']),
+                'slug' => $this->uniqueScopedSlug(
+                    TaxonomyCategoryTopic::class,
+                    ['taxonomy_master_topic_id' => $masterTopic->id],
+                    $normalized['category_slug'] ?: $normalized['category_topic']
+                ),
                 'description' => null,
                 'pattern_description' => null,
                 'sort_order' => 1,
@@ -1453,6 +1452,36 @@ class TaxonomyBulkQuestionImportService
                 }
             })
             ->first();
+    }
+
+    /**
+     * @return array{category:?TaxonomyCategoryTopic, errors:array<int, string>}
+     */
+    protected function findCategoryBySlugAcrossHierarchy(string $slug): array
+    {
+        $matches = TaxonomyCategoryTopic::query()
+            ->with('masterTopic.subject.exam')
+            ->where('slug', $slug)
+            ->get();
+
+        if ($matches->count() === 1) {
+            return [
+                'category' => $matches->first(),
+                'errors' => [],
+            ];
+        }
+
+        if ($matches->count() > 1) {
+            return [
+                'category' => null,
+                'errors' => ['category_slug matches multiple exams or master topics. Provide exam, subject, master_topic, and category_topic with the slug.'],
+            ];
+        }
+
+        return [
+            'category' => null,
+            'errors' => [],
+        ];
     }
 
     protected function uniqueSlug(string $modelClass, string $source, ?int $ignoreId = null): string

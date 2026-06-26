@@ -9350,9 +9350,20 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
                             })}
                         </div>
                         <div className="mt-4 flex justify-start">
-                            <button type="button" onClick={triggerAiExplain} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
-                                Explain with AI
-                            </button>
+                            {reviewQuestionIsBilingual ? (
+                                <div className="grid w-full max-w-sm grid-cols-2 gap-3">
+                                    <button type="button" onClick={() => triggerAiExplain('hi')} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
+                                        Explain with AI HI
+                                    </button>
+                                    <button type="button" onClick={() => triggerAiExplain('en')} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
+                                        Explain with AI EN
+                                    </button>
+                                </div>
+                            ) : (
+                                <button type="button" onClick={() => triggerAiExplain()} className="rounded-full border border-fuchsia-400/30 bg-fuchsia-500/14 px-3 py-2 text-xs font-semibold text-fuchsia-100 transition duration-100 hover:bg-fuchsia-500/20 active:scale-[0.97]">
+                                    Explain with AI
+                                </button>
+                            )}
                         </div>
                         {aiThinking ? (
                             <div className="mt-4 inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}>
@@ -11058,6 +11069,10 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
     const isLightTheme = theme === 'light';
     const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
+    const reviewQuestion = reviewCurrent?.question ?? {};
+    const reviewQuestionHasEnglish = Boolean(String(reviewQuestion.question_text_en || reviewQuestion.explanation_en || '').trim());
+    const reviewQuestionHasHindi = Boolean(String(reviewQuestion.question_text_hi || reviewQuestion.explanation_hi || '').trim());
+    const reviewQuestionIsBilingual = reviewQuestionHasEnglish && reviewQuestionHasHindi;
     const submitLock = attempt?.submit_lock || {};
     const liveElapsedSeconds = Math.max(
         Number(attempt?.elapsed_seconds || 0),
@@ -11168,8 +11183,27 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
             setReviewAnswerId(reviewPool[0].id);
         }
     }, [reviewAnswerId, reviewPool]);
-    const triggerAiExplain = () => {
-        const explanation = reviewCurrent?.question?.explanation?.trim() || 'Stored explanation is not available for this question yet.';
+    const resolveReviewAiExplanation = (language = 'auto') => {
+        if (!reviewCurrent?.question) {
+            return 'Stored explanation is not available for this question yet.';
+        }
+
+        const englishText = String(reviewQuestion.explanation_en || reviewQuestion.explanation || reviewQuestion.explanation_hi || '').trim();
+        const hindiText = String(reviewQuestion.explanation_hi || reviewQuestion.explanation || reviewQuestion.explanation_en || '').trim();
+
+        if (language === 'en') {
+            return englishText || 'Stored English explanation is not available for this question yet.';
+        }
+
+        if (language === 'hi') {
+            return hindiText || 'Stored Hindi explanation is not available for this question yet.';
+        }
+
+        return String(reviewQuestion.explanation || '').trim() || englishText || hindiText || 'Stored explanation is not available for this question yet.';
+    };
+
+    const triggerAiExplain = (language = 'auto') => {
+        const explanation = resolveReviewAiExplanation(language);
 
         if (aiTypingTimerRef.current) {
             window.clearInterval(aiTypingTimerRef.current);
@@ -11617,14 +11651,35 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                 })}
                             </div>
                             <div className="mt-4 flex justify-start">
-                                <button
-                                    type="button"
-                                    onClick={triggerAiExplain}
-                                    className="rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
-                                    style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
-                                >
-                                    Explain with AI
-                                </button>
+                                {reviewQuestionIsBilingual ? (
+                                    <div className="grid w-full max-w-sm grid-cols-2 gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => triggerAiExplain('hi')}
+                                            className="rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
+                                            style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
+                                        >
+                                            Explain with AI HI
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => triggerAiExplain('en')}
+                                            className="rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
+                                            style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
+                                        >
+                                            Explain with AI EN
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => triggerAiExplain()}
+                                        className="rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 hover:brightness-105 active:scale-[0.97]"
+                                        style={{ background: aiExplainButtonTone.background, borderColor: aiExplainButtonTone.borderColor, color: aiExplainButtonTone.color }}
+                                    >
+                                        Explain with AI
+                                    </button>
+                                )}
                             </div>
                             {aiThinking ? (
                                 <div className="mt-4 inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-soft)' }}>

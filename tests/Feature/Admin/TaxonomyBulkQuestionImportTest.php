@@ -381,6 +381,189 @@ class TaxonomyBulkQuestionImportTest extends TestCase
         ]);
     }
 
+    public function test_bulk_import_allows_same_category_slug_in_different_exams(): void
+    {
+        $admin = $this->admin();
+
+        $sourceExam = TaxonomyExam::query()->create([
+            'name' => 'HSSC CET Group D',
+            'slug' => 'hssc-cet-group-d',
+            'description' => null,
+            'is_active' => true,
+        ]);
+
+        $sourceSubject = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $sourceExam->id,
+            'name' => 'General Science',
+            'slug' => 'general-science',
+            'description' => null,
+            'is_active' => true,
+        ]);
+
+        $sourceMaster = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $sourceSubject->id,
+            'name' => 'Biology',
+            'slug' => 'biology',
+            'description' => null,
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $sourceMaster->id,
+            'name' => 'Cell Structure',
+            'slug' => 'cell-structure',
+            'description' => null,
+            'pattern_description' => null,
+            'sort_order' => 1,
+            'is_uc' => false,
+            'is_active' => true,
+        ]);
+
+        $payload = json_encode([
+            [
+                'question_uid' => '',
+                'exam' => 'Haryana Police',
+                'subject' => 'General Science',
+                'master_topic' => 'Biology',
+                'category_topic' => 'Cell Structure',
+                'category_slug' => 'cell-structure',
+                'question_text_en' => 'Which part of the cell controls its activities?',
+                'question_text_hi' => 'कोशिका की क्रियाओं को कौन नियंत्रित करता है?',
+                'option_a_en' => 'Nucleus',
+                'option_b_en' => 'Cytoplasm',
+                'option_c_en' => 'Membrane',
+                'option_d_en' => 'Ribosome',
+                'option_a_hi' => 'नाभिक',
+                'option_b_hi' => 'कोशिकाद्रव्य',
+                'option_c_hi' => 'झिल्ली',
+                'option_d_hi' => 'राइबोसोम',
+                'correct_option' => 'A',
+                'explanation_en' => 'The nucleus controls cell activities.',
+                'explanation_hi' => 'नाभिक कोशिका की क्रियाओं को नियंत्रित करता है।',
+                'difficulty' => 'easy',
+                'source' => 'Migration Test',
+                'tag' => 'cross-exam',
+                'is_active' => true,
+            ],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
+                'json_payload' => $payload,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $this->assertSame(1, data_get($preview, 'summary.ready'));
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.commit'))
+            ->assertSessionHasNoErrors();
+
+        $targetExam = TaxonomyExam::query()->where('slug', 'haryana-police')->firstOrFail();
+        $targetSubject = TaxonomySubject::query()
+            ->where('taxonomy_exam_id', $targetExam->id)
+            ->where('slug', 'general-science')
+            ->firstOrFail();
+        $targetMaster = TaxonomyMasterTopic::query()
+            ->where('taxonomy_subject_id', $targetSubject->id)
+            ->where('slug', 'biology')
+            ->firstOrFail();
+
+        $this->assertDatabaseHas('taxonomy_category_topics', [
+            'taxonomy_master_topic_id' => $targetMaster->id,
+            'slug' => 'cell-structure',
+        ]);
+        $this->assertSame(2, TaxonomyCategoryTopic::query()->where('slug', 'cell-structure')->count());
+    }
+
+    public function test_legacy_category_slug_only_preview_errors_when_slug_is_ambiguous_across_exams(): void
+    {
+        $admin = $this->admin();
+
+        foreach (['exam-a', 'exam-b'] as $index => $examSlug) {
+            $exam = TaxonomyExam::query()->create([
+                'name' => 'Exam '.($index + 1),
+                'slug' => $examSlug,
+                'description' => null,
+                'is_active' => true,
+            ]);
+
+            $subject = TaxonomySubject::query()->create([
+                'taxonomy_exam_id' => $exam->id,
+                'name' => 'General Science',
+                'slug' => 'general-science',
+                'description' => null,
+                'is_active' => true,
+            ]);
+
+            $master = TaxonomyMasterTopic::query()->create([
+                'taxonomy_subject_id' => $subject->id,
+                'name' => 'Biology',
+                'slug' => 'biology',
+                'description' => null,
+                'sort_order' => 1,
+                'is_active' => true,
+            ]);
+
+            TaxonomyCategoryTopic::query()->create([
+                'taxonomy_master_topic_id' => $master->id,
+                'name' => 'Cell Structure',
+                'slug' => 'cell-structure',
+                'description' => null,
+                'pattern_description' => null,
+                'sort_order' => 1,
+                'is_uc' => false,
+                'is_active' => true,
+            ]);
+        }
+
+        $payload = json_encode([
+            [
+                'question_uid' => '',
+                'category_slug' => 'cell-structure',
+                'question_text_en' => 'Which part of the cell controls its activities?',
+                'question_text_hi' => 'कोशिका की क्रियाओं को कौन नियंत्रित करता है?',
+                'option_a_en' => 'Nucleus',
+                'option_b_en' => 'Cytoplasm',
+                'option_c_en' => 'Membrane',
+                'option_d_en' => 'Ribosome',
+                'option_a_hi' => 'नाभिक',
+                'option_b_hi' => 'कोशिकाद्रव्य',
+                'option_c_hi' => 'झिल्ली',
+                'option_d_hi' => 'राइबोसोम',
+                'correct_option' => 'A',
+                'explanation_en' => 'The nucleus controls cell activities.',
+                'explanation_hi' => 'नाभिक कोशिका की क्रियाओं को नियंत्रित करता है।',
+                'difficulty' => 'easy',
+                'source' => 'Legacy Slug Test',
+                'tag' => 'ambiguous-slug',
+                'is_active' => true,
+            ],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+
+        $this
+            ->actingAs($admin)
+            ->post(route('admin.taxonomy.questions.bulk.store'), [
+                'import_mode' => 'questions_only',
+                'json_payload' => $payload,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $preview = session('admin.taxonomy.questions.bulk.preview');
+        $rows = data_get($preview, 'rows', []);
+
+        $this->assertSame('error', $rows[0]['status']);
+        $this->assertContains(
+            'category_slug matches multiple exams or master topics. Provide exam, subject, master_topic, and category_topic with the slug.',
+            $rows[0]['errors']
+        );
+    }
+
     protected function admin(): User
     {
         return User::factory()->create([

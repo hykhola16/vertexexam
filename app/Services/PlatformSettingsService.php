@@ -50,6 +50,22 @@ class PlatformSettingsService
             'community_gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta',
             'community_gemini_timeout' => 8,
         ],
+        'ai_questions' => [
+            'active_provider' => 'gemini',
+            'openai_api_key' => '',
+            'openai_model' => 'gpt-4.1-mini',
+            'openai_endpoint' => 'https://api.openai.com/v1/chat/completions',
+            'openai_timeout' => 40,
+            'openai_temperature' => 0.3,
+            'openai_max_output_tokens' => 8192,
+            'gemini_api_key' => '',
+            'gemini_model' => 'gemini-2.5-flash-lite',
+            'gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
+            'gemini_timeout' => 40,
+            'gemini_temperature' => 0.3,
+            'gemini_max_output_tokens' => 8192,
+            'prompt_version' => 'v1',
+        ],
         'smtp' => [
             'enabled' => false,
             'host' => '',
@@ -147,6 +163,7 @@ class PlatformSettingsService
 
     protected const SECRET_FIELDS = [
         'ai' => ['openai_api_key', 'gemini_api_key', 'community_gemini_api_key'],
+        'ai_questions' => ['openai_api_key', 'gemini_api_key'],
         'smtp' => ['username', 'password', 'imap_username', 'imap_password'],
         'whatsapp' => ['meta_access_token', 'meta_verify_token', 'msg91_auth_key'],
         'payments' => ['cashfree_app_id', 'cashfree_secret_key', 'cashfree_webhook_secret'],

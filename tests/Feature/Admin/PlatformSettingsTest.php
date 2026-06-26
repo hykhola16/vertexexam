@@ -33,6 +33,41 @@ class PlatformSettingsTest extends TestCase
         $response->assertSeeText('Incoming Mail (IMAP)');
         $response->assertSeeText('vertex_otp_register');
         $response->assertSeeText('One-Click WhatsApp Diagnostics');
+        $response->assertSeeText('AI Questions Model');
+    }
+
+    public function test_admin_can_save_ai_questions_provider_settings(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+        ]);
+
+        $response = $this->actingAs($admin)->put(route('admin.settings.ai-questions.update'), [
+            'active_provider' => 'gemini',
+            'prompt_version' => 'v2',
+            'openai_api_key' => 'openai-secret',
+            'openai_model' => 'gpt-4.1-mini',
+            'openai_endpoint' => 'https://api.openai.com/v1/chat/completions',
+            'openai_timeout' => 45,
+            'openai_temperature' => 0.4,
+            'openai_max_output_tokens' => 4096,
+            'gemini_api_key' => 'gemini-secret',
+            'gemini_model' => 'gemini-2.5-flash-lite',
+            'gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
+            'gemini_timeout' => 40,
+            'gemini_temperature' => 0.3,
+            'gemini_max_output_tokens' => 8192,
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status', 'AI Questions provider settings saved.');
+
+        $settings = app(\App\Services\PlatformSettingsService::class)->section('ai_questions');
+
+        $this->assertSame('gemini', $settings['active_provider']);
+        $this->assertSame('v2', $settings['prompt_version']);
+        $this->assertSame('gemini-2.5-flash-lite', $settings['gemini_model']);
+        $this->assertSame('gpt-4.1-mini', $settings['openai_model']);
     }
 
     public function test_admin_can_save_branding_assets_and_copy(): void

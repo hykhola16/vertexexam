@@ -23,6 +23,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use ZipArchive;
 use Throwable;
 
 class TaxonomyWorkspaceController extends Controller
@@ -502,7 +503,11 @@ class TaxonomyWorkspaceController extends Controller
         TaxonomyCategoryTopic::query()->create([
             'taxonomy_master_topic_id' => (int) $data['taxonomy_master_topic_id'],
             'name' => $data['name'],
-            'slug' => $this->uniqueSlug(TaxonomyCategoryTopic::class, $data['slug'] ?: $data['name']),
+            'slug' => $this->uniqueScopedSlug(
+                TaxonomyCategoryTopic::class,
+                ['taxonomy_master_topic_id' => (int) $data['taxonomy_master_topic_id']],
+                $data['slug'] ?: $data['name']
+            ),
             'description' => $data['description'] ?: null,
             'pattern_description' => $data['pattern_description'] ?: null,
             'sort_order' => (int) ($data['sort_order'] ?? 0),
@@ -527,7 +532,12 @@ class TaxonomyWorkspaceController extends Controller
         $taxonomyCategoryTopic->update([
             'taxonomy_master_topic_id' => (int) $data['taxonomy_master_topic_id'],
             'name' => $data['name'],
-            'slug' => $this->uniqueSlug(TaxonomyCategoryTopic::class, $data['slug'] ?: $data['name'], $taxonomyCategoryTopic->id),
+            'slug' => $this->uniqueScopedSlug(
+                TaxonomyCategoryTopic::class,
+                ['taxonomy_master_topic_id' => (int) $data['taxonomy_master_topic_id']],
+                $data['slug'] ?: $data['name'],
+                $taxonomyCategoryTopic->id
+            ),
             'description' => $data['description'] ?: null,
             'pattern_description' => $data['pattern_description'] ?: null,
             'sort_order' => (int) ($data['sort_order'] ?? 0),
@@ -586,95 +596,81 @@ class TaxonomyWorkspaceController extends Controller
             ->latest('id')
             ->get();
 
-        $filename = 'taxonomy-questions-'.now()->format('Y-m-d-His').'.xls';
+        $headers = [
+            'ID',
+            'Question UID',
+            'Exam',
+            'Subject',
+            'Master Topic',
+            'Category Topic',
+            'Category Slug',
+            'Question English',
+            'Question Hindi',
+            'Option A English',
+            'Option B English',
+            'Option C English',
+            'Option D English',
+            'Option E English',
+            'Option A Hindi',
+            'Option B Hindi',
+            'Option C Hindi',
+            'Option D Hindi',
+            'Option E Hindi',
+            'Correct Option',
+            'Explanation English',
+            'Explanation Hindi',
+            'Language',
+            'Difficulty',
+            'Source',
+            'Is PYQ',
+            'PYQ Year',
+            'Tag',
+            'Is Active',
+            'Created At',
+            'Updated At',
+        ];
 
-        return response()->streamDownload(function () use ($questions) {
-            echo '<html><head><meta charset="UTF-8"></head><body>';
-            echo '<table border="1">';
-            echo '<tr>';
-            foreach ([
-                'ID',
-                'Question UID',
-                'Exam',
-                'Subject',
-                'Master Topic',
-                'Category Topic',
-                'Category Slug',
-                'Question English',
-                'Question Hindi',
-                'Option A English',
-                'Option B English',
-                'Option C English',
-                'Option D English',
-                'Option E English',
-                'Option A Hindi',
-                'Option B Hindi',
-                'Option C Hindi',
-                'Option D Hindi',
-                'Option E Hindi',
-                'Correct Option',
-                'Explanation English',
-                'Explanation Hindi',
-                'Language',
-                'Difficulty',
-                  'Source',
-                  'Is PYQ',
-                  'PYQ Year',
-                  'Tag',
-                  'Is Active',
-                  'Created At',
-                'Updated At',
-            ] as $heading) {
-                echo '<th>'.e($heading).'</th>';
-            }
-            echo '</tr>';
+        $rows = $questions->map(function (TaxonomyQuestion $question): array {
+            $payload = (array) ($question->payload ?? []);
 
-            foreach ($questions as $question) {
-                $payload = (array) ($question->payload ?? []);
+            return [
+                'ID' => (string) $question->id,
+                'Question UID' => (string) $question->question_uid,
+                'Exam' => (string) ($question->categoryTopic?->masterTopic?->subject?->exam?->name ?? ''),
+                'Subject' => (string) ($question->categoryTopic?->masterTopic?->subject?->name ?? ''),
+                'Master Topic' => (string) ($question->categoryTopic?->masterTopic?->name ?? ''),
+                'Category Topic' => (string) ($question->categoryTopic?->name ?? ''),
+                'Category Slug' => (string) ($question->categoryTopic?->slug ?? ''),
+                'Question English' => (string) ($payload['question_text_en'] ?? ($question->language === 'english' ? $question->question_text : '')),
+                'Question Hindi' => (string) ($payload['question_text_hi'] ?? ($question->language === 'hindi' ? $question->question_text : '')),
+                'Option A English' => (string) ($payload['option_a_en'] ?? ''),
+                'Option B English' => (string) ($payload['option_b_en'] ?? ''),
+                'Option C English' => (string) ($payload['option_c_en'] ?? ''),
+                'Option D English' => (string) ($payload['option_d_en'] ?? ''),
+                'Option E English' => (string) ($payload['option_e_en'] ?? ''),
+                'Option A Hindi' => (string) ($payload['option_a_hi'] ?? ''),
+                'Option B Hindi' => (string) ($payload['option_b_hi'] ?? ''),
+                'Option C Hindi' => (string) ($payload['option_c_hi'] ?? ''),
+                'Option D Hindi' => (string) ($payload['option_d_hi'] ?? ''),
+                'Option E Hindi' => (string) ($payload['option_e_hi'] ?? ''),
+                'Correct Option' => (string) ($payload['correct_option'] ?? ''),
+                'Explanation English' => (string) ($payload['explanation_en'] ?? ''),
+                'Explanation Hindi' => (string) ($payload['explanation_hi'] ?? ''),
+                'Language' => (string) $question->language,
+                'Difficulty' => (string) $question->difficulty,
+                'Source' => (string) $question->source_name,
+                'Is PYQ' => $question->is_pyq ? 'Yes' : 'No',
+                'PYQ Year' => (string) ($question->pyq_year ?? ''),
+                'Tag' => (string) ($payload['tag'] ?? ''),
+                'Is Active' => $question->is_active ? 'Yes' : 'No',
+                'Created At' => optional($question->created_at)->format('Y-m-d H:i:s') ?? '',
+                'Updated At' => optional($question->updated_at)->format('Y-m-d H:i:s') ?? '',
+            ];
+        })->all();
 
-                echo '<tr>';
-                foreach ([
-                    $question->id,
-                    $question->question_uid,
-                    $question->categoryTopic?->masterTopic?->subject?->exam?->name,
-                    $question->categoryTopic?->masterTopic?->subject?->name,
-                    $question->categoryTopic?->masterTopic?->name,
-                    $question->categoryTopic?->name,
-                    $question->categoryTopic?->slug,
-                    $payload['question_text_en'] ?? ($question->language === 'english' ? $question->question_text : ''),
-                    $payload['question_text_hi'] ?? ($question->language === 'hindi' ? $question->question_text : ''),
-                    $payload['option_a_en'] ?? '',
-                    $payload['option_b_en'] ?? '',
-                    $payload['option_c_en'] ?? '',
-                    $payload['option_d_en'] ?? '',
-                    $payload['option_e_en'] ?? '',
-                    $payload['option_a_hi'] ?? '',
-                    $payload['option_b_hi'] ?? '',
-                    $payload['option_c_hi'] ?? '',
-                    $payload['option_d_hi'] ?? '',
-                    $payload['option_e_hi'] ?? '',
-                    $payload['correct_option'] ?? '',
-                    $payload['explanation_en'] ?? '',
-                    $payload['explanation_hi'] ?? '',
-                      $question->language,
-                      $question->difficulty,
-                      $question->source_name,
-                      $question->is_pyq ? 'Yes' : 'No',
-                      $question->pyq_year,
-                      $payload['tag'] ?? '',
-                      $question->is_active ? 'Yes' : 'No',
-                    optional($question->created_at)->format('Y-m-d H:i:s'),
-                    optional($question->updated_at)->format('Y-m-d H:i:s'),
-                ] as $value) {
-                    echo '<td>'.e((string) ($value ?? '')).'</td>';
-                }
-                echo '</tr>';
-            }
+        $filename = 'taxonomy-questions-'.now()->format('Y-m-d-His').'.xlsx';
 
-            echo '</table></body></html>';
-        }, $filename, [
-            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
-        ]);
+        return $this->streamXlsxDownload($filename, $headers, $rows);
     }
 
     public function bulkQuestionsIndex(Request $request): View
@@ -1342,7 +1338,11 @@ class TaxonomyWorkspaceController extends Controller
                 'is_uc' => true,
             ],
             [
-                'slug' => $this->uniqueSlug(TaxonomyCategoryTopic::class, $masterTopic->slug.'-uc'),
+                'slug' => $this->uniqueScopedSlug(
+                    TaxonomyCategoryTopic::class,
+                    ['taxonomy_master_topic_id' => $masterTopic->id],
+                    $masterTopic->slug.'-uc'
+                ),
                 'name' => 'UC_'.$masterTopic->name,
                 'description' => 'Default uncategorized bucket for this master topic.',
                 'pattern_description' => 'Any question from this master topic that does not match the defined categories should land here.',
@@ -1730,42 +1730,186 @@ JSON;
         $headers = explode(',', $this->bulkQuestionCsvTemplateHeader());
         $rows = $this->questionImportSampleRows($mode, $taxonomyMock);
         $filename = $mode === 'pyq'
-            ? 'taxonomy-pyq-import-template'.($taxonomyMock ? '-'.$taxonomyMock->id : '').'.xls'
-            : 'taxonomy-bulk-question-template.xls';
+            ? 'taxonomy-pyq-import-template'.($taxonomyMock ? '-'.$taxonomyMock->id : '').'.xlsx'
+            : 'taxonomy-bulk-question-template.xlsx';
 
-        return response()->streamDownload(function () use ($headers, $rows, $mode, $taxonomyMock) {
-            echo '<html><head><meta charset="UTF-8"></head><body>';
-            echo '<table border="1" cellpadding="6" cellspacing="0">';
-            echo '<tr>';
+        return $this->streamXlsxDownload($filename, $headers, $rows);
+    }
 
-            foreach ($headers as $header) {
-                echo '<th>'.e($header).'</th>';
+    protected function streamXlsxDownload(string $filename, array $headers, iterable $rows): StreamedResponse
+    {
+        return response()->streamDownload(function () use ($headers, $rows): void {
+            $tmpFile = tempnam(sys_get_temp_dir(), 'taxonomy-xlsx-');
+            if ($tmpFile === false) {
+                throw new \RuntimeException('Unable to create temporary export file.');
             }
 
-            echo '</tr>';
+            $zip = new ZipArchive();
+            if ($zip->open($tmpFile, ZipArchive::OVERWRITE | ZipArchive::CREATE) !== true) {
+                @unlink($tmpFile);
 
-            foreach ($rows as $row) {
-                echo '<tr>';
-
-                foreach ($headers as $header) {
-                    echo '<td>'.e((string) ($row[$header] ?? '')).'</td>';
-                }
-
-                echo '</tr>';
+                throw new \RuntimeException('Unable to create XLSX archive.');
             }
 
-            echo '</table>';
-            echo '<p>Template mode: '.e(Str::upper($mode)).'</p>';
+            $zip->addFromString('[Content_Types].xml', $this->xlsxContentTypesXml());
+            $zip->addFromString('_rels/.rels', $this->xlsxRootRelsXml());
+            $zip->addFromString('docProps/app.xml', $this->xlsxAppXml());
+            $zip->addFromString('docProps/core.xml', $this->xlsxCoreXml());
+            $zip->addFromString('xl/workbook.xml', $this->xlsxWorkbookXml());
+            $zip->addFromString('xl/_rels/workbook.xml.rels', $this->xlsxWorkbookRelsXml());
+            $zip->addFromString('xl/styles.xml', $this->xlsxStylesXml());
+            $zip->addFromString('xl/worksheets/sheet1.xml', $this->xlsxSheetXml($headers, $rows));
+            $zip->close();
 
-            if ($taxonomyMock) {
-                echo '<p>Mock: '.e($taxonomyMock->name).' | Exam: '.e($taxonomyMock->exam?->name ?? 'n/a').'</p>';
-            }
-
-            echo '<p>Tip: Replace sample values row by row. Do not change the header names.</p>';
-            echo '</body></html>';
+            readfile($tmpFile);
+            @unlink($tmpFile);
         }, $filename, [
-            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
         ]);
+    }
+
+    /**
+     * @param  array<int, string>  $headers
+     * @param  iterable<int, array<string, mixed>>  $rows
+     */
+    protected function xlsxSheetXml(array $headers, iterable $rows): string
+    {
+        $sheetRows = [];
+        $sheetRows[] = $this->xlsxRowXml(1, $headers);
+
+        $rowNumber = 2;
+        foreach ($rows as $row) {
+            $sheetRows[] = $this->xlsxRowXml($rowNumber, array_map(
+                fn (string $header) => (string) Arr::get($row, $header, ''),
+                $headers
+            ));
+            $rowNumber++;
+        }
+
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            .'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            .'<sheetData>'.implode('', $sheetRows).'</sheetData>'
+            .'<autoFilter ref="A1:'.$this->xlsxCellReference(count($headers), max($rowNumber - 1, 1)).'"/>'
+            .'</worksheet>';
+    }
+
+    /**
+     * @param  array<int, string>  $values
+     */
+    protected function xlsxRowXml(int $rowNumber, array $values): string
+    {
+        $cells = [];
+        foreach ($values as $columnIndex => $value) {
+            $cells[] = $this->xlsxCellXml($columnIndex + 1, $rowNumber, $value);
+        }
+
+        return '<row r="'.$rowNumber.'">'.implode('', $cells).'</row>';
+    }
+
+    protected function xlsxCellXml(int $columnIndex, int $rowNumber, string $value): string
+    {
+        $reference = $this->xlsxCellReference($columnIndex, $rowNumber);
+        $escaped = $this->xlsxEscape($value);
+
+        return '<c r="'.$reference.'" t="inlineStr"><is><t xml:space="preserve">'.$escaped.'</t></is></c>';
+    }
+
+    protected function xlsxCellReference(int $columnIndex, int $rowNumber): string
+    {
+        $column = '';
+        while ($columnIndex > 0) {
+            $remainder = ($columnIndex - 1) % 26;
+            $column = chr(65 + $remainder).$column;
+            $columnIndex = intdiv($columnIndex - 1, 26);
+        }
+
+        return $column.$rowNumber;
+    }
+
+    protected function xlsxEscape(string $value): string
+    {
+        $value = preg_replace('/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]/u', '', $value) ?? $value;
+
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    }
+
+    protected function xlsxContentTypesXml(): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            .'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            .'<Default Extension="xml" ContentType="application/xml"/>'
+            .'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            .'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            .'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            .'<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+            .'<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'
+            .'</Types>';
+    }
+
+    protected function xlsxRootRelsXml(): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            .'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+            .'<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>'
+            .'</Relationships>';
+    }
+
+    protected function xlsxWorkbookXml(): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            .'<sheets><sheet name="Taxonomy Questions" sheetId="1" r:id="rId1"/></sheets>'
+            .'</workbook>';
+    }
+
+    protected function xlsxWorkbookRelsXml(): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            .'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            .'</Relationships>';
+    }
+
+    protected function xlsxStylesXml(): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            .'<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+            .'<fills count="1"><fill><patternFill patternType="none"/></fill></fills>'
+            .'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            .'<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>'
+            .'</styleSheet>';
+    }
+
+    protected function xlsxAppXml(): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+            .'<Application>VertexExam</Application>'
+            .'</Properties>';
+    }
+
+    protected function xlsxCoreXml(): string
+    {
+        $created = now()->utc()->format('Y-m-d\TH:i:s\Z');
+
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+            .'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            .'xmlns:dcterms="http://purl.org/dc/terms/" '
+            .'xmlns:dcmitype="http://purl.org/dc/dcmitype/" '
+            .'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+            .'<dc:creator>VertexExam</dc:creator>'
+            .'<cp:lastModifiedBy>VertexExam</cp:lastModifiedBy>'
+            .'<dcterms:created xsi:type="dcterms:W3CDTF">'.$created.'</dcterms:created>'
+            .'</cp:coreProperties>';
     }
 
     /**
