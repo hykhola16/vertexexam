@@ -366,7 +366,7 @@ class AiQuestionWorkflowService
     {
         $this->ensureQuestionBelongsToJob($job, $question);
 
-        $normalized = $this->normalizeQuestionRow($payload);
+        $normalized = $this->sanitizeQuestionRowForLanguageMode($job, $payload);
         $flags = $this->questionValidationFlags($job, $normalized);
         $status = $flags === []
             ? ($question->status === 'imported' ? 'imported' : 'generated')
@@ -902,7 +902,7 @@ class AiQuestionWorkflowService
 
         foreach (array_values($questionRows) as $index => $row) {
             $rowFlags = array_values(array_unique(array_filter((array) ($row['validation_flags'] ?? []))));
-            $normalized = $this->normalizeQuestionRow($row);
+            $normalized = $this->sanitizeQuestionRowForLanguageMode($job, $row);
             $rowFlags = array_merge(
                 $rowFlags,
                 $this->questionDuplicateFlags($normalized, $seenRows, $existingBankQuestions)
@@ -988,6 +988,43 @@ class AiQuestionWorkflowService
     }
 
     /**
+     * Keep AI-generated rows strict to the selected language mode.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    protected function sanitizeQuestionRowForLanguageMode(AiQuestionJob $job, array $row): array
+    {
+        $normalized = $this->normalizeQuestionRow($row);
+
+        if ($job->language_mode === 'english') {
+            foreach ([
+                'question_text_hi',
+                'option_a_hi',
+                'option_b_hi',
+                'option_c_hi',
+                'option_d_hi',
+                'explanation_hi',
+            ] as $field) {
+                $normalized[$field] = '';
+            }
+        } elseif ($job->language_mode === 'hindi') {
+            foreach ([
+                'question_text_en',
+                'option_a_en',
+                'option_b_en',
+                'option_c_en',
+                'option_d_en',
+                'explanation_en',
+            ] as $field) {
+                $normalized[$field] = '';
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
      * @param  array<string, mixed>  $row
      * @return array<int, string>
      */
@@ -1018,17 +1055,37 @@ class AiQuestionWorkflowService
                     $flags[] = $field.' is required for English mode.';
                 }
             }
+            foreach (['question_text_hi', 'option_a_hi', 'option_b_hi', 'option_c_hi', 'option_d_hi', 'explanation_hi'] as $field) {
+                if (filled($row[$field] ?? null)) {
+                    $flags[] = $field.' must be blank for English mode.';
+                }
+            }
         } elseif ($job->language_mode === 'hindi') {
             foreach (['question_text_hi', 'option_a_hi', 'option_b_hi', 'option_c_hi', 'option_d_hi'] as $field) {
                 if (blank($row[$field] ?? null)) {
                     $flags[] = $field.' is required for Hindi mode.';
                 }
             }
+            foreach (['question_text_en', 'option_a_en', 'option_b_en', 'option_c_en', 'option_d_en', 'explanation_en'] as $field) {
+                if (filled($row[$field] ?? null)) {
+                    $flags[] = $field.' must be blank for Hindi mode.';
+                }
+            }
         }
 
         if ($job->explanation_mode === 'required') {
-            if (blank($row['explanation_en'] ?? null) || blank($row['explanation_hi'] ?? null)) {
-                $flags[] = 'Both English and Hindi explanations are required.';
+            if ($job->language_mode === 'bilingual') {
+                if (blank($row['explanation_en'] ?? null) || blank($row['explanation_hi'] ?? null)) {
+                    $flags[] = 'Both English and Hindi explanations are required.';
+                }
+            } elseif ($job->language_mode === 'english') {
+                if (blank($row['explanation_en'] ?? null)) {
+                    $flags[] = 'explanation_en is required for English mode when explanation is required.';
+                }
+            } elseif ($job->language_mode === 'hindi') {
+                if (blank($row['explanation_hi'] ?? null)) {
+                    $flags[] = 'explanation_hi is required for Hindi mode when explanation is required.';
+                }
             }
         }
 

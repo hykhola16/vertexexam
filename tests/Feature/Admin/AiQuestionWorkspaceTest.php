@@ -184,6 +184,76 @@ class AiQuestionWorkspaceTest extends TestCase
         $this->assertSame('What is the capital of Haryana?', $bankQuestion->question_text);
     }
 
+    public function test_admin_can_import_english_mode_ai_batch_with_hindi_fields_blank(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'is_super_admin' => true,
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject, 'english');
+        $category = $job->categories()->orderBy('sort_order')->firstOrFail();
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.categories.manual-batches.store', [$job, $category]), [
+            'json_payload' => json_encode([
+                'questions' => [
+                    $this->sampleQuestionRow(),
+                ],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+
+        $response->assertRedirect();
+
+        $sample = $this->sampleQuestionRow();
+        $generatedQuestion = AiGeneratedQuestion::query()->firstOrFail();
+        $this->assertSame('generated', $generatedQuestion->status);
+        $this->assertSame($sample['question_text_en'], $generatedQuestion->question_text_en);
+        $this->assertSame('', $generatedQuestion->question_text_hi);
+        $this->assertSame($sample['option_a_en'], $generatedQuestion->option_a_en);
+        $this->assertSame('', $generatedQuestion->option_a_hi);
+        $this->assertSame($sample['explanation_en'], $generatedQuestion->explanation_en);
+        $this->assertSame('', $generatedQuestion->explanation_hi);
+    }
+
+    public function test_admin_can_import_hindi_mode_ai_batch_with_english_fields_blank(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'is_super_admin' => true,
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject, 'hindi');
+        $category = $job->categories()->orderBy('sort_order')->firstOrFail();
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.categories.manual-batches.store', [$job, $category]), [
+            'json_payload' => json_encode([
+                'questions' => [
+                    $this->sampleQuestionRow(),
+                ],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+
+        $response->assertRedirect();
+
+        $sample = $this->sampleQuestionRow();
+        $generatedQuestion = AiGeneratedQuestion::query()->firstOrFail();
+        $this->assertSame('generated', $generatedQuestion->status);
+        $this->assertSame('', $generatedQuestion->question_text_en);
+        $this->assertSame($sample['question_text_hi'], $generatedQuestion->question_text_hi);
+        $this->assertSame('', $generatedQuestion->option_a_en);
+        $this->assertSame($sample['option_a_hi'], $generatedQuestion->option_a_hi);
+        $this->assertSame('', $generatedQuestion->explanation_en);
+        $this->assertSame($sample['explanation_hi'], $generatedQuestion->explanation_hi);
+    }
+
     public function test_admin_can_export_ai_questions_as_a_real_xlsx_workbook(): void
     {
         Queue::fake();
@@ -604,13 +674,19 @@ class AiQuestionWorkspaceTest extends TestCase
         return [$exam, $subject];
     }
 
-    protected function createSingleQuestionJob(User $admin, TaxonomyExam $exam, TaxonomySubject $subject): AiQuestionJob
+    protected function createSingleQuestionJob(
+        User $admin,
+        TaxonomyExam $exam,
+        TaxonomySubject $subject,
+        string $languageMode = 'bilingual',
+        string $explanationMode = 'required'
+    ): AiQuestionJob
     {
         $this->actingAs($admin)->post(route('admin.ai-questions.store'), [
             'job_name' => 'Single Category Batch',
             'taxonomy_exam_id' => $exam->id,
-            'language_mode' => 'bilingual',
-            'explanation_mode' => 'required',
+            'language_mode' => $languageMode,
+            'explanation_mode' => $explanationMode,
             'options_count' => 4,
             'batch_size' => 1,
             'cooldown_seconds' => 0,

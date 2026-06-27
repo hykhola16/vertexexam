@@ -101,6 +101,7 @@ Generation rules:
 - Category topic: {$category}
 - Category slug: {$categorySlug}
 - Language mode: {$job->language_mode}
+- Language handling: {$this->languageModePromptRules($job->language_mode)}
 - Explanation mode: {$job->explanation_mode}
 - Options count: {$job->options_count}. Only provide A, B, C, D options.
 - question_uid must stay blank because these are normal questions, not PYQ.
@@ -119,6 +120,15 @@ Subject rule book:
 Category rule book:
 {$categoryRule}
 PROMPT);
+    }
+
+    protected function languageModePromptRules(string $languageMode): string
+    {
+        return match ($languageMode) {
+            'english' => 'Fill only question_text_en, option_a_en, option_b_en, option_c_en, option_d_en, and explanation_en. Leave all Hindi fields blank strings.',
+            'hindi' => 'Fill only question_text_hi, option_a_hi, option_b_hi, option_c_hi, option_d_hi, and explanation_hi. Leave all English fields blank strings.',
+            default => 'Fill both English and Hindi question, option, and explanation fields.',
+        };
     }
 
     /**
