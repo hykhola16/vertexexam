@@ -30,6 +30,10 @@
 /data.ms/
 /testing-audit
 /docs
+/saved.md
+/.agents/
+/.tem-profile/
+/.temp-profile/
 
 # Local QA artifacts and runtime probes
 /artifacts/

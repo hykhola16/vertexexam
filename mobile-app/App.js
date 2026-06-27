@@ -2570,6 +2570,7 @@ export default function App() {
   const permissionPromptActionRef = useRef(null);
   const appPermissionsStateRef = useRef(createDefaultAppPermissionsState());
   const appPermissionsHydratedUserRef = useRef('');
+  const startupPermissionsRunForUserRef = useRef('');
   const oneSignalStateRef = useRef({
     appId: '',
     initialized: false,
@@ -4177,6 +4178,61 @@ export default function App() {
       await Linking.openSettings();
     } catch (error) {
       setMessage(error?.message || 'System settings could not be opened.');
+    }
+  }
+
+  async function requestStartupPermissionSequence(userId, options = {}) {
+    const {
+      persistPromptShown = true,
+      requestNotifications = true,
+      requestCamera = true,
+      requestGallery = true,
+    } = options;
+
+    if (startupPermissionsRunForUserRef.current === userId) {
+      return false;
+    }
+
+    startupPermissionsRunForUserRef.current = userId;
+
+    try {
+      const storedState = await loadStoredAppPermissionsState(userId);
+      appPermissionsStateRef.current = storedState;
+      setAppPermissionsState(storedState);
+
+      if (persistPromptShown && !storedState.promptShown) {
+        await persistAppPermissionsState({ promptShown: true });
+      }
+
+      if (requestCamera) {
+        await requestCameraPermissionForApp();
+        await delay(250);
+      }
+
+      if (requestGallery) {
+        await requestGalleryPermissionForApp();
+        await delay(250);
+      }
+
+      if (requestNotifications) {
+        await requestNotificationPermission({
+          managedByPermissionPrompt: false,
+          showFailureMessage: false,
+        });
+        await delay(150);
+      }
+
+      await syncAppPermissionStatuses({
+        promptShown: true,
+        applyUserSubscription: true,
+      });
+
+      return true;
+    } catch (error) {
+      if (persistPromptShown) {
+        await persistAppPermissionsState({ promptShown: true });
+      }
+      return false;
     }
   }
 
@@ -7744,10 +7800,11 @@ function AppBody({
         }
 
         if (!nextState.promptShown) {
-          await openAppPermissionsManager({
-            openSettingsIfBlocked: false,
-            showFailureMessage: false,
-            markPromptShown: true,
+          await requestStartupPermissionSequence(userId, {
+            persistPromptShown: true,
+            requestNotifications: true,
+            requestCamera: true,
+            requestGallery: true,
           });
         }
       })
@@ -8028,8 +8085,7 @@ function AppBody({
       <View style={styles.appRoot}>
         <StatusBar
           barStyle={authStatusBarConfig.barStyle}
-          backgroundColor={Platform.OS === 'android' ? authStatusBarConfig.backgroundColor : undefined}
-          translucent={false}
+          translucent={true}
         />
         {Platform.OS === 'android' && insets.top > 0 ? (
           <View style={{ height: insets.top, backgroundColor: authStatusBarConfig.backgroundColor }} />
@@ -8602,8 +8658,7 @@ function AppBody({
     <View style={styles.appRoot}>
       <StatusBar
         barStyle={statusBarConfig.barStyle}
-        backgroundColor={Platform.OS === 'android' ? statusBarConfig.backgroundColor : undefined}
-        translucent={false}
+        translucent={true}
       />
       {Platform.OS === 'android' && insets.top > 0 ? (
         <View style={{ height: insets.top, backgroundColor: statusBarConfig.backgroundColor }} />
@@ -11764,11 +11819,13 @@ function formatProfileDateLabel(value) {
 }
 
 function getProfileDailyLimitLabel(planRule = {}) {
+  const totalLimit = Number(planRule?.daily_practice_limit_total || 0);
   const subjectLimit = Number(planRule?.daily_subject_practice_limit || 0);
   const randomLimit = Number(planRule?.daily_random_practice_limit || 0);
   const mockLimit = Number(planRule?.daily_mock_limit || 0);
   const weeklyMockLimit = Number(planRule?.weekly_mock_limit || 0);
 
+  if (totalLimit > 0) return `${totalLimit} Q/Day`;
   if (subjectLimit > 0) return `${subjectLimit} Q/Day`;
   if (randomLimit > 0) return `${randomLimit} Q/Day`;
   if (mockLimit > 0) return `${mockLimit} Mock/Day`;
@@ -12976,7 +13033,21 @@ function ProfileScreen({
         <ProfileListRowNative icon="create-outline" label="Edit Profile" palette={palette} onPress={() => setSubScreen('edit')} iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
         <ProfileListRowNative icon="key-outline" label="Change Password" palette={palette} onPress={() => setSubScreen('password')} border iconColor="#7C3AED" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
         <ProfileListRowNative icon="notifications-outline" label="Job Alerts" palette={palette} onPress={() => setSubScreen('job-alerts')} border iconColor="#F97316" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
-        <ProfileListRowNative icon="notifications-outline" label="App Notifications" palette={palette} onPress={() => onOpenAppPermissions?.()} border iconColor="#2563EB" textColor={palette.textStrong} minHeight={38} fontSize={13.5} />
+        <ProfileListRowNative
+          icon="notifications-outline"
+          label="App Notifications"
+          palette={palette}
+          onPress={() => onOpenAppPermissions?.({
+            openSettingsIfBlocked: true,
+            showFailureMessage: true,
+            markPromptShown: false,
+          })}
+          border
+          iconColor="#2563EB"
+          textColor={palette.textStrong}
+          minHeight={38}
+          fontSize={13.5}
+        />
       </ProfileSectionNative>
 
       <ProfileSectionNative

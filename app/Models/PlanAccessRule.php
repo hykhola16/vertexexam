@@ -9,6 +9,10 @@ class PlanAccessRule extends Model
 {
     use HasFactory;
 
+    protected $appends = [
+        'daily_practice_limit_total',
+    ];
+
     protected $fillable = [
         'plan_type',
         'daily_mock_limit',
@@ -29,5 +33,10 @@ class PlanAccessRule extends Model
             'allowed_modes' => 'array',
             'ui_copy' => 'array',
         ];
+    }
+
+    public function getDailyPracticeLimitTotalAttribute(): int
+    {
+        return max(0, (int) $this->daily_random_practice_limit) + max(0, (int) $this->daily_subject_practice_limit);
     }
 }

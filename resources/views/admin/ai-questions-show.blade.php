@@ -1,4 +1,7 @@
 <x-layouts.admin title="AI Job" eyebrow="AI Questions" heading="{{ $job->job_name }}" subheading="Review category allocations, generate the next sequential batch, approve cleaned questions, and send only approved rows into the question bank.">
+    @php
+        $isPaused = $job->status === 'paused';
+    @endphp
     <section class="admin-card">
         <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
@@ -6,10 +9,21 @@
                 <p class="mt-2 text-sm text-slate-300">Provider: <strong class="text-white">{{ data_get($job->meta, 'active_provider', 'n/a') }}</strong> | Model: <strong class="text-white">{{ data_get($job->meta, 'active_model', 'n/a') }}</strong> | Status: <strong class="text-white">{{ str_replace('_', ' ', Str::title($job->status)) }}</strong></p>
             </div>
             <div class="flex flex-wrap gap-3">
-                <form method="POST" action="{{ route('admin.ai-questions.run-next-batch', $job) }}">
-                    @csrf
-                    <button class="primary-cta">Run Next Batch</button>
-                </form>
+                @if ($isPaused)
+                    <form method="POST" action="{{ route('admin.ai-questions.resume', $job) }}">
+                        @csrf
+                        <button class="primary-cta">Resume Job</button>
+                    </form>
+                @else
+                    <form method="POST" action="{{ route('admin.ai-questions.pause', $job) }}">
+                        @csrf
+                        <button class="secondary-cta">Pause Job</button>
+                    </form>
+                    <form method="POST" action="{{ route('admin.ai-questions.run-next-batch', $job) }}">
+                        @csrf
+                        <button class="primary-cta">Run Next Batch</button>
+                    </form>
+                @endif
                 <form method="POST" action="{{ route('admin.ai-questions.import-approved', $job) }}">
                     @csrf
                     <button class="secondary-cta">Send Approved To Bank</button>
@@ -17,6 +31,11 @@
                 <a href="{{ route('admin.ai-questions.export', [$job, 'xlsx']) }}" class="secondary-cta">Export XLSX</a>
                 <a href="{{ route('admin.ai-questions.export', [$job, 'json']) }}" class="secondary-cta">Export JSON</a>
                 <a href="{{ route('admin.ai-questions.create', ['exam_id' => $job->taxonomy_exam_id]) }}" class="secondary-cta">New Job</a>
+                <form method="POST" action="{{ route('admin.ai-questions.destroy', $job) }}" onsubmit="return confirm('Delete this AI Questions job and all generated batches, questions, and review data?');">
+                    @csrf
+                    @method('DELETE')
+                    <x-danger-button>Delete Job</x-danger-button>
+                </form>
             </div>
         </div>
 

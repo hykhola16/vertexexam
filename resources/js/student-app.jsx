@@ -9280,11 +9280,13 @@ function formatProfileDateLabel(value) {
 }
 
 function getProfileDailyLimitLabel(planRule = {}) {
+    const totalLimit = toNonNegativeNumber(planRule?.daily_practice_limit_total, 0);
     const subjectLimit = toNonNegativeNumber(planRule?.daily_subject_practice_limit, 0);
     const randomLimit = toNonNegativeNumber(planRule?.daily_random_practice_limit, 0);
     const mockLimit = toNonNegativeNumber(planRule?.daily_mock_limit, 0);
     const weeklyMockLimit = toNonNegativeNumber(planRule?.weekly_mock_limit, 0);
 
+    if (totalLimit > 0) return `${totalLimit} Q/Day`;
     if (subjectLimit > 0 && randomLimit > 0) return `${subjectLimit + randomLimit} Q/Day`;
     if (subjectLimit > 0) return `${subjectLimit} Q/Day`;
     if (randomLimit > 0) return `${randomLimit} Q/Day`;

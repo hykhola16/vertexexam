@@ -28,6 +28,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
+            'is_super_admin' => true,
             'status' => 'active',
         ]);
 
@@ -53,7 +54,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $job = AiQuestionJob::query()->first();
 
-        $response->assertRedirect(route('admin.ai-questions.show', $job));
+        $response->assertRedirect(route('admin.ai-questions.show', ['aiQuestionJob' => $job->id]));
         $this->assertNotNull($job);
         $this->assertSame(5, $job->target_total_questions);
         $this->assertCount(2, $job->subjects()->first()->categories);
@@ -66,6 +67,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
+            'is_super_admin' => true,
             'status' => 'active',
         ]);
 
@@ -91,7 +93,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $job = AiQuestionJob::query()->first();
 
-        $response->assertRedirect(route('admin.ai-questions.show', $job));
+        $response->assertRedirect(route('admin.ai-questions.show', ['aiQuestionJob' => $job->id]));
         Queue::assertPushed(ProcessAiQuestionGenerationJob::class, function (ProcessAiQuestionGenerationJob $queuedJob) use ($job) {
             return $queuedJob->aiQuestionJobId === $job->id;
         });
@@ -103,6 +105,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
+            'is_super_admin' => true,
             'status' => 'active',
         ]);
 
@@ -127,7 +130,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $job = AiQuestionJob::query()->first();
 
-        $response->assertRedirect(route('admin.ai-questions.show', $job));
+        $response->assertRedirect(route('admin.ai-questions.show', ['aiQuestionJob' => $job->id]));
         $this->assertNotNull($job);
         $this->assertSame(5, $job->target_total_questions);
     }
@@ -138,6 +141,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
+            'is_super_admin' => true,
             'status' => 'active',
         ]);
 
@@ -186,6 +190,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
+            'is_super_admin' => true,
             'status' => 'active',
         ]);
 
@@ -232,6 +237,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
+            'is_super_admin' => true,
             'status' => 'active',
         ]);
 
@@ -260,23 +266,46 @@ class AiQuestionWorkspaceTest extends TestCase
         ]);
 
         Http::fake([
-            '*' => Http::response([
-                'candidates' => [[
-                    'content' => [
-                        'parts' => [[
-                            'text' => json_encode([
-                                'questions' => [
-                                    $this->sampleQuestionRow(),
-                                ],
-                            ], JSON_THROW_ON_ERROR),
-                        ]],
+            '*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => json_encode([
+                                    'questions' => [
+                                        $this->sampleQuestionRow(),
+                                    ],
+                                ], JSON_THROW_ON_ERROR),
+                            ]],
+                        ],
+                    ]],
+                    'usageMetadata' => [
+                        'promptTokenCount' => 100,
+                        'candidatesTokenCount' => 200,
                     ],
-                ]],
-                'usageMetadata' => [
-                    'promptTokenCount' => 100,
-                    'candidatesTokenCount' => 200,
-                ],
-            ], 200),
+                ], 200)
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => json_encode([
+                                    'results' => [
+                                        [
+                                            'row_number' => 1,
+                                            'verdict' => 'accept',
+                                            'issue' => 'ok',
+                                            'reason' => 'Verified against official sources.',
+                                        ],
+                                    ],
+                                ], JSON_THROW_ON_ERROR),
+                            ]],
+                        ],
+                    ]],
+                    'usageMetadata' => [
+                        'promptTokenCount' => 80,
+                        'candidatesTokenCount' => 80,
+                    ],
+                ], 200),
         ]);
 
         $response = $this->actingAs($admin)->post(route('admin.ai-questions.run-next-batch', $job));
@@ -296,6 +325,7 @@ class AiQuestionWorkspaceTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
+            'is_super_admin' => true,
             'status' => 'active',
         ]);
 
@@ -342,6 +372,28 @@ class AiQuestionWorkspaceTest extends TestCase
                         'promptTokenCount' => 100,
                         'candidatesTokenCount' => 200,
                     ],
+                ], 200)
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => json_encode([
+                                    'results' => [
+                                        [
+                                            'row_number' => 1,
+                                            'verdict' => 'accept',
+                                            'issue' => 'ok',
+                                            'reason' => 'Verified against official sources.',
+                                        ],
+                                    ],
+                                ], JSON_THROW_ON_ERROR),
+                            ]],
+                        ],
+                    ]],
+                    'usageMetadata' => [
+                        'promptTokenCount' => 80,
+                        'candidatesTokenCount' => 80,
+                    ],
                 ], 200),
         ]);
 
@@ -354,7 +406,71 @@ class AiQuestionWorkspaceTest extends TestCase
             'status' => 'completed',
             'api_provider' => 'gemini',
         ]);
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
+    }
+
+    public function test_admin_can_pause_and_resume_an_ai_question_job(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'is_super_admin' => true,
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject);
+
+        $pauseResponse = $this->actingAs($admin)->post(route('admin.ai-questions.pause', $job));
+        $pauseResponse->assertRedirect(route('admin.ai-questions.show', ['aiQuestionJob' => $job->id]));
+
+        $job->refresh();
+        $this->assertSame('paused', $job->status);
+        $this->assertNotNull($job->paused_at);
+
+        $workflowService = app(\App\Services\AiQuestionWorkflowService::class);
+        $this->assertFalse($workflowService->hasPendingGeneration($job));
+
+        $resumeResponse = $this->actingAs($admin)->post(route('admin.ai-questions.resume', $job));
+        $resumeResponse->assertRedirect(route('admin.ai-questions.show', ['aiQuestionJob' => $job->id]));
+
+        $job->refresh();
+        $this->assertSame('planned', $job->status);
+        $this->assertNull($job->paused_at);
+    }
+
+    public function test_admin_can_delete_an_ai_question_job_and_its_generated_data(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'is_super_admin' => true,
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject);
+        $category = $job->categories()->orderBy('sort_order')->firstOrFail();
+
+        $this->actingAs($admin)->post(route('admin.ai-questions.categories.manual-batches.store', [$job, $category]), [
+            'json_payload' => json_encode([
+                'questions' => [
+                    $this->sampleQuestionRow(),
+                ],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+
+        $this->assertDatabaseCount('ai_generated_questions', 1);
+        $this->assertDatabaseCount('ai_question_batches', 1);
+
+        $response = $this->actingAs($admin)->delete(route('admin.ai-questions.destroy', $job));
+        $response->assertRedirect(route('admin.ai-questions.index'));
+
+        $this->assertDatabaseMissing('ai_question_jobs', ['id' => $job->id]);
+        $this->assertDatabaseCount('ai_question_batches', 0);
+        $this->assertDatabaseCount('ai_generated_questions', 0);
     }
 
     /**

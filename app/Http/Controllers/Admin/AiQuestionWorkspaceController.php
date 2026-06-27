@@ -54,6 +54,7 @@ class AiQuestionWorkspaceController extends Controller
             'statusOptions' => [
                 'planned' => 'Planned',
                 'running' => 'Running',
+                'paused' => 'Paused',
                 'generated' => 'Generated',
                 'review_needed' => 'Review Needed',
                 'ready_for_import' => 'Ready For Import',
@@ -84,7 +85,7 @@ class AiQuestionWorkspaceController extends Controller
             'language_mode' => ['required', Rule::in(['bilingual', 'english', 'hindi'])],
             'explanation_mode' => ['required', Rule::in(['required', 'optional'])],
             'options_count' => ['required', 'integer', Rule::in([4])],
-            'batch_size' => ['required', 'integer', 'min:1', 'max:50'],
+            'batch_size' => ['required', 'integer', 'min:1', 'max:20'],
             'cooldown_seconds' => ['required', 'integer', 'min:0', 'max:600'],
             'subject_plans' => ['required', 'array'],
             'subject_plans.*.taxonomy_subject_id' => ['required', 'integer', 'exists:taxonomy_subjects,id'],
@@ -102,7 +103,7 @@ class AiQuestionWorkspaceController extends Controller
             ->onQueue('ai-questions');
 
         return redirect()
-            ->route('admin.ai-questions.show', $job)
+            ->route('admin.ai-questions.show', ['aiQuestionJob' => $job->id])
             ->with('status', 'AI Questions job created and queued for automatic generation.');
     }
 
@@ -203,7 +204,7 @@ class AiQuestionWorkspaceController extends Controller
 
         return redirect()
             ->route('admin.ai-questions.show', [
-                'aiQuestionJob' => $aiQuestionJob,
+                'aiQuestionJob' => $aiQuestionJob->id,
                 'category_job_id' => $aiQuestionJobCategory->id,
             ])
             ->with('status', 'Manual AI question batch saved for review.');
@@ -222,10 +223,38 @@ class AiQuestionWorkspaceController extends Controller
 
         return redirect()
             ->route('admin.ai-questions.show', [
-                'aiQuestionJob' => $aiQuestionJob,
+                'aiQuestionJob' => $aiQuestionJob->id,
                 'category_job_id' => $batch->ai_question_job_category_id,
             ])
             ->with('status', 'Next AI generation batch completed for review.');
+    }
+
+    public function pause(AiQuestionJob $aiQuestionJob, AiQuestionWorkflowService $workflowService): RedirectResponse
+    {
+        $pausedJob = $workflowService->pauseJob($aiQuestionJob);
+
+        return redirect()
+            ->route('admin.ai-questions.show', ['aiQuestionJob' => $pausedJob->id])
+            ->with('status', 'AI Questions job paused.');
+    }
+
+    public function resume(AiQuestionJob $aiQuestionJob, AiQuestionWorkflowService $workflowService): RedirectResponse
+    {
+        $resumedJob = $workflowService->resumeJob($aiQuestionJob);
+
+        return redirect()
+            ->route('admin.ai-questions.show', ['aiQuestionJob' => $resumedJob->id])
+            ->with('status', 'AI Questions job resumed.');
+    }
+
+    public function destroy(AiQuestionJob $aiQuestionJob): RedirectResponse
+    {
+        $jobName = $aiQuestionJob->job_name;
+        $aiQuestionJob->delete();
+
+        return redirect()
+            ->route('admin.ai-questions.index')
+            ->with('status', 'AI Questions job "'.$jobName.'" deleted.');
     }
 
     public function updateQuestion(

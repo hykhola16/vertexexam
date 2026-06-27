@@ -7,6 +7,7 @@ use App\Models\AiQuestionBatch;
 use App\Models\AiQuestionJob;
 use App\Models\AiQuestionJobCategory;
 use App\Models\AiQuestionJobSubject;
+use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomyExam;
 use App\Models\TaxonomySubject;
 use Illuminate\Support\Collection;
@@ -134,6 +135,26 @@ class AiQuestionWorkflowService
         });
     }
 
+    public function pauseJob(AiQuestionJob $job): AiQuestionJob
+    {
+        $job->forceFill([
+            'status' => 'paused',
+            'paused_at' => now(),
+        ])->save();
+
+        return $this->refreshJob($job);
+    }
+
+    public function resumeJob(AiQuestionJob $job): AiQuestionJob
+    {
+        $job->forceFill([
+            'status' => 'planned',
+            'paused_at' => null,
+        ])->save();
+
+        return $this->refreshJob($job);
+    }
+
     public function updateCategoryRule(AiQuestionJob $job, AiQuestionJobCategory $category, string $ruleText): AiQuestionJobCategory
     {
         $this->ensureCategoryBelongsToJob($job, $category);
@@ -211,6 +232,13 @@ class AiQuestionWorkflowService
     public function runNextBatch(AiQuestionJob $job): AiQuestionBatch
     {
         $job = $job->fresh(['exam', 'subjects.subject', 'subjects.categories.categoryTopic', 'subjects.categories.masterTopic']);
+
+        if ($this->isGenerationPaused($job)) {
+            throw ValidationException::withMessages([
+                'job' => 'This AI Questions job is paused. Resume it before generating the next batch.',
+            ]);
+        }
+
         $category = $this->nextCategoryForGeneration($job);
 
         if (! $category) {
@@ -306,6 +334,7 @@ class AiQuestionWorkflowService
                         'generated' => $summary['generated'],
                         'flagged' => $summary['flagged'],
                         'requested' => $requestedQuestionCount,
+                        'verification' => $generation['verification_summary'] ?? null,
                     ],
                     'api_provider' => $generation['provider'],
                     'api_model' => $generation['model'],
@@ -506,6 +535,34 @@ class AiQuestionWorkflowService
             'batches',
         ]) ?? $job;
 
+        if ($this->isGenerationPaused($job)) {
+            $jobQuestions = AiGeneratedQuestion::query()->where('ai_question_job_id', $job->id);
+            $generatedTotal = (int) $jobQuestions->count();
+            $approvedTotal = (int) (clone $jobQuestions)->whereIn('status', ['approved', 'imported'])->count();
+            $flaggedTotal = (int) (clone $jobQuestions)->where('status', 'flagged')->count();
+            $importedTotal = (int) (clone $jobQuestions)->where('status', 'imported')->count();
+
+            $job->update([
+                'status' => 'paused',
+                'generated_total_questions' => $generatedTotal,
+                'approved_total_questions' => $approvedTotal,
+                'flagged_total_questions' => $flaggedTotal,
+                'imported_total_questions' => $importedTotal,
+                'actual_cost_usd' => (float) AiQuestionBatch::query()
+                    ->where('ai_question_job_id', $job->id)
+                    ->sum('estimated_cost_usd'),
+                'completed_at' => null,
+            ]);
+
+            return $job->fresh([
+                'exam',
+                'subjects.subject',
+                'subjects.categories.categoryTopic',
+                'subjects.categories.masterTopic',
+                'batches',
+            ]) ?? $job;
+        }
+
         foreach ($job->subjects as $jobSubject) {
             $this->refreshJobSubject($jobSubject);
         }
@@ -560,6 +617,10 @@ class AiQuestionWorkflowService
 
     public function hasPendingGeneration(AiQuestionJob $job): bool
     {
+        if ($this->isGenerationPaused($job)) {
+            return false;
+        }
+
         $job = $job->fresh(['exam', 'subjects.subject', 'subjects.categories.categoryTopic', 'subjects.categories.masterTopic']) ?? $job;
 
         return $this->nextCategoryForGeneration($job) !== null;
@@ -800,6 +861,10 @@ class AiQuestionWorkflowService
 
     protected function nextCategoryForGeneration(AiQuestionJob $job): ?AiQuestionJobCategory
     {
+        if ($this->isGenerationPaused($job)) {
+            return null;
+        }
+
         return AiQuestionJobCategory::query()
             ->select('ai_question_job_categories.*')
             ->join('ai_question_job_subjects', 'ai_question_job_subjects.id', '=', 'ai_question_job_categories.ai_question_job_subject_id')
@@ -809,6 +874,11 @@ class AiQuestionWorkflowService
             ->orderBy('ai_question_job_categories.sort_order')
             ->with(['jobSubject.subject', 'masterTopic', 'categoryTopic'])
             ->first();
+    }
+
+    public function isGenerationPaused(AiQuestionJob $job): bool
+    {
+        return $job->status === 'paused' || filled($job->paused_at);
     }
 
     /**
@@ -825,10 +895,22 @@ class AiQuestionWorkflowService
         $flagged = 0;
         $jobSubject = $category->jobSubject;
         $exam = $job->exam ?? $job->loadMissing('exam')->exam;
+        $existingBankQuestions = TaxonomyQuestion::query()
+            ->where('taxonomy_category_topic_id', $category->taxonomy_category_topic_id)
+            ->get(['question_text', 'payload']);
+        $seenRows = [];
 
         foreach (array_values($questionRows) as $index => $row) {
+            $rowFlags = array_values(array_unique(array_filter((array) ($row['validation_flags'] ?? []))));
             $normalized = $this->normalizeQuestionRow($row);
-            $flags = $this->questionValidationFlags($job, $normalized);
+            $rowFlags = array_merge(
+                $rowFlags,
+                $this->questionDuplicateFlags($normalized, $seenRows, $existingBankQuestions)
+            );
+            $flags = array_values(array_unique(array_filter(array_merge(
+                $rowFlags,
+                $this->questionValidationFlags($job, $normalized)
+            ))));
             $status = $flags === [] ? 'generated' : 'flagged';
 
             AiGeneratedQuestion::query()->create([
@@ -868,6 +950,8 @@ class AiQuestionWorkflowService
             if ($status === 'flagged') {
                 $flagged++;
             }
+
+            $seenRows[] = $normalized;
         }
 
         return [
@@ -968,6 +1052,189 @@ class AiQuestionWorkflowService
         }
 
         return array_values(array_unique($flags));
+    }
+
+    /**
+     * @param  array<string, mixed>  $candidate
+     * @param  array<int, array<string, mixed>>  $seenRows
+     * @param  \Illuminate\Support\Collection<int, \App\Models\TaxonomyQuestion>  $existingBankQuestions
+     * @return array<int, string>
+     */
+    protected function questionDuplicateFlags(array $candidate, array $seenRows, Collection $existingBankQuestions): array
+    {
+        $flags = [];
+        $candidateFingerprint = $this->questionDedupeFingerprint($candidate);
+
+        foreach ($seenRows as $seenRow) {
+            if ($candidateFingerprint !== '' && $candidateFingerprint === $this->questionDedupeFingerprint($seenRow)) {
+                $flags[] = 'Duplicate question detected inside the same AI batch.';
+
+                break;
+            }
+
+            if ($this->isNearDuplicateQuestion($candidate, $seenRow)) {
+                $flags[] = 'Near-duplicate question detected inside the same AI batch.';
+
+                break;
+            }
+        }
+
+        foreach ($existingBankQuestions as $existingQuestion) {
+            $existingRow = $this->bankQuestionToComparisonRow($existingQuestion);
+
+            if ($candidateFingerprint !== '' && $candidateFingerprint === $this->questionDedupeFingerprint($existingRow)) {
+                $flags[] = 'Question already exists in the question bank.';
+
+                break;
+            }
+
+            if ($this->isNearDuplicateQuestion($candidate, $existingRow)) {
+                $flags[] = 'Near-duplicate question already exists in the question bank.';
+
+                break;
+            }
+        }
+
+        return array_values(array_unique($flags));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    protected function questionDedupeFingerprint(array $row): string
+    {
+        $stem = $this->normalizedDedupeText($this->primaryQuestionText($row));
+        $options = collect([
+            $row['option_a_en'] ?? null,
+            $row['option_b_en'] ?? null,
+            $row['option_c_en'] ?? null,
+            $row['option_d_en'] ?? null,
+            $row['option_a_hi'] ?? null,
+            $row['option_b_hi'] ?? null,
+            $row['option_c_hi'] ?? null,
+            $row['option_d_hi'] ?? null,
+        ])
+            ->filter(fn ($value) => filled($value))
+            ->map(fn ($value) => $this->normalizedDedupeText((string) $value))
+            ->sort()
+            ->implode('|');
+        $answer = strtoupper(trim((string) ($row['correct_option'] ?? '')));
+
+        if ($stem === '' && $options === '' && $answer === '') {
+            return '';
+        }
+
+        return sha1($stem.'|'.$options.'|'.$answer);
+    }
+
+    /**
+     * @param  array<string, mixed>  $candidate
+     * @param  array<string, mixed>  $existing
+     */
+    protected function isNearDuplicateQuestion(array $candidate, array $existing): bool
+    {
+        $candidateStem = $this->normalizedDedupeText($this->primaryQuestionText($candidate));
+        $existingStem = $this->normalizedDedupeText($this->primaryQuestionText($existing));
+
+        if ($candidateStem === '' || $existingStem === '') {
+            return false;
+        }
+
+        $stemScore = $this->jaccardSimilarity($candidateStem, $existingStem);
+
+        if ($stemScore < 0.78) {
+            return false;
+        }
+
+        $candidateOptions = $this->normalizedOptionsText($candidate);
+        $existingOptions = $this->normalizedOptionsText($existing);
+
+        if ($candidateOptions !== '' && $existingOptions !== '') {
+            $optionScore = $this->jaccardSimilarity($candidateOptions, $existingOptions);
+
+            return $optionScore >= 0.62;
+        }
+
+        return true;
+    }
+
+    protected function jaccardSimilarity(string $left, string $right): float
+    {
+        $leftTokens = array_values(array_unique(array_filter(explode(' ', $left), fn ($token) => $token !== '')));
+        $rightTokens = array_values(array_unique(array_filter(explode(' ', $right), fn ($token) => $token !== '')));
+
+        if ($leftTokens === [] || $rightTokens === []) {
+            return 0.0;
+        }
+
+        $intersection = count(array_intersect($leftTokens, $rightTokens));
+        $union = count(array_unique(array_merge($leftTokens, $rightTokens)));
+
+        if ($union === 0) {
+            return 0.0;
+        }
+
+        return $intersection / $union;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    protected function primaryQuestionText(array $row): string
+    {
+        return trim((string) ($row['question_text_en'] ?? $row['question_text_hi'] ?? ''));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    protected function normalizedOptionsText(array $row): string
+    {
+        return collect([
+            $row['option_a_en'] ?? null,
+            $row['option_b_en'] ?? null,
+            $row['option_c_en'] ?? null,
+            $row['option_d_en'] ?? null,
+            $row['option_a_hi'] ?? null,
+            $row['option_b_hi'] ?? null,
+            $row['option_c_hi'] ?? null,
+            $row['option_d_hi'] ?? null,
+        ])
+            ->filter(fn ($value) => filled($value))
+            ->map(fn ($value) => $this->normalizedDedupeText((string) $value))
+            ->sort()
+            ->implode(' ');
+    }
+
+    protected function normalizedDedupeText(string $value): string
+    {
+        $value = Str::lower(trim($value));
+        $value = preg_replace('/[^\p{L}\p{N}]+/u', ' ', $value) ?? $value;
+        $value = preg_replace('/\s+/u', ' ', $value) ?? $value;
+
+        return trim($value);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function bankQuestionToComparisonRow(TaxonomyQuestion $question): array
+    {
+        $payload = (array) ($question->payload ?? []);
+
+        return [
+            'question_text_en' => (string) ($payload['question_text_en'] ?? $question->question_text ?? ''),
+            'question_text_hi' => (string) ($payload['question_text_hi'] ?? ''),
+            'option_a_en' => (string) ($payload['option_a_en'] ?? ''),
+            'option_b_en' => (string) ($payload['option_b_en'] ?? ''),
+            'option_c_en' => (string) ($payload['option_c_en'] ?? ''),
+            'option_d_en' => (string) ($payload['option_d_en'] ?? ''),
+            'option_a_hi' => (string) ($payload['option_a_hi'] ?? ''),
+            'option_b_hi' => (string) ($payload['option_b_hi'] ?? ''),
+            'option_c_hi' => (string) ($payload['option_c_hi'] ?? ''),
+            'option_d_hi' => (string) ($payload['option_d_hi'] ?? ''),
+            'correct_option' => (string) ($payload['correct_option'] ?? ''),
+        ];
     }
 
     /**

@@ -452,12 +452,15 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::put('/ai-questions/{aiQuestionJob}/categories/{aiQuestionJobCategory}', [AiQuestionWorkspaceController::class, 'updateCategory'])->name('ai-questions.categories.update');
     Route::post('/ai-questions/{aiQuestionJob}/categories/{aiQuestionJobCategory}/manual-batches', [AiQuestionWorkspaceController::class, 'storeManualBatch'])->name('ai-questions.categories.manual-batches.store');
     Route::post('/ai-questions/{aiQuestionJob}/categories/{aiQuestionJobCategory}/approve-ready', [AiQuestionWorkspaceController::class, 'approveReadyCategory'])->name('ai-questions.categories.approve-ready');
+    Route::post('/ai-questions/{aiQuestionJob}/pause', [AiQuestionWorkspaceController::class, 'pause'])->name('ai-questions.pause');
+    Route::post('/ai-questions/{aiQuestionJob}/resume', [AiQuestionWorkspaceController::class, 'resume'])->name('ai-questions.resume');
     Route::post('/ai-questions/{aiQuestionJob}/run-next-batch', [AiQuestionWorkspaceController::class, 'runNextBatch'])->name('ai-questions.run-next-batch');
     Route::put('/ai-questions/{aiQuestionJob}/questions/{aiGeneratedQuestion}', [AiQuestionWorkspaceController::class, 'updateQuestion'])->name('ai-questions.questions.update');
     Route::post('/ai-questions/{aiQuestionJob}/questions/{aiGeneratedQuestion}/approve', [AiQuestionWorkspaceController::class, 'approveQuestion'])->name('ai-questions.questions.approve');
     Route::post('/ai-questions/{aiQuestionJob}/questions/{aiGeneratedQuestion}/flag', [AiQuestionWorkspaceController::class, 'flagQuestion'])->name('ai-questions.questions.flag');
     Route::post('/ai-questions/{aiQuestionJob}/import-approved', [AiQuestionWorkspaceController::class, 'importApproved'])->name('ai-questions.import-approved');
     Route::get('/ai-questions/{aiQuestionJob}/export/{format?}', [AiQuestionWorkspaceController::class, 'export'])->name('ai-questions.export');
+    Route::delete('/ai-questions/{aiQuestionJob}', [AiQuestionWorkspaceController::class, 'destroy'])->name('ai-questions.destroy');
     Route::post('/students/{user}/whatsapp-notice', [StudentController::class, 'sendWhatsAppNotice'])->name('students.whatsapp-notice');
     Route::get('/vini/review-queue', [ViniReviewQueueController::class, 'index'])->name('vini.review.index');
     Route::get('/vini/review-queue/{viniReviewQueue}', [ViniReviewQueueController::class, 'show'])->name('vini.review.show');

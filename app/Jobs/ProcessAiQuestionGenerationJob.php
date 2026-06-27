@@ -40,6 +40,10 @@ class ProcessAiQuestionGenerationJob implements ShouldQueue
         try {
             $workflowService->runNextBatch($job);
         } catch (Throwable $throwable) {
+            if (str_contains($throwable->getMessage(), 'This AI Questions job is paused.')) {
+                return;
+            }
+
             if (str_contains($throwable->getMessage(), 'Cooldown is still active until')) {
                 $delaySeconds = max($workflowService->nextGenerationDelaySeconds($job), 60);
                 $this->release($delaySeconds);

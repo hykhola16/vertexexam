@@ -94,7 +94,7 @@
                 <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                     <label class="admin-filter-field">
                         <span>Batch Size</span>
-                        <input class="admin-input" type="number" min="1" max="50" name="batch_size" value="{{ old('batch_size', 20) }}" required>
+                        <input class="admin-input" type="number" min="1" max="20" name="batch_size" value="{{ old('batch_size', 20) }}" required>
                     </label>
                     <label class="admin-filter-field">
                         <span>Cooldown Seconds</span>
