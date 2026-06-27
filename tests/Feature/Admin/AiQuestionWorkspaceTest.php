@@ -515,6 +515,7 @@ class AiQuestionWorkspaceTest extends TestCase
         $job->refresh();
         $this->assertSame('planned', $job->status);
         $this->assertNull($job->paused_at);
+        Queue::assertPushed(\App\Jobs\ProcessAiQuestionGenerationJob::class);
     }
 
     public function test_admin_can_delete_an_ai_question_job_and_its_generated_data(): void

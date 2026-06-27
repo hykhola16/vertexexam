@@ -242,6 +242,13 @@ class AiQuestionWorkspaceController extends Controller
     {
         $resumedJob = $workflowService->resumeJob($aiQuestionJob);
 
+        $freshJob = $resumedJob->fresh(['exam', 'subjects.subject', 'subjects.categories.categoryTopic', 'subjects.categories.masterTopic']);
+        if ($freshJob && $workflowService->hasPendingGeneration($freshJob)) {
+            ProcessAiQuestionGenerationJob::dispatch($freshJob->id)
+                ->onQueue('ai-questions')
+                ->delay(now()->addSeconds(max($workflowService->nextGenerationDelaySeconds($freshJob), 0)));
+        }
+
         return redirect()
             ->route('admin.ai-questions.show', ['aiQuestionJob' => $resumedJob->id])
             ->with('status', 'AI Questions job resumed.');
