@@ -231,6 +231,69 @@ class AiQuestionWorkspaceTest extends TestCase
         $this->assertStringContainsString('is_active', $sheetXml);
     }
 
+    public function test_admin_can_export_review_ai_questions_separately(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'is_super_admin' => true,
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject);
+        $category = $job->categories()->orderBy('sort_order')->firstOrFail();
+
+        $this->actingAs($admin)->post(route('admin.ai-questions.categories.manual-batches.store', [$job, $category]), [
+            'json_payload' => json_encode([
+                'questions' => [
+                    $this->sampleQuestionRow(),
+                ],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+
+        $generatedQuestion = AiGeneratedQuestion::query()->firstOrFail();
+        $this->actingAs($admin)->post(route('admin.ai-questions.questions.flag', [$job, $generatedQuestion]), []);
+
+        $mainExportResponse = $this->actingAs($admin)->get(route('admin.ai-questions.export', [$job, 'xlsx']));
+
+        $mainExportResponse->assertOk();
+        $mainExportResponse->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+        $mainContent = $mainExportResponse->streamedContent();
+        $mainTmpFile = tempnam(sys_get_temp_dir(), 'ai-questions-main-export-');
+        file_put_contents($mainTmpFile, $mainContent);
+
+        $mainZip = new ZipArchive();
+        $this->assertTrue($mainZip->open($mainTmpFile));
+        $mainSheetXml = $mainZip->getFromName('xl/worksheets/sheet1.xml');
+        $mainZip->close();
+        unlink($mainTmpFile);
+
+        $this->assertIsString($mainSheetXml);
+        $this->assertStringNotContainsString('What is the capital of Haryana?', $mainSheetXml);
+
+        $response = $this->actingAs($admin)->get(route('admin.ai-questions.export-review', [$job, 'xlsx']));
+
+        $response->assertOk();
+        $response->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+        $content = $response->streamedContent();
+        $tmpFile = tempnam(sys_get_temp_dir(), 'ai-questions-review-export-');
+        file_put_contents($tmpFile, $content);
+
+        $zip = new ZipArchive();
+        $this->assertTrue($zip->open($tmpFile));
+        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+        unlink($tmpFile);
+
+        $this->assertIsString($sheetXml);
+        $this->assertStringContainsString('validation_flags', $sheetXml);
+        $this->assertStringContainsString('Manually flagged by admin review.', $sheetXml);
+    }
+
     public function test_admin_can_run_next_ai_batch_using_gemini_settings(): void
     {
         Queue::fake();

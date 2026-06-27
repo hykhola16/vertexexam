@@ -341,6 +341,16 @@ class AiQuestionWorkspaceController extends Controller
 
     public function export(AiQuestionJob $aiQuestionJob, Request $request, string $format = 'xlsx'): StreamedResponse|JsonResponse
     {
+        return $this->exportQuestions($aiQuestionJob, $request, $format, 'clean');
+    }
+
+    public function exportReview(AiQuestionJob $aiQuestionJob, Request $request, string $format = 'xlsx'): StreamedResponse|JsonResponse
+    {
+        return $this->exportQuestions($aiQuestionJob, $request, $format, 'review');
+    }
+
+    protected function exportQuestions(AiQuestionJob $aiQuestionJob, Request $request, string $format, string $scope): StreamedResponse|JsonResponse
+    {
         $filters = $request->validate([
             'subject_id' => ['nullable', 'integer'],
             'category_job_id' => ['nullable', 'integer'],
@@ -348,24 +358,37 @@ class AiQuestionWorkspaceController extends Controller
         ]);
 
         $questions = AiGeneratedQuestion::query()
-            ->with(['exam', 'subject', 'masterTopic', 'categoryTopic'])
+            ->with(['exam', 'subject', 'masterTopic', 'categoryTopic', 'batch'])
             ->where('ai_question_job_id', $aiQuestionJob->id)
+            ->when(
+                $scope === 'review',
+                fn ($query) => $query->where('status', 'flagged'),
+                fn ($query) => $query->whereIn('status', ['generated', 'approved', 'imported'])
+            )
             ->when($filters['subject_id'] ?? null, fn ($query, $subjectId) => $query->where('taxonomy_subject_id', $subjectId))
             ->when($filters['category_job_id'] ?? null, fn ($query, $categoryJobId) => $query->where('ai_question_job_category_id', $categoryJobId))
-            ->when(($filters['question_status'] ?? 'all') !== 'all', fn ($query) => $query->where('status', $filters['question_status']))
+            ->when(
+                ($filters['question_status'] ?? 'all') !== 'all',
+                fn ($query) => $query->where('status', $filters['question_status'])
+            )
             ->orderBy('taxonomy_subject_id')
             ->orderBy('taxonomy_master_topic_id')
             ->orderBy('taxonomy_category_topic_id')
             ->orderBy('row_number')
             ->get();
 
-        $rows = $questions->map(function (AiGeneratedQuestion $question) use ($aiQuestionJob) {
+        $rows = $questions->map(function (AiGeneratedQuestion $question) use ($aiQuestionJob, $scope) {
             $exam = $question->exam;
             $subject = $question->subject;
             $masterTopic = $question->masterTopic;
             $categoryTopic = $question->categoryTopic;
+            $reviewFlags = collect((array) ($question->validation_flags ?? []))
+                ->filter()
+                ->values()
+                ->all();
+            $reviewReason = $reviewFlags !== [] ? implode(' | ', $reviewFlags) : '';
 
-            return [
+            $row = [
                 'question_uid' => (string) ($question->question_uid ?? ''),
                 'exam' => (string) ($exam?->name ?? $aiQuestionJob->exam?->name ?? ''),
                 'exam_slug' => (string) ($exam?->slug ?? $aiQuestionJob->exam?->slug ?? ''),
@@ -395,6 +418,16 @@ class AiQuestionWorkspaceController extends Controller
                 'tag' => $question->tag,
                 'is_active' => $question->is_active ? 'true' : 'false',
             ];
+
+            if ($scope === 'review') {
+                $row['row_number'] = (string) $question->row_number;
+                $row['batch_number'] = (string) ($question->batch?->batch_number ?? '');
+                $row['status'] = $question->status;
+                $row['validation_flags'] = $reviewReason;
+                $row['review_notes'] = (string) ($question->review_notes ?? '');
+            }
+
+            return $row;
         })->values();
 
         $headers = array_keys($rows->first() ?? [
@@ -428,8 +461,46 @@ class AiQuestionWorkspaceController extends Controller
             'is_active' => '',
         ]);
 
+        if ($scope === 'review') {
+            $headers = array_keys($rows->first() ?? [
+                'question_uid' => '',
+                'exam' => '',
+                'exam_slug' => '',
+                'subject' => '',
+                'subject_slug' => '',
+                'master_topic' => '',
+                'master_topic_slug' => '',
+                'category_topic' => '',
+                'category_slug' => '',
+                'row_number' => '',
+                'batch_number' => '',
+                'status' => '',
+                'validation_flags' => '',
+                'review_notes' => '',
+                'question_text_en' => '',
+                'question_text_hi' => '',
+                'option_a_en' => '',
+                'option_b_en' => '',
+                'option_c_en' => '',
+                'option_d_en' => '',
+                'option_e_en' => '',
+                'option_a_hi' => '',
+                'option_b_hi' => '',
+                'option_c_hi' => '',
+                'option_d_hi' => '',
+                'option_e_hi' => '',
+                'correct_option' => '',
+                'explanation_en' => '',
+                'explanation_hi' => '',
+                'difficulty' => '',
+                'source' => '',
+                'tag' => '',
+                'is_active' => '',
+            ]);
+        }
+
         $normalizedFormat = Str::lower($format);
-        $filenameBase = 'ai-questions-job-'.$aiQuestionJob->id;
+        $filenameBase = 'ai-questions-job-'.$aiQuestionJob->id.($scope === 'review' ? '-review' : '');
 
         return match ($normalizedFormat) {
             'json' => response()->json([

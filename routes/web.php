@@ -357,6 +357,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/ai-questions/{aiQuestionJob}/questions/{aiGeneratedQuestion}/flag', [AiQuestionWorkspaceController::class, 'flagQuestion'])->name('ai-questions.questions.flag');
     Route::post('/ai-questions/{aiQuestionJob}/import-approved', [AiQuestionWorkspaceController::class, 'importApproved'])->name('ai-questions.import-approved');
     Route::get('/ai-questions/{aiQuestionJob}/export/{format?}', [AiQuestionWorkspaceController::class, 'export'])->name('ai-questions.export');
+    Route::get('/ai-questions/{aiQuestionJob}/export-review/{format?}', [AiQuestionWorkspaceController::class, 'exportReview'])->name('ai-questions.export-review');
     Route::get('/android-errors', [AndroidErrorReportController::class, 'index'])->name('android-errors.index');
     Route::post('/android-errors/{mobileAppErrorReport}/review', [AndroidErrorReportController::class, 'review'])->name('android-errors.review');
     Route::get('/reported-questions', [AdminTaxonomyQuestionReportController::class, 'index'])->name('reported-questions.index');

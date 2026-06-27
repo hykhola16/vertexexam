@@ -30,6 +30,8 @@
                 </form>
                 <a href="{{ route('admin.ai-questions.export', [$job, 'xlsx']) }}" class="secondary-cta">Export XLSX</a>
                 <a href="{{ route('admin.ai-questions.export', [$job, 'json']) }}" class="secondary-cta">Export JSON</a>
+                <a href="{{ route('admin.ai-questions.export-review', [$job, 'xlsx']) }}" class="secondary-cta">Review XLSX</a>
+                <a href="{{ route('admin.ai-questions.export-review', [$job, 'json']) }}" class="secondary-cta">Review JSON</a>
                 <a href="{{ route('admin.ai-questions.create', ['exam_id' => $job->taxonomy_exam_id]) }}" class="secondary-cta">New Job</a>
                 <form method="POST" action="{{ route('admin.ai-questions.destroy', $job) }}" onsubmit="return confirm('Delete this AI Questions job and all generated batches, questions, and review data?');">
                     @csrf
