@@ -6,7 +6,7 @@
         <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
                 <p class="text-xs uppercase tracking-[0.2em] text-slate-400">{{ $job->exam?->name ?? 'Exam Missing' }}</p>
-                <p class="mt-2 text-sm text-slate-300">Provider: <strong class="text-white">{{ data_get($job->meta, 'active_provider', 'n/a') }}</strong> | Model: <strong class="text-white">{{ data_get($job->meta, 'active_model', 'n/a') }}</strong> | Status: <strong class="text-white">{{ str_replace('_', ' ', Str::title($job->status)) }}</strong></p>
+                <p class="mt-2 text-sm text-slate-300">Provider: <strong class="text-white">{{ data_get($job->meta, 'active_provider', 'n/a') }}</strong> | Model: <strong class="text-white">{{ data_get($job->meta, 'active_model', 'n/a') }}</strong> | Ground Search: <strong class="text-white">{{ data_get($job->meta, 'ground_search', true) ? 'Yes' : 'No' }}</strong> | Status: <strong class="text-white">{{ str_replace('_', ' ', Str::title($job->status)) }}</strong></p>
             </div>
             <div class="flex flex-wrap gap-3">
                 @if ($isPaused)

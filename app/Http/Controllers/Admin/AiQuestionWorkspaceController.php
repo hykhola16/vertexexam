@@ -83,6 +83,7 @@ class AiQuestionWorkspaceController extends Controller
             'job_name' => ['required', 'string', 'max:255'],
             'taxonomy_exam_id' => ['required', 'integer', 'exists:taxonomy_exams,id'],
             'language_mode' => ['required', Rule::in(['bilingual', 'english', 'hindi'])],
+            'ground_search' => ['nullable', 'boolean'],
             'explanation_mode' => ['required', Rule::in(['required', 'optional'])],
             'options_count' => ['required', 'integer', Rule::in([4])],
             'batch_size' => ['required', 'integer', 'min:1', 'max:20'],
@@ -94,8 +95,11 @@ class AiQuestionWorkspaceController extends Controller
             'subject_plans.*.rule_text' => ['nullable', 'string'],
         ]);
 
+        $groundSearch = $request->has('ground_search') ? $request->boolean('ground_search') : true;
+
         $job = $workflowService->createJob([
             ...$data,
+            'ground_search' => $groundSearch,
             'subject_plans' => $data['subject_plans'],
         ], $request->user()?->id);
 

@@ -63,6 +63,7 @@ class AiQuestionWorkflowService
                     'active_model' => $this->activeModel($settings),
                     'active_endpoint' => $this->activeEndpoint($settings),
                     'prompt_version' => $settings['prompt_version'] ?? 'v1',
+                    'ground_search' => (bool) ($payload['ground_search'] ?? true),
                 ],
             ]);
 

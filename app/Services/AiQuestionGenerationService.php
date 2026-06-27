@@ -102,6 +102,7 @@ Generation rules:
 - Category slug: {$categorySlug}
 - Language mode: {$job->language_mode}
 - Language handling: {$this->languageModePromptRules($job->language_mode)}
+- Ground search verification: {$this->groundSearchLabel($job)}
 - Explanation mode: {$job->explanation_mode}
 - Options count: {$job->options_count}. Only provide A, B, C, D options.
 - question_uid must stay blank because these are normal questions, not PYQ.
@@ -129,6 +130,11 @@ PROMPT);
             'hindi' => 'Fill only question_text_hi, option_a_hi, option_b_hi, option_c_hi, option_d_hi, and explanation_hi. Leave all English fields blank strings.',
             default => 'Fill both English and Hindi question, option, and explanation fields.',
         };
+    }
+
+    protected function groundSearchLabel(AiQuestionJob $job): string
+    {
+        return $this->usesGroundSearch($job) ? 'Yes' : 'No';
     }
 
     /**
@@ -190,7 +196,9 @@ PROMPT);
             ->filter()
             ->implode("\n");
         $questions = $this->decodeQuestionPayload($rawText);
-        $verification = $this->verifyQuestionRowsWithGrounding($settings, $job, $jobSubject, $jobCategory, $questions);
+        $verification = $this->usesGroundSearch($job)
+            ? $this->verifyQuestionRowsWithGrounding($settings, $job, $jobSubject, $jobCategory, $questions)
+            : $this->skipGroundSearchVerification($questions);
 
         return [
             'provider' => 'gemini',
@@ -417,6 +425,24 @@ PROMPT);
 
     /**
      * @param  array<int, array<string, mixed>>  $questions
+     * @return array{questions:array<int, array<string, mixed>>, summary:array<string, mixed>}
+     */
+    protected function skipGroundSearchVerification(array $questions): array
+    {
+        return [
+            'questions' => $questions,
+            'summary' => [
+                'accepted' => count($questions),
+                'rejected' => 0,
+                'official_sources_found' => false,
+                'verification_model' => null,
+                'skipped' => true,
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $questions
      * @return array<int, array<string, mixed>>
      */
     protected function flagAllQuestions(array $questions, string $reason): array
@@ -576,6 +602,13 @@ PROMPT);
     protected function groundingTools(): array
     {
         return [['google_search' => new \stdClass()]];
+    }
+
+    protected function usesGroundSearch(AiQuestionJob $job): bool
+    {
+        $value = data_get($job->meta, 'ground_search');
+
+        return $value === null ? true : (bool) $value;
     }
 
     protected function isOfficialSourceUrl(string $url): bool

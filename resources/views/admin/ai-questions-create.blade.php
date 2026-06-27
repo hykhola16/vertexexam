@@ -79,6 +79,13 @@
                         </select>
                     </label>
                     <label class="admin-filter-field">
+                        <span>Ground Search</span>
+                        <select class="admin-input" name="ground_search">
+                            <option value="1" @selected(old('ground_search', '1') === '1')>Yes</option>
+                            <option value="0" @selected(old('ground_search') === '0')>No</option>
+                        </select>
+                    </label>
+                    <label class="admin-filter-field">
                         <span>Explanation</span>
                         <select class="admin-input" name="explanation_mode">
                             <option value="required" @selected(old('explanation_mode', 'required') === 'required')>Required</option>

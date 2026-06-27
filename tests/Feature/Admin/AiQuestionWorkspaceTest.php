@@ -466,6 +466,78 @@ class AiQuestionWorkspaceTest extends TestCase
         });
     }
 
+    public function test_admin_can_run_next_ai_batch_without_ground_search_verification(): void
+    {
+        Queue::fake();
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'is_super_admin' => true,
+            'status' => 'active',
+        ]);
+
+        [$exam, $subject] = $this->seedExamWithTwoCategories();
+        $job = $this->createSingleQuestionJob($admin, $exam, $subject, 'english', 'required', false);
+
+        SystemSetting::query()->create([
+            'group' => 'platform_settings',
+            'key' => 'platform_settings.ai_questions',
+            'value' => [
+                'active_provider' => 'gemini',
+                'openai_api_key' => '',
+                'openai_model' => 'gpt-4.1-mini',
+                'openai_endpoint' => 'https://api.openai.com/v1/chat/completions',
+                'openai_timeout' => 40,
+                'openai_temperature' => 0.3,
+                'openai_max_output_tokens' => 8192,
+                'gemini_api_key' => 'gemini-test-key',
+                'gemini_model' => 'gemini-2.5-flash-lite',
+                'gemini_endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
+                'gemini_timeout' => 40,
+                'gemini_temperature' => 0.3,
+                'gemini_max_output_tokens' => 8192,
+                'prompt_version' => 'v1',
+            ],
+        ]);
+
+        Http::fake([
+            '*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => json_encode([
+                                    'questions' => [
+                                        $this->sampleQuestionRow(),
+                                    ],
+                                ], JSON_THROW_ON_ERROR),
+                            ]],
+                        ],
+                    ]],
+                    'usageMetadata' => [
+                        'promptTokenCount' => 100,
+                        'candidatesTokenCount' => 200,
+                    ],
+                ], 200),
+        ]);
+
+        $response = $this->actingAs($admin)->post(route('admin.ai-questions.run-next-batch', $job));
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('ai_generated_questions', 1);
+        $this->assertDatabaseHas('ai_question_batches', [
+            'ai_question_job_id' => $job->id,
+            'status' => 'completed',
+            'api_provider' => 'gemini',
+        ]);
+        Http::assertSentCount(1);
+        $job->refresh();
+        $batch = $job->batches()->firstOrFail();
+        $this->assertSame(1, $batch->generated_question_count);
+        $this->assertSame(0, $batch->flagged_question_count);
+        $this->assertSame(false, (bool) data_get($job->meta, 'ground_search', true));
+    }
+
     public function test_admin_can_run_next_ai_batch_with_gemini_retry_on_transient_503(): void
     {
         Queue::fake();
@@ -679,13 +751,15 @@ class AiQuestionWorkspaceTest extends TestCase
         TaxonomyExam $exam,
         TaxonomySubject $subject,
         string $languageMode = 'bilingual',
-        string $explanationMode = 'required'
+        string $explanationMode = 'required',
+        bool $groundSearch = true
     ): AiQuestionJob
     {
         $this->actingAs($admin)->post(route('admin.ai-questions.store'), [
             'job_name' => 'Single Category Batch',
             'taxonomy_exam_id' => $exam->id,
             'language_mode' => $languageMode,
+            'ground_search' => $groundSearch ? '1' : '0',
             'explanation_mode' => $explanationMode,
             'options_count' => 4,
             'batch_size' => 1,
