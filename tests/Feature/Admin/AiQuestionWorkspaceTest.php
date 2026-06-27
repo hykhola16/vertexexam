@@ -380,6 +380,20 @@ class AiQuestionWorkspaceTest extends TestCase
             'status' => 'completed',
             'api_provider' => 'gemini',
         ]);
+        Http::assertSentCount(2);
+        Http::assertSent(function ($request): bool {
+            $data = $request->data();
+
+            return isset($data['generationConfig']['responseMimeType'])
+                && $data['generationConfig']['responseMimeType'] === 'application/json'
+                && ! isset($data['tools']);
+        });
+        Http::assertSent(function ($request): bool {
+            $data = $request->data();
+
+            return isset($data['tools'])
+                && ! isset($data['generationConfig']['responseMimeType']);
+        });
     }
 
     public function test_admin_can_run_next_ai_batch_with_gemini_retry_on_transient_503(): void

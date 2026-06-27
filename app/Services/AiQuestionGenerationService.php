@@ -164,7 +164,6 @@ PROMPT);
                 'maxOutputTokens' => $maxOutputTokens,
                 'responseMimeType' => 'application/json',
             ],
-            'tools' => $this->groundingTools(),
         ];
 
         $response = $this->postWithRetry(
@@ -330,7 +329,6 @@ PROMPT);
                     'generationConfig' => [
                         'temperature' => 0.0,
                         'maxOutputTokens' => min(max((int) ($settings['gemini_max_output_tokens'] ?? 4096), 512), 4096),
-                        'responseMimeType' => 'application/json',
                     ],
                     'tools' => $this->groundingTools(),
                 ],
