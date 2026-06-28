@@ -52,7 +52,12 @@ import {
   normalizeJobsAlertPayload,
   saveJobsAlertIdentity,
 } from './src/services/jobsAlerts';
-import { getOneSignalClient, isExpoGoRuntime, supportsNativePushPermissions } from './src/services/oneSignal';
+import {
+  getOneSignalClient,
+  getOneSignalResolutionReason,
+  isExpoGoRuntime,
+  supportsNativePushPermissions,
+} from './src/services/oneSignal';
 const bundledAppConfig = require('./app.json');
 
 const isNewArchitectureEnabled = typeof global?.nativeFabricUIManager !== 'undefined';
@@ -669,7 +674,7 @@ const defaultPlatformBranding = {
   brand_initial: 'V',
 };
 
-const APP_PERMISSIONS_STORAGE_KEY_PREFIX = 'vertexexam.app.permissions.v1';
+const APP_PERMISSIONS_STORAGE_KEY_PREFIX = 'vertexexam.app.permissions.v2';
 
 function createDefaultAppPermissionsState() {
   return {
@@ -732,13 +737,44 @@ function resolveNotificationPermissionStatus(granted, canAskAgain) {
 }
 
 function logNotificationPermissionDiagnostic(event, payload = {}) {
-  void event;
-  void payload;
+  const safePayload = {
+    source: `${payload?.source || ''}`.trim() || null,
+    runtime: `${payload?.runtime || ''}`.trim() || null,
+    supported: Boolean(payload?.supported),
+    initialized: Boolean(payload?.initialized),
+    appIdPresent: Boolean(payload?.appIdPresent),
+    granted: Boolean(payload?.granted),
+    canAskAgain: Boolean(payload?.canAskAgain),
+    status: `${payload?.status || ''}`.trim() || null,
+    reason: `${payload?.reason || ''}`.trim() || null,
+    requestCalled: Boolean(payload?.requestCalled),
+    optedIn: Boolean(payload?.optedIn),
+    subscriptionIdPresent: Boolean(payload?.subscriptionIdPresent),
+    pushTokenPresent: Boolean(payload?.pushTokenPresent),
+    backendAttempted: Boolean(payload?.backendAttempted),
+    backendSucceeded: Boolean(payload?.backendSucceeded),
+    attemptNumber: Number.isFinite(Number(payload?.attemptNumber)) ? Number(payload?.attemptNumber) : null,
+    httpStatus: Number.isFinite(Number(payload?.httpStatus)) ? Number(payload?.httpStatus) : null,
+    appVersion: `${payload?.appVersion || ''}`.trim() || null,
+  };
+
+  console.info(event, safePayload);
 }
 
 function logCameraPermissionDiagnostic(event, payload = {}) {
-  void event;
-  void payload;
+  const safePayload = {
+    source: `${payload?.source || ''}`.trim() || null,
+    supported: Boolean(payload?.supported),
+    granted: Boolean(payload?.granted),
+    canAskAgain: Boolean(payload?.canAskAgain),
+    status: `${payload?.status || ''}`.trim() || null,
+    requestCalled: Boolean(payload?.requestCalled),
+    launched: Boolean(payload?.launched),
+    cancelled: Boolean(payload?.cancelled),
+    reason: `${payload?.reason || ''}`.trim() || null,
+  };
+
+  console.info(event, safePayload);
 }
 
 function AppBootstrapLoadingState({
@@ -2589,6 +2625,7 @@ export default function App() {
   const appPermissionsStateRef = useRef(createDefaultAppPermissionsState());
   const appPermissionsHydratedUserRef = useRef('');
   const startupPermissionsRunForUserRef = useRef('');
+  const jobsAlertDeviceRegistrationPromiseRef = useRef(null);
   const oneSignalStateRef = useRef({
     appId: '',
     initialized: false,
@@ -3227,6 +3264,26 @@ export default function App() {
     return '';
   }
 
+  async function waitForOneSignalSubscriptionState(oneSignal) {
+    const [subscriptionId, pushToken, optedIn] = await Promise.all([
+      typeof oneSignal?.User?.pushSubscription?.getIdAsync === 'function'
+        ? oneSignal.User.pushSubscription.getIdAsync().catch(() => '')
+        : Promise.resolve(''),
+      typeof oneSignal?.User?.pushSubscription?.getTokenAsync === 'function'
+        ? oneSignal.User.pushSubscription.getTokenAsync().catch(() => '')
+        : Promise.resolve(''),
+      typeof oneSignal?.User?.pushSubscription?.getOptedInAsync === 'function'
+        ? oneSignal.User.pushSubscription.getOptedInAsync().catch(() => false)
+        : Promise.resolve(false),
+    ]);
+
+    return {
+      subscriptionId: `${subscriptionId || ''}`.trim(),
+      pushToken: `${pushToken || ''}`.trim(),
+      optedIn: Boolean(optedIn),
+    };
+  }
+
   async function fetchJobsAlertOptions() {
     const response = await fetchJson('/api/jobs/alerts/options', {}, null);
     return normalizeJobsAlertPayload(response?.data || {});
@@ -3280,63 +3337,137 @@ export default function App() {
     }
 
     let pushToken = '';
+    let subscriptionState = {
+      subscriptionId: '',
+      pushToken: '',
+      optedIn: false,
+    };
 
     if (permissionState.granted) {
-      enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
-      pushToken = await waitForOneSignalSubscriptionId(prepared.client);
+      await enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+      subscriptionState = await waitForOneSignalSubscriptionState(prepared.client);
+      pushToken = subscriptionState.subscriptionId || await waitForOneSignalSubscriptionId(prepared.client);
     }
 
     return {
       installationUuid,
       permissionStatus: normalizeJobsAlertPermissionStatus(permissionState?.status),
       pushToken,
+      subscriptionIdPresent: Boolean(subscriptionState.subscriptionId || pushToken),
+      pushTokenPresent: Boolean(subscriptionState.pushToken),
+      optedIn: Boolean(subscriptionState.optedIn),
       supported: true,
     };
   }
 
   async function registerMobileJobsAlertDevice({ requestPermission = false } = {}) {
-    const identity = await loadJobsAlertIdentity();
-    const snapshot = await resolveMobileJobsAlertPushSnapshot({ requestPermission });
-    const permissionStatus = snapshot.permissionStatus || 'default';
-
-    if (requestPermission && permissionStatus === 'granted' && !snapshot.pushToken) {
-      throw new Error('Push subscription is not ready yet. Please try again in a moment.');
+    if (jobsAlertDeviceRegistrationPromiseRef.current) {
+      return jobsAlertDeviceRegistrationPromiseRef.current;
     }
 
-    const response = await fetchJson('/api/jobs/alerts/devices/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        public_id: identity.public_id || null,
-        device_secret: identity.device_secret || null,
-        installation_uuid: snapshot.installationUuid,
-        channel: 'mobile_push',
-        platform: buildJobsAlertPlatformLabel(),
-        permission_status: permissionStatus,
-        push_token: snapshot.pushToken || null,
-        app_version: `${MOBILE_APP_VERSION || MOBILE_APP_BUILD || '1.0.0'}`.trim(),
-        locale: Intl.DateTimeFormat().resolvedOptions().locale || 'en-IN',
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
-        metadata: {
-          source: 'mobile_jobs_alert_settings',
-          push_provider: 'onesignal',
+    const registrationPromise = (async () => {
+      const identity = await loadJobsAlertIdentity();
+      const snapshot = await resolveMobileJobsAlertPushSnapshot({ requestPermission });
+      const permissionStatus = snapshot.permissionStatus || 'default';
+
+      if (permissionStatus === 'granted' && !snapshot.pushToken) {
+        throw new Error('Push subscription is not ready yet. Please try again in a moment.');
+      }
+
+      logNotificationPermissionDiagnostic('NOTIFICATION_BACKEND_REGISTER_START', {
+        source: requestPermission ? 'request_permission' : 'sync',
+        runtime: Platform.OS,
+        supported: true,
+        initialized: true,
+        appIdPresent: Boolean(resolveOneSignalAppId(bootstrap?.platform?.onesignal)),
+        granted: permissionStatus === 'granted',
+        canAskAgain: permissionStatus !== 'denied',
+        status: permissionStatus,
+        reason: null,
+        subscriptionIdPresent: Boolean(snapshot.subscriptionIdPresent),
+        pushTokenPresent: Boolean(snapshot.pushTokenPresent),
+        optedIn: Boolean(snapshot.optedIn),
+        backendAttempted: true,
+        appVersion: `${MOBILE_APP_VERSION || MOBILE_APP_BUILD || '1.0.0'}`.trim(),
+      });
+
+      const response = await fetchJson('/api/jobs/alerts/devices/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          public_id: identity.public_id || null,
+          device_secret: identity.device_secret || null,
+          installation_uuid: snapshot.installationUuid,
+          channel: 'mobile_push',
+          platform: buildJobsAlertPlatformLabel(),
+          permission_status: permissionStatus,
+          push_token: snapshot.pushToken || null,
+          app_version: `${MOBILE_APP_VERSION || MOBILE_APP_BUILD || '1.0.0'}`.trim(),
+          locale: Intl.DateTimeFormat().resolvedOptions().locale || 'en-IN',
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+          metadata: {
+            source: 'mobile_jobs_alert_settings',
+            push_provider: 'onesignal',
+          },
+        }),
+      }, null);
+
+      const mergedIdentity = {
+        public_id: `${response?.data?.device?.public_id || identity.public_id || ''}`.trim(),
+        device_secret: `${response?.data?.device?.device_secret || identity.device_secret || ''}`.trim(),
+      };
+
+      await saveJobsAlertIdentity(mergedIdentity);
+
+      logNotificationPermissionDiagnostic('NOTIFICATION_BACKEND_REGISTER_RESULT', {
+        source: requestPermission ? 'request_permission' : 'sync',
+        runtime: Platform.OS,
+        supported: true,
+        initialized: true,
+        appIdPresent: Boolean(resolveOneSignalAppId(bootstrap?.platform?.onesignal)),
+        granted: permissionStatus === 'granted',
+        canAskAgain: permissionStatus !== 'denied',
+        status: 'success',
+        reason: null,
+        subscriptionIdPresent: Boolean(snapshot.subscriptionIdPresent || snapshot.pushToken),
+        pushTokenPresent: Boolean(snapshot.pushTokenPresent),
+        optedIn: Boolean(snapshot.optedIn),
+        backendAttempted: true,
+        backendSucceeded: true,
+        appVersion: `${MOBILE_APP_VERSION || MOBILE_APP_BUILD || '1.0.0'}`.trim(),
+      });
+
+      return normalizeJobsAlertPayload({
+        ...response?.data,
+        device: {
+          ...(response?.data?.device || {}),
+          ...(mergedIdentity.device_secret ? { device_secret: mergedIdentity.device_secret } : {}),
         },
-      }),
-    }, null);
-
-    const mergedIdentity = {
-      public_id: `${response?.data?.device?.public_id || identity.public_id || ''}`.trim(),
-      device_secret: `${response?.data?.device?.device_secret || identity.device_secret || ''}`.trim(),
-    };
-
-    await saveJobsAlertIdentity(mergedIdentity);
-
-    return normalizeJobsAlertPayload({
-      ...response?.data,
-      device: {
-        ...(response?.data?.device || {}),
-        ...(mergedIdentity.device_secret ? { device_secret: mergedIdentity.device_secret } : {}),
-      },
+      });
+    })().catch((error) => {
+      logNotificationPermissionDiagnostic('NOTIFICATION_BACKEND_REGISTER_RESULT', {
+        source: requestPermission ? 'request_permission' : 'sync',
+        runtime: Platform.OS,
+        supported: true,
+        initialized: true,
+        appIdPresent: Boolean(resolveOneSignalAppId(bootstrap?.platform?.onesignal)),
+        granted: false,
+        canAskAgain: false,
+        status: 'error',
+        reason: error?.message || 'backend_register_failed',
+        subscriptionIdPresent: false,
+        pushTokenPresent: false,
+        optedIn: false,
+        backendAttempted: true,
+        backendSucceeded: false,
+        appVersion: `${MOBILE_APP_VERSION || MOBILE_APP_BUILD || '1.0.0'}`.trim(),
+      });
+      throw error;
+    }).finally(() => {
+      jobsAlertDeviceRegistrationPromiseRef.current = null;
     });
+
+    jobsAlertDeviceRegistrationPromiseRef.current = registrationPromise;
+    return registrationPromise;
   }
 
   async function loadMobileJobsAlertState() {
@@ -3869,12 +4000,14 @@ export default function App() {
         const currentPermission = await ImagePicker.getCameraPermissionsAsync();
         const currentGranted = Boolean(currentPermission?.granted);
         const currentCanAskAgain = currentPermission?.canAskAgain !== false;
+        const currentStatus = resolveMediaPermissionStatus(currentPermission);
+        const requestableInitialState = ['idle', 'unknown', 'undetermined'].includes(`${currentPermission?.status || currentStatus || ''}`.trim().toLowerCase());
         logCameraPermissionDiagnostic('CAMERA_PERMISSION_BEFORE', {
           source,
           supported: true,
           granted: currentGranted,
           canAskAgain: currentCanAskAgain,
-          status: resolveMediaPermissionStatus(currentPermission),
+          status: currentStatus,
           reason: null,
         });
 
@@ -3882,14 +4015,14 @@ export default function App() {
         granted = currentGranted;
         canAskAgain = currentCanAskAgain;
 
-        if (!granted && canAskAgain) {
+        if (!granted && (canAskAgain || requestableInitialState)) {
           logCameraPermissionDiagnostic('CAMERA_PERMISSION_REQUEST_CALLED', {
             source,
             supported: true,
             granted: false,
-            canAskAgain: true,
+            canAskAgain: Boolean(canAskAgain),
             status: 'promptable',
-            reason: null,
+            reason: requestableInitialState && !canAskAgain ? 'requestable_initial_state' : null,
           });
 
           permissionResult = await ImagePicker.requestCameraPermissionsAsync();
@@ -4176,14 +4309,18 @@ export default function App() {
         supported: false,
         initialized: false,
         appIdPresent: false,
-        status: 'unsupported',
-        reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported',
+        status: Platform.OS === 'web' ? 'unsupported' : 'unsupported',
+        reason: Platform.OS === 'web'
+          ? 'web_unsupported'
+          : (isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported'),
       });
 
       return {
         supported: false,
         initialized: false,
-        reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported',
+        reason: Platform.OS === 'web'
+          ? 'web_unsupported'
+          : (isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported'),
         appIdPresent: false,
       };
     }
@@ -4213,13 +4350,13 @@ export default function App() {
           initialized: false,
           appIdPresent: true,
           status: 'unsupported',
-          reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'native_module_unavailable',
+          reason: getOneSignalResolutionReason() || (isExpoGoRuntime() ? 'expo_go_unsupported' : 'native_module_unavailable'),
         });
 
       return {
         supported: false,
         initialized: false,
-        reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported',
+        reason: getOneSignalResolutionReason() || (isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported'),
         appIdPresent: true,
       };
     }
@@ -4272,15 +4409,30 @@ export default function App() {
     return { supported: true, initialized: true, client: oneSignal, appIdPresent: true };
   }
 
-  function enableNativeNotificationDelivery(oneSignal, externalId) {
+  async function enableNativeNotificationDelivery(oneSignal, externalId) {
     if (!oneSignal) {
-      return;
+      return {
+        enabled: false,
+        optedInBefore: false,
+      };
     }
+
+    const optedInBefore = typeof oneSignal?.User?.pushSubscription?.getOptedInAsync === 'function'
+      ? Boolean(await oneSignal.User.pushSubscription.getOptedInAsync().catch(() => false))
+      : false;
 
     if (externalId) {
       oneSignal.login(externalId);
     }
-    oneSignal.User.pushSubscription.optIn();
+
+    if (!optedInBefore) {
+      oneSignal.User.pushSubscription.optIn();
+    }
+
+    return {
+      enabled: true,
+      optedInBefore,
+    };
   }
 
   function disableNativeNotificationDelivery(oneSignal) {
@@ -4360,9 +4512,12 @@ export default function App() {
     const {
       showFailureMessage = true,
       source = 'startup',
+      allowRequestWhenBlocked = false,
+      markPromptShown = false,
     } = options;
 
     setPermissionPromptBusy(true);
+    let requestCompleted = false;
 
     try {
       const prepared = await ensureOneSignalReady();
@@ -4406,7 +4561,13 @@ export default function App() {
       await applyNotificationPermissionStatus(currentStatus, { persist: true });
 
       if (currentGranted) {
-        enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+        await registerMobileJobsAlertDevice({ requestPermission: false }).catch(() => null);
+        if (markPromptShown) {
+          await persistAppPermissionsState({
+            promptShown: true,
+            notification: 'granted',
+          });
+        }
         logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_DELIVERY_SETUP', {
           source,
           supported: true,
@@ -4447,10 +4608,12 @@ export default function App() {
         granted: false,
         canAskAgain: Boolean(currentCanAskAgain),
         status: currentStatus,
-        reason: currentCanAskAgain === false ? 'can_request_false' : null,
+        reason: currentCanAskAgain === false
+          ? (allowRequestWhenBlocked ? 'initial_state_override' : 'can_request_false')
+          : null,
       });
 
-      if (currentCanAskAgain === false) {
+      if (currentCanAskAgain === false && !allowRequestWhenBlocked) {
         if (showFailureMessage) {
           Alert.alert(
             'Notifications disabled',
@@ -4480,18 +4643,28 @@ export default function App() {
         initialized: true,
         appIdPresent: true,
         granted: false,
-        canAskAgain: true,
+        canAskAgain: Boolean(currentCanAskAgain),
         status: currentStatus,
-        reason: null,
+        reason: currentCanAskAgain === false && allowRequestWhenBlocked
+          ? 'initial_state_override'
+          : null,
       });
 
       const granted = await prepared.client.Notifications.requestPermission(false);
+      requestCompleted = true;
 
       const nextGranted = await prepared.client.Notifications.getPermissionAsync();
       const nextCanAskAgain = await prepared.client.Notifications.canRequestPermission();
       const nextStatus = resolveNotificationPermissionStatus(nextGranted, nextCanAskAgain);
 
       await applyNotificationPermissionStatus(nextStatus, { persist: true });
+
+      if (markPromptShown && requestCompleted) {
+        await persistAppPermissionsState({
+          promptShown: true,
+          notification: nextGranted ? 'granted' : 'denied',
+        });
+      }
 
       logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_REQUEST_RESULT', {
         source,
@@ -4505,7 +4678,7 @@ export default function App() {
       });
 
       if (nextGranted) {
-        enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+        await registerMobileJobsAlertDevice({ requestPermission: false }).catch(() => null);
         logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_DELIVERY_SETUP', {
           source,
           supported: true,
@@ -4568,7 +4741,6 @@ export default function App() {
       if (showFailureMessage) {
         setMessage(error.message || 'Notifications could not be enabled.');
       }
-      await applyNotificationPermissionStatus('denied', { persist: true });
       return {
         supported: false,
         attempted: true,
@@ -4634,7 +4806,7 @@ export default function App() {
     const notification = await syncNotificationPermissionState({
       persist: false,
       skipStorage: options.skipStorage === true,
-    }).catch(() => ({ status: 'denied' }));
+    }).catch(() => ({ status: 'error', supported: false, granted: false, canAskAgain: false }));
     const camera = await syncCameraPermissionStatus();
     const gallery = await syncGalleryPermissionStatus();
 
@@ -4701,13 +4873,16 @@ export default function App() {
       const notificationState = await syncNotificationPermissionState({
         persist: true,
       });
+      const storedNotificationStatus = `${storedState.notification || ''}`.trim().toLowerCase();
+      const mayUseStartupFallback = !storedState.promptShown
+        && ['idle', 'default', 'unknown', 'undetermined', 'promptable'].includes(storedNotificationStatus);
 
       if (!requestNotifications) {
         return false;
       }
 
       if (notificationState.granted) {
-        enableNativeNotificationDelivery(notificationState.client || getOneSignalClient(), `${bootstrap?.user?.id || ''}`.trim());
+        await registerMobileJobsAlertDevice({ requestPermission: false }).catch(() => null);
 
         if (persistPromptShown && !storedState.promptShown) {
           await persistAppPermissionsState({ promptShown: true });
@@ -4717,6 +4892,10 @@ export default function App() {
       }
 
       if (storedState.promptShown) {
+        return false;
+      }
+
+      if (!mayUseStartupFallback) {
         return false;
       }
 
@@ -4730,12 +4909,11 @@ export default function App() {
         },
         {
           onAllow: async () => {
-            if (persistPromptShown) {
-              await persistAppPermissionsState({ promptShown: true });
-            }
             await requestNotificationPermissionNow({
               source: 'startup',
               showFailureMessage: true,
+              allowRequestWhenBlocked: true,
+              markPromptShown: persistPromptShown,
             });
           },
           onDeny: async () => {
@@ -4773,10 +4951,10 @@ export default function App() {
   }
 
   async function openAppPermissionsManager(options = {}) {
-    const showFailureMessage = options?.showFailureMessage !== false;
     return requestNotificationPermissionNow({
+      ...options,
       source: 'profile',
-      showFailureMessage,
+      showFailureMessage: options?.showFailureMessage !== false,
     });
   }
 
@@ -5735,6 +5913,7 @@ export default function App() {
     appPermissionsHydratedUserRef.current = '';
     appPermissionsStateRef.current = createDefaultAppPermissionsState();
     startupPermissionsRunForUserRef.current = '';
+    jobsAlertDeviceRegistrationPromiseRef.current = null;
     setAppPermissionsState(createDefaultAppPermissionsState());
     disconnectViniRealtime();
     viniPersistenceReadyRef.current = false;
@@ -6643,6 +6822,7 @@ export default function App() {
     openAppPermissionsManager,
     syncAppPermissionStatuses,
     loadMobileJobsAlertState,
+    requestStartupPermissionSequence,
     enableMobileJobsAlerts,
     saveMobileJobsAlertPreferences,
     pauseMobileJobsAlerts,
@@ -6845,6 +7025,7 @@ function AppBody({
   openAppPermissionsManager,
   syncAppPermissionStatuses,
   loadMobileJobsAlertState,
+  requestStartupPermissionSequence,
   enableMobileJobsAlerts,
   saveMobileJobsAlertPreferences,
   pauseMobileJobsAlerts,
@@ -10175,18 +10356,12 @@ function AppBody({
             onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
             onShowPermissionPrompt={openPermissionPrompt}
-            onOpenAppPermissions={() => requestNotificationPermissionNow({
-              source: 'profile',
-              showFailureMessage: true,
-            })}
+            onOpenAppPermissions={openAppPermissionsManager}
             onSyncAppPermissions={syncAppPermissionStatuses}
             onLoadJobAlertsState={loadMobileJobsAlertState}
             onEnableJobAlerts={enableMobileJobsAlerts}
             onSaveJobAlertPreferences={saveMobileJobsAlertPreferences}
-            onPauseJobAlerts={pauseMobileJobsAlerts}
             onResumeJobAlerts={resumeMobileJobsAlerts}
-            onRemoveJobAlerts={removeMobileJobsAlerts}
-            onOpenDeviceSettings={openDeviceSettings}
             onRequestCameraAndOpen={requestCameraAndOpen}
             branding={currentBranding}
           />
@@ -12525,10 +12700,7 @@ function ProfileScreen({
   onLoadJobAlertsState,
   onEnableJobAlerts,
   onSaveJobAlertPreferences,
-  onPauseJobAlerts,
   onResumeJobAlerts,
-  onRemoveJobAlerts,
-  onOpenDeviceSettings,
   onRequestCameraAndOpen,
   branding = null,
 }) {
@@ -13307,20 +13479,17 @@ function ProfileScreen({
 
   if (subScreen === 'job-alerts') {
     return (
-      <JobsAlertSettingsNative
-        onBack={() => setSubScreen('main')}
-        onToast={onToast}
-        onLoadState={onLoadJobAlertsState}
-        onEnable={onEnableJobAlerts}
-        onSavePreferences={onSaveJobAlertPreferences}
-        onPause={onPauseJobAlerts}
-        onResume={onResumeJobAlerts}
-        onRemove={onRemoveJobAlerts}
-        onOpenDeviceSettings={onOpenDeviceSettings}
-        branding={branding}
-      />
-    );
-  }
+        <JobsAlertSettingsNative
+          onBack={() => setSubScreen('main')}
+          onToast={onToast}
+          onLoadState={onLoadJobAlertsState}
+          onEnable={onEnableJobAlerts}
+          onSavePreferences={onSaveJobAlertPreferences}
+          onResume={onResumeJobAlerts}
+          branding={branding}
+        />
+      );
+    }
 
   return (
     <View style={[styles.profileScreen, { gap: 10, paddingBottom: 0 }]}>
@@ -13744,10 +13913,7 @@ function JobsAlertSettingsNative({
   onLoadState,
   onEnable,
   onSavePreferences,
-  onPause,
   onResume,
-  onRemove,
-  onOpenDeviceSettings,
   branding = null,
 }) {
   const { width: screenWidth } = useWindowDimensions();
@@ -13792,7 +13958,6 @@ function JobsAlertSettingsNative({
   const permissionStatus = `${device?.permission_status || 'default'}`.trim().toLowerCase();
   const isPermissionGranted = permissionStatus === 'granted';
   const isActive = Boolean(device?.is_active) && !isPaused;
-  const canOpenSettings = permissionStatus === 'denied' || permissionStatus === 'revoked';
 
   const selectionGroups = useMemo(() => ([
     {
@@ -13988,28 +14153,13 @@ function JobsAlertSettingsNative({
     }
   };
 
-  const openManagePage = async () => {
-    const manageUrl = `${meta?.manage_url || ''}`.trim();
-
-    if (!manageUrl) {
-      onToast?.('Manage page is not configured yet.');
-      return;
-    }
-
-    try {
-      await Linking.openURL(manageUrl);
-    } catch (error) {
-      onToast?.(error?.message || 'Manage page could not be opened.');
-    }
-  };
-
   const statusTone = (() => {
     if (isActive && isPermissionGranted) {
       return {
         label: 'Active on this device',
         bg: isDarkTheme ? 'rgba(16,185,129,0.16)' : '#ECFDF5',
         border: isDarkTheme ? 'rgba(16,185,129,0.28)' : '#A7F3D0',
-        text: '#047857',
+        text: isDarkTheme ? '#6EE7B7' : '#047857',
         icon: 'notifications',
       };
     }
@@ -14019,18 +14169,8 @@ function JobsAlertSettingsNative({
         label: 'Paused',
         bg: isDarkTheme ? 'rgba(249,115,22,0.16)' : '#FFF7ED',
         border: isDarkTheme ? 'rgba(249,115,22,0.28)' : '#FDBA74',
-        text: '#C2410C',
+        text: isDarkTheme ? '#FDBA74' : '#C2410C',
         icon: 'pause-circle',
-      };
-    }
-
-    if (canOpenSettings) {
-      return {
-        label: 'Permission blocked',
-        bg: isDarkTheme ? 'rgba(239,68,68,0.16)' : '#FEF2F2',
-        border: isDarkTheme ? 'rgba(239,68,68,0.28)' : '#FECACA',
-        text: '#DC2626',
-        icon: 'warning-outline',
       };
     }
 
@@ -14038,7 +14178,7 @@ function JobsAlertSettingsNative({
       label: hasLinkedDevice ? 'Device linked, alerts inactive' : 'No device linked yet',
       bg: isDarkTheme ? 'rgba(59,130,246,0.16)' : '#EFF6FF',
       border: isDarkTheme ? 'rgba(59,130,246,0.28)' : '#BFDBFE',
-      text: '#2563EB',
+      text: isDarkTheme ? '#93C5FD' : '#2563EB',
       icon: 'phone-portrait-outline',
     };
   })();
@@ -14067,19 +14207,19 @@ function JobsAlertSettingsNative({
     const selected = selectedItems.some((entry) => `${entry}` === `${item.value}`);
 
     return (
-      <Pressable
-        key={`${field}-${item.key}`}
-        style={({ pressed }) => [
-          styles.jobsAlertChip,
-          {
+          <Pressable
+            key={`${field}-${item.key}`}
+            style={({ pressed }) => [
+              styles.jobsAlertChip,
+              {
             backgroundColor: selected ? (isDarkTheme ? 'rgba(91,33,182,0.26)' : '#F3E8FF') : (isDarkTheme ? 'rgba(15,23,42,0.72)' : '#F8FAFC'),
             borderColor: selected ? '#7C3AED' : palette.borderStrong,
           },
           getButtonPressState(pressed),
-        ]}
-        onPress={() => toggleMultiSelect(field, item.value)}
-      >
-        <Text style={[styles.jobsAlertChipLabel, { color: selected ? '#5B21B6' : palette.textStrong }]}>
+            ]}
+            onPress={() => toggleMultiSelect(field, item.value)}
+          >
+        <Text style={[styles.jobsAlertChipLabel, { color: selected ? (isDarkTheme ? '#E9D5FF' : '#5B21B6') : palette.textStrong }]}>
           {item.label}
         </Text>
       </Pressable>
@@ -14115,7 +14255,6 @@ function JobsAlertSettingsNative({
     <View style={[styles.profileScreen, { gap: 10, paddingBottom: 0 }]}>
       <AppPageBannerNative
         title="Job Alerts"
-        subtitle="Control anonymous mobile alerts for jobs, results, admit cards and answer keys."
         branding={branding}
         tone="profile"
         rightContent={<HeaderThemeToggleButton />}
@@ -14141,11 +14280,6 @@ function JobsAlertSettingsNative({
       <View style={[styles.profileCard, { borderRadius: 22, padding: 15, minHeight: 170, ...heroCardStyle }]}>
         <View style={styles.jobsAlertStatusRow}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[styles.jobsAlertEyebrow, { color: palette.accent }]}>ANONYMOUS DEVICE ALERTS</Text>
-            <Text style={[styles.jobsAlertHeroTitle, { color: palette.textStrong }]}>Stay updated without login</Text>
-            <Text style={[styles.jobsAlertHeroBody, { color: palette.textSoft }]}>
-              This phone can receive mobile push alerts for fresh vacancies, admit cards, answer keys, results and exam-date changes.
-            </Text>
           </View>
           <View style={[styles.jobsAlertStatusBadge, { backgroundColor: statusTone.bg, borderColor: statusTone.border }]}>
             <Ionicons name={statusTone.icon} size={15} color={statusTone.text} />
@@ -14174,8 +14308,8 @@ function JobsAlertSettingsNative({
 
         {errorMessage ? (
           <View style={[styles.jobsAlertInlineNotice, { backgroundColor: isDarkTheme ? 'rgba(127,29,29,0.24)' : '#FEF2F2', borderColor: isDarkTheme ? 'rgba(248,113,113,0.28)' : '#FECACA' }]}>
-            <Ionicons name="alert-circle-outline" size={16} color="#DC2626" />
-            <Text style={[styles.jobsAlertInlineNoticeText, { color: '#DC2626' }]}>{errorMessage}</Text>
+            <Ionicons name="alert-circle-outline" size={16} color={isDarkTheme ? '#FCA5A5' : '#DC2626'} />
+            <Text style={[styles.jobsAlertInlineNoticeText, { color: isDarkTheme ? '#FCA5A5' : '#DC2626' }]}>{errorMessage}</Text>
           </View>
         ) : null}
       </View>
@@ -14210,58 +14344,6 @@ function JobsAlertSettingsNative({
           >
             <Ionicons name="save-outline" size={17} color={palette.textStrong} />
             <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>{busyAction === 'save' ? 'Saving...' : 'Save Preferences'}</Text>
-          </Pressable>
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.jobsAlertActionButton,
-              { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong, opacity: hasLinkedDevice ? 1 : 0.55 },
-              getButtonPressState(pressed),
-            ]}
-            disabled={busyAction !== '' || !hasLinkedDevice}
-            onPress={() => runAction('pause', () => (isPaused ? onResume?.() : onPause?.()), isPaused ? 'Mobile jobs alerts resumed.' : 'Mobile jobs alerts paused.')}
-          >
-            <Ionicons name={isPaused ? 'play-circle-outline' : 'pause-circle-outline'} size={17} color={palette.textStrong} />
-            <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>{busyAction === 'pause' ? (isPaused ? 'Resuming...' : 'Pausing...') : (isPaused ? 'Resume Alerts' : 'Pause Alerts')}</Text>
-          </Pressable>
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.jobsAlertActionButton,
-              { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
-              getButtonPressState(pressed),
-            ]}
-            disabled={busyAction !== ''}
-            onPress={() => onOpenDeviceSettings?.()}
-          >
-            <Ionicons name="settings-outline" size={17} color={palette.textStrong} />
-            <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>{canOpenSettings ? 'Open System Settings' : 'Device Settings'}</Text>
-          </Pressable>
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.jobsAlertActionButton,
-              { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong },
-              getButtonPressState(pressed),
-            ]}
-            disabled={busyAction !== ''}
-            onPress={openManagePage}
-          >
-            <Ionicons name="open-outline" size={17} color={palette.textStrong} />
-            <Text style={[styles.jobsAlertSecondaryActionText, { color: palette.textStrong }]}>Open Web Manage</Text>
-          </Pressable>
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.jobsAlertActionButton,
-              { backgroundColor: isDarkTheme ? 'rgba(127,29,29,0.24)' : '#FEF2F2', borderColor: isDarkTheme ? 'rgba(248,113,113,0.24)' : '#FECACA', opacity: hasLinkedDevice ? 1 : 0.55 },
-              getButtonPressState(pressed),
-            ]}
-            disabled={busyAction !== '' || !hasLinkedDevice}
-            onPress={() => runAction('remove', () => onRemove?.(), 'This device was removed from mobile job alerts.')}
-          >
-            <Ionicons name="trash-outline" size={17} color="#DC2626" />
-            <Text style={[styles.jobsAlertSecondaryActionText, { color: '#DC2626' }]}>{busyAction === 'remove' ? 'Removing...' : 'Remove Device'}</Text>
           </Pressable>
         </View>
       </ProfileSectionNative>

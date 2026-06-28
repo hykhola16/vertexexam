@@ -1,31 +1,32 @@
 {
-  "cli": {
-    "version": ">= 16.16.0"
-  },
-  "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal"
+    "cli": {
+        "version": ">= 16.16.0",
+        "appVersionSource": "local"
     },
-    "preview": {
-      "distribution": "internal",
-      "buildArtifactPaths": [
-        "android/app/build/outputs/mapping/release/*",
-        "build-artifacts/android/release/*"
-      ],
-      "android": {
-        "buildType": "apk"
-      }
-    },
-    "production": {
-      "environment": "production",
-      "buildArtifactPaths": [
-        "android/app/build/outputs/mapping/release/*",
-        "build-artifacts/android/release/*"
-      ],
-      "android": {
-        "buildType": "app-bundle"
-      }
+    "build": {
+        "development": {
+            "developmentClient": true,
+            "distribution": "internal"
+        },
+        "preview": {
+            "distribution": "internal",
+            "buildArtifactPaths": [
+                "android/app/build/outputs/mapping/release/*",
+                "build-artifacts/android/release/*"
+            ],
+            "android": {
+                "buildType": "apk"
+            }
+        },
+        "production": {
+            "environment": "production",
+            "buildArtifactPaths": [
+                "android/app/build/outputs/mapping/release/*",
+                "build-artifacts/android/release/*"
+            ],
+            "android": {
+                "buildType": "app-bundle"
+            }
+        }
     }
-  }
 }
