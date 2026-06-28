@@ -18,6 +18,7 @@
       }
     },
     "production": {
+      "environment": "production",
       "buildArtifactPaths": [
         "android/app/build/outputs/mapping/release/*",
         "build-artifacts/android/release/*"

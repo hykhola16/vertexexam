@@ -52,7 +52,7 @@ import {
   normalizeJobsAlertPayload,
   saveJobsAlertIdentity,
 } from './src/services/jobsAlerts';
-import { getOneSignalClient, supportsNativePushPermissions } from './src/services/oneSignal';
+import { getOneSignalClient, isExpoGoRuntime, supportsNativePushPermissions } from './src/services/oneSignal';
 const bundledAppConfig = require('./app.json');
 
 const isNewArchitectureEnabled = typeof global?.nativeFabricUIManager !== 'undefined';
@@ -729,6 +729,16 @@ function resolveNotificationPermissionStatus(granted, canAskAgain) {
   }
 
   return canAskAgain ? 'promptable' : 'denied';
+}
+
+function logNotificationPermissionDiagnostic(event, payload = {}) {
+  void event;
+  void payload;
+}
+
+function logCameraPermissionDiagnostic(event, payload = {}) {
+  void event;
+  void payload;
 }
 
 function AppBootstrapLoadingState({
@@ -3246,7 +3256,6 @@ export default function App() {
     }
 
     let permissionState = await syncNotificationPermissionState({
-      applyUserSubscription: true,
       persist: true,
     }).catch(() => ({
       granted: false,
@@ -3256,14 +3265,12 @@ export default function App() {
 
     if (!permissionState.granted && requestPermission) {
       const permissionResult = await requestNotificationPermissionNow({
-        managedByPermissionPrompt: false,
         showFailureMessage: false,
-        source: 'bootstrap-sync',
+        source: 'jobs-alert',
       });
       const granted = Boolean(permissionResult?.granted);
 
       permissionState = await syncNotificationPermissionState({
-        applyUserSubscription: granted,
         persist: true,
       }).catch(() => ({
         granted,
@@ -3811,11 +3818,298 @@ export default function App() {
     };
   }
 
+  async function requestCameraAndOpen({
+    target = null,
+    source = 'camera_button',
+    pickerOptions = {},
+    onSuccess = null,
+    notify = null,
+  } = {}) {
+    const emit = typeof notify === 'function' ? notify : setMessage;
+    const resolvedPickerOptions = {
+      mediaTypes: ['images'],
+      quality: 0.8,
+      allowsEditing: false,
+      ...pickerOptions,
+    };
+    const supported = typeof ImagePicker?.launchCameraAsync === 'function'
+      && (Platform.OS === 'web'
+        || (typeof ImagePicker?.getCameraPermissionsAsync === 'function'
+          && typeof ImagePicker?.requestCameraPermissionsAsync === 'function'));
+
+    logCameraPermissionDiagnostic('CAMERA_PERMISSION_BUTTON', {
+      source,
+      supported,
+      status: supported ? 'idle' : 'unsupported',
+      reason: supported ? null : 'unsupported',
+    });
+
+    if (!supported) {
+      await persistAppPermissionsState({ camera: 'unsupported' });
+      emit?.('Camera capture is not available on this device right now.');
+      return {
+        supported: false,
+        attempted: false,
+        granted: false,
+        canAskAgain: false,
+        launched: false,
+        cancelled: false,
+        result: null,
+        source,
+        reason: 'unsupported',
+      };
+    }
+
+    let granted = false;
+    let canAskAgain = Platform.OS === 'web';
+    let permissionResult = null;
+
+    if (Platform.OS !== 'web') {
+      try {
+        const currentPermission = await ImagePicker.getCameraPermissionsAsync();
+        const currentGranted = Boolean(currentPermission?.granted);
+        const currentCanAskAgain = currentPermission?.canAskAgain !== false;
+        logCameraPermissionDiagnostic('CAMERA_PERMISSION_BEFORE', {
+          source,
+          supported: true,
+          granted: currentGranted,
+          canAskAgain: currentCanAskAgain,
+          status: resolveMediaPermissionStatus(currentPermission),
+          reason: null,
+        });
+
+        permissionResult = currentPermission;
+        granted = currentGranted;
+        canAskAgain = currentCanAskAgain;
+
+        if (!granted && canAskAgain) {
+          logCameraPermissionDiagnostic('CAMERA_PERMISSION_REQUEST_CALLED', {
+            source,
+            supported: true,
+            granted: false,
+            canAskAgain: true,
+            status: 'promptable',
+            reason: null,
+          });
+
+          permissionResult = await ImagePicker.requestCameraPermissionsAsync();
+          granted = Boolean(permissionResult?.granted);
+          canAskAgain = permissionResult?.canAskAgain !== false;
+        }
+
+        logCameraPermissionDiagnostic('CAMERA_PERMISSION_AFTER', {
+          source,
+          supported: true,
+          granted,
+          canAskAgain,
+          status: granted ? 'granted' : resolveMediaPermissionStatus(permissionResult),
+          reason: granted ? 'success' : (canAskAgain ? 'permission_denied' : 'permission_blocked'),
+        });
+      } catch (error) {
+        logCameraPermissionDiagnostic('CAMERA_PERMISSION_ERROR', {
+          source,
+          supported: true,
+          granted: false,
+          canAskAgain: false,
+          status: 'error',
+          reason: 'permission_denied',
+        });
+        await persistAppPermissionsState({ camera: 'unsupported' });
+        emit?.(error?.message || 'Camera access could not be checked right now.');
+        return {
+          supported: true,
+          attempted: true,
+          granted: false,
+          canAskAgain: false,
+          launched: false,
+          cancelled: false,
+          result: null,
+          source,
+          reason: 'permission_denied',
+        };
+      }
+
+      if (!granted) {
+        if (canAskAgain === false) {
+          logCameraPermissionDiagnostic('CAMERA_SETTINGS_REQUIRED', {
+            source,
+            supported: true,
+            granted: false,
+            canAskAgain: false,
+            status: 'blocked',
+            reason: 'permission_blocked',
+          });
+
+          Alert.alert(
+            'Camera access disabled',
+            'Camera access is disabled for Vertex Exam. Open app settings to allow Camera permission.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Open Settings',
+                onPress: () => {
+                  Linking.openSettings().catch((error) => {
+                    emit?.(error?.message || 'System settings could not be opened.');
+                  });
+                },
+              },
+            ],
+          );
+
+          await persistAppPermissionsState({ camera: 'denied' });
+          return {
+            supported: true,
+            attempted: true,
+            granted: false,
+            canAskAgain: false,
+            launched: false,
+            cancelled: false,
+            result: null,
+            source,
+            reason: 'permission_blocked',
+          };
+        }
+
+        emit?.('Camera access was denied.');
+        await persistAppPermissionsState({ camera: resolveMediaPermissionStatus(permissionResult) });
+        return {
+          supported: true,
+          attempted: true,
+          granted: false,
+          canAskAgain,
+          launched: false,
+          cancelled: false,
+          result: null,
+          source,
+          reason: 'permission_denied',
+        };
+      }
+    } else {
+      logCameraPermissionDiagnostic('CAMERA_PERMISSION_BEFORE', {
+        source,
+        supported: true,
+        granted: true,
+        canAskAgain: true,
+        status: 'web',
+        reason: null,
+      });
+      logCameraPermissionDiagnostic('CAMERA_PERMISSION_AFTER', {
+        source,
+        supported: true,
+        granted: true,
+        canAskAgain: true,
+        status: 'web',
+        reason: 'success',
+      });
+      granted = true;
+      canAskAgain = true;
+      permissionResult = { granted: true, canAskAgain: true };
+    }
+
+    await persistAppPermissionsState({
+      camera: granted ? 'granted' : resolveMediaPermissionStatus(permissionResult),
+    });
+
+    logCameraPermissionDiagnostic('CAMERA_LAUNCH_CALLED', {
+      source,
+      supported: true,
+      granted,
+      canAskAgain,
+      launched: false,
+      cancelled: false,
+      status: 'launching',
+      reason: null,
+    });
+
+    try {
+      const result = await ImagePicker.launchCameraAsync(resolvedPickerOptions);
+      const normalizedResult = {
+        canceled: Boolean(result?.canceled),
+        assets: Array.isArray(result?.assets) ? result.assets : [],
+      };
+
+      logCameraPermissionDiagnostic('CAMERA_PICKER_RESULT', {
+        source,
+        supported: true,
+        granted,
+        canAskAgain,
+        launched: true,
+        cancelled: normalizedResult.canceled,
+        status: normalizedResult.canceled ? 'cancelled' : 'success',
+        reason: normalizedResult.canceled ? 'cancelled' : 'success',
+      });
+
+      if (normalizedResult.canceled || !normalizedResult.assets?.[0]) {
+        return {
+          supported: true,
+          attempted: true,
+          granted,
+          canAskAgain,
+          launched: true,
+          cancelled: true,
+          result: normalizedResult,
+          source,
+          reason: 'cancelled',
+        };
+      }
+
+      if (typeof onSuccess === 'function') {
+        await onSuccess(normalizedResult.assets[0], normalizedResult);
+      }
+
+      return {
+        supported: true,
+        attempted: true,
+        granted,
+        canAskAgain,
+        launched: true,
+        cancelled: false,
+        result: normalizedResult,
+        source,
+        reason: 'success',
+      };
+    } catch (error) {
+      logCameraPermissionDiagnostic('CAMERA_PERMISSION_ERROR', {
+        source,
+        supported: true,
+        granted,
+        canAskAgain,
+        launched: false,
+        cancelled: false,
+        status: 'error',
+        reason: 'launch_failed',
+      });
+      emit?.(error?.message || 'Camera could not be opened right now.');
+      return {
+        supported: true,
+        attempted: true,
+        granted,
+        canAskAgain,
+        launched: false,
+        cancelled: false,
+        result: null,
+        source,
+        reason: 'launch_failed',
+      };
+    }
+  }
+
   async function openImagePickerForTarget(target, source) {
     const pickerOptions = resolveImagePickerOptions(target, source);
-    const result = source === 'camera'
-      ? await ImagePicker.launchCameraAsync(pickerOptions)
-      : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+
+    if (source === 'camera') {
+      return requestCameraAndOpen({
+        target,
+        source: `community-${target || 'image'}`,
+        pickerOptions,
+        onSuccess: async (asset) => {
+          applyPickedImageAsset(target, asset);
+        },
+        notify: setMessage,
+      });
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync(pickerOptions);
 
     if (result.canceled || !result.assets?.[0]) {
       return false;
@@ -3826,18 +4120,18 @@ export default function App() {
   }
 
   async function requestImagePermissionAndOpen(target, source) {
+    const isCamera = source === 'camera';
+    if (isCamera) {
+      return openImagePickerForTarget(target, source);
+    }
+
     if (Platform.OS === 'web') {
       return openImagePickerForTarget(target, source);
     }
 
-    const isCamera = source === 'camera';
     const usesSystemPhotoPicker = !isCamera && usesAndroidSystemPhotoPicker();
-    const getPermission = isCamera
-      ? ImagePicker.getCameraPermissionsAsync
-      : ImagePicker.getMediaLibraryPermissionsAsync;
-    const requestPermission = isCamera
-      ? ImagePicker.requestCameraPermissionsAsync
-      : ImagePicker.requestMediaLibraryPermissionsAsync;
+    const getPermission = ImagePicker.getMediaLibraryPermissionsAsync;
+    const requestPermission = ImagePicker.requestMediaLibraryPermissionsAsync;
 
     const currentPermission = usesSystemPhotoPicker ? { granted: true, canAskAgain: false } : await getPermission();
     let granted = Boolean(currentPermission?.granted);
@@ -3877,19 +4171,57 @@ export default function App() {
 
   async function ensureOneSignalReady(config = bootstrap?.platform?.onesignal) {
     if (Platform.OS === 'web' || !supportsNativePushPermissions()) {
-      return { supported: false, reason: 'unsupported' };
+      logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_CLIENT', {
+        source: 'ensureOneSignalReady',
+        supported: false,
+        initialized: false,
+        appIdPresent: false,
+        status: 'unsupported',
+        reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported',
+      });
+
+      return {
+        supported: false,
+        initialized: false,
+        reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported',
+        appIdPresent: false,
+      };
     }
 
     const appId = resolveOneSignalAppId(config);
+    const appIdPresent = Boolean(appId);
+
+    logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_APP_ID', {
+      source: 'ensureOneSignalReady',
+      supported: true,
+      initialized: false,
+      appIdPresent,
+      status: appIdPresent ? 'idle' : 'unavailable',
+      reason: appIdPresent ? null : 'app_id_missing',
+    });
 
     if (!appId) {
-      return { supported: false, reason: 'unavailable' };
+      return { supported: false, initialized: false, reason: 'unavailable', appIdPresent: false };
     }
 
     const oneSignal = getOneSignalClient();
 
     if (!oneSignal) {
-      return { supported: false, reason: 'unsupported' };
+        logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_CLIENT', {
+          source: 'ensureOneSignalReady',
+          supported: false,
+          initialized: false,
+          appIdPresent: true,
+          status: 'unsupported',
+          reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'native_module_unavailable',
+        });
+
+      return {
+        supported: false,
+        initialized: false,
+        reason: isExpoGoRuntime() ? 'expo_go_unsupported' : 'unsupported',
+        appIdPresent: true,
+      };
     }
 
     if (!oneSignalStateRef.current.initialized || oneSignalStateRef.current.appId !== appId) {
@@ -3901,7 +4233,6 @@ export default function App() {
         oneSignal.Notifications.removeEventListener('click', oneSignalStateRef.current.clickListener);
       }
 
-      oneSignal.setConsentRequired(true);
       oneSignal.initialize(appId);
 
       const permissionListener = (granted) => {
@@ -3929,7 +4260,16 @@ export default function App() {
       };
     }
 
-    return { supported: true, client: oneSignal };
+    logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_CLIENT', {
+      source: 'ensureOneSignalReady',
+      supported: true,
+      initialized: true,
+      appIdPresent: true,
+      status: 'idle',
+      reason: null,
+    });
+
+    return { supported: true, initialized: true, client: oneSignal, appIdPresent: true };
   }
 
   function enableNativeNotificationDelivery(oneSignal, externalId) {
@@ -3937,7 +4277,6 @@ export default function App() {
       return;
     }
 
-    oneSignal.setConsentGiven(true);
     if (externalId) {
       oneSignal.login(externalId);
     }
@@ -3951,7 +4290,6 @@ export default function App() {
 
     oneSignal.User.pushSubscription.optOut();
     oneSignal.logout();
-    oneSignal.setConsentGiven(false);
   }
 
   async function applyNotificationPermissionStatus(status, options = {}) {
@@ -3973,14 +4311,19 @@ export default function App() {
 
   async function syncNotificationPermissionState(options = {}) {
     const {
-      applyUserSubscription = true,
       persist = false,
       skipStorage = false,
     } = options;
 
     if (Platform.OS === 'web') {
       await applyNotificationPermissionStatus('granted', { persist, skipStorage });
-      return { supported: true, status: 'granted', granted: true, canAskAgain: true };
+      return {
+        supported: true,
+        status: 'granted',
+        granted: true,
+        canAskAgain: true,
+        reason: 'web',
+      };
     }
 
     const prepared = await ensureOneSignalReady();
@@ -3988,20 +4331,18 @@ export default function App() {
     if (!prepared.supported) {
       const fallbackStatus = prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported';
       await applyNotificationPermissionStatus(fallbackStatus, { persist, skipStorage });
-      return { supported: false, status: fallbackStatus, granted: false, canAskAgain: false };
+      return {
+        supported: false,
+        status: fallbackStatus,
+        granted: false,
+        canAskAgain: false,
+        reason: prepared.reason || fallbackStatus,
+      };
     }
 
-    const granted = await prepared.client.Notifications.hasNotificationPermission();
-    const canAskAgain = await prepared.client.Notifications.canRequestNotificationPermission();
+    const granted = await prepared.client.Notifications.getPermissionAsync();
+    const canAskAgain = await prepared.client.Notifications.canRequestPermission();
     const status = resolveNotificationPermissionStatus(granted, canAskAgain);
-
-    if (applyUserSubscription) {
-      if (granted) {
-        enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
-      } else {
-        disableNativeNotificationDelivery(prepared.client);
-      }
-    }
 
     await applyNotificationPermissionStatus(status, { persist, skipStorage });
 
@@ -4010,27 +4351,26 @@ export default function App() {
       status,
       granted,
       canAskAgain,
+      reason: null,
       client: prepared.client,
     };
   }
 
   async function requestNotificationPermissionNow(options = {}) {
     const {
-      managedByPermissionPrompt = true,
       showFailureMessage = true,
       source = 'startup',
     } = options;
 
-    if (managedByPermissionPrompt) {
-      setPermissionPromptBusy(true);
-    }
+    setPermissionPromptBusy(true);
 
     try {
       const prepared = await ensureOneSignalReady();
 
       if (!prepared.supported) {
+        const fallbackStatus = prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported';
         await applyNotificationPermissionStatus(
-          prepared.reason === 'unavailable' ? 'unavailable' : 'unsupported',
+          fallbackStatus,
           { persist: true },
         );
         if (showFailureMessage) {
@@ -4041,71 +4381,190 @@ export default function App() {
           attempted: false,
           granted: false,
           canAskAgain: false,
+          initialized: false,
+          status: fallbackStatus,
           source,
-          reason: prepared.reason || 'unsupported',
+          reason: prepared.reason || fallbackStatus,
         };
       }
 
-      const currentState = await syncNotificationPermissionState({
-        applyUserSubscription: true,
-        persist: true,
+      const currentGranted = await prepared.client.Notifications.getPermissionAsync();
+      const currentCanAskAgain = await prepared.client.Notifications.canRequestPermission();
+      const currentStatus = resolveNotificationPermissionStatus(currentGranted, currentCanAskAgain);
+
+      logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_BEFORE', {
+        source,
+        supported: true,
+        initialized: true,
+        appIdPresent: true,
+        granted: Boolean(currentGranted),
+        canAskAgain: Boolean(currentCanAskAgain),
+        status: currentStatus,
+        reason: null,
       });
 
-      if (currentState.granted) {
+      await applyNotificationPermissionStatus(currentStatus, { persist: true });
+
+      if (currentGranted) {
+        enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+        logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_DELIVERY_SETUP', {
+          source,
+          supported: true,
+          initialized: true,
+          appIdPresent: true,
+          granted: true,
+          canAskAgain: Boolean(currentCanAskAgain),
+          status: 'granted',
+          reason: 'already-granted',
+        });
+        logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_AFTER', {
+          source,
+          supported: true,
+          initialized: true,
+          appIdPresent: true,
+          granted: true,
+          canAskAgain: Boolean(currentCanAskAgain),
+          status: 'granted',
+          reason: 'already-granted',
+        });
         return {
           supported: true,
           attempted: false,
           granted: true,
-          canAskAgain: currentState.canAskAgain,
+          initialized: true,
+          canAskAgain: Boolean(currentCanAskAgain),
+          status: 'granted',
           source,
           reason: 'already-granted',
         };
       }
 
-      if (currentState.canAskAgain === false) {
+      logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_CAN_REQUEST', {
+        source,
+        supported: true,
+        initialized: true,
+        appIdPresent: true,
+        granted: false,
+        canAskAgain: Boolean(currentCanAskAgain),
+        status: currentStatus,
+        reason: currentCanAskAgain === false ? 'can_request_false' : null,
+      });
+
+      if (currentCanAskAgain === false) {
         if (showFailureMessage) {
-          setMessage('Notifications are blocked in system settings. Tap Open Settings to enable them.');
+          Alert.alert(
+            'Notifications disabled',
+            'Notifications are disabled for Vertex Exam. Open app settings to allow notifications.',
+            [
+              { text: 'Not now', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => openDeviceSettings().catch(() => null) },
+            ],
+          );
         }
+        await applyNotificationPermissionStatus('denied', { persist: true });
         return {
           supported: true,
           attempted: false,
           granted: false,
+          initialized: true,
           canAskAgain: false,
+          status: 'denied',
           source,
           reason: 'blocked',
         };
       }
 
-      enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
-
-      const granted = await prepared.client.Notifications.requestNotificationPermission(false);
-
-      if (!granted) {
-        disableNativeNotificationDelivery(prepared.client);
-      }
-
-      const nextState = await syncNotificationPermissionState({
-        applyUserSubscription: granted,
-        persist: true,
+      logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_REQUEST_CALLED', {
+        source,
+        supported: true,
+        initialized: true,
+        appIdPresent: true,
+        granted: false,
+        canAskAgain: true,
+        status: currentStatus,
+        reason: null,
       });
 
-      if (!nextState.granted && showFailureMessage) {
-        setMessage(
-          nextState.canAskAgain === false
-            ? 'Notifications are blocked in system settings. Tap Open Settings to enable them.'
-            : 'Notifications were not enabled.',
-        );
+      const granted = await prepared.client.Notifications.requestPermission(false);
+
+      const nextGranted = await prepared.client.Notifications.getPermissionAsync();
+      const nextCanAskAgain = await prepared.client.Notifications.canRequestPermission();
+      const nextStatus = resolveNotificationPermissionStatus(nextGranted, nextCanAskAgain);
+
+      await applyNotificationPermissionStatus(nextStatus, { persist: true });
+
+      logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_REQUEST_RESULT', {
+        source,
+        supported: true,
+        initialized: true,
+        appIdPresent: true,
+        granted: Boolean(granted && nextGranted),
+        canAskAgain: Boolean(nextCanAskAgain),
+        status: nextStatus,
+        reason: nextGranted ? 'granted' : (nextCanAskAgain === false ? 'blocked' : 'denied'),
+      });
+
+      if (nextGranted) {
+        enableNativeNotificationDelivery(prepared.client, `${bootstrap?.user?.id || ''}`.trim());
+        logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_DELIVERY_SETUP', {
+          source,
+          supported: true,
+          initialized: true,
+          appIdPresent: true,
+          granted: true,
+          canAskAgain: Boolean(nextCanAskAgain),
+          status: 'granted',
+          reason: 'granted',
+        });
       }
+
+      if (!nextGranted && showFailureMessage) {
+        if (nextCanAskAgain === false) {
+          Alert.alert(
+            'Notifications disabled',
+            'Notifications are disabled for Vertex Exam. Open app settings to allow notifications.',
+            [
+              { text: 'Not now', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => openDeviceSettings().catch(() => null) },
+            ],
+          );
+        } else {
+          setMessage('Notifications were not enabled.');
+        }
+      }
+
+      logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_AFTER', {
+        source,
+        supported: true,
+        initialized: true,
+        appIdPresent: true,
+        granted: Boolean(nextGranted),
+        canAskAgain: Boolean(nextCanAskAgain),
+        status: nextStatus,
+        reason: nextGranted ? 'granted' : (nextCanAskAgain === false ? 'blocked' : 'denied'),
+      });
 
       return {
         supported: true,
         attempted: true,
-        granted: Boolean(nextState.granted),
-        canAskAgain: Boolean(nextState.canAskAgain),
+        initialized: true,
+        granted: Boolean(nextGranted),
+        canAskAgain: Boolean(nextCanAskAgain),
+        status: nextStatus,
         source,
-        reason: nextState.granted ? 'granted' : (nextState.canAskAgain === false ? 'blocked' : 'denied'),
+        reason: nextGranted ? 'granted' : (nextCanAskAgain === false ? 'blocked' : 'denied'),
       };
     } catch (error) {
+      logNotificationPermissionDiagnostic('NOTIFICATION_PERMISSION_ERROR', {
+        source,
+        supported: false,
+        initialized: false,
+        appIdPresent: Boolean(resolveOneSignalAppId(bootstrap?.platform?.onesignal)),
+        granted: false,
+        canAskAgain: false,
+        status: 'error',
+        reason: error?.message || 'error',
+      });
       if (showFailureMessage) {
         setMessage(error.message || 'Notifications could not be enabled.');
       }
@@ -4115,18 +4574,14 @@ export default function App() {
         attempted: true,
         granted: false,
         canAskAgain: false,
+        initialized: false,
+        status: 'error',
         source,
         reason: error?.message || 'error',
       };
     } finally {
-      if (managedByPermissionPrompt) {
-        setPermissionPromptBusy(false);
-      }
+      setPermissionPromptBusy(false);
     }
-  }
-
-  async function requestNotificationPermission(options = {}) {
-    return requestNotificationPermissionNow(options);
   }
 
   async function persistAppPermissionsState(patch = {}, options = {}) {
@@ -4177,7 +4632,8 @@ export default function App() {
 
   async function syncAppPermissionStatuses(options = {}) {
     const notification = await syncNotificationPermissionState({
-      applyUserSubscription: options.applyUserSubscription !== false,
+      persist: false,
+      skipStorage: options.skipStorage === true,
     }).catch(() => ({ status: 'denied' }));
     const camera = await syncCameraPermissionStatus();
     const gallery = await syncGalleryPermissionStatus();
@@ -4188,27 +4644,6 @@ export default function App() {
       camera,
       gallery,
     }, { skipStorage: options.skipStorage === true });
-  }
-
-  async function requestCameraPermissionForApp() {
-    if (Platform.OS === 'web' || typeof ImagePicker?.requestCameraPermissionsAsync !== 'function') {
-      const status = Platform.OS === 'web' ? 'granted' : 'unsupported';
-      await persistAppPermissionsState({ camera: status });
-      return status;
-    }
-
-    try {
-      const permission = await ImagePicker.getCameraPermissionsAsync();
-      const granted = permission?.granted
-        ? permission
-        : (permission?.canAskAgain === false ? permission : await ImagePicker.requestCameraPermissionsAsync());
-      const status = resolveMediaPermissionStatus(granted);
-      await persistAppPermissionsState({ camera: status });
-      return status;
-    } catch {
-      await persistAppPermissionsState({ camera: 'unsupported' });
-      return 'unsupported';
-    }
   }
 
   async function requestGalleryPermissionForApp() {
@@ -4249,8 +4684,6 @@ export default function App() {
     const {
       persistPromptShown = true,
       requestNotifications = true,
-      requestCamera = false,
-      requestGallery = false,
     } = options;
 
     const startupRunKey = `${String(userId || '').trim()}:${String(bootstrap?.platform?.onesignal?.app_id || '').trim()}`;
@@ -4265,117 +4698,86 @@ export default function App() {
       const storedState = await loadStoredAppPermissionsState(userId);
       appPermissionsStateRef.current = storedState;
       setAppPermissionsState(storedState);
-
-      if (requestCamera) {
-        await requestCameraPermissionForApp();
-        await delay(250);
-      }
-
-      if (requestGallery) {
-        await requestGalleryPermissionForApp();
-        await delay(250);
-      }
-
-      if (requestNotifications) {
-        await requestNotificationPermissionNow({
-          managedByPermissionPrompt: false,
-          showFailureMessage: false,
-          source: 'startup',
-        });
-        await delay(150);
-      }
-
-      await syncAppPermissionStatuses({
-        promptShown: true,
-        applyUserSubscription: true,
+      const notificationState = await syncNotificationPermissionState({
+        persist: true,
       });
 
-      if (persistPromptShown) {
-        await persistAppPermissionsState({ promptShown: true });
+      if (!requestNotifications) {
+        return false;
       }
+
+      if (notificationState.granted) {
+        enableNativeNotificationDelivery(notificationState.client || getOneSignalClient(), `${bootstrap?.user?.id || ''}`.trim());
+
+        if (persistPromptShown && !storedState.promptShown) {
+          await persistAppPermissionsState({ promptShown: true });
+        }
+
+        return true;
+      }
+
+      if (storedState.promptShown) {
+        return false;
+      }
+
+      openPermissionPrompt(
+        {
+          icon: 'notifications-outline',
+          title: 'Enable notifications?',
+          body: 'Allow Vertex Exam to send important alerts, reminders, and job updates.',
+          allowLabel: 'Allow notifications',
+          denyLabel: 'Not now',
+        },
+        {
+          onAllow: async () => {
+            if (persistPromptShown) {
+              await persistAppPermissionsState({ promptShown: true });
+            }
+            await requestNotificationPermissionNow({
+              source: 'startup',
+              showFailureMessage: true,
+            });
+          },
+          onDeny: async () => {
+            if (persistPromptShown) {
+              await persistAppPermissionsState({ promptShown: true });
+            }
+          },
+        },
+      );
 
       return true;
     } catch (error) {
-      if (persistPromptShown) {
-        await persistAppPermissionsState({ promptShown: true });
+      if (startupPermissionsRunForUserRef.current === startupRunKey) {
+        startupPermissionsRunForUserRef.current = '';
       }
+
+      logNotificationPermissionDiagnostic(
+        'NOTIFICATION_PERMISSION_ERROR',
+        {
+          source: 'startup',
+          supported: false,
+          initialized: false,
+          appIdPresent: Boolean(
+            resolveOneSignalAppId(bootstrap?.platform?.onesignal)
+          ),
+          granted: false,
+          canAskAgain: false,
+          status: 'error',
+          reason: error?.message || 'startup_permission_error',
+        },
+      );
+
       return false;
     }
   }
 
   async function openAppPermissionsManager(options = {}) {
-    const userId = `${bootstrap?.user?.id || ''}`.trim();
-    const {
-      openSettingsIfBlocked = true,
-      showFailureMessage = true,
-      markPromptShown = true,
-    } = options;
-
-    if (!userId) {
-      setMessage('Permissions will be available after login.');
-      return;
-    }
-
-    try {
-      const storedState = await loadStoredAppPermissionsState(userId);
-      appPermissionsStateRef.current = storedState;
-      setAppPermissionsState(storedState);
-      const notificationState = await syncNotificationPermissionState({
-        applyUserSubscription: true,
-        persist: true,
-      });
-
-      await syncAppPermissionStatuses({
-        promptShown: storedState.promptShown,
-        skipStorage: false,
-        applyUserSubscription: true,
-      });
-
-      if (!notificationState?.supported) {
-        if (markPromptShown) {
-          await persistAppPermissionsState({ promptShown: true });
-        }
-        return false;
-      }
-
-      if (notificationState.granted) {
-        if (markPromptShown && !storedState.promptShown) {
-          await persistAppPermissionsState({ promptShown: true });
-        }
-        return true;
-      }
-
-      if (notificationState.canAskAgain === false) {
-        if (markPromptShown) {
-          await persistAppPermissionsState({ promptShown: true });
-        }
-
-        if (openSettingsIfBlocked) {
-          await openDeviceSettings();
-        } else if (showFailureMessage) {
-          setMessage('Notifications are blocked in system settings. Open Settings to enable them.');
-        }
-
-        return false;
-      }
-
-      const granted = await requestNotificationPermissionNow({
-        managedByPermissionPrompt: false,
-        showFailureMessage,
-        source: 'manual',
-      });
-
-      if (markPromptShown) {
-        await persistAppPermissionsState({ promptShown: true });
-      }
-
-      return Boolean(granted?.granted);
-    } catch (error) {
-      if (showFailureMessage) {
-        setMessage(error?.message || 'Notifications could not be enabled.');
-      }
-      return false;
-    }
+    const showFailureMessage = options?.showFailureMessage !== false;
+    return requestNotificationPermissionNow({
+      source: 'profile',
+      showFailureMessage,
+    });
   }
 
   useEffect(() => {
@@ -6247,7 +6649,7 @@ export default function App() {
     resumeMobileJobsAlerts,
     removeMobileJobsAlerts,
     openDeviceSettings,
-    requestNotificationPermission,
+    requestCameraAndOpen,
     syncNotificationPermissionState,
     setNotificationPermissionStatus,
     disableNativeNotificationDelivery,
@@ -6449,7 +6851,7 @@ function AppBody({
   resumeMobileJobsAlerts,
   removeMobileJobsAlerts,
   openDeviceSettings,
-  requestNotificationPermission,
+  requestCameraAndOpen,
   syncNotificationPermissionState,
   setNotificationPermissionStatus,
   disableNativeNotificationDelivery,
@@ -7861,7 +8263,6 @@ function AppBody({
 
         const nextState = await syncAppPermissionStatuses({
           promptShown: storedState.promptShown,
-          applyUserSubscription: true,
         });
 
         if (!active) {
@@ -7871,8 +8272,6 @@ function AppBody({
         await requestStartupPermissionSequence(userId, {
           persistPromptShown: true,
           requestNotifications: true,
-          requestCamera: false,
-          requestGallery: false,
         });
       })
       .catch(() => {
@@ -7916,7 +8315,6 @@ function AppBody({
       if (options.fullPermissionRefresh) {
         syncAppPermissionStatuses({
           promptShown: appPermissionsStateRef.current.promptShown,
-          applyUserSubscription: true,
         }).catch(() => null);
         return;
       }
@@ -9762,7 +10160,7 @@ function AppBody({
         )}
 
         {screen === 'profile' && (
-          <ProfileScreen
+        <ProfileScreen
             bootstrap={bootstrap}
             busy={busy}
             pendingExamSwitch={profileExamSwitchTarget}
@@ -9777,7 +10175,10 @@ function AppBody({
             onOpenUpgrade={openUpgrade}
             onToast={setToastMessage}
             onShowPermissionPrompt={openPermissionPrompt}
-            onOpenAppPermissions={openAppPermissionsManager}
+            onOpenAppPermissions={() => requestNotificationPermissionNow({
+              source: 'profile',
+              showFailureMessage: true,
+            })}
             onSyncAppPermissions={syncAppPermissionStatuses}
             onLoadJobAlertsState={loadMobileJobsAlertState}
             onEnableJobAlerts={enableMobileJobsAlerts}
@@ -9786,6 +10187,7 @@ function AppBody({
             onResumeJobAlerts={resumeMobileJobsAlerts}
             onRemoveJobAlerts={removeMobileJobsAlerts}
             onOpenDeviceSettings={openDeviceSettings}
+            onRequestCameraAndOpen={requestCameraAndOpen}
             branding={currentBranding}
           />
         )}
@@ -12127,6 +12529,7 @@ function ProfileScreen({
   onResumeJobAlerts,
   onRemoveJobAlerts,
   onOpenDeviceSettings,
+  onRequestCameraAndOpen,
   branding = null,
 }) {
   const { width: screenWidth } = useWindowDimensions();
@@ -12491,19 +12894,28 @@ function ProfileScreen({
 
   const requestProfileImageFromSource = async (source) => {
     if (Platform.OS === 'web') {
-      const result = source === 'camera'
-        ? await ImagePicker.launchCameraAsync({
-          mediaTypes: ['images'],
-          quality: 0.8,
-          allowsEditing: true,
-          aspect: [1, 1],
-        })
-        : await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['images'],
-          quality: 0.8,
-          allowsEditing: true,
-          aspect: [1, 1],
+      if (source === 'camera') {
+        return onRequestCameraAndOpen?.({
+          source: 'profile-camera',
+          pickerOptions: {
+            mediaTypes: ['images'],
+            quality: 0.8,
+            allowsEditing: true,
+            aspect: [1, 1],
+          },
+          onSuccess: async (asset) => {
+            applyProfileAvatarAsset(asset);
+          },
+          notify: onToast,
         });
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.8,
+          allowsEditing: true,
+          aspect: [1, 1],
+      });
 
       if (result.canceled || !result.assets?.[0]) return false;
 
@@ -12512,42 +12924,47 @@ function ProfileScreen({
     }
 
     const isCamera = source === 'camera';
-    const usesSystemPhotoPicker = !isCamera && usesAndroidSystemPhotoPicker();
+    if (isCamera) {
+      return onRequestCameraAndOpen?.({
+        source: 'profile-camera',
+        pickerOptions: {
+          mediaTypes: ['images'],
+          quality: 0.8,
+          allowsEditing: true,
+          aspect: [1, 1],
+        },
+        onSuccess: async (asset) => {
+          applyProfileAvatarAsset(asset);
+        },
+        notify: onToast,
+      });
+    }
+
+    const usesSystemPhotoPicker = usesAndroidSystemPhotoPicker();
     const currentPermission = usesSystemPhotoPicker
       ? { granted: true, canAskAgain: false }
-      : (isCamera
-        ? await ImagePicker.getCameraPermissionsAsync()
-        : await ImagePicker.getMediaLibraryPermissionsAsync());
+      : await ImagePicker.getMediaLibraryPermissionsAsync();
 
     let granted = Boolean(currentPermission?.granted);
 
     if (!granted && currentPermission?.canAskAgain !== false) {
-      const requestedPermission = isCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const requestedPermission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       granted = Boolean(requestedPermission?.granted);
     }
 
     await onSyncAppPermissions?.();
 
     if (!granted) {
-      onToast(isCamera ? 'Camera access was denied.' : 'Photo access was denied.');
+      onToast('Photo access was denied.');
       return false;
     }
 
-    const result = isCamera
-      ? await ImagePicker.launchCameraAsync({
+    const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.8,
         allowsEditing: true,
         aspect: [1, 1],
-      })
-      : await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-        allowsEditing: true,
-        aspect: [1, 1],
-      });
+    });
 
     if (result.canceled || !result.assets?.[0]) return false;
 
