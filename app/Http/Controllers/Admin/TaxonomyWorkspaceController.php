@@ -564,6 +564,7 @@ class TaxonomyWorkspaceController extends Controller
     public function questionsIndex(Request $request): View
     {
         $filters = $this->validateQuestionFilters($request);
+        $questionScope = $filters['scope'] ?? 'bank';
 
         $exams = TaxonomyExam::query()->orderBy('name')->get();
         $subjects = $this->subjectsForExam($filters['exam_id'] ?? null);
@@ -574,7 +575,7 @@ class TaxonomyWorkspaceController extends Controller
             ->paginate(20)
             ->appends($request->except(['page', 'edit']));
 
-        $editingQuestion = ($filters['edit'] ?? null)
+        $editingQuestion = $questionScope === 'bank' && ($filters['edit'] ?? null)
             ? TaxonomyQuestion::query()->with('categoryTopic.masterTopic.subject.exam')->find((int) $filters['edit'])
             : null;
 
@@ -587,6 +588,10 @@ class TaxonomyWorkspaceController extends Controller
             'questions' => $questions,
             'editingQuestion' => $editingQuestion,
             'questionTypes' => $this->questionTypeFilters(),
+            'questionCounts' => [
+                'bank' => TaxonomyQuestion::query()->count(),
+                'bin' => TaxonomyQuestion::onlyTrashed()->count(),
+            ],
         ]);
     }
 
@@ -945,18 +950,131 @@ class TaxonomyWorkspaceController extends Controller
         ])->with('status', $status ?? 'New taxonomy question updated.');
     }
 
-    public function destroyQuestion(TaxonomyQuestion $taxonomyQuestion, TaxonomyQuestionDiagramService $diagramService): RedirectResponse
+    public function destroyQuestion(Request $request, TaxonomyQuestion $taxonomyQuestion): RedirectResponse
     {
+        $filters = $this->validateQuestionFilters($request);
         $categoryTopicId = $taxonomyQuestion->taxonomy_category_topic_id;
-        $diagramService->deleteStoredDiagram(data_get($taxonomyQuestion->payload, 'diagram_path'));
-        TaxonomyQuestion::withoutSyncingToSearch(function () use ($taxonomyQuestion) {
-            $taxonomyQuestion->delete();
-        });
-        $status = $this->removeQuestionFromSearchIndex($taxonomyQuestion);
+        $status = $this->moveQuestionsToBin(collect([$taxonomyQuestion]))
+            ? 'Question bin me move ho gaya, but search index cleanup abhi unavailable hai. Search results Meilisearch wapas aane tak delay ho sakte hain.'
+            : null;
 
-        return redirect()->route('admin.taxonomy.questions.index', [
+        return redirect()->route('admin.taxonomy.questions.index', $this->questionIndexRouteParams($filters, [
             'category_topic_id' => $categoryTopicId,
-        ])->with('status', $status ?? 'New taxonomy question removed.');
+        ]))->with('status', $status ?? 'Question bin me move kar diya gaya.');
+    }
+
+    public function destroySelectedQuestions(Request $request): RedirectResponse
+    {
+        $filters = $this->validateQuestionFilters($request);
+        $questionIds = collect($request->input('question_ids', []))
+            ->filter(fn ($id) => filled($id))
+            ->values()
+            ->all();
+
+        if ($questionIds === []) {
+            return redirect()
+                ->route('admin.taxonomy.questions.index', $this->questionIndexRouteParams($filters))
+                ->withErrors([
+                    'question_ids' => 'Delete karne ke liye kam se kam ek question select karo.',
+                ]);
+        }
+
+        $data = validator(
+            ['question_ids' => $questionIds],
+            [
+                'question_ids' => ['required', 'array', 'min:1'],
+                'question_ids.*' => ['integer', 'distinct', 'exists:taxonomy_questions,id'],
+            ]
+        )->validate();
+
+        $questions = TaxonomyQuestion::query()
+            ->whereKey($data['question_ids'])
+            ->get();
+
+        $searchCleanupFailed = $this->moveQuestionsToBin($questions);
+
+        return redirect()
+            ->route('admin.taxonomy.questions.index', $this->questionIndexRouteParams($filters, [
+                'category_topic_id' => $questions->count() === 1 ? $questions->first()?->taxonomy_category_topic_id : null,
+            ]))
+            ->with('status', $searchCleanupFailed
+                ? sprintf(
+                    '%d selected questions bin me move hue, but search index cleanup abhi unavailable hai. Search results Meilisearch wapas aane tak delay ho sakte hain.',
+                    $questions->count()
+                )
+                : sprintf('%d selected questions bin me move kiye gaye.', $questions->count()));
+    }
+
+    public function restoreQuestion(Request $request, int $questionId): RedirectResponse
+    {
+        $filters = $this->validateQuestionFilters($request);
+        $question = TaxonomyQuestion::withTrashed()->findOrFail($questionId);
+
+        $searchSyncFailed = $this->restoreQuestions(collect([$question]));
+
+        return redirect()
+            ->route('admin.taxonomy.questions.index', $this->questionIndexRouteParams($filters, ['scope' => 'bin']))
+            ->with('status', $searchSyncFailed
+                ? 'Question restore ho gaya, but search index sync abhi unavailable hai. Search results Meilisearch wapas aane tak delay ho sakte hain.'
+                : 'Question bin se restore kar diya gaya.');
+    }
+
+    public function restoreSelectedQuestions(Request $request): RedirectResponse
+    {
+        $filters = $this->validateQuestionFilters($request);
+        $data = $this->validateSelectedQuestionIds($request, 'Restore karne ke liye kam se kam ek question select karo.');
+
+        $questions = TaxonomyQuestion::withTrashed()
+            ->whereKey($data['question_ids'])
+            ->onlyTrashed()
+            ->get();
+
+        $searchSyncFailed = $this->restoreQuestions($questions);
+
+        return redirect()
+            ->route('admin.taxonomy.questions.index', $this->questionIndexRouteParams($filters, ['scope' => 'bin']))
+            ->with('status', $searchSyncFailed
+                ? sprintf(
+                    '%d selected questions restore hue, but search index sync abhi unavailable hai. Search results Meilisearch wapas aane tak delay ho sakte hain.',
+                    $questions->count()
+                )
+                : sprintf('%d selected questions bin se restore kiye gaye.', $questions->count()));
+    }
+
+    public function forceDeleteQuestion(Request $request, int $questionId, TaxonomyQuestionDiagramService $diagramService): RedirectResponse
+    {
+        $filters = $this->validateQuestionFilters($request);
+        $question = TaxonomyQuestion::withTrashed()->findOrFail($questionId);
+
+        $searchCleanupFailed = $this->forceDeleteQuestions(collect([$question]), $diagramService);
+
+        return redirect()
+            ->route('admin.taxonomy.questions.index', $this->questionIndexRouteParams($filters, ['scope' => 'bin']))
+            ->with('status', $searchCleanupFailed
+                ? 'Question permanently delete ho gaya, but search index cleanup abhi unavailable hai. Search results Meilisearch wapas aane tak delay ho sakte hain.'
+                : 'Question permanently delete kar diya gaya.');
+    }
+
+    public function forceDeleteSelectedQuestions(Request $request, TaxonomyQuestionDiagramService $diagramService): RedirectResponse
+    {
+        $filters = $this->validateQuestionFilters($request);
+        $data = $this->validateSelectedQuestionIds($request, 'Permanently delete karne ke liye kam se kam ek question select karo.');
+
+        $questions = TaxonomyQuestion::withTrashed()
+            ->whereKey($data['question_ids'])
+            ->onlyTrashed()
+            ->get();
+
+        $searchCleanupFailed = $this->forceDeleteQuestions($questions, $diagramService);
+
+        return redirect()
+            ->route('admin.taxonomy.questions.index', $this->questionIndexRouteParams($filters, ['scope' => 'bin']))
+            ->with('status', $searchCleanupFailed
+                ? sprintf(
+                    '%d selected questions permanently delete hue, but search index cleanup abhi unavailable hai. Search results Meilisearch wapas aane tak delay ho sakte hain.',
+                    $questions->count()
+                )
+                : sprintf('%d selected questions permanently delete kiye gaye.', $questions->count()));
     }
 
     protected function syncQuestionSearchState(TaxonomyQuestion $question, string $action): ?string
@@ -1004,6 +1122,91 @@ class TaxonomyWorkspaceController extends Controller
 
             return 'New taxonomy question removed, but search index cleanup is unavailable right now. The question is deleted; search results may lag until Meilisearch is back.';
         }
+    }
+
+    protected function moveQuestionsToBin(Collection $questions): bool
+    {
+        $questions = $questions
+            ->reject(fn (TaxonomyQuestion $question) => $question->trashed())
+            ->values();
+
+        if ($questions->isEmpty()) {
+            return false;
+        }
+
+        TaxonomyQuestion::withoutSyncingToSearch(function () use ($questions): void {
+            $questions->each(function (TaxonomyQuestion $question): void {
+                $question->delete();
+            });
+        });
+
+        return $questions->contains(fn (TaxonomyQuestion $question) => $this->removeQuestionFromSearchIndex($question) !== null);
+    }
+
+    protected function restoreQuestions(Collection $questions): bool
+    {
+        $questions = $questions
+            ->filter(fn (TaxonomyQuestion $question) => $question->trashed())
+            ->values();
+
+        if ($questions->isEmpty()) {
+            return false;
+        }
+
+        TaxonomyQuestion::withoutSyncingToSearch(function () use ($questions): void {
+            $questions->each(function (TaxonomyQuestion $question): void {
+                $question->restore();
+            });
+        });
+
+        return $questions->contains(function (TaxonomyQuestion $question): bool {
+            $question->refresh();
+
+            return $this->syncQuestionSearchState($question, 'restored') !== null;
+        });
+    }
+
+    protected function forceDeleteQuestions(Collection $questions, TaxonomyQuestionDiagramService $diagramService): bool
+    {
+        $questions = $questions->values();
+
+        if ($questions->isEmpty()) {
+            return false;
+        }
+
+        $questions->each(function (TaxonomyQuestion $question) use ($diagramService): void {
+            $diagramService->deleteStoredDiagram(data_get($question->payload, 'diagram_path'));
+        });
+
+        TaxonomyQuestion::withoutSyncingToSearch(function () use ($questions): void {
+            $questions->each(function (TaxonomyQuestion $question): void {
+                $question->forceDelete();
+            });
+        });
+
+        return $questions->contains(fn (TaxonomyQuestion $question) => $this->removeQuestionFromSearchIndex($question) !== null);
+    }
+
+    protected function validateSelectedQuestionIds(Request $request, string $message): array
+    {
+        $questionIds = collect($request->input('question_ids', []))
+            ->filter(fn ($id) => filled($id))
+            ->values()
+            ->all();
+
+        if ($questionIds === []) {
+            throw ValidationException::withMessages([
+                'question_ids' => $message,
+            ]);
+        }
+
+        return validator(
+            ['question_ids' => $questionIds],
+            [
+                'question_ids' => ['required', 'array', 'min:1'],
+                'question_ids.*' => ['integer', 'distinct', 'exists:taxonomy_questions,id'],
+            ]
+        )->validate();
     }
 
     protected function validateExam(Request $request, ?TaxonomyExam $exam = null): array
@@ -2130,15 +2333,38 @@ JSON;
             'master_topic_id' => ['nullable', 'integer', 'exists:taxonomy_master_topics,id'],
             'category_topic_id' => ['nullable', 'integer', 'exists:taxonomy_category_topics,id'],
             'question_type' => ['nullable', Rule::in(['all', 'pyq', 'regular'])],
+            'scope' => ['nullable', Rule::in(['bank', 'bin'])],
             'search' => ['nullable', 'string', 'max:255'],
             'edit' => ['nullable', 'integer'],
         ]);
+    }
+
+    protected function questionIndexRouteParams(array $filters, array $fallback = []): array
+    {
+        $params = Arr::where($filters, function ($value, $key) {
+            if ($key === 'edit') {
+                return false;
+            }
+
+            if ($key === 'scope') {
+                return $value === 'bin';
+            }
+
+            return filled($value);
+        });
+
+        if ($params !== []) {
+            return $params;
+        }
+
+        return Arr::where($fallback, fn ($value, $key) => $key === 'scope' ? $value === 'bin' : filled($value));
     }
 
     protected function buildQuestionsQuery(array $filters)
     {
         return TaxonomyQuestion::query()
             ->with('categoryTopic.masterTopic.subject.exam')
+            ->when(($filters['scope'] ?? 'bank') === 'bin', fn ($query) => $query->onlyTrashed())
             ->when($filters['category_topic_id'] ?? null, fn ($query, $categoryId) => $query->where('taxonomy_category_topic_id', $categoryId))
             ->when(
                 ($filters['master_topic_id'] ?? null) && ! ($filters['category_topic_id'] ?? null),

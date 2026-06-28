@@ -1,6 +1,8 @@
 <x-layouts.admin title="Taxonomy Questions" eyebrow="Content System" heading="Questions" subheading="Store live questions against the taxonomy category-topic tree so mocks, practice, and analytics stay on the same content graph.">
     @php
-        $showQuestionForm = $editingQuestion || $errors->any();
+        $questionScope = $filters['scope'] ?? 'bank';
+        $isBinView = $questionScope === 'bin';
+        $showQuestionForm = ! $isBinView && ($editingQuestion || $errors->any());
         $editingPayload = $editingQuestion?->payload ?? [];
         $categoryTopicOptionalFifthOptionMap = $categoryTopics
             ->mapWithKeys(fn ($categoryTopic) => [
@@ -13,6 +15,21 @@
         $editingDiagramSizeBytes = (int) data_get($editingPayload, 'diagram_size_bytes', 0);
         $editingDiagramWidth = (int) data_get($editingPayload, 'diagram_width', 0);
         $editingDiagramHeight = (int) data_get($editingPayload, 'diagram_height', 0);
+        $selectedQuestionIds = collect(old('question_ids', []))
+            ->map(fn ($id) => (string) $id)
+            ->all();
+        $baseFilterRouteParams = [
+            'exam_id' => $filters['exam_id'] ?? '',
+            'subject_id' => $filters['subject_id'] ?? '',
+            'master_topic_id' => $filters['master_topic_id'] ?? '',
+            'category_topic_id' => $filters['category_topic_id'] ?? '',
+            'question_type' => $filters['question_type'] ?? 'all',
+            'search' => $filters['search'] ?? '',
+            'scope' => $questionScope,
+        ];
+        $bankRouteParams = array_merge($baseFilterRouteParams, ['scope' => 'bank']);
+        $binRouteParams = array_merge($baseFilterRouteParams, ['scope' => 'bin']);
+        $bulkFormId = $isBinView ? 'bulk-bin-question-form' : 'bulk-question-delete-form';
     @endphp
 
     <div class="space-y-6">
@@ -20,21 +37,31 @@
             <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 <div class="max-w-2xl">
                     <p class="text-sm font-semibold text-white">Question table</p>
-                    <p class="mt-1 text-sm text-slate-300">Keep the question list visible and open the form only when you need to add or edit a question.</p>
+                    <p class="mt-1 text-sm text-slate-300">
+                        {{ $isBinView ? 'Bin me moved questions review karo, restore karo, ya permanently delete karo.' : 'Keep the question list visible and open the form only when you need to add or edit a question.' }}
+                    </p>
                 </div>
                 <div class="flex flex-wrap gap-3">
-                    <button
-                        type="button"
-                        class="secondary-cta"
-                        data-toggle-target="question-form-panel"
-                        data-toggle-label-open="{{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}"
-                        data-toggle-label-closed="{{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}"
-                        aria-expanded="{{ $showQuestionForm ? 'true' : 'false' }}"
-                    >
-                        {{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}
-                    </button>
-                    @if ($editingQuestion)
-                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '']) }}" class="primary-cta">Close Edit</a>
+                    <a href="{{ route('admin.taxonomy.questions.index', $bankRouteParams) }}" class="{{ $isBinView ? 'secondary-cta' : 'primary-cta' }}">
+                        Question Bank ({{ $questionCounts['bank'] ?? 0 }})
+                    </a>
+                    <a href="{{ route('admin.taxonomy.questions.index', $binRouteParams) }}" class="{{ $isBinView ? 'primary-cta' : 'secondary-cta' }}">
+                        Bin ({{ $questionCounts['bin'] ?? 0 }})
+                    </a>
+                    @unless ($isBinView)
+                        <button
+                            type="button"
+                            class="secondary-cta"
+                            data-toggle-target="question-form-panel"
+                            data-toggle-label-open="{{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}"
+                            data-toggle-label-closed="{{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}"
+                            aria-expanded="{{ $showQuestionForm ? 'true' : 'false' }}"
+                        >
+                            {{ $editingQuestion ? 'Hide Question Form' : 'Create Question' }}
+                        </button>
+                    @endunless
+                    @if ($editingQuestion && ! $isBinView)
+                        <a href="{{ route('admin.taxonomy.questions.index', $baseFilterRouteParams) }}" class="primary-cta">Close Edit</a>
                     @endif
                 </div>
             </div>
@@ -42,6 +69,7 @@
 
         <section class="admin-card">
             <form method="GET" action="{{ route('admin.taxonomy.questions.index') }}" class="grid gap-4 md:grid-cols-7">
+                <input type="hidden" name="scope" value="{{ $questionScope }}">
                 <label class="block text-sm text-slate-200">
                     <span>Exam</span>
                     <select class="admin-input mt-2 w-full" name="exam_id">
@@ -92,24 +120,59 @@
                 </label>
                 <div class="flex items-end gap-3">
                     <button type="submit" class="primary-cta">Apply</button>
-                    <a href="{{ route('admin.taxonomy.questions.index') }}" class="secondary-cta">Reset</a>
+                    <a href="{{ route('admin.taxonomy.questions.index', ['scope' => $questionScope]) }}" class="secondary-cta">Reset</a>
                 </div>
             </form>
 
             <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-300">
-                <p>Showing {{ $questions->firstItem() ?? 0 }}-{{ $questions->lastItem() ?? 0 }} of <span class="font-semibold text-white">{{ $questions->total() }}</span> questions.</p>
+                <p>
+                    Showing {{ $questions->firstItem() ?? 0 }}-{{ $questions->lastItem() ?? 0 }} of
+                    <span class="font-semibold text-white">{{ $questions->total() }}</span>
+                    {{ $isBinView ? 'bin questions' : 'questions' }}.
+                </p>
                 <div class="flex flex-wrap items-center gap-3">
                     @if (!empty(array_filter($filters)))
                         <p>Active filters/search are applied to this list.</p>
                     @endif
-                    <a href="{{ route('admin.taxonomy.questions.export.excel', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Export Excel</a>
+                    <a href="{{ route('admin.taxonomy.questions.export.excel', $baseFilterRouteParams) }}" class="secondary-cta">Export Excel</a>
                 </div>
             </div>
+
+            <form method="POST" action="{{ $isBinView ? route('admin.taxonomy.questions.bulk-restore') : route('admin.taxonomy.questions.bulk-delete') }}" id="{{ $bulkFormId }}" class="mt-4 rounded-[24px] border {{ $isBinView ? 'border-sky-400/20 bg-sky-500/5' : 'border-orange-400/20 bg-orange-500/5' }} p-4">
+                @csrf
+                @foreach ($baseFilterRouteParams as $key => $value)
+                    <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                @endforeach
+
+                <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                    <div>
+                        <p class="text-sm font-semibold text-white">{{ $isBinView ? 'Bin actions' : 'Bulk delete' }}</p>
+                        <p class="mt-1 text-sm text-slate-300">
+                            {{ $isBinView ? 'Current page ke selected bin questions ko restore ya permanently delete karo. Select all sirf is page ke visible rows par apply hoga.' : 'Current page ke selected questions ko ek saath bin me move karo. Select all sirf is page ke visible rows par apply hoga.' }}
+                        </p>
+                        @error('question_ids')
+                            <p class="mt-2 text-sm text-rose-300">{{ $message }}</p>
+                        @enderror
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <span class="rounded-full border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200" data-selected-question-count>0 selected</span>
+                        @if ($isBinView)
+                            <button type="submit" class="secondary-cta disabled:cursor-not-allowed disabled:opacity-60" data-bulk-restore-button disabled>Restore Selected</button>
+                            <button type="submit" class="primary-cta disabled:cursor-not-allowed disabled:opacity-60" data-bulk-delete-button disabled formaction="{{ route('admin.taxonomy.questions.bulk-force-delete') }}" onclick="return confirm('Selected questions permanently delete karne hain?')">Delete Permanently</button>
+                        @else
+                            <button type="submit" class="primary-cta disabled:cursor-not-allowed disabled:opacity-60" data-bulk-delete-button disabled onclick="return confirm('Selected questions bin me move karne hain?')">Move Selected To Bin</button>
+                        @endif
+                    </div>
+                </div>
+            </form>
 
             <div class="mt-5 overflow-x-auto">
                 <table class="min-w-full divide-y divide-white/10 text-sm text-slate-200">
                     <thead>
                         <tr class="text-left text-xs uppercase tracking-[0.18em] text-slate-400">
+                            <th class="px-4 py-3">
+                                <input type="checkbox" class="h-4 w-4 rounded border-white/20 bg-slate-950/60 text-orange-400 focus:ring-orange-400/40" data-question-select-all aria-label="Select all questions on this page">
+                            </th>
                             <th class="px-4 py-3">ID</th>
                             <th class="px-4 py-3">UID</th>
                             <th class="px-4 py-3">Category</th>
@@ -123,6 +186,18 @@
                     <tbody class="divide-y divide-white/5">
                         @forelse ($questions as $question)
                             <tr>
+                                <td class="px-4 py-3 align-top">
+                                    <input
+                                        type="checkbox"
+                                        name="question_ids[]"
+                                        value="{{ $question->id }}"
+                                        form="{{ $bulkFormId }}"
+                                        class="h-4 w-4 rounded border-white/20 bg-slate-950/60 text-orange-400 focus:ring-orange-400/40"
+                                        data-question-select-item
+                                        @checked(in_array((string) $question->id, $selectedQuestionIds, true))
+                                        aria-label="Select question {{ $question->id }}"
+                                    >
+                                </td>
                                 <td class="px-4 py-3 font-mono text-xs text-slate-300">{{ $question->id }}</td>
                                 <td class="px-4 py-3 font-mono text-xs text-orange-200">{{ $question->question_uid ?: 'Auto only' }}</td>
                                 <td class="px-4 py-3">{{ $question->categoryTopic?->name }}</td>
@@ -146,21 +221,43 @@
                                         @endif
                                     </div>
                                 </td>
-                                <td class="px-4 py-3">{{ $question->is_active ? 'Active' : 'Inactive' }}</td>
+                                <td class="px-4 py-3">
+                                    {{ $isBinView ? 'Deleted '.optional($question->deleted_at)->format('d M Y h:i A') : ($question->is_active ? 'Active' : 'Inactive') }}
+                                </td>
                                 <td class="px-4 py-3">
                                     <div class="flex flex-wrap gap-2">
-                                        <a class="secondary-cta" href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '', 'edit' => $question->id]) }}">Edit</a>
-                                        <form method="POST" action="{{ route('admin.taxonomy.questions.destroy', $question) }}">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="primary-cta" onclick="return confirm('Remove this new taxonomy question?')">Delete</button>
-                                        </form>
+                                        @if ($isBinView)
+                                            <form method="POST" action="{{ route('admin.taxonomy.questions.restore', $question->id) }}">
+                                                @csrf
+                                                @foreach ($baseFilterRouteParams as $key => $value)
+                                                    <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                                                @endforeach
+                                                <button type="submit" class="secondary-cta">Restore</button>
+                                            </form>
+                                            <form method="POST" action="{{ route('admin.taxonomy.questions.force-delete', $question->id) }}">
+                                                @csrf
+                                                @foreach ($baseFilterRouteParams as $key => $value)
+                                                    <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                                                @endforeach
+                                                <button type="submit" class="primary-cta" onclick="return confirm('Is question ko permanently delete karna hai?')">Delete Permanently</button>
+                                            </form>
+                                        @else
+                                            <a class="secondary-cta" href="{{ route('admin.taxonomy.questions.index', array_merge($baseFilterRouteParams, ['edit' => $question->id])) }}">Edit</a>
+                                            <form method="POST" action="{{ route('admin.taxonomy.questions.destroy', $question) }}">
+                                                @csrf
+                                                @method('DELETE')
+                                                @foreach ($baseFilterRouteParams as $key => $value)
+                                                    <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                                                @endforeach
+                                                <button type="submit" class="primary-cta" onclick="return confirm('Is question ko bin me move karna hai?')">Move To Bin</button>
+                                            </form>
+                                        @endif
                                     </div>
                                 </td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="8" class="px-4 py-6 text-center text-slate-300">No questions matched this filter or search.</td>
+                                <td colspan="9" class="px-4 py-6 text-center text-slate-300">No questions matched this filter or search.</td>
                             </tr>
                         @endforelse
                     </tbody>
@@ -172,6 +269,7 @@
             </div>
         </section>
 
+        @unless ($isBinView)
         <section id="question-form-panel" class="admin-card" @if (! $showQuestionForm) hidden @endif>
             <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                 <div>
@@ -382,11 +480,12 @@
                 <div class="flex flex-wrap gap-3">
                     <button type="submit" class="primary-cta">{{ $editingQuestion ? 'Update Question' : 'Create Question' }}</button>
                     @if ($editingQuestion)
-                        <a href="{{ route('admin.taxonomy.questions.index', ['exam_id' => $filters['exam_id'] ?? '', 'subject_id' => $filters['subject_id'] ?? '', 'master_topic_id' => $filters['master_topic_id'] ?? '', 'category_topic_id' => $filters['category_topic_id'] ?? '', 'question_type' => $filters['question_type'] ?? 'all', 'search' => $filters['search'] ?? '']) }}" class="secondary-cta">Clear</a>
+                        <a href="{{ route('admin.taxonomy.questions.index', $baseFilterRouteParams) }}" class="secondary-cta">Clear</a>
                     @endif
                 </div>
             </form>
         </section>
+        @endunless
     </div>
 
     <script>
@@ -502,6 +601,45 @@
                 syncOptionEState();
                 categoryTopicSelect.addEventListener('change', syncOptionEState);
             }
+
+            const bulkActionButtons = Array.from(document.querySelectorAll('[data-bulk-delete-button], [data-bulk-restore-button]'));
+            const selectedCountBadge = document.querySelector('[data-selected-question-count]');
+            const selectAllCheckbox = document.querySelector('[data-question-select-all]');
+            const questionCheckboxes = Array.from(document.querySelectorAll('[data-question-select-item]'));
+            const syncBulkSelectionState = () => {
+                if (bulkActionButtons.length === 0 || !selectedCountBadge) {
+                    return;
+                }
+
+                const selectedCount = questionCheckboxes.filter((input) => input.checked).length;
+                selectedCountBadge.textContent = `${selectedCount} selected`;
+                bulkActionButtons.forEach((button) => {
+                    button.disabled = selectedCount === 0;
+                });
+
+                if (!selectAllCheckbox) {
+                    return;
+                }
+
+                selectAllCheckbox.checked = questionCheckboxes.length > 0 && selectedCount === questionCheckboxes.length;
+                selectAllCheckbox.indeterminate = selectedCount > 0 && selectedCount < questionCheckboxes.length;
+            };
+
+            if (selectAllCheckbox) {
+                selectAllCheckbox.addEventListener('change', () => {
+                    questionCheckboxes.forEach((input) => {
+                        input.checked = selectAllCheckbox.checked;
+                    });
+
+                    syncBulkSelectionState();
+                });
+            }
+
+            questionCheckboxes.forEach((input) => {
+                input.addEventListener('change', syncBulkSelectionState);
+            });
+
+            syncBulkSelectionState();
         })();
     </script>
 </x-layouts.admin>

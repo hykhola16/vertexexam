@@ -69,8 +69,10 @@ class TaxonomyQuestionDiagramUploadTest extends TestCase
             false
         );
 
-        $this->assertSame('/storage/'.$diagramPath, $payload['diagram_url']);
-        $this->assertSame('/storage/'.$diagramPath, data_get($payload, 'diagram.url'));
+        $expectedDiagramUrl = app(TaxonomyQuestionDiagramService::class)->publicUrl($diagramPath);
+
+        $this->assertSame($expectedDiagramUrl, $payload['diagram_url']);
+        $this->assertSame($expectedDiagramUrl, data_get($payload, 'diagram.url'));
         $this->assertSame((int) data_get($question->payload, 'diagram_size_bytes'), data_get($payload, 'diagram.size_bytes'));
     }
 
@@ -111,7 +113,7 @@ class TaxonomyQuestionDiagramUploadTest extends TestCase
         Storage::disk('public')->assertExists($originalPath);
     }
 
-    public function test_replacing_and_deleting_question_diagram_cleans_up_old_files(): void
+    public function test_replacing_and_deleting_question_moves_it_to_bin_without_removing_diagram(): void
     {
         Storage::fake('public');
 
@@ -154,10 +156,134 @@ class TaxonomyQuestionDiagramUploadTest extends TestCase
             'category_topic_id' => $category->id,
         ]));
 
-        Storage::disk('public')->assertMissing($newPath);
-        $this->assertDatabaseMissing('taxonomy_questions', [
+        Storage::disk('public')->assertExists($newPath);
+        $this->assertSoftDeleted('taxonomy_questions', [
             'id' => $fresh->id,
         ]);
+    }
+
+    public function test_admin_can_bulk_delete_selected_questions_to_bin_and_keep_diagrams(): void
+    {
+        Storage::fake('public');
+
+        $admin = $this->admin();
+        $category = $this->seedQuestionTree();
+        $first = $this->createQuestionWithDiagram($category);
+        $second = $this->createQuestionWithDiagram($category);
+        $third = $this->createQuestionWithDiagram($category);
+
+        $firstPath = (string) data_get($first->payload, 'diagram_path');
+        $secondPath = (string) data_get($second->payload, 'diagram_path');
+        $thirdPath = (string) data_get($third->payload, 'diagram_path');
+
+        $response = $this->actingAs($admin)->post(route('admin.taxonomy.questions.bulk-delete'), [
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+            'question_ids' => [$first->id, $second->id],
+        ]);
+
+        $response->assertRedirect(route('admin.taxonomy.questions.index', [
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+        ]));
+
+        $this->assertSoftDeleted('taxonomy_questions', ['id' => $first->id]);
+        $this->assertSoftDeleted('taxonomy_questions', ['id' => $second->id]);
+        $this->assertDatabaseHas('taxonomy_questions', ['id' => $third->id]);
+
+        Storage::disk('public')->assertExists($firstPath);
+        Storage::disk('public')->assertExists($secondPath);
+        Storage::disk('public')->assertExists($thirdPath);
+    }
+
+    public function test_bulk_delete_requires_at_least_one_selected_question(): void
+    {
+        $admin = $this->admin();
+        $category = $this->seedQuestionTree();
+
+        $response = $this->actingAs($admin)->post(route('admin.taxonomy.questions.bulk-delete'), [
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+        ]);
+
+        $response->assertRedirect(route('admin.taxonomy.questions.index', [
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+        ]));
+        $response->assertSessionHasErrors('question_ids');
+    }
+
+    public function test_admin_can_restore_selected_questions_from_bin(): void
+    {
+        Storage::fake('public');
+
+        $admin = $this->admin();
+        $category = $this->seedQuestionTree();
+        $first = $this->createQuestionWithDiagram($category);
+        $second = $this->createQuestionWithDiagram($category);
+
+        TaxonomyQuestion::withoutSyncingToSearch(function () use ($first, $second): void {
+            $first->delete();
+            $second->delete();
+        });
+
+        $response = $this->actingAs($admin)->post(route('admin.taxonomy.questions.bulk-restore'), [
+            'scope' => 'bin',
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+            'question_ids' => [$first->id, $second->id],
+        ]);
+
+        $response->assertRedirect(route('admin.taxonomy.questions.index', [
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+            'scope' => 'bin',
+        ]));
+
+        $this->assertDatabaseHas('taxonomy_questions', [
+            'id' => $first->id,
+            'deleted_at' => null,
+        ]);
+        $this->assertDatabaseHas('taxonomy_questions', [
+            'id' => $second->id,
+            'deleted_at' => null,
+        ]);
+    }
+
+    public function test_admin_can_permanently_delete_selected_questions_from_bin_and_cleanup_diagrams(): void
+    {
+        Storage::fake('public');
+
+        $admin = $this->admin();
+        $category = $this->seedQuestionTree();
+        $first = $this->createQuestionWithDiagram($category);
+        $second = $this->createQuestionWithDiagram($category);
+
+        $firstPath = (string) data_get($first->payload, 'diagram_path');
+        $secondPath = (string) data_get($second->payload, 'diagram_path');
+
+        TaxonomyQuestion::withoutSyncingToSearch(function () use ($first, $second): void {
+            $first->delete();
+            $second->delete();
+        });
+
+        $response = $this->actingAs($admin)->post(route('admin.taxonomy.questions.bulk-force-delete'), [
+            'scope' => 'bin',
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+            'question_ids' => [$first->id, $second->id],
+        ]);
+
+        $response->assertRedirect(route('admin.taxonomy.questions.index', [
+            'category_topic_id' => $category->id,
+            'question_type' => 'all',
+            'scope' => 'bin',
+        ]));
+
+        $this->assertDatabaseMissing('taxonomy_questions', ['id' => $first->id]);
+        $this->assertDatabaseMissing('taxonomy_questions', ['id' => $second->id]);
+        Storage::disk('public')->assertMissing($firstPath);
+        Storage::disk('public')->assertMissing($secondPath);
     }
 
     public function test_question_update_still_succeeds_when_meilisearch_is_unreachable(): void

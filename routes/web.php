@@ -416,8 +416,13 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::get('/questions', [TaxonomyWorkspaceController::class, 'questionsIndex'])->name('questions.index');
         Route::get('/questions/export/excel', [TaxonomyWorkspaceController::class, 'questionsExportExcel'])->name('questions.export.excel');
         Route::post('/questions', [TaxonomyWorkspaceController::class, 'storeQuestion'])->name('questions.store');
+        Route::post('/questions/bulk-delete', [TaxonomyWorkspaceController::class, 'destroySelectedQuestions'])->name('questions.bulk-delete');
+        Route::post('/questions/bulk-restore', [TaxonomyWorkspaceController::class, 'restoreSelectedQuestions'])->name('questions.bulk-restore');
+        Route::post('/questions/bulk-force-delete', [TaxonomyWorkspaceController::class, 'forceDeleteSelectedQuestions'])->name('questions.bulk-force-delete');
         Route::put('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'updateQuestion'])->name('questions.update');
         Route::delete('/questions/{taxonomyQuestion}', [TaxonomyWorkspaceController::class, 'destroyQuestion'])->name('questions.destroy');
+        Route::post('/questions/{questionId}/restore', [TaxonomyWorkspaceController::class, 'restoreQuestion'])->name('questions.restore');
+        Route::post('/questions/{questionId}/force-delete', [TaxonomyWorkspaceController::class, 'forceDeleteQuestion'])->name('questions.force-delete');
         Route::get('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsIndex'])->name('questions.bulk.index');
         Route::get('/questions/bulk/sample-excel/{mode?}', [TaxonomyWorkspaceController::class, 'bulkQuestionsSampleExcel'])->name('questions.bulk.sample-excel');
         Route::post('/questions/bulk', [TaxonomyWorkspaceController::class, 'bulkQuestionsStore'])->name('questions.bulk.store');

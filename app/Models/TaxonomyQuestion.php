@@ -5,12 +5,14 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Laravel\Scout\Searchable;
 
 class TaxonomyQuestion extends Model
 {
     use HasFactory;
     use Searchable;
+    use SoftDeletes;
 
     protected $fillable = [
         'taxonomy_category_topic_id',
@@ -47,7 +49,7 @@ class TaxonomyQuestion extends Model
 
     public function shouldBeSearchable(): bool
     {
-        return (bool) $this->is_active;
+        return ! $this->trashed() && (bool) $this->is_active;
     }
 
     public function toSearchableArray(): array

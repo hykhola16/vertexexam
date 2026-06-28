@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\TaxonomyQuestion;
 use App\Support\Mocks\MockExamRules;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
@@ -9,12 +8,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        TaxonomyQuestion::query()
-            ->with('categoryTopic.masterTopic.subject.exam')
-            ->whereHas('categoryTopic.masterTopic.subject.exam', fn ($query) => $query->where('supports_optional_fifth_option', true))
+        DB::table('taxonomy_questions')
+            ->join('taxonomy_category_topics', 'taxonomy_category_topics.id', '=', 'taxonomy_questions.taxonomy_category_topic_id')
+            ->join('taxonomy_master_topics', 'taxonomy_master_topics.id', '=', 'taxonomy_category_topics.taxonomy_master_topic_id')
+            ->join('taxonomy_subjects', 'taxonomy_subjects.id', '=', 'taxonomy_master_topics.taxonomy_subject_id')
+            ->join('taxonomy_exams', 'taxonomy_exams.id', '=', 'taxonomy_subjects.taxonomy_exam_id')
+            ->where('taxonomy_exams.supports_optional_fifth_option', true)
+            ->select('taxonomy_questions.id as question_id', 'taxonomy_questions.payload')
+            ->orderBy('taxonomy_questions.id')
             ->chunkById(200, function ($questions): void {
                 foreach ($questions as $question) {
-                    $payload = (array) ($question->payload ?? []);
+                    $payload = json_decode((string) ($question->payload ?? ''), true);
+                    $payload = is_array($payload) ? $payload : [];
                     $changed = false;
 
                     if (trim((string) ($payload['option_e_en'] ?? '')) === '') {
@@ -32,23 +37,29 @@ return new class extends Migration
                     }
 
                     DB::table('taxonomy_questions')
-                        ->where('id', $question->id)
+                        ->where('id', $question->question_id)
                         ->update([
                             'payload' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                             'updated_at' => now(),
                         ]);
                 }
-            });
+            }, 'taxonomy_questions.id', 'question_id');
     }
 
     public function down(): void
     {
-        TaxonomyQuestion::query()
-            ->with('categoryTopic.masterTopic.subject.exam')
-            ->whereHas('categoryTopic.masterTopic.subject.exam', fn ($query) => $query->where('supports_optional_fifth_option', true))
+        DB::table('taxonomy_questions')
+            ->join('taxonomy_category_topics', 'taxonomy_category_topics.id', '=', 'taxonomy_questions.taxonomy_category_topic_id')
+            ->join('taxonomy_master_topics', 'taxonomy_master_topics.id', '=', 'taxonomy_category_topics.taxonomy_master_topic_id')
+            ->join('taxonomy_subjects', 'taxonomy_subjects.id', '=', 'taxonomy_master_topics.taxonomy_subject_id')
+            ->join('taxonomy_exams', 'taxonomy_exams.id', '=', 'taxonomy_subjects.taxonomy_exam_id')
+            ->where('taxonomy_exams.supports_optional_fifth_option', true)
+            ->select('taxonomy_questions.id as question_id', 'taxonomy_questions.payload')
+            ->orderBy('taxonomy_questions.id')
             ->chunkById(200, function ($questions): void {
                 foreach ($questions as $question) {
-                    $payload = (array) ($question->payload ?? []);
+                    $payload = json_decode((string) ($question->payload ?? ''), true);
+                    $payload = is_array($payload) ? $payload : [];
                     $changed = false;
 
                     if (($payload['option_e_en'] ?? null) === MockExamRules::NOT_ATTEMPTED_TEXT_EN) {
@@ -66,12 +77,12 @@ return new class extends Migration
                     }
 
                     DB::table('taxonomy_questions')
-                        ->where('id', $question->id)
+                        ->where('id', $question->question_id)
                         ->update([
                             'payload' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                             'updated_at' => now(),
                         ]);
                 }
-            });
+            }, 'taxonomy_questions.id', 'question_id');
     }
 };
