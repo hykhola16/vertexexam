@@ -61,3 +61,9 @@
 /result-screen-*.png
 /subject-standing-*.png
 /public/images/referrals/refer-and-earn-poster.generated-backup.png
+
+credentials.json
+credentials/android/keystore.jks
+credentials/
+*.jks
+*.keystore

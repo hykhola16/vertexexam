@@ -3,6 +3,7 @@
     "name": "Vertex Exam",
     "slug": "vertex-exam",
     "scheme": "vertexexam",
+    "owner": "vertexexam",
     "version": "2.0.1",
     "jsEngine": "hermes",
     "orientation": "portrait",
@@ -73,7 +74,24 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "4e6dbcda-744c-4d29-9550-da5aae469871"
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "OneSignalNotificationServiceExtension",
+                  "bundleIdentifier": "in.vertexexam.app.OneSignalNotificationServiceExtension",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.in.vertexexam.app.onesignal"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "68044d04-bcf7-4adf-8430-3f856bcff5a2"
       }
     }
   }

@@ -20,6 +20,7 @@
         },
         "production": {
             "environment": "production",
+            "credentialsSource": "local",
             "buildArtifactPaths": [
                 "android/app/build/outputs/mapping/release/*",
                 "build-artifacts/android/release/*"
