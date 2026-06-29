@@ -15,6 +15,9 @@
     $androidIntentUrl = 'intent://open#Intent;scheme=vertexexam;package=in.vertexexam.app;S.browser_fallback_url='.rawurlencode($playStoreUrl).';end';
     $supportFooterPages = collect($supportFooterPages ?? []);
     $legalFooterPages = collect($legalFooterPages ?? []);
+    $landingPlans = collect($landingPlans ?? []);
+    $featuredLandingPlan = $landingPlans->first();
+    $askViniEnabled = (bool) ($askViniEnabled ?? config('vini.enabled', true));
     $footerPageUrlResolver = $footerPageUrlResolver ?? fn ($page) => '#';
 @endphp
 <!DOCTYPE html>
@@ -37,32 +40,32 @@
         <style>
             :root {
                 color-scheme: light;
-                --landing-bg: #f8fafc;
-                --landing-surface: rgba(255, 255, 255, 0.96);
+                --landing-bg: #f7f8fc;
+                --landing-surface: rgba(255, 255, 255, 0.98);
                 --landing-surface-strong: #ffffff;
-                --landing-soft: #f5f3ff;
-                --landing-border: #dde5f1;
-                --landing-text: #111827;
-                --landing-muted: #64748b;
+                --landing-soft: #eef1f7;
+                --landing-border: #e7eaf3;
+                --landing-text: #101828;
+                --landing-muted: #475467;
                 --landing-header-text: #ffffff;
-                --landing-shadow: 0 18px 40px rgba(15, 23, 42, 0.07);
-                --landing-shadow-strong: 0 24px 70px rgba(15, 23, 42, 0.18);
-                --landing-hero: linear-gradient(135deg, #4c1d95 0%, #7c3aed 48%, #2563eb 100%);
-                --landing-hero-card: rgba(255, 255, 255, 0.12);
-                --landing-hero-border: rgba(255, 255, 255, 0.18);
-                --landing-footer: #0f172a;
+                --landing-shadow: 0 10px 30px rgba(16, 24, 40, 0.08);
+                --landing-shadow-strong: 0 18px 42px rgba(10, 20, 80, 0.22);
+                --landing-hero: linear-gradient(135deg, #0b0f3f 0%, #221e73 64%, #050b2b 100%);
+                --landing-hero-card: rgba(255, 255, 255, 0.1);
+                --landing-hero-border: rgba(255, 255, 255, 0.16);
+                --landing-footer: #07112f;
                 --landing-footer-muted: #94a3b8;
-                --landing-accent: #6d28d9;
-                --landing-accent-dark: #4c1d95;
-                --landing-accent-blue: #2563eb;
-                --landing-accent-cyan: #06b6d4;
-                --landing-accent-green: #16a34a;
-                --landing-accent-orange: #f97316;
-                --landing-ring-track: #e2e8f0;
+                --landing-accent: #6c4dff;
+                --landing-accent-dark: #5637e8;
+                --landing-accent-blue: #3d8bff;
+                --landing-accent-cyan: #36c8ff;
+                --landing-accent-green: #22c55e;
+                --landing-accent-orange: #f59e0b;
+                --landing-ring-track: #e7eaf3;
                 --landing-ring-inner: #ffffff;
                 --landing-ring-text: #111827;
-                --landing-mock-mini-surface: rgba(255, 255, 255, 0.84);
-                --landing-mock-mini-label: #64748b;
+                --landing-mock-mini-surface: rgba(255, 255, 255, 0.9);
+                --landing-mock-mini-label: #667085;
                 --landing-mock-mini-value: #0f172a;
                 --landing-mock-score-tone: #b45309;
                 --landing-mock-score-value: #0f172a;
@@ -70,11 +73,11 @@
 
             html {
                 scroll-behavior: smooth;
-                background: #4c1d95;
+                background: #050b2b;
             }
 
             body {
-                background: #4c1d95;
+                background: #050b2b;
                 color: var(--landing-text);
             }
 
@@ -83,7 +86,7 @@
             }
 
             html[data-theme='dark'] body {
-                background: #160f33;
+                background: #050b2b;
             }
 
             html[data-theme='dark'] .landing-shell {
@@ -117,8 +120,8 @@
             .landing-shell {
                 min-height: 100vh;
                 background:
-                    radial-gradient(circle at top left, rgba(124, 58, 237, 0.16), transparent 24%),
-                    radial-gradient(circle at 88% 10%, rgba(37, 99, 235, 0.12), transparent 22%),
+                    radial-gradient(circle at top left, rgba(108, 77, 255, 0.16), transparent 24%),
+                    radial-gradient(circle at 88% 10%, rgba(61, 139, 255, 0.12), transparent 22%),
                     var(--landing-bg);
                 color: var(--landing-text);
             }
@@ -137,8 +140,8 @@
             }
 
             .landing-sticky-header[data-scrolled='false'] {
-                background: linear-gradient(135deg, rgba(76, 29, 149, 0.98), rgba(124, 58, 237, 0.96));
-                border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                background: linear-gradient(135deg, rgba(11, 15, 63, 0.98), rgba(34, 30, 115, 0.96));
+                border-bottom: 1px solid rgba(255, 255, 255, 0.06);
             }
 
             .landing-sticky-header[data-scrolled='false'] .landing-nav-link {
@@ -206,7 +209,7 @@
 
             .landing-soft-card {
                 background: var(--landing-soft);
-                border: 1px solid rgba(109, 40, 217, 0.1);
+                border: 1px solid rgba(108, 77, 255, 0.1);
             }
 
             .landing-muted {
@@ -239,20 +242,20 @@
             }
 
             .landing-primary-cta {
-                background: linear-gradient(135deg, #7c3aed, #2563eb);
+                background: linear-gradient(135deg, #5b5fff, #c04cff);
                 color: #ffffff;
-                box-shadow: 0 16px 40px rgba(37, 99, 235, 0.24);
+                box-shadow: 0 8px 24px rgba(91, 95, 255, 0.28);
             }
 
             .landing-primary-cta:hover,
             .landing-primary-cta:focus-visible {
                 transform: translateY(-1px);
-                box-shadow: 0 20px 48px rgba(37, 99, 235, 0.32);
+                box-shadow: 0 12px 30px rgba(91, 95, 255, 0.34);
             }
 
             .landing-light-cta {
                 background: #ffffff;
-                color: #4c1d95;
+                color: #6c4dff;
                 box-shadow: 0 14px 32px rgba(15, 23, 42, 0.14);
             }
 
@@ -342,7 +345,7 @@
                 width: 84px;
                 height: 84px;
                 border-radius: 999px;
-                background: conic-gradient(#16a34a 0 73%, var(--landing-ring-track) 73% 100%);
+                background: conic-gradient(#22c55e 0 73%, var(--landing-ring-track) 73% 100%);
                 position: relative;
             }
 
@@ -419,7 +422,7 @@
             .landing-accordion summary:focus-visible,
             .landing-mobile-menu a:focus-visible,
             .landing-nav-link:focus-visible {
-                outline: 2px solid rgba(124, 58, 237, 0.9);
+                outline: 2px solid rgba(91, 95, 255, 0.92);
                 outline-offset: 2px;
             }
 
@@ -470,7 +473,7 @@
                 }
 
                 .landing-pricing-grid {
-                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
                 }
 
                 .landing-trust-grid {
@@ -699,7 +702,7 @@
                 min-height: auto;
                 padding-top: 24px;
                 padding-bottom: 44px;
-                background: linear-gradient(135deg, #3b0764 0%, #6d28d9 45%, #2563eb 100%);
+                background: linear-gradient(135deg, #0b0f3f 0%, #221e73 58%, #050b2b 100%);
                 isolation: isolate;
             }
 
@@ -711,7 +714,7 @@
                 width: 58vw;
                 height: 58vw;
                 border-radius: 999px;
-                background: radial-gradient(circle, rgba(59, 130, 246, 0.25), transparent 60%);
+                background: radial-gradient(circle, rgba(91, 95, 255, 0.25), transparent 60%);
                 filter: blur(24px);
                 animation: landingPulse 11s ease-in-out infinite;
                 pointer-events: none;
@@ -725,7 +728,7 @@
                 width: 42vw;
                 height: 42vw;
                 border-radius: 999px;
-                background: radial-gradient(circle, rgba(109, 40, 217, 0.2), transparent 66%);
+                background: radial-gradient(circle, rgba(54, 200, 255, 0.16), transparent 66%);
                 filter: blur(32px);
                 animation: landingDrift 16s ease-in-out infinite;
                 pointer-events: none;
@@ -779,21 +782,21 @@
                 height: 16px;
                 align-items: center;
                 justify-content: center;
-                color: #facc15;
+                color: #36c8ff;
             }
 
             .landing-hero-title {
                 margin-top: 28px;
                 max-width: 620px;
                 color: #ffffff;
-                font-size: 42px;
+                font-size: 34px;
                 line-height: 1.06;
                 font-weight: 950;
                 letter-spacing: -0.055em;
             }
 
             .landing-hero-title-accent {
-                background: linear-gradient(135deg, #facc15 0%, #ffffff 100%);
+                background: linear-gradient(135deg, #5b5fff 0%, #c04cff 100%);
                 -webkit-background-clip: text;
                 background-clip: text;
                 color: transparent;
@@ -804,7 +807,7 @@
                 max-width: 560px;
                 color: rgba(255, 255, 255, 0.82);
                 font-size: 15px;
-                line-height: 24px;
+                line-height: 1.65;
             }
 
             .landing-hero-actions {
@@ -850,25 +853,25 @@
             .landing-nav-trial {
                 padding-left: 22px;
                 padding-right: 22px;
-                background: linear-gradient(135deg, #6d28d9 0%, #3b82f6 100%);
+                background: linear-gradient(135deg, #5b5fff 0%, #c04cff 100%);
                 color: #ffffff;
-                box-shadow: 0 18px 38px rgba(37, 99, 235, 0.28);
+                box-shadow: 0 18px 38px rgba(91, 95, 255, 0.28);
             }
 
             .landing-hero-primary {
                 min-height: 58px;
                 padding: 0 28px;
-                background: #ffffff;
-                color: #4c1d95;
+                background: linear-gradient(135deg, #5b5fff, #c04cff);
+                color: #ffffff;
                 font-size: 16px;
                 font-weight: 900;
-                box-shadow: 0 12px 30px rgba(255, 255, 255, 0.18);
+                box-shadow: 0 8px 24px rgba(91, 95, 255, 0.28);
             }
 
             .landing-hero-secondary {
                 min-height: 58px;
                 padding: 0 26px;
-                border: 1px solid rgba(255, 255, 255, 0.16);
+                border: 1px solid rgba(255, 255, 255, 0.18);
                 background: rgba(255, 255, 255, 0.08);
                 color: #ffffff;
                 font-size: 15px;
@@ -939,7 +942,7 @@
                 flex-wrap: wrap;
                 gap: 10px;
                 margin-top: 18px;
-                color: rgba(255, 255, 255, 0.74);
+                color: rgba(255, 255, 255, 0.82);
                 font-size: 13px;
                 font-weight: 600;
             }
@@ -948,6 +951,12 @@
                 display: inline-flex;
                 align-items: center;
                 gap: 8px;
+                min-height: 34px;
+                padding: 0 14px;
+                border-radius: 999px;
+                background: rgba(255, 255, 255, 0.1);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
             }
 
             .landing-hero-trust-dot {
@@ -958,7 +967,7 @@
                 align-items: center;
                 justify-content: center;
                 background: rgba(255, 255, 255, 0.14);
-                color: #facc15;
+                color: #36c8ff;
                 font-size: 10px;
                 line-height: 1;
             }
@@ -983,7 +992,7 @@
                 position: absolute;
                 inset: 6% 10%;
                 border-radius: 999px;
-                background: radial-gradient(circle, rgba(255, 255, 255, 0.18), rgba(59, 130, 246, 0.18) 32%, transparent 68%);
+                background: radial-gradient(circle, rgba(255, 255, 255, 0.18), rgba(91, 95, 255, 0.18) 32%, transparent 68%);
                 filter: blur(18px);
                 animation: landingPulse 9s ease-in-out infinite;
                 pointer-events: none;
@@ -1010,12 +1019,12 @@
                 width: 58%;
                 height: 38%;
                 border-radius: 999px;
-                background: radial-gradient(circle, rgba(109, 40, 217, 0.16), transparent 72%);
+                background: radial-gradient(circle, rgba(54, 200, 255, 0.16), transparent 72%);
                 pointer-events: none;
             }
 
             .landing-dashboard-label {
-                color: #8b5cf6;
+                color: #6c4dff;
                 font-size: 11px;
                 font-weight: 700;
                 letter-spacing: 0.16em;
@@ -1147,7 +1156,7 @@
                 display: inline-flex;
                 align-items: center;
                 gap: 8px;
-                color: #6d28d9;
+                color: #3d8bff;
                 font-size: 14px;
                 font-weight: 800;
             }
@@ -1280,12 +1289,13 @@
                 }
 
                 .landing-hero-title {
-                    font-size: 54px;
+                    font-size: 42px;
+                    line-height: 1.1;
                 }
 
                 .landing-hero-subtitle {
                     font-size: 16px;
-                    line-height: 27px;
+                    line-height: 1.65;
                 }
 
                 .landing-hero-actions {
@@ -1344,13 +1354,13 @@
                 }
 
                 .landing-hero-title {
-                    font-size: 68px;
-                    line-height: 74px;
+                    font-size: 54px;
+                    line-height: 1.08;
                 }
 
                 .landing-hero-subtitle {
                     font-size: 18px;
-                    line-height: 30px;
+                    line-height: 1.7;
                 }
 
                 .landing-hero-actions {
@@ -1467,6 +1477,18 @@
                 }
             }
 
+            @media (min-width: 1280px) {
+                .landing-hero-title {
+                    font-size: 64px;
+                    line-height: 1.08;
+                }
+
+                .landing-hero-subtitle {
+                    font-size: 19px;
+                    line-height: 1.7;
+                }
+            }
+
             @media (prefers-reduced-motion: reduce) {
                 .landing-hero::before,
                 .landing-hero::after,
@@ -1562,15 +1584,15 @@
                                             <path d="M10 1.75l1.56 4.19 4.19 1.56-4.19 1.56L10 13.25l-1.56-4.19-4.19-1.56 4.19-1.56L10 1.75zM15.75 11.5l.94 2.31 2.31.94-2.31.94-.94 2.31-.94-2.31-2.31-.94 2.31-.94.94-2.31zM4.25 11.5l.78 1.97 1.97.78-1.97.78-.78 1.97-.78-1.97-1.97-.78 1.97-.78.78-1.97z"/>
                                         </svg>
                                     </span>
-                                    A I Guided Govt Job Preparation
+                                    AI-Powered Haryana Exam Prep
                                 </div>
 
                                 <h1 class="landing-hero-title">
-                                    Crack Govt Job Exams with <span class="landing-hero-title-accent">AI-Guided Practice</span>
+                                    Prepare Smarter for Govt Exams with <span class="landing-hero-title-accent">AI-Guided Practice</span>
                                 </h1>
 
                                 <p class="landing-hero-subtitle">
-                                    Vertex Exam helps you identify weak topics, improve accuracy, and prepare smarter with AI Mentor, mock tests, analytics, and community guidance.
+                                    Vertex Exam helps you identify weak topics, improve accuracy, and prepare smarter with AI Mentor, mock tests, analytics, and guided community support.
                                 </p>
 
                                 <div class="landing-hero-actions">
@@ -1598,9 +1620,10 @@
                                 </div>
 
                                 <div class="landing-hero-trust-list">
-                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>2-day free access</span>
-                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>AI premium features unlocked</span>
-                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>No hidden charges</span>
+                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>AI-first practice flow</span>
+                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>Haryana exam focus</span>
+                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>Live mock analytics</span>
+                                    <span class="landing-hero-trust-item"><span class="landing-hero-trust-dot">✦</span>2-day free trial</span>
                                 </div>
                             </div>
 
@@ -1644,15 +1667,15 @@
                                             </div>
                                             <div class="landing-dashboard-subject-row">
                                                 <div class="landing-dashboard-subject-head"><span>Reasoning</span><span>69%</span></div>
-                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 69%; --bar-color: #f97316;"></span></div>
+                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 69%; --bar-color: #f59e0b;"></span></div>
                                             </div>
                                             <div class="landing-dashboard-subject-row">
                                                 <div class="landing-dashboard-subject-head"><span>Maths</span><span>73%</span></div>
-                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 73%; --bar-color: #2563eb;"></span></div>
+                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 73%; --bar-color: #3d8bff;"></span></div>
                                             </div>
                                             <div class="landing-dashboard-subject-row">
                                                 <div class="landing-dashboard-subject-head"><span>Hindi</span><span>64%</span></div>
-                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 64%; --bar-color: #06b6d4;"></span></div>
+                                                <div class="landing-dashboard-subject-bar"><span style="--fill: 64%; --bar-color: #36c8ff;"></span></div>
                                             </div>
                                         </div>
 
@@ -1661,13 +1684,13 @@
 
                                     <div class="landing-float-scroll landing-chip-track">
                                         <article class="landing-float-card landing-float-card--mentor">
-                                            <p class="landing-float-card-kicker">AI Mentor</p>
-                                            <h3 class="landing-float-card-title">What should I practice next?</h3>
+                                            <p class="landing-float-card-kicker">{{ $askViniEnabled ? 'AI Mentor' : 'AI Mentor · Coming Soon' }}</p>
+                                            <h3 class="landing-float-card-title">{{ $askViniEnabled ? 'What should I practice next?' : 'Ask Vini is coming soon' }}</h3>
                                             <div class="mt-4 flex flex-wrap gap-2">
                                                 <span class="landing-float-pill">Analogies</span>
                                                 <span class="landing-float-pill">Haryana GK</span>
                                             </div>
-                                            <p class="landing-float-card-copy">Take one targeted topic test, then a timed mini mock to lift accuracy faster.</p>
+                                            <p class="landing-float-card-copy">{{ $askViniEnabled ? 'Take one targeted topic test, then a timed mini mock to lift accuracy faster.' : 'The AI mentor experience is intentionally disabled until the feature is enabled by admin.' }}</p>
                                         </article>
 
                                         <article class="landing-float-card landing-float-card--mock">
@@ -1699,7 +1722,7 @@
                         <div class="mx-auto max-w-3xl text-center">
                             <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">How It Works</p>
                             <h2 class="mt-3 text-[26px] font-black tracking-[-0.04em] md:text-[34px] lg:text-[42px]">AI guides your daily preparation</h2>
-                            <p class="landing-muted mt-3 text-sm leading-6 md:text-base md:leading-7">Instead of guessing what to study, Vertex Exam shows what to practice next.</p>
+                            <p class="landing-muted mt-3 text-sm leading-6 md:text-base md:leading-7">Instead of guessing what to study, Vertex Exam shows the next best move from your real performance.</p>
                         </div>
 
                         <div class="landing-how-grid mt-8 md:mt-10">
@@ -1707,11 +1730,16 @@
                                 ['title' => 'Detect Weak Topics', 'copy' => 'Diagnostic and mock performance reveal exactly where you are leaking marks.', 'bg' => 'bg-red-50', 'color' => 'text-red-500', 'icon' => '!'],
                                 ['title' => 'Smart Practice Plan', 'copy' => 'Practice recommendations keep your daily effort focused and exam-oriented.', 'bg' => 'bg-violet-50', 'color' => 'text-violet-600', 'icon' => 'P'],
                                 ['title' => 'Mock Test Analysis', 'copy' => 'Subject-wise performance, weak areas, and next-step actions appear after every mock.', 'bg' => 'bg-sky-50', 'color' => 'text-sky-600', 'icon' => 'M'],
-                                ['title' => 'Ask Vini AI Mentor', 'copy' => 'Clarify doubts, understand mistakes, and get guided practice suggestions in one place.', 'bg' => 'bg-cyan-50', 'color' => 'text-cyan-600', 'icon' => 'AI'],
+                                ['title' => 'Ask Vini AI Mentor', 'copy' => $askViniEnabled ? 'Clarify doubts, understand mistakes, and get guided practice suggestions in one place.' : 'Coming Soon: Ask Vini will guide doubt solving and next-step practice from your account.', 'bg' => 'bg-cyan-50', 'color' => 'text-cyan-600', 'icon' => 'AI', 'badge' => $askViniEnabled ? null : 'Coming Soon'],
                             ] as $step)
                                 <article class="landing-card rounded-[22px] p-4 md:p-5 lg:min-h-[190px] lg:rounded-[24px] lg:p-6">
                                     <div class="{{ $step['bg'] }} {{ $step['color'] }} grid h-[42px] w-[42px] place-items-center rounded-2xl text-base font-black lg:h-[52px] lg:w-[52px] lg:text-lg">{{ $step['icon'] }}</div>
-                                    <h3 class="mt-4 text-[17px] font-black lg:text-xl">{{ $step['title'] }}</h3>
+                                    <div class="mt-4 flex items-start gap-2">
+                                        <h3 class="text-[17px] font-black lg:text-xl">{{ $step['title'] }}</h3>
+                                        @if (! empty($step['badge']))
+                                            <span class="inline-flex shrink-0 rounded-full bg-cyan-100 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.16em] text-cyan-700">{{ $step['badge'] }}</span>
+                                        @endif
+                                    </div>
                                     <p class="landing-muted mt-2 text-[13px] leading-6 lg:text-sm lg:leading-7">{{ $step['copy'] }}</p>
                                 </article>
                             @endforeach
@@ -1722,13 +1750,13 @@
                 <section id="features" class="py-10 md:py-14 lg:py-16">
                     <div class="landing-container">
                         <div class="mx-auto max-w-3xl text-center">
-                            <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">Platform Features</p>
+                            <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">AI Features</p>
                             <h2 class="mt-3 text-[26px] font-black tracking-[-0.04em] md:text-[34px] lg:text-[42px]">Everything an HSSC aspirant needs</h2>
                         </div>
 
                         <div class="landing-feature-grid mt-8 md:mt-10">
                             @foreach ([
-                                ['title' => 'AI Mentor', 'copy' => 'Ask Vini for guided next steps and concept help.', 'bg' => 'bg-violet-50', 'color' => 'text-violet-600'],
+                                ['title' => 'Ask Vini AI Mentor', 'copy' => $askViniEnabled ? 'Ask Vini for guided next steps and concept help.' : 'Ask Vini is coming soon. The card stays visible, but the action is intentionally disabled.', 'bg' => 'bg-cyan-50', 'color' => 'text-cyan-600', 'badge' => $askViniEnabled ? null : 'Coming Soon'],
                                 ['title' => 'Smart Practice', 'copy' => 'Practice plans adapt to weak areas and recent tests.', 'bg' => 'bg-cyan-50', 'color' => 'text-cyan-600'],
                                 ['title' => 'Full Mock Tests', 'copy' => 'Attempt full exam-like mocks with structured results.', 'bg' => 'bg-sky-50', 'color' => 'text-sky-600'],
                                 ['title' => 'Previous Year Questions', 'copy' => 'Use PYQ tests to prepare with actual pattern feel.', 'bg' => 'bg-orange-50', 'color' => 'text-orange-500'],
@@ -1739,7 +1767,12 @@
                             ] as $feature)
                                 <article class="landing-card rounded-[20px] p-4 transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_20px_42px_rgba(15,23,42,0.12)] md:p-5 lg:min-h-[150px]">
                                     <div class="{{ $feature['bg'] }} {{ $feature['color'] }} grid h-[34px] w-[34px] place-items-center rounded-2xl text-sm font-black lg:h-10 lg:w-10">•</div>
-                                    <h3 class="mt-4 text-base font-black lg:text-base">{{ $feature['title'] }}</h3>
+                                    <div class="mt-4 flex items-start gap-2">
+                                        <h3 class="text-base font-black lg:text-base">{{ $feature['title'] }}</h3>
+                                        @if (! empty($feature['badge']))
+                                            <span class="inline-flex shrink-0 rounded-full bg-cyan-100 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.16em] text-cyan-700">{{ $feature['badge'] }}</span>
+                                        @endif
+                                    </div>
                                     <p class="landing-muted mt-2 text-sm leading-6 lg:text-[13px] lg:leading-6">{{ $feature['copy'] }}</p>
                                 </article>
                             @endforeach
@@ -1751,7 +1784,7 @@
                     <div class="landing-container">
                         <div class="grid gap-8 lg:grid-cols-[0.96fr,1.04fr] lg:items-center">
                             <div>
-                                <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">Mock Result Power</p>
+                                <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">Analytics</p>
                                 <h2 class="mt-3 text-[26px] font-black tracking-[-0.04em] md:text-[34px] lg:text-[42px]">Know exactly where you lost marks</h2>
                                 <p class="landing-muted mt-4 text-sm leading-7 md:text-base">Result analysis is not just a score. Vertex highlights subject-wise gaps, weak topics, and what to practice next.</p>
                                 <div class="mt-6 grid gap-4">
@@ -1846,7 +1879,7 @@
                         <div class="mx-auto max-w-3xl text-center">
                             <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">Pricing</p>
                             <h2 class="mt-3 text-[26px] font-black tracking-[-0.04em] md:text-[34px] lg:text-[42px]">Start free, upgrade when you are ready</h2>
-                            <p class="landing-muted mt-3 text-sm leading-6 md:text-base md:leading-7">Try all premium features free for 2 days.</p>
+                            <p class="landing-muted mt-3 text-sm leading-6 md:text-base md:leading-7">Trial and free access stay fixed, while premium pricing comes from the live backend plan catalog.</p>
                         </div>
 
                         <div class="landing-pricing-grid mt-8 md:mt-10">
@@ -1904,12 +1937,12 @@
 
                             <article class="landing-card rounded-[26px] border-violet-200 p-6 lg:min-h-[390px]">
                                 <span class="inline-flex rounded-full bg-orange-100 px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em] text-orange-700">Most Popular</span>
-                                <h3 class="mt-4 text-[22px] font-black lg:text-2xl">Premium Plan</h3>
+                                <h3 class="mt-4 text-[22px] font-black lg:text-2xl">{{ $featuredLandingPlan['name'] ?? 'Premium Plan' }}</h3>
                                 <div class="mt-4 flex items-end gap-1">
-                                    <span class="text-[42px] font-black tracking-[-0.04em] lg:text-[48px]">₹99</span>
-                                    <span class="pb-2 text-sm font-semibold text-slate-500">/month</span>
+                                    <span class="text-[42px] font-black tracking-[-0.04em] lg:text-[48px]">₹{{ number_format((float) data_get($featuredLandingPlan, 'partner_pricing.final_amount', data_get($featuredLandingPlan, 'discount_price', data_get($featuredLandingPlan, 'price', 0))), 0) }}</span>
+                                    <span class="pb-2 text-sm font-semibold text-slate-500">/{{ strtolower($featuredLandingPlan['billing_cycle_label'] ?? 'month') }}</span>
                                 </div>
-                                <p class="landing-muted mt-2 text-sm">Best for serious aspirants</p>
+                                <p class="landing-muted mt-2 text-sm">{{ $featuredLandingPlan['duration_label'] ?? 'Live backend premium access' }}</p>
                                 <ul class="mt-6 space-y-3 text-[13.5px] leading-6">
                                     @foreach ([
                                         'Unlimited / higher practice access according to backend plan',
@@ -1925,10 +1958,43 @@
                                         </li>
                                     @endforeach
                                 </ul>
-                                <a href="{{ $premiumUrl }}" class="landing-focus-ring mt-8 inline-flex h-[46px] w-full items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#f97316,#7c3aed)] px-6 text-[13.5px] font-black text-white shadow-[0_18px_42px_rgba(124,58,237,0.24)] transition hover:-translate-y-0.5 lg:h-[50px]">
-                                    Upgrade to Premium
+                                <a href="{{ $premiumUrl }}" class="landing-focus-ring mt-8 inline-flex h-[46px] w-full items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#5b5fff,#c04cff)] px-6 text-[13.5px] font-black text-white shadow-[0_18px_42px_rgba(91,95,255,0.28)] transition hover:-translate-y-0.5 lg:h-[50px]">
+                                    Upgrade to {{ $featuredLandingPlan['billing_cycle_label'] ?? 'Premium' }}
                                 </a>
                             </article>
+                            @foreach ($landingPlans->skip(1) as $extraPlan)
+                                @php
+                                    $extraPlanAmount = (float) data_get($extraPlan, 'partner_pricing.final_amount', data_get($extraPlan, 'discount_price', data_get($extraPlan, 'price', 0)));
+                                    $extraPlanLabel = data_get($extraPlan, 'billing_cycle_label', 'Premium');
+                                    $extraPlanFeatures = collect(data_get($extraPlan, 'features', []))->filter()->values();
+                                @endphp
+                                <article class="landing-card rounded-[26px] p-6 lg:min-h-[390px]">
+                                    <span class="inline-flex rounded-full bg-sky-100 px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em] text-sky-700">{{ $extraPlanLabel }}</span>
+                                    <h3 class="mt-4 text-[22px] font-black lg:text-2xl">{{ data_get($extraPlan, 'name', 'Premium Plan') }}</h3>
+                                    <div class="mt-4 flex items-end gap-1">
+                                        <span class="text-[42px] font-black tracking-[-0.04em] lg:text-[48px]">₹{{ number_format($extraPlanAmount, 0) }}</span>
+                                        <span class="pb-2 text-sm font-semibold text-slate-500">/{{ strtolower($extraPlanLabel) }}</span>
+                                    </div>
+                                    <p class="landing-muted mt-2 text-sm">{{ data_get($extraPlan, 'duration_label', 'Live backend premium access') }}</p>
+                                    <ul class="mt-6 space-y-3 text-[13.5px] leading-6">
+                                        @foreach (($extraPlanFeatures->isNotEmpty() ? $extraPlanFeatures : collect([
+                                            'AI-guided weak topic recovery',
+                                            'Full mock analysis',
+                                            'Priority Ask Vini access',
+                                            'Premium study plan',
+                                            'Community support',
+                                        ])) as $item)
+                                            <li class="flex items-start gap-3">
+                                                <span class="mt-1 text-sky-500">✓</span>
+                                                <span>{{ $item }}</span>
+                                            </li>
+                                        @endforeach
+                                    </ul>
+                                    <a href="{{ $premiumUrl }}" class="landing-focus-ring mt-8 inline-flex h-[46px] w-full items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#5b5fff,#c04cff)] px-6 text-[13.5px] font-black text-white shadow-[0_18px_42px_rgba(91,95,255,0.28)] transition hover:-translate-y-0.5 lg:h-[50px]">
+                                        Upgrade to {{ $extraPlanLabel }}
+                                    </a>
+                                </article>
+                            @endforeach
                         </div>
                     </div>
                 </section>
@@ -1936,7 +2002,7 @@
                 <section class="py-10 md:py-14 lg:py-16">
                     <div class="landing-container">
                         <div class="mx-auto max-w-3xl text-center">
-                            <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">Trust Signals</p>
+                            <p class="text-sm font-black uppercase tracking-[0.24em] text-violet-700">Why VertexExam</p>
                             <h2 class="mt-3 text-[26px] font-black tracking-[-0.04em] md:text-[34px] lg:text-[42px]">One focused platform for HSSC preparation</h2>
                         </div>
 
@@ -1971,7 +2037,7 @@
                             @foreach ([
                                 ['q' => 'Trial kitne din ka hai?', 'a' => 'Trial 2 days ka hai aur isme premium features unlocked rahenge as per current plan configuration.'],
                                 ['q' => 'Free plan me kya milega?', 'a' => 'Free plan me limited/basic features milenge. Exact access backend plan configuration ke according rahega.'],
-                                ['q' => 'Premium plan ka price?', 'a' => 'Premium plan ₹99/month hai.'],
+                                ['q' => 'Premium plan ka price?', 'a' => $featuredLandingPlan ? ('Premium plan price live backend plan ke according ₹'.number_format((float) data_get($featuredLandingPlan, 'partner_pricing.final_amount', data_get($featuredLandingPlan, 'discount_price', data_get($featuredLandingPlan, 'price', 0))), 0).' / '.strtolower($featuredLandingPlan['billing_cycle_label'] ?? 'month').' hai.') : 'Premium plan price live backend plan ke according show hoga.'],
                                 ['q' => 'Kya AI answer 100% final hota hai?', 'a' => 'AI guidance practice improvement ke liye hai. Final exam preparation me explanations, mock analysis aur manual study bhi important hai.'],
                                 ['q' => 'Payment ke baad plan kab active hoga?', 'a' => 'Successful payment ke baad plan account me activate hoga.'],
                             ] as $faq)
