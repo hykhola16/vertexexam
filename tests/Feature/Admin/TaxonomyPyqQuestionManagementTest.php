@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Storage;
 use App\Services\MockService;
 use App\Services\TaxonomyQuestionDiagramService;
 use Tests\TestCase;
+use ZipArchive;
 
 class TaxonomyPyqQuestionManagementTest extends TestCase
 {
@@ -152,14 +153,16 @@ class TaxonomyPyqQuestionManagementTest extends TestCase
         ]));
 
         $exportResponse->assertOk();
-        $content = $exportResponse->streamedContent();
+        $exportResponse->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
-        $this->assertStringContainsString('Is PYQ', $content);
-        $this->assertStringContainsString('PYQ Year', $content);
-        $this->assertStringContainsString('PYQ-FLT-001', $content);
-        $this->assertStringContainsString('2021', $content);
-        $this->assertStringContainsString('Yes', $content);
-        $this->assertStringNotContainsString('REG-FLT-001', $content);
+        $sheetXml = $this->extractSheetXmlFromWorkbook($exportResponse->streamedContent(), 'pyq-export-');
+
+        $this->assertStringContainsString('is_pyq', $sheetXml);
+        $this->assertStringContainsString('pyq_year', $sheetXml);
+        $this->assertStringContainsString('PYQ-FLT-001', $sheetXml);
+        $this->assertStringContainsString('2021', $sheetXml);
+        $this->assertStringContainsString('Yes', $sheetXml);
+        $this->assertStringNotContainsString('REG-FLT-001', $sheetXml);
     }
 
     public function test_pyq_question_diagram_is_present_in_mock_runner_payload(): void
@@ -246,6 +249,22 @@ class TaxonomyPyqQuestionManagementTest extends TestCase
             'role' => 'admin',
             'status' => 'active',
         ]);
+    }
+
+    protected function extractSheetXmlFromWorkbook(string $content, string $prefix): string
+    {
+        $tmpFile = tempnam(sys_get_temp_dir(), $prefix);
+        file_put_contents($tmpFile, $content);
+
+        $zip = new ZipArchive();
+        $this->assertTrue($zip->open($tmpFile));
+        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+        unlink($tmpFile);
+
+        $this->assertIsString($sheetXml);
+
+        return $sheetXml;
     }
 
     protected function seedQuestionTree(): TaxonomyCategoryTopic

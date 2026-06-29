@@ -80,6 +80,7 @@ class TaxonomyBulkQuestionImportService
         }
 
         $options = $this->normalizeOptions($options);
+        $overwriteExistingQuestions = (bool) ($options['overwrite_existing_questions'] ?? false);
         $rows = [];
 
         foreach ($decoded as $index => $row) {
@@ -94,9 +95,10 @@ class TaxonomyBulkQuestionImportService
             ->values()
             ->all();
 
-        $existingUidMap = TaxonomyQuestion::query()
+        $existingUidQuery = $this->existingQuestionsQuery($options);
+        $existingUidMap = $existingUidQuery
             ->when($questionUids !== [], fn ($query) => $query->whereIn('question_uid', $questionUids))
-            ->get(['id', 'question_uid'])
+            ->get(['id', 'question_uid', 'deleted_at'])
             ->keyBy('question_uid');
 
         $rows = array_map(function (array $row) use ($existingUidMap) {
@@ -110,13 +112,14 @@ class TaxonomyBulkQuestionImportService
             ->values()
             ->all();
 
-        $existingQuestionsByCategory = TaxonomyQuestion::query()
+        $existingQuestionsByCategoryQuery = $this->existingQuestionsQuery($options);
+        $existingQuestionsByCategory = $existingQuestionsByCategoryQuery
             ->when(
                 $existingCategoryIds !== [],
                 fn ($query) => $query->whereIn('taxonomy_category_topic_id', $existingCategoryIds),
                 fn ($query) => $query->whereRaw('1 = 0')
             )
-            ->get(['id', 'taxonomy_category_topic_id', 'question_uid', 'question_text', 'payload'])
+            ->get(['id', 'taxonomy_category_topic_id', 'question_uid', 'question_text', 'payload', 'deleted_at'])
             ->groupBy('taxonomy_category_topic_id');
 
         $fingerprints = [];
@@ -124,12 +127,17 @@ class TaxonomyBulkQuestionImportService
         foreach ($rows as $index => $row) {
             if ($row['errors'] === []) {
                 $normalized = $row['normalized'];
-                $existingQuestionId = filled($normalized['question_uid'] ?? null) && $existingUidMap->has($normalized['question_uid'])
-                    ? (int) $existingUidMap->get($normalized['question_uid'])->id
+                $existingQuestion = filled($normalized['question_uid'] ?? null) && $existingUidMap->has($normalized['question_uid'])
+                    ? $existingUidMap->get($normalized['question_uid'])
+                    : null;
+                $existingQuestionId = $existingQuestion instanceof TaxonomyQuestion
+                    ? (int) $existingQuestion->id
                     : null;
 
                 if ($existingQuestionId) {
-                    $rows[$index]['duplicate_reason'] = 'question_uid already exists and will be updated on import.';
+                    $rows[$index]['duplicate_reason'] = $existingQuestion->trashed()
+                        ? 'question_uid already exists in bin and will be restored + updated on import.'
+                        : 'question_uid already exists and will be updated on import.';
                     $rows[$index]['matched_ids']['existing_question_id'] = $existingQuestionId;
                 } else {
                     $batchFingerprint = $this->duplicateFingerprint($row);
@@ -147,10 +155,23 @@ class TaxonomyBulkQuestionImportService
                 if (
                     $rows[$index]['status'] === 'ready'
                     && ! $existingQuestionId
-                    && $this->matchesExistingQuestion($row, $existingQuestionsByCategory->get($row['matched_ids']['category_id'] ?? 0, collect()))
                 ) {
-                    $rows[$index]['status'] = 'duplicate';
-                    $rows[$index]['duplicate_reason'] = 'Same question already exists in this category.';
+                    $matchedExistingQuestion = $this->findMatchingExistingQuestion(
+                        $row,
+                        $existingQuestionsByCategory->get($row['matched_ids']['category_id'] ?? 0, collect())
+                    );
+
+                    if ($matchedExistingQuestion instanceof TaxonomyQuestion) {
+                        if ($overwriteExistingQuestions) {
+                            $rows[$index]['duplicate_reason'] = $matchedExistingQuestion->trashed()
+                                ? 'Same question exists in bin and will be restored, updated, and linked on import.'
+                                : 'Same question already exists in the question bank and will be updated + linked on import.';
+                            $rows[$index]['matched_ids']['existing_question_id'] = (int) $matchedExistingQuestion->id;
+                        } else {
+                            $rows[$index]['status'] = 'duplicate';
+                            $rows[$index]['duplicate_reason'] = 'Same question already exists in this category.';
+                        }
+                    }
                 }
             }
 
@@ -213,11 +234,13 @@ class TaxonomyBulkQuestionImportService
                     $normalized = $row['normalized'];
                     $context = $this->resolveOrCreateTaxonomyContext($normalized, $createdCounts);
                     $category = $context['category'];
-                    $existingQuestion = filled($normalized['question_uid'] ?? null)
-                        ? TaxonomyQuestion::query()->where('question_uid', $normalized['question_uid'])->first()
-                        : null;
+                    $existingQuestion = $this->findExistingQuestionForCommit($normalized, $category, $options);
 
-                    if (! $existingQuestion && $this->questionExistsAtCommit($normalized, $category)) {
+                    if (
+                        ! $existingQuestion
+                        && ! ($options['overwrite_existing_questions'] ?? false)
+                        && $this->questionExistsAtCommit($normalized, $category)
+                    ) {
                         $skipped++;
 
                         continue;
@@ -240,8 +263,10 @@ class TaxonomyBulkQuestionImportService
 
                 if (($options['create_pyq_mock'] ?? false) === true && $questionIds !== []) {
                     $mockId = $this->createPyqMock($importedRows, $options);
-                } elseif (($options['append_to_mock_id'] ?? null) && $questionIds !== []) {
+                } elseif (($options['append_to_mock_id'] ?? null) && $questionIds !== [] && $this->targetMockType($options) === 'pyq') {
                     $mockId = $this->appendToPyqMock($importedRows, $options);
+                } elseif (($options['append_to_mock_id'] ?? null) && $questionIds !== [] && $this->targetMockType($options) === 'expert') {
+                    $mockId = $this->appendToExpertMock($importedRows, $options);
                 }
 
                 return [
@@ -765,7 +790,7 @@ class TaxonomyBulkQuestionImportService
      */
     protected function validatePyqPreview(array $rows, array $options): array
     {
-        if (! $this->isPyqImport($options)) {
+        if (! $this->isPyqImport($options) && ! $this->isExpertMockImport($options)) {
             return [];
         }
 
@@ -778,13 +803,15 @@ class TaxonomyBulkQuestionImportService
             return $errors;
         }
 
-        $missingUidRows = $readyRows
-            ->filter(fn ($row) => ! filled($row['normalized']['question_uid'] ?? null))
-            ->pluck('row_number')
-            ->all();
+        if ($this->isPyqImport($options)) {
+            $missingUidRows = $readyRows
+                ->filter(fn ($row) => ! filled($row['normalized']['question_uid'] ?? null))
+                ->pluck('row_number')
+                ->all();
 
-        if ($missingUidRows !== []) {
-            $errors[] = 'PYQ import requires question_uid on every valid row. Missing rows: '.implode(', ', $missingUidRows).'.';
+            if ($missingUidRows !== []) {
+                $errors[] = 'PYQ import requires question_uid on every valid row. Missing rows: '.implode(', ', $missingUidRows).'.';
+            }
         }
 
         $examIds = $readyRows
@@ -809,20 +836,21 @@ class TaxonomyBulkQuestionImportService
             $targetMock = TaxonomyMock::query()->with('exam')->find((int) $options['append_to_mock_id']);
 
             if (! $targetMock) {
-                $errors[] = 'Selected PYQ mock no longer exists. Reload the page and start preview again.';
+                $errors[] = 'Selected target mock no longer exists. Reload the page and start preview again.';
 
                 return $errors;
             }
 
-            if ((string) $targetMock->mock_type !== 'pyq') {
-                $errors[] = 'Questions can only be appended into an existing PYQ mock.';
+            if (! in_array((string) $targetMock->mock_type, ['pyq', 'expert'], true)) {
+                $errors[] = 'Questions can only be appended into an existing PYQ or Expert mock.';
             }
 
             $targetExamName = $this->fingerprintValue($targetMock->exam?->name);
             $importExamName = $this->fingerprintValue((string) ($examNames[0] ?? ''));
 
             if ($targetExamName !== '' && $importExamName !== '' && $targetExamName !== $importExamName) {
-                $errors[] = 'Existing PYQ mock exam and uploaded rows exam do not match. Upload questions for '.$targetMock->exam?->name.' only.';
+                $mockLabel = (string) $targetMock->mock_type === 'expert' ? 'Expert mock' : 'Existing PYQ mock';
+                $errors[] = $mockLabel.' exam and uploaded rows exam do not match. Upload questions for '.$targetMock->exam?->name.' only.';
             }
         }
 
@@ -874,9 +902,18 @@ class TaxonomyBulkQuestionImportService
      */
     protected function matchesExistingQuestion(array $row, Collection $existingQuestions): bool
     {
+        return $this->findMatchingExistingQuestion($row, $existingQuestions) instanceof TaxonomyQuestion;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @param  \Illuminate\Support\Collection<int, TaxonomyQuestion>  $existingQuestions
+     */
+    protected function findMatchingExistingQuestion(array $row, Collection $existingQuestions): ?TaxonomyQuestion
+    {
         $normalized = $row['normalized'];
 
-        return $existingQuestions->contains(function (TaxonomyQuestion $question) use ($normalized) {
+        return $existingQuestions->first(function (TaxonomyQuestion $question) use ($normalized) {
             if (filled($normalized['question_uid'] ?? null) && $question->question_uid === $normalized['question_uid']) {
                 return true;
             }
@@ -886,6 +923,33 @@ class TaxonomyBulkQuestionImportService
             return $this->fingerprintValue($payload['question_text_en'] ?? $question->question_text) === $this->fingerprintValue($normalized['question_text_en'] ?? '')
                 && $this->fingerprintValue($payload['question_text_hi'] ?? '') === $this->fingerprintValue($normalized['question_text_hi'] ?? '');
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $normalized
+     */
+    protected function findExistingQuestionForCommit(array $normalized, TaxonomyCategoryTopic $category, array $options): ?TaxonomyQuestion
+    {
+        if (filled($normalized['question_uid'] ?? null)) {
+            $existingByUid = $this->existingQuestionsQuery($options)
+                ->where('question_uid', $normalized['question_uid'])
+                ->first();
+
+            if ($existingByUid) {
+                return $existingByUid;
+            }
+        }
+
+        if (! ($options['overwrite_existing_questions'] ?? false)) {
+            return null;
+        }
+
+        return $this->findMatchingExistingQuestion(
+            ['normalized' => $normalized],
+            $this->existingQuestionsQuery($options)
+                ->where('taxonomy_category_topic_id', $category->id)
+                ->get(['id', 'taxonomy_category_topic_id', 'question_uid', 'question_text', 'payload', 'deleted_at'])
+        );
     }
 
     /**
@@ -919,6 +983,10 @@ class TaxonomyBulkQuestionImportService
      */
     protected function updateQuestionFromNormalized(TaxonomyQuestion $question, array $normalized, array $context, array $options): TaxonomyQuestion
     {
+        if (method_exists($question, 'trashed') && $question->trashed()) {
+            $question->restore();
+        }
+
         $question->fill($this->questionAttributesFromNormalized($normalized, $context, $options))->save();
 
         return $question->refresh();
@@ -1123,6 +1191,23 @@ class TaxonomyBulkQuestionImportService
 
         $nextPosition = (int) ($mock->mockQuestions()->max('position') ?? 0);
         $existingQuestionIds = $mock->mockQuestions()->pluck('taxonomy_question_id')->all();
+        $incomingQuestionIds = collect($importedRows)
+            ->pluck('question_id')
+            ->map(fn ($id) => (int) $id)
+            ->reject(fn (int $questionId) => in_array($questionId, $existingQuestionIds, true))
+            ->unique()
+            ->values()
+            ->all();
+        $maxQuestions = (int) data_get($mock->summary_payload, 'max_questions', data_get($mock->builder_payload, 'max_questions', 0));
+
+        if ($maxQuestions > 0 && (count($existingQuestionIds) + count($incomingQuestionIds)) > $maxQuestions) {
+            throw ValidationException::withMessages([
+                'json_payload' => sprintf(
+                    'This expert mock max %d questions allow karta hai. Current upload se limit cross ho rahi hai.',
+                    $maxQuestions
+                ),
+            ]);
+        }
 
         foreach ($importedRows as $row) {
             if (in_array($row['question_id'], $existingQuestionIds, true)) {
@@ -1177,6 +1262,81 @@ class TaxonomyBulkQuestionImportService
     }
 
     /**
+     * @param  array<int, array<string, mixed>>  $importedRows
+     */
+    protected function appendToExpertMock(array $importedRows, array $options): int
+    {
+        $mock = TaxonomyMock::query()
+            ->with('exam')
+            ->lockForUpdate()
+            ->findOrFail((int) $options['append_to_mock_id']);
+
+        if ((string) $mock->mock_type !== 'expert') {
+            throw ValidationException::withMessages([
+                'json_payload' => 'Only Expert mocks can receive expert fixed-order question imports.',
+            ]);
+        }
+
+        $nextPosition = (int) ($mock->mockQuestions()->max('position') ?? 0);
+        $existingQuestionIds = $mock->mockQuestions()->pluck('taxonomy_question_id')->all();
+
+        foreach ($importedRows as $row) {
+            if (in_array($row['question_id'], $existingQuestionIds, true)) {
+                continue;
+            }
+
+            $nextPosition++;
+
+            TaxonomyMockQuestion::query()->create([
+                'taxonomy_mock_id' => $mock->id,
+                'taxonomy_question_id' => $row['question_id'],
+                'position' => $nextPosition,
+                'selection_meta' => [
+                    'source_type' => 'expert_fixed',
+                    'import_source' => 'taxonomy_expert_mock',
+                    'import_mode' => 'append_existing_expert',
+                ],
+            ]);
+        }
+
+        $markPerQuestion = (float) ($options['mark_per_question'] ?? data_get($mock->summary_payload, 'mark_per_question', 1));
+        $negativeMarkEnabled = (bool) ($options['negative_mark_enabled'] ?? data_get($mock->summary_payload, 'negative_mark_enabled', false));
+        $negativeMark = $negativeMarkEnabled
+            ? (float) ($options['negative_mark'] ?? data_get($mock->summary_payload, 'negative_mark', 0))
+            : 0.0;
+        $unselectedPenalty = (float) ($options['unselected_penalty'] ?? data_get($mock->summary_payload, 'unselected_penalty', 0));
+        $builderPayload = (array) ($mock->builder_payload ?? []);
+        $summaryPayload = (array) ($mock->summary_payload ?? []);
+        $existingBuilderQuestionIds = array_values(array_filter((array) data_get($builderPayload, 'question_ids', [])));
+        $builderPayload['import_mode'] = 'expert';
+        $builderPayload['is_expert'] = true;
+        $builderPayload['question_ids'] = array_values(array_unique(array_merge(
+            $existingBuilderQuestionIds,
+            array_values(array_map(fn ($row) => $row['question_id'], $importedRows))
+        )));
+        $summaryPayload['is_pyq'] = false;
+        $summaryPayload['is_expert'] = true;
+        $summaryPayload['question_count'] = (int) $mock->mockQuestions()->count();
+        $summaryPayload['mark_per_question'] = $markPerQuestion;
+        $summaryPayload['negative_mark_enabled'] = $negativeMarkEnabled;
+        $summaryPayload['negative_mark'] = $negativeMark;
+        $summaryPayload['unselected_penalty'] = $unselectedPenalty;
+        $adminActive = (bool) data_get($summaryPayload, 'admin_active', data_get($builderPayload, 'admin_active', true));
+
+        $mock->update([
+            'name' => (string) ($options['mock_title'] ?: $mock->name),
+            'total_questions' => (int) $mock->mockQuestions()->count(),
+            'duration_minutes' => (int) ($options['duration_minutes'] ?? $mock->duration_minutes),
+            'comment' => $this->normalizeOptionalString($options['comment'] ?? $mock->comment),
+            'builder_payload' => $builderPayload,
+            'summary_payload' => $summaryPayload,
+            'is_active' => $mock->mockQuestions()->exists() && $adminActive,
+        ]);
+
+        return $mock->id;
+    }
+
+    /**
      * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      */
@@ -1185,6 +1345,7 @@ class TaxonomyBulkQuestionImportService
         return [
             'create_pyq_mock' => (bool) ($options['create_pyq_mock'] ?? false),
             'append_to_mock_id' => isset($options['append_to_mock_id']) ? (int) $options['append_to_mock_id'] : null,
+            'target_mock_type' => $this->normalizeOptionalString($options['target_mock_type'] ?? null),
             'created_by' => $options['created_by'] ?? null,
             'mock_title' => $this->normalizeOptionalString($options['mock_title'] ?? null),
             'duration_minutes' => isset($options['duration_minutes']) ? (int) $options['duration_minutes'] : null,
@@ -1193,6 +1354,7 @@ class TaxonomyBulkQuestionImportService
             'negative_mark' => isset($options['negative_mark']) ? (float) $options['negative_mark'] : null,
             'unselected_penalty' => isset($options['unselected_penalty']) ? (float) $options['unselected_penalty'] : null,
             'comment' => $this->normalizeOptionalString($options['comment'] ?? null),
+            'overwrite_existing_questions' => (bool) ($options['overwrite_existing_questions'] ?? false),
         ];
     }
 
@@ -1649,7 +1811,36 @@ class TaxonomyBulkQuestionImportService
 
     protected function isPyqImport(array $options): bool
     {
-        return (bool) ($options['create_pyq_mock'] ?? false) || filled($options['append_to_mock_id'] ?? null);
+        return (bool) ($options['create_pyq_mock'] ?? false)
+            || (filled($options['append_to_mock_id'] ?? null) && $this->targetMockType($options) === 'pyq');
+    }
+
+    protected function isExpertMockImport(array $options): bool
+    {
+        return filled($options['append_to_mock_id'] ?? null) && $this->targetMockType($options) === 'expert';
+    }
+
+    protected function targetMockType(array $options): ?string
+    {
+        $targetMockType = $this->normalizeOptionalString($options['target_mock_type'] ?? null);
+
+        return $targetMockType !== null ? Str::lower($targetMockType) : null;
+    }
+
+    protected function shouldSearchTrashedExistingQuestions(array $options): bool
+    {
+        return (bool) ($options['overwrite_existing_questions'] ?? false);
+    }
+
+    protected function existingQuestionsQuery(array $options)
+    {
+        $query = TaxonomyQuestion::query();
+
+        if ($this->shouldSearchTrashedExistingQuestions($options)) {
+            $query->withTrashed();
+        }
+
+        return $query;
     }
 
     protected function resolveFirstWorksheetPath(\ZipArchive $zip): string

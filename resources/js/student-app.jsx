@@ -10753,7 +10753,7 @@ function buildMockResultSummaryV2(attempt) {
                 text: line,
             })),
         smartInsights,
-        smartInsightsEligible: ['full', 'pyq'].includes(mockType),
+        smartInsightsEligible: ['full', 'expert', 'pyq'].includes(mockType),
         nextSteps,
         askAiLines,
         performanceMeta,
@@ -11716,7 +11716,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const submittedPerformanceMeta = getMockResultPerformanceMetaV2(submittedResultSummary?.scorePercent || 0, isLightTheme);
     const submittedAttemptSwitcher = Array.isArray(attempt?.attempt_switcher) ? attempt.attempt_switcher : [];
     const resultMockType = `${submittedResultSummary?.mockType || attempt?.mock_test?.mock_type || ''}`.trim().toLowerCase();
-    const showSmartInsightsLayout = ['full', 'pyq'].includes(resultMockType);
+    const showSmartInsightsLayout = ['full', 'expert', 'pyq'].includes(resultMockType);
     const showWeakStrongOnlyLayout = resultMockType === 'subject';
     const showTopicMinimalLayout = resultMockType === 'topic';
     const openWeakPractice = () => {

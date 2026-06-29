@@ -10,7 +10,7 @@ class MockSubmitLock
 
     public static function appliesToType(?string $mockType): bool
     {
-        return in_array(strtolower((string) $mockType), ['full', 'pyq'], true);
+        return in_array(strtolower((string) $mockType), ['full', 'expert', 'pyq'], true);
     }
 
     public static function buildPayload(?string $mockType, int $elapsedSeconds = 0, ?int $timeRemainingSeconds = null): array

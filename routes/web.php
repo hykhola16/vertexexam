@@ -393,6 +393,14 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
         Route::put('/mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'updateMock'])->name('mocks.update');
         Route::delete('/mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'destroyMock'])->name('mocks.destroy');
 
+        Route::get('/expert-mocks', [TaxonomyWorkspaceController::class, 'expertMocksIndex'])->name('expert-mocks.index');
+        Route::post('/expert-mocks', [TaxonomyWorkspaceController::class, 'storeExpertMock'])->name('expert-mocks.store');
+        Route::get('/expert-mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'showExpertMock'])->name('expert-mocks.show');
+        Route::put('/expert-mocks/{taxonomyMock}', [TaxonomyWorkspaceController::class, 'updateExpertMock'])->name('expert-mocks.update');
+        Route::delete('/expert-mocks/{taxonomyMock}/questions/{taxonomyMockQuestion}', [TaxonomyWorkspaceController::class, 'destroyExpertMockQuestion'])->name('expert-mocks.questions.destroy');
+        Route::post('/expert-mocks/{taxonomyMock}/questions/{taxonomyMockQuestion}/move', [TaxonomyWorkspaceController::class, 'moveExpertMockQuestion'])->name('expert-mocks.questions.move');
+        Route::put('/expert-mocks/{taxonomyMock}/questions/{taxonomyMockQuestion}/replace', [TaxonomyWorkspaceController::class, 'replaceExpertMockQuestion'])->name('expert-mocks.questions.replace');
+
         Route::get('/exams', [TaxonomyWorkspaceController::class, 'examsIndex'])->name('exams.index');
         Route::post('/exams', [TaxonomyWorkspaceController::class, 'storeExam'])->name('exams.store');
         Route::put('/exams/{taxonomyExam}', [TaxonomyWorkspaceController::class, 'updateExam'])->name('exams.update');

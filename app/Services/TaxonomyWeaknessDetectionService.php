@@ -527,7 +527,7 @@ class TaxonomyWeaknessDetectionService
 
     protected function isSmartInsightsEligible(TaxonomyMockAttempt $attempt): bool
     {
-        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'pyq'], true);
+        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'expert', 'pyq'], true);
     }
 
     protected function buildSmartInsightsPayload(
@@ -725,7 +725,7 @@ class TaxonomyWeaknessDetectionService
 
     protected function shouldUseExpandedResultInsightShowcase(TaxonomyMockAttempt $attempt): bool
     {
-        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'pyq'], true);
+        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'expert', 'pyq'], true);
     }
 
     protected function buildSingleCheckpointPaceInsight(int $finalElapsed, int $durationSeconds, callable $resolveCoveredAt): array
@@ -1309,7 +1309,7 @@ class TaxonomyWeaknessDetectionService
         $accuracyGap = $sectionAccuracies->count() >= 2
             ? ((float) $sectionAccuracies->max() - (float) $sectionAccuracies->min())
             : 0.0;
-        $isPaceDominated = in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'pyq'], true)
+        $isPaceDominated = in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'expert', 'pyq'], true)
             && $attemptRatio >= 0.35
             && $skippedRatio >= 0.25
             && $accuracy >= 50;

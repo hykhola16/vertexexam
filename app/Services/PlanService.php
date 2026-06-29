@@ -291,7 +291,7 @@ class PlanService
                 return ['kind' => 'diagnostic', 'subject_id' => $subjectId];
             }
 
-            if ($mockTest->mock_type === 'full') {
+            if (in_array((string) $mockTest->mock_type, ['full', 'expert'], true)) {
                 return ['kind' => 'full', 'subject_id' => $subjectId];
             }
 

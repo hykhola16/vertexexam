@@ -30,7 +30,7 @@ class MockExamRules
 
     public static function durationMinutesFor(?string $mockType, ?int $fallbackMinutes = null): int
     {
-        if (strtolower((string) $mockType) === 'full') {
+        if (in_array(strtolower((string) $mockType), ['full', 'expert'], true)) {
             return self::FULL_MOCK_DURATION_MINUTES;
         }
 

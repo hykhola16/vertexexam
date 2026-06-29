@@ -5,16 +5,27 @@ namespace App\Services;
 use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyMockAttemptAnswer;
+use App\Models\TaxonomyMockQuestion;
 use App\Models\User;
 use App\Support\Mocks\MockExamRules;
 use App\Support\Mocks\MockSubmitLock;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class MockService
 {
     public function start(User $user, TaxonomyMock $mockTest): array
     {
-        abort_unless(app(AiMockGenerationService::class)->canUserAccessMock($user, $mockTest), 403);
+        $access = app(AiMockGenerationService::class)->mockAccess($user, $mockTest);
+        if (! $access['allowed']) {
+            if (($access['reason'] ?? null) === 'ownership') {
+                abort(403);
+            }
+
+            throw ValidationException::withMessages([
+                'mock' => $access['message'] ?? 'This mock is not available right now.',
+            ]);
+        }
 
         $existing = TaxonomyMockAttempt::query()
             ->where('user_id', $user->id)
@@ -52,15 +63,34 @@ class MockService
             'started_at' => now(),
         ]);
 
-        foreach ($mockTest->mockQuestions()->orderBy('position')->get() as $mockQuestion) {
+        foreach ($this->resolveAttemptQuestionSequence($mockTest, $attempt) as $index => $mockQuestion) {
             TaxonomyMockAttemptAnswer::query()->create([
                 'taxonomy_mock_attempt_id' => $attempt->id,
                 'taxonomy_question_id' => $mockQuestion->taxonomy_question_id,
-                'position' => $mockQuestion->position,
+                'position' => $index + 1,
             ]);
         }
 
         return $this->load($attempt);
+    }
+
+    /**
+     * @return Collection<int, TaxonomyMockQuestion>
+     */
+    protected function resolveAttemptQuestionSequence(TaxonomyMock $mockTest, TaxonomyMockAttempt $attempt): Collection
+    {
+        $mockQuestions = $mockTest->mockQuestions()->orderBy('position')->get();
+        $studentViewMode = (string) data_get($mockTest->meta, 'student_view_mode', 'fixed');
+
+        if ((string) $mockTest->mock_type !== 'expert' || $studentViewMode !== 'random') {
+            return $mockQuestions->values();
+        }
+
+        return $mockQuestions
+            ->sortBy(function (TaxonomyMockQuestion $mockQuestion) use ($attempt): string {
+                return hash('sha256', $attempt->id.'|'.$mockQuestion->taxonomy_question_id.'|'.$mockQuestion->position);
+            })
+            ->values();
     }
 
     public function load(TaxonomyMockAttempt $attempt): array
@@ -436,7 +466,7 @@ class MockService
 
     protected function shouldRefreshDynamicResultAnalysis(TaxonomyMockAttempt $attempt): bool
     {
-        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'pyq'], true);
+        return in_array((string) ($attempt->mockTest?->mock_type ?? ''), ['full', 'expert', 'pyq'], true);
     }
 
     protected function syncWeaknessArtifacts(TaxonomyMockAttempt $attempt, array $analysis): void

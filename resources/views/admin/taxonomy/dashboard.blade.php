@@ -16,6 +16,7 @@
             ['route' => 'admin.taxonomy.categories.index', 'title' => 'Category Topics', 'copy' => 'Track category names and slugs without touching live weakness logic yet.'],
             ['route' => 'admin.taxonomy.questions.index', 'title' => 'Questions', 'copy' => 'Prepare the new question bucket for later import flow changes.'],
             ['route' => 'admin.taxonomy.mocks.index', 'title' => 'Mock Builder', 'copy' => 'Build live taxonomy mocks from the current question bank.'],
+            ['route' => 'admin.taxonomy.expert-mocks.index', 'title' => 'Create Expert Mock', 'copy' => 'Create exact fixed-order mocks and feed them with JSON/XLSX imports without touching the live mock builder.'],
             ['route' => 'admin.taxonomy.mocks.registry', 'title' => 'Mock List', 'copy' => 'Review saved live taxonomy mocks with type-wise filtering.'],
         ] as $item)
             <a href="{{ route($item['route']) }}" class="admin-card block transition hover:-translate-y-0.5 hover:bg-white/10">

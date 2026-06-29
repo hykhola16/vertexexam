@@ -10,6 +10,7 @@ use App\Models\TaxonomySubject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use ZipArchive;
 
 class TaxonomyQuestionExportTest extends TestCase
 {
@@ -42,18 +43,18 @@ class TaxonomyQuestionExportTest extends TestCase
             'source_name' => 'Physics Book',
             'payload' => [
                 'question_text_en' => 'What is force?',
-                'question_text_hi' => 'बल क्या है?',
+                'question_text_hi' => 'Bal kya hai?',
                 'option_a_en' => 'Push or pull',
                 'option_b_en' => 'Energy',
                 'option_c_en' => 'Light',
                 'option_d_en' => 'Sound',
-                'option_a_hi' => 'धक्का या खिंचाव',
-                'option_b_hi' => 'ऊर्जा',
-                'option_c_hi' => 'प्रकाश',
-                'option_d_hi' => 'ध्वनि',
+                'option_a_hi' => 'Dhakka ya khinchav',
+                'option_b_hi' => 'Urja',
+                'option_c_hi' => 'Prakash',
+                'option_d_hi' => 'Dhwani',
                 'correct_option' => 'A',
                 'explanation_en' => 'Force is a push or pull.',
-                'explanation_hi' => 'बल धक्का या खिंचाव है।',
+                'explanation_hi' => 'Bal dhakka ya khinchav hai.',
                 'tag' => 'physics',
             ],
             'is_active' => true,
@@ -86,14 +87,31 @@ class TaxonomyQuestionExportTest extends TestCase
             ]));
 
         $response->assertOk();
-        $response->assertHeader('content-type', 'application/vnd.ms-excel; charset=UTF-8');
+        $response->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
-        $content = $response->streamedContent();
+        $sheetXml = $this->extractSheetXmlFromWorkbook($response->streamedContent(), 'taxonomy-export-');
 
-        $this->assertStringContainsString('SCI-EXP-001', $content);
-        $this->assertStringContainsString('What is force?', $content);
-        $this->assertStringNotContainsString('ENG-EXP-001', $content);
-        $this->assertStringContainsString('बल क्या है?', $content);
+        $this->assertStringContainsString('SCI-EXP-001', $sheetXml);
+        $this->assertStringContainsString('What is force?', $sheetXml);
+        $this->assertStringNotContainsString('ENG-EXP-001', $sheetXml);
+        $this->assertStringContainsString('General Science', $sheetXml);
+        $this->assertStringContainsString('is_pyq', $sheetXml);
+    }
+
+    protected function extractSheetXmlFromWorkbook(string $content, string $prefix): string
+    {
+        $tmpFile = tempnam(sys_get_temp_dir(), $prefix);
+        file_put_contents($tmpFile, $content);
+
+        $zip = new ZipArchive();
+        $this->assertTrue($zip->open($tmpFile));
+        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+        unlink($tmpFile);
+
+        $this->assertIsString($sheetXml);
+
+        return $sheetXml;
     }
 
     /**

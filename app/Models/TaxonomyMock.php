@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\PlanType;
 use App\Support\Mocks\MockExamRules;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -82,6 +83,16 @@ class TaxonomyMock extends Model
         $unselectedPenalty = (float) data_get($summary, 'unselected_penalty', data_get($builder, 'unselected_penalty', MockExamRules::UNSELECTED_PENALTY));
         $scoringRule = (string) data_get($summary, 'scoring_rule', data_get($builder, 'scoring_rule', MockExamRules::SCORING_RULE));
         $supportsOptionalFifthOption = (bool) $this->exam?->supports_optional_fifth_option;
+        $allowedPlanTypes = collect((array) data_get($summary, 'allowed_plan_types', data_get($builder, 'allowed_plan_types', PlanType::all())))
+            ->map(fn ($planType) => (string) $planType)
+            ->filter(fn (string $planType) => in_array($planType, PlanType::all(), true))
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($allowedPlanTypes === []) {
+            $allowedPlanTypes = PlanType::all();
+        }
 
         return [
             'generated_type' => (string) ($this->mock_type ?? ''),
@@ -96,6 +107,10 @@ class TaxonomyMock extends Model
             'force_all_answered' => (bool) data_get($summary, 'force_all_answered', false),
             'diagnostic' => (bool) data_get($builder, 'is_diagnostic', false),
             'is_pyq' => $isPyq,
+            'max_questions' => data_get($summary, 'max_questions', data_get($builder, 'max_questions')),
+            'student_view_mode' => (string) data_get($summary, 'student_view_mode', data_get($builder, 'student_view_mode', 'fixed')),
+            'admin_active' => (bool) data_get($summary, 'admin_active', data_get($builder, 'admin_active', true)),
+            'allowed_plan_types' => $allowedPlanTypes,
             'supports_optional_fifth_option' => $supportsOptionalFifthOption,
         ];
     }
@@ -104,6 +119,7 @@ class TaxonomyMock extends Model
     {
         return match ((string) $this->mock_type) {
             'full' => 'full',
+            'expert' => 'full',
             'subject' => 'sectional',
             'topic' => 'sectional',
             'pyq' => 'pyq',

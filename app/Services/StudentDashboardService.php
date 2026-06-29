@@ -445,9 +445,12 @@ class StudentDashboardService
                 $totalMarks = (int) round(((float) ($instructionSnapshot['mark_per_question'] ?? 1)) * max(1, (int) $mock->total_questions));
                 $attemptCards = $this->buildMockAttemptCards($mock, $submittedWindow, $activeAttempt, $totalMarks);
                 $isPyq = (bool) ($mock->meta['is_pyq'] ?? false);
-                $category = $isPyq ? 'pyq' : ($mock->mock_type === 'full' ? 'full' : 'sectional');
+                $category = $isPyq
+                    ? 'pyq'
+                    : (in_array((string) $mock->mock_type, ['full', 'expert'], true) ? 'full' : 'sectional');
                 $categoryLabel = match ($mock->mock_type) {
                     'full' => 'Full Mock',
+                    'expert' => 'Expert Mock',
                     'subject' => 'Subject Mock',
                     'topic' => 'Topic Mock',
                     'pyq' => 'PYQ Mock',
@@ -590,7 +593,11 @@ class StudentDashboardService
                         : null,
                     'generated_type' => (string) ($attempt->mockTest?->mock_type ?? ''),
                     'category' => (string) ($attempt->mockTest?->category ?? ''),
-                    'category_label' => $attempt->mockTest?->mock_type === 'pyq' ? 'PYQ Mock' : null,
+                    'category_label' => match ((string) ($attempt->mockTest?->mock_type ?? '')) {
+                        'pyq' => 'PYQ Mock',
+                        'expert' => 'Expert Mock',
+                        default => null,
+                    },
                     'is_pyq' => (bool) data_get($attempt->mockTest?->meta ?? [], 'is_pyq', false),
                     'score' => (float) $attempt->score,
                     'score_percent' => $scorePercent,
@@ -834,7 +841,7 @@ class StudentDashboardService
     {
         $mockType = strtolower(trim((string) ($attempt->mockTest?->mock_type ?? '')));
 
-        return in_array($mockType, ['full', 'pyq'], true) ? $mockType : null;
+        return in_array($mockType, ['full', 'expert', 'pyq'], true) ? $mockType : null;
     }
 
     protected function resolveMockAttemptTrendFromDelta(float $delta, string $basis): array
@@ -1702,7 +1709,7 @@ class StudentDashboardService
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
             ->where('time_spent_seconds', '>=', 600)
-            ->whereHas('mockTest', fn ($query) => $query->whereIn('mock_type', ['full', 'pyq']))
+            ->whereHas('mockTest', fn ($query) => $query->whereIn('mock_type', ['full', 'expert', 'pyq']))
             ->latest('submitted_at')
             ->latest('id')
             ->first();
@@ -1710,7 +1717,7 @@ class StudentDashboardService
 
     protected function mentorUnlockRuleText(): string
     {
-        return 'Mentor unlocks after you submit one Full Mock or PYQ Mock with at least 10 minutes spent in that test.';
+        return 'Mentor unlocks after you submit one Full, Expert, or PYQ Mock with at least 10 minutes spent in that test.';
     }
 
     protected function withMasterTopicPreview(?array $payload, Collection $categories): ?array

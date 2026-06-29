@@ -164,7 +164,7 @@ class ReadinessService
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
             ->whereHas('mockTest', function ($query) use ($taxonomyExamId) {
-                $query->where('mock_type', 'full');
+                $query->whereIn('mock_type', ['full', 'expert']);
 
                 if ($taxonomyExamId) {
                     $query->where('taxonomy_exam_id', $taxonomyExamId);
@@ -488,7 +488,7 @@ class ReadinessService
             ->whereNotNull('submitted_at')
             ->whereBetween('submitted_at', [$windowStart, $today])
             ->whereHas('mockTest', function ($query) use ($taxonomyExamId) {
-                $query->where('mock_type', 'full');
+                $query->whereIn('mock_type', ['full', 'expert']);
 
                 if ($taxonomyExamId) {
                     $query->where('taxonomy_exam_id', $taxonomyExamId);

@@ -7,17 +7,20 @@ use App\Models\TaxonomyCategoryTopic;
 use App\Models\TaxonomyExam;
 use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
+use App\Models\TaxonomyMockQuestion;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomySubject;
 use App\Services\TaxonomyBulkQuestionImportService;
 use App\Services\TaxonomyQuestionDiagramService;
 use App\Services\TaxonomyMockBuilderService;
 use App\Support\Mocks\MockExamRules;
+use App\Support\PlanType;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -74,11 +77,23 @@ class TaxonomyWorkspaceController extends Controller
 
     public function editMock(TaxonomyMock $taxonomyMock): View
     {
+        if ((string) $taxonomyMock->mock_type === 'expert') {
+            abort(404);
+        }
+
         return view('admin.taxonomy.mocks', $this->mockBuilderData($taxonomyMock));
     }
 
     public function updateMock(Request $request, TaxonomyMock $taxonomyMock, TaxonomyMockBuilderService $service): RedirectResponse
     {
+        if ((string) $taxonomyMock->mock_type === 'expert') {
+            return redirect()
+                ->route('admin.taxonomy.expert-mocks.index', ['edit' => $taxonomyMock->id])
+                ->withErrors([
+                    'mock' => 'Expert mock metadata is managed from the Expert Mock workspace.',
+                ]);
+        }
+
         $data = $this->validateMockRequest($request);
         $mock = $service->update($taxonomyMock, $data);
 
@@ -90,16 +105,23 @@ class TaxonomyWorkspaceController extends Controller
     public function destroyMock(TaxonomyMock $taxonomyMock): RedirectResponse
     {
         $mockName = $taxonomyMock->name;
+        $redirectRoute = (string) $taxonomyMock->mock_type === 'expert'
+            ? 'admin.taxonomy.expert-mocks.index'
+            : 'admin.taxonomy.mocks.registry';
 
         $taxonomyMock->delete();
 
         return redirect()
-            ->route('admin.taxonomy.mocks.registry')
+            ->route($redirectRoute)
             ->with('status', sprintf('Mock "%s" deleted successfully.', $mockName));
     }
 
     public function showMock(TaxonomyMock $taxonomyMock, Request $request): View
     {
+        if ((string) $taxonomyMock->mock_type === 'expert') {
+            return $this->showExpertMock($taxonomyMock, $request);
+        }
+
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
             'difficulty' => ['nullable', 'string', 'max:40'],
@@ -141,6 +163,7 @@ class TaxonomyWorkspaceController extends Controller
         $mocks = TaxonomyMock::query()
             ->with('exam', 'creator')
             ->withCount('mockQuestions')
+            ->where('mock_type', '!=', 'expert')
             ->when(($filters['type'] ?? null) && ($filters['type'] !== 'all'), fn ($query) => $query->where('mock_type', $filters['type']))
             ->when($filters['search'] ?? null, function ($query, $search) {
                 $like = '%'.$search.'%';
@@ -168,6 +191,294 @@ class TaxonomyWorkspaceController extends Controller
                 ['value' => 'pyq', 'label' => 'PYQ Mock'],
             ],
         ]);
+    }
+
+    public function expertMocksIndex(Request $request): View
+    {
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'edit' => ['nullable', 'integer'],
+        ]);
+
+        $exams = TaxonomyExam::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+
+        $expertMocks = TaxonomyMock::query()
+            ->with('exam', 'creator')
+            ->withCount('mockQuestions')
+            ->where('mock_type', 'expert')
+            ->when($filters['search'] ?? null, function ($query, $search) {
+                $like = '%'.$search.'%';
+
+                $query->where(function ($searchQuery) use ($like) {
+                    $searchQuery
+                        ->where('name', 'like', $like)
+                        ->orWhere('slug', 'like', $like)
+                        ->orWhere('comment', 'like', $like)
+                        ->orWhereHas('exam', fn ($examQuery) => $examQuery->where('name', 'like', $like));
+                });
+            })
+            ->latest('id')
+            ->paginate(12)
+            ->appends($request->except('page'));
+
+        $editingMock = ($filters['edit'] ?? null)
+            ? TaxonomyMock::query()
+                ->where('mock_type', 'expert')
+                ->with('exam')
+                ->find((int) $filters['edit'])
+            : null;
+
+        return view('admin.taxonomy.expert-mocks', [
+            'filters' => $filters,
+            'exams' => $exams,
+            'expertMocks' => $expertMocks,
+            'editingMock' => $editingMock,
+            'formDefaults' => $this->expertMockFormDefaults($editingMock),
+        ]);
+    }
+
+    public function storeExpertMock(Request $request): RedirectResponse
+    {
+        $data = $this->validateExpertMockRequest($request);
+        $exam = TaxonomyExam::query()->findOrFail((int) $data['taxonomy_exam_id']);
+        $name = $data['name'] ?: $this->defaultExpertMockTitle($exam);
+
+        $mock = TaxonomyMock::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'created_by' => $request->user()?->id,
+            'name' => $name,
+            'slug' => $this->uniqueSlug(TaxonomyMock::class, $name),
+            'mock_type' => 'expert',
+            'total_questions' => 0,
+            'duration_minutes' => (int) $data['duration_minutes'],
+            'order_mode' => 'fixed',
+            'comment' => $data['comment'],
+            'builder_payload' => [
+                'import_mode' => 'expert',
+                'is_expert' => true,
+                'question_ids' => [],
+                'max_questions' => (int) $data['max_questions'],
+                'student_view_mode' => (string) $data['student_view_mode'],
+                'admin_active' => (bool) $data['admin_active'],
+                'allowed_plan_types' => $data['allowed_plan_types'],
+            ],
+            'summary_payload' => [
+                'is_pyq' => false,
+                'is_expert' => true,
+                'question_count' => 0,
+                'max_questions' => (int) $data['max_questions'],
+                'student_view_mode' => (string) $data['student_view_mode'],
+                'admin_active' => (bool) $data['admin_active'],
+                'allowed_plan_types' => $data['allowed_plan_types'],
+                'mark_per_question' => (float) $data['mark_per_question'],
+                'negative_mark_enabled' => (bool) $data['negative_mark_enabled'],
+                'negative_mark' => (float) $data['negative_mark'],
+                'unselected_penalty' => (float) $data['unselected_penalty'],
+            ],
+            'is_active' => false,
+        ]);
+
+        return redirect()
+            ->route('admin.taxonomy.expert-mocks.show', $mock)
+            ->with('status', 'Expert mock shell created. Ab isme JSON/XLSX upload ya JSON paste karke fixed-order questions add kar sakte ho.');
+    }
+
+    public function updateExpertMock(Request $request, TaxonomyMock $taxonomyMock): RedirectResponse
+    {
+        abort_unless((string) $taxonomyMock->mock_type === 'expert', 404);
+
+        $data = $this->validateExpertMockRequest($request);
+        $name = $data['name'] ?: $taxonomyMock->name;
+        if ((int) $taxonomyMock->total_questions > (int) $data['max_questions']) {
+            throw ValidationException::withMessages([
+                'max_questions' => sprintf(
+                    'Max Questions current uploaded questions (%d) se kam nahi ho sakta.',
+                    (int) $taxonomyMock->total_questions
+                ),
+            ]);
+        }
+
+        $summaryPayload = array_merge((array) ($taxonomyMock->summary_payload ?? []), [
+            'is_pyq' => false,
+            'is_expert' => true,
+            'max_questions' => (int) $data['max_questions'],
+            'student_view_mode' => (string) $data['student_view_mode'],
+            'admin_active' => (bool) $data['admin_active'],
+            'allowed_plan_types' => $data['allowed_plan_types'],
+            'mark_per_question' => (float) $data['mark_per_question'],
+            'negative_mark_enabled' => (bool) $data['negative_mark_enabled'],
+            'negative_mark' => (float) $data['negative_mark'],
+            'unselected_penalty' => (float) $data['unselected_penalty'],
+        ]);
+        $builderPayload = array_merge((array) ($taxonomyMock->builder_payload ?? []), [
+            'import_mode' => 'expert',
+            'is_expert' => true,
+            'max_questions' => (int) $data['max_questions'],
+            'student_view_mode' => (string) $data['student_view_mode'],
+            'admin_active' => (bool) $data['admin_active'],
+            'allowed_plan_types' => $data['allowed_plan_types'],
+        ]);
+
+        $taxonomyMock->update([
+            'taxonomy_exam_id' => (int) $data['taxonomy_exam_id'],
+            'name' => $name,
+            'slug' => $this->uniqueSlug(TaxonomyMock::class, $name, $taxonomyMock->id),
+            'duration_minutes' => (int) $data['duration_minutes'],
+            'comment' => $data['comment'],
+            'builder_payload' => $builderPayload,
+            'summary_payload' => $summaryPayload,
+        ]);
+
+        $this->syncExpertMockDefinition($taxonomyMock->fresh());
+
+        return redirect()
+            ->route('admin.taxonomy.expert-mocks.index', ['edit' => $taxonomyMock->id])
+            ->with('status', 'Expert mock metadata updated.');
+    }
+
+    public function showExpertMock(TaxonomyMock $taxonomyMock, Request $request): View
+    {
+        abort_unless((string) $taxonomyMock->mock_type === 'expert', 404);
+
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'difficulty' => ['nullable', 'string', 'max:40'],
+        ]);
+
+        $mockQuestions = $taxonomyMock->mockQuestions()
+            ->with('question.categoryTopic.masterTopic.subject.exam')
+            ->when($filters['difficulty'] ?? null, fn ($query, $difficulty) => $query->whereHas('question', fn ($questionQuery) => $questionQuery->where('difficulty', $difficulty)))
+            ->when($filters['search'] ?? null, function ($query, $search) {
+                $like = '%'.$search.'%';
+
+                $query->whereHas('question', function ($questionQuery) use ($like, $search) {
+                    $questionQuery
+                        ->where('id', $search)
+                        ->orWhere('question_uid', 'like', $like)
+                        ->orWhere('question_text', 'like', $like)
+                        ->orWhere('source_name', 'like', $like);
+                });
+            })
+            ->paginate(20)
+            ->appends($request->except('page'));
+
+        return view('admin.taxonomy.expert-mock-show', [
+            'mock' => $taxonomyMock->load('exam', 'creator'),
+            'mockQuestions' => $mockQuestions,
+            'filters' => $filters,
+            'previewBatch' => $this->resolveBulkQuestionPreview($request, $taxonomyMock),
+            'mockImportDefaults' => $this->mockImportDefaults($taxonomyMock),
+        ]);
+    }
+
+    public function destroyExpertMockQuestion(TaxonomyMock $taxonomyMock, TaxonomyMockQuestion $taxonomyMockQuestion): RedirectResponse
+    {
+        $this->ensureExpertMockQuestionBelongsToMock($taxonomyMock, $taxonomyMockQuestion);
+
+        $taxonomyMockQuestion->delete();
+        $this->syncExpertMockDefinition($taxonomyMock);
+
+        return $this->redirectToMockDetail($taxonomyMock)
+            ->with('status', 'Question removed from this expert mock and paper order refreshed.');
+    }
+
+    public function moveExpertMockQuestion(Request $request, TaxonomyMock $taxonomyMock, TaxonomyMockQuestion $taxonomyMockQuestion): RedirectResponse
+    {
+        $this->ensureExpertMockQuestionBelongsToMock($taxonomyMock, $taxonomyMockQuestion);
+
+        $data = $request->validate([
+            'direction' => ['required', Rule::in(['up', 'down'])],
+        ]);
+
+        $currentPosition = (int) $taxonomyMockQuestion->position;
+        $targetPosition = $data['direction'] === 'up'
+            ? max(1, $currentPosition - 1)
+            : $currentPosition + 1;
+
+        $swapCandidate = TaxonomyMockQuestion::query()
+            ->where('taxonomy_mock_id', $taxonomyMock->id)
+            ->where('position', $targetPosition)
+            ->first();
+
+        if (! $swapCandidate) {
+            return $this->redirectToMockDetail($taxonomyMock)
+                ->with('status', 'Question already at the edge of the paper order.');
+        }
+
+        DB::transaction(function () use ($taxonomyMockQuestion, $swapCandidate, $currentPosition, $targetPosition): void {
+            $taxonomyMockQuestion->update(['position' => 0]);
+            $swapCandidate->update(['position' => $currentPosition]);
+            $taxonomyMockQuestion->update(['position' => $targetPosition]);
+        });
+
+        $this->syncExpertMockDefinition($taxonomyMock);
+
+        return $this->redirectToMockDetail($taxonomyMock)
+            ->with('status', 'Expert mock paper order updated.');
+    }
+
+    public function replaceExpertMockQuestion(Request $request, TaxonomyMock $taxonomyMock, TaxonomyMockQuestion $taxonomyMockQuestion): RedirectResponse
+    {
+        $this->ensureExpertMockQuestionBelongsToMock($taxonomyMock, $taxonomyMockQuestion);
+
+        $data = $request->validate([
+            'question_identifier' => ['required', 'string', 'max:255'],
+        ]);
+
+        $replacementQuestion = $this->resolveExpertMockReplacementQuestion(
+            $taxonomyMock,
+            (string) $data['question_identifier']
+        );
+
+        if (! $replacementQuestion) {
+            return $this->redirectToMockDetail($taxonomyMock)
+                ->withErrors([
+                    'question_identifier' => 'Question ID ya question_uid isi exam ke active question bank me milna chahiye.',
+                ]);
+        }
+
+        if ((int) $replacementQuestion->id === (int) $taxonomyMockQuestion->taxonomy_question_id) {
+            return $this->redirectToMockDetail($taxonomyMock)
+                ->with('status', 'Yahi question is slot par already linked hai.');
+        }
+
+        $existingLinkedRow = TaxonomyMockQuestion::query()
+            ->where('taxonomy_mock_id', $taxonomyMock->id)
+            ->where('taxonomy_question_id', $replacementQuestion->id)
+            ->first();
+
+        DB::transaction(function () use ($taxonomyMockQuestion, $existingLinkedRow, $replacementQuestion): void {
+            if ($existingLinkedRow && (int) $existingLinkedRow->id !== (int) $taxonomyMockQuestion->id) {
+                $currentPosition = (int) $taxonomyMockQuestion->position;
+                $targetPosition = (int) $existingLinkedRow->position;
+
+                $taxonomyMockQuestion->update(['position' => 0]);
+                $existingLinkedRow->update(['position' => $currentPosition]);
+                $taxonomyMockQuestion->update(['position' => $targetPosition]);
+
+                return;
+            }
+
+            $taxonomyMockQuestion->update([
+                'taxonomy_question_id' => $replacementQuestion->id,
+                'selection_meta' => array_merge((array) ($taxonomyMockQuestion->selection_meta ?? []), [
+                    'source_type' => 'expert_fixed',
+                    'replaced_from_question_id' => (int) $taxonomyMockQuestion->taxonomy_question_id,
+                    'replaced_at' => now()->toIso8601String(),
+                ]),
+            ]);
+        });
+
+        $this->syncExpertMockDefinition($taxonomyMock);
+
+        $status = $existingLinkedRow && (int) $existingLinkedRow->id !== (int) $taxonomyMockQuestion->id
+            ? 'Question already existed in this mock, so positions were swapped.'
+            : 'Question replaced successfully in this expert mock slot.';
+
+        return $this->redirectToMockDetail($taxonomyMock)->with('status', $status);
     }
 
     public function examsIndex(Request $request): View
@@ -602,7 +913,38 @@ class TaxonomyWorkspaceController extends Controller
             ->latest('id')
             ->get();
 
-        $headers = explode(',', $this->bulkQuestionCsvTemplateHeader());
+        $headers = [
+            'question_uid',
+            'exam',
+            'exam_slug',
+            'subject',
+            'subject_slug',
+            'master_topic',
+            'master_topic_slug',
+            'category_topic',
+            'category_slug',
+            'question_text_en',
+            'question_text_hi',
+            'option_a_en',
+            'option_b_en',
+            'option_c_en',
+            'option_d_en',
+            'option_e_en',
+            'option_a_hi',
+            'option_b_hi',
+            'option_c_hi',
+            'option_d_hi',
+            'option_e_hi',
+            'correct_option',
+            'explanation_en',
+            'explanation_hi',
+            'difficulty',
+            'source',
+            'tag',
+            'is_active',
+            'is_pyq',
+            'pyq_year',
+        ];
 
         $rows = $questions->map(function (TaxonomyQuestion $question): array {
             $payload = (array) ($question->payload ?? []);
@@ -640,6 +982,8 @@ class TaxonomyWorkspaceController extends Controller
                 'source' => (string) ($question->source_name ?? ''),
                 'tag' => (string) ($payload['tag'] ?? ''),
                 'is_active' => $question->is_active ? 'true' : 'false',
+                'is_pyq' => $question->is_pyq ? 'Yes' : 'No',
+                'pyq_year' => $question->pyq_year ? (string) $question->pyq_year : '',
             ];
         })->all();
 
@@ -730,20 +1074,35 @@ class TaxonomyWorkspaceController extends Controller
 
     public function mockQuestionsImportStore(Request $request, TaxonomyMock $taxonomyMock, TaxonomyBulkQuestionImportService $service): RedirectResponse
     {
-        if ((string) $taxonomyMock->mock_type !== 'pyq') {
-            return redirect()
-                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+        if (! $this->supportsFixedOrderMockImport($taxonomyMock)) {
+            return $this->redirectToMockDetail($taxonomyMock)
                 ->withErrors([
-                    'json_payload' => 'Only PYQ mocks support fixed-order bulk import directly inside the mock detail page.',
+                    'json_payload' => 'Only PYQ and Expert mocks support fixed-order bulk import directly inside the mock detail page.',
                 ]);
         }
 
         $options = $this->validateBulkQuestionImportRequest($request, $taxonomyMock);
         $preview = $this->buildBulkQuestionPreview($request, $service, $options);
+
+        if ((string) $taxonomyMock->mock_type === 'expert') {
+            $maxQuestions = (int) data_get($taxonomyMock->meta, 'max_questions', data_get($taxonomyMock->summary_payload, 'max_questions', data_get($taxonomyMock->builder_payload, 'max_questions', 0)));
+            $currentQuestionCount = (int) $taxonomyMock->mockQuestions()->count();
+            $readyCount = (int) data_get($preview, 'summary.ready', 0);
+
+            if ($maxQuestions > 0 && ($currentQuestionCount + $readyCount) > $maxQuestions) {
+                return $this->redirectToMockDetail($taxonomyMock)
+                    ->withErrors([
+                        'json_payload' => sprintf(
+                            'This expert mock max %d questions allow karta hai. Current upload se limit cross ho rahi hai.',
+                            $maxQuestions
+                        ),
+                    ]);
+            }
+        }
+
         $this->storeBulkQuestionPreview($request, $preview, $taxonomyMock);
 
-        return redirect()
-            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+        return $this->redirectToMockDetail($taxonomyMock)
             ->with('status', sprintf(
                 'Preview ready for %s: %d valid, %d duplicate, %d error rows.',
                 $taxonomyMock->name,
@@ -758,16 +1117,17 @@ class TaxonomyWorkspaceController extends Controller
         $preview = $this->resolveBulkQuestionPreview($request, $taxonomyMock);
 
         if (! is_array($preview)) {
-            return redirect()
-                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+            return $this->redirectToMockDetail($taxonomyMock)
                 ->withErrors([
-                    'json_payload' => 'Upload the PYQ question file first so the preview can be generated for this mock.',
+                    'json_payload' => 'Upload the question file first so the preview can be generated for this mock.',
                 ]);
         }
 
         $result = $service->commitPreview($preview, [
             'created_by' => $request->user()?->id,
             'append_to_mock_id' => $taxonomyMock->id,
+            'target_mock_type' => $taxonomyMock->mock_type,
+            'overwrite_existing_questions' => (string) $taxonomyMock->mock_type === 'expert',
         ]);
 
         $this->forgetBulkQuestionPreview($request, $taxonomyMock);
@@ -783,16 +1143,18 @@ class TaxonomyWorkspaceController extends Controller
             $status .= ' '.$result['search_warning'];
         }
 
-        return redirect()
-            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+        return $this->redirectToMockDetail($taxonomyMock)
             ->with('status', $status);
     }
 
     public function mockQuestionsImportSampleExcel(TaxonomyMock $taxonomyMock): StreamedResponse
     {
-        abort_unless((string) $taxonomyMock->mock_type === 'pyq', 404);
+        abort_unless($this->supportsFixedOrderMockImport($taxonomyMock), 404);
 
-        return $this->streamQuestionImportTemplateExcel('pyq', $taxonomyMock);
+        return $this->streamQuestionImportTemplateExcel(
+            (string) $taxonomyMock->mock_type === 'pyq' ? 'pyq' : 'bulk',
+            $taxonomyMock
+        );
     }
 
     public function bulkQuestionsPreviewUpdate(Request $request, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
@@ -850,10 +1212,9 @@ class TaxonomyWorkspaceController extends Controller
         $preview = $this->resolveBulkQuestionPreview($request, $taxonomyMock);
 
         if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
-            return redirect()
-                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+            return $this->redirectToMockDetail($taxonomyMock)
                 ->withErrors([
-                    'json_payload' => 'Preview row no longer exists. Re-upload the file for this PYQ mock once more.',
+                    'json_payload' => 'Preview row no longer exists. Re-upload the file for this fixed-order mock once more.',
                 ]);
         }
 
@@ -862,9 +1223,8 @@ class TaxonomyWorkspaceController extends Controller
         $rebuiltPreview = $service->previewRows(array_values($rawRows), $preview['options'] ?? []);
         $this->storeBulkQuestionPreview($request, $rebuiltPreview, $taxonomyMock);
 
-        return redirect()
-            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
-            ->with('status', 'Preview row updated for this PYQ mock. Validation and duplicate checks were refreshed.');
+        return $this->redirectToMockDetail($taxonomyMock)
+            ->with('status', 'Preview row updated for this fixed-order mock. Validation and duplicate checks were refreshed.');
     }
 
     public function mockQuestionsImportPreviewDestroy(Request $request, TaxonomyMock $taxonomyMock, int $rowIndex, TaxonomyBulkQuestionImportService $service): RedirectResponse
@@ -872,7 +1232,7 @@ class TaxonomyWorkspaceController extends Controller
         $preview = $this->resolveBulkQuestionPreview($request, $taxonomyMock);
 
         if (! is_array($preview) || ! isset($preview['raw_rows'][$rowIndex])) {
-            return redirect()->route('admin.taxonomy.mocks.show', $taxonomyMock);
+            return $this->redirectToMockDetail($taxonomyMock);
         }
 
         $rawRows = $preview['raw_rows'];
@@ -883,15 +1243,14 @@ class TaxonomyWorkspaceController extends Controller
             $this->forgetBulkQuestionPreview($request, $taxonomyMock);
 
             return redirect()
-                ->route('admin.taxonomy.mocks.show', $taxonomyMock)
-                ->with('status', 'Preview cleared because all rows were removed from this PYQ mock import.');
+                ->route($this->mockDetailRouteName($taxonomyMock), $this->mockDetailRouteParameters($taxonomyMock))
+                ->with('status', 'Preview cleared because all rows were removed from this fixed-order mock import.');
         }
 
         $rebuiltPreview = $service->previewRows($rawRows, $preview['options'] ?? []);
         $this->storeBulkQuestionPreview($request, $rebuiltPreview, $taxonomyMock);
 
-        return redirect()
-            ->route('admin.taxonomy.mocks.show', $taxonomyMock)
+        return $this->redirectToMockDetail($taxonomyMock)
             ->with('status', 'Preview row deleted.');
     }
 
@@ -1579,6 +1938,13 @@ class TaxonomyWorkspaceController extends Controller
         return $slug;
     }
 
+    protected function normalizeOptionalString(?string $value): ?string
+    {
+        $trimmed = trim((string) $value);
+
+        return $trimmed !== '' ? $trimmed : null;
+    }
+
     protected function decodeJsonPayload(?string $payload): ?array
     {
         if (! filled($payload)) {
@@ -1882,42 +2248,42 @@ JSON;
      */
     protected function validateBulkQuestionImportRequest(Request $request, ?TaxonomyMock $taxonomyMock = null): array
     {
-        $isExistingPyqMockImport = $taxonomyMock !== null;
+        $isExistingFixedOrderMockImport = $taxonomyMock !== null;
         $data = $request->validate([
             'json_payload' => ['nullable', 'string', 'required_without:payload_file'],
             'payload_file' => ['nullable', 'file', 'required_without:json_payload', 'extensions:json,csv,txt,xlsx,xls'],
             'import_mode' => [
-                Rule::requiredIf(! $isExistingPyqMockImport),
+                Rule::requiredIf(! $isExistingFixedOrderMockImport),
                 'nullable',
                 Rule::in(['questions_only', 'pyq_with_mock']),
             ],
             'mock_title' => [
-                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                Rule::requiredIf(fn () => $isExistingFixedOrderMockImport || $request->input('import_mode') === 'pyq_with_mock'),
                 'nullable',
                 'string',
                 'max:255',
             ],
             'duration_minutes' => [
-                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                Rule::requiredIf(fn () => $isExistingFixedOrderMockImport || $request->input('import_mode') === 'pyq_with_mock'),
                 'nullable',
                 'integer',
                 'min:1',
             ],
             'mark_per_question' => [
-                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                Rule::requiredIf(fn () => $isExistingFixedOrderMockImport || $request->input('import_mode') === 'pyq_with_mock'),
                 'nullable',
                 'numeric',
                 'min:0.01',
             ],
             'negative_mark_enabled' => ['nullable', 'boolean'],
             'negative_mark' => [
-                Rule::requiredIf(fn () => ($isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock') && $request->boolean('negative_mark_enabled')),
+                Rule::requiredIf(fn () => ($isExistingFixedOrderMockImport || $request->input('import_mode') === 'pyq_with_mock') && $request->boolean('negative_mark_enabled')),
                 'nullable',
                 'numeric',
                 'min:0',
             ],
             'unselected_penalty' => [
-                Rule::requiredIf(fn () => $isExistingPyqMockImport || $request->input('import_mode') === 'pyq_with_mock'),
+                Rule::requiredIf(fn () => $isExistingFixedOrderMockImport || $request->input('import_mode') === 'pyq_with_mock'),
                 'nullable',
                 'numeric',
                 'min:0',
@@ -1926,8 +2292,9 @@ JSON;
         ]);
 
         return [
-            'create_pyq_mock' => ! $isExistingPyqMockImport && ($data['import_mode'] ?? 'questions_only') === 'pyq_with_mock',
+            'create_pyq_mock' => ! $isExistingFixedOrderMockImport && ($data['import_mode'] ?? 'questions_only') === 'pyq_with_mock',
             'append_to_mock_id' => $taxonomyMock?->id,
+            'target_mock_type' => $taxonomyMock?->mock_type,
             'created_by' => $request->user()?->id,
             'mock_title' => $data['mock_title'] ?? null,
             'duration_minutes' => isset($data['duration_minutes']) ? (int) $data['duration_minutes'] : null,
@@ -1936,6 +2303,7 @@ JSON;
             'negative_mark' => isset($data['negative_mark']) ? (float) $data['negative_mark'] : null,
             'unselected_penalty' => isset($data['unselected_penalty']) ? (float) $data['unselected_penalty'] : null,
             'comment' => $data['comment'] ?? null,
+            'overwrite_existing_questions' => (string) ($taxonomyMock?->mock_type ?? '') === 'expert',
         ];
     }
 
@@ -1978,13 +2346,241 @@ JSON;
         ];
     }
 
+    /**
+     * @return array<string, mixed>
+     */
+    protected function validateExpertMockRequest(Request $request): array
+    {
+        $data = $request->validate([
+            'taxonomy_exam_id' => ['required', 'integer', 'exists:taxonomy_exams,id'],
+            'name' => ['nullable', 'string', 'max:255'],
+            'max_questions' => ['required', 'integer', 'min:1'],
+            'student_view_mode' => ['required', Rule::in(['fixed', 'random'])],
+            'admin_active' => ['nullable', 'boolean'],
+            'allowed_plan_types' => ['nullable', 'array'],
+            'allowed_plan_types.*' => ['string', Rule::in(PlanType::all())],
+            'duration_minutes' => ['required', 'integer', 'min:1'],
+            'mark_per_question' => ['required', 'numeric', 'min:0.01'],
+            'negative_mark_enabled' => ['nullable', 'boolean'],
+            'negative_mark' => [
+                Rule::requiredIf(fn () => $request->boolean('negative_mark_enabled')),
+                'nullable',
+                'numeric',
+                'min:0',
+            ],
+            'unselected_penalty' => ['required', 'numeric', 'min:0'],
+            'comment' => ['nullable', 'string'],
+        ]);
+
+        return [
+            'taxonomy_exam_id' => (int) $data['taxonomy_exam_id'],
+            'name' => $this->normalizeOptionalString($data['name'] ?? null),
+            'max_questions' => (int) $data['max_questions'],
+            'student_view_mode' => (string) $data['student_view_mode'],
+            'admin_active' => $request->boolean('admin_active', true),
+            'allowed_plan_types' => $this->normalizeAllowedPlanTypes((array) ($data['allowed_plan_types'] ?? [])),
+            'duration_minutes' => (int) $data['duration_minutes'],
+            'mark_per_question' => (float) $data['mark_per_question'],
+            'negative_mark_enabled' => $request->boolean('negative_mark_enabled'),
+            'negative_mark' => $request->boolean('negative_mark_enabled')
+                ? (float) ($data['negative_mark'] ?? 0)
+                : 0.0,
+            'unselected_penalty' => (float) $data['unselected_penalty'],
+            'comment' => $this->normalizeOptionalString($data['comment'] ?? null),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function expertMockFormDefaults(?TaxonomyMock $editingMock = null): array
+    {
+        if ($editingMock) {
+            return [
+                'taxonomy_exam_id' => $editingMock->taxonomy_exam_id,
+                'name' => $editingMock->name,
+                'max_questions' => (int) data_get($editingMock->summary_payload, 'max_questions', max(1, (int) $editingMock->total_questions)),
+                'student_view_mode' => (string) data_get($editingMock->summary_payload, 'student_view_mode', 'fixed'),
+                'admin_active' => (bool) data_get($editingMock->summary_payload, 'admin_active', data_get($editingMock->builder_payload, 'admin_active', true)),
+                'allowed_plan_types' => $this->normalizeAllowedPlanTypes((array) data_get($editingMock->summary_payload, 'allowed_plan_types', data_get($editingMock->builder_payload, 'allowed_plan_types', PlanType::all()))),
+                'duration_minutes' => $editingMock->duration_minutes,
+                'mark_per_question' => (float) data_get($editingMock->summary_payload, 'mark_per_question', MockExamRules::MARK_PER_QUESTION),
+                'negative_mark_enabled' => (bool) data_get($editingMock->summary_payload, 'negative_mark_enabled', MockExamRules::NEGATIVE_MARK_ENABLED),
+                'negative_mark' => (float) data_get($editingMock->summary_payload, 'negative_mark', MockExamRules::NEGATIVE_MARK),
+                'unselected_penalty' => (float) data_get($editingMock->summary_payload, 'unselected_penalty', MockExamRules::UNSELECTED_PENALTY),
+                'comment' => $editingMock->comment,
+            ];
+        }
+
+        return [
+            'taxonomy_exam_id' => null,
+            'name' => '',
+            'max_questions' => 100,
+            'student_view_mode' => 'fixed',
+            'admin_active' => true,
+            'allowed_plan_types' => PlanType::all(),
+            'duration_minutes' => MockExamRules::FULL_MOCK_DURATION_MINUTES,
+            'mark_per_question' => MockExamRules::MARK_PER_QUESTION,
+            'negative_mark_enabled' => MockExamRules::NEGATIVE_MARK_ENABLED,
+            'negative_mark' => MockExamRules::NEGATIVE_MARK,
+            'unselected_penalty' => MockExamRules::UNSELECTED_PENALTY,
+            'comment' => '',
+        ];
+    }
+
+    protected function defaultExpertMockTitle(TaxonomyExam $exam): string
+    {
+        $nextNumber = TaxonomyMock::query()
+            ->where('taxonomy_exam_id', $exam->id)
+            ->where('mock_type', 'expert')
+            ->count() + 1;
+
+        return sprintf('%s Expert Mock %02d', $exam->name, $nextNumber);
+    }
+
+    protected function supportsFixedOrderMockImport(TaxonomyMock $taxonomyMock): bool
+    {
+        return in_array((string) $taxonomyMock->mock_type, ['pyq', 'expert'], true);
+    }
+
+    protected function ensureExpertMockQuestionBelongsToMock(TaxonomyMock $taxonomyMock, TaxonomyMockQuestion $taxonomyMockQuestion): void
+    {
+        abort_unless((string) $taxonomyMock->mock_type === 'expert', 404);
+        abort_unless((int) $taxonomyMockQuestion->taxonomy_mock_id === (int) $taxonomyMock->id, 404);
+    }
+
+    protected function syncExpertMockDefinition(TaxonomyMock $taxonomyMock): void
+    {
+        abort_unless((string) $taxonomyMock->mock_type === 'expert', 404);
+
+        DB::transaction(function () use ($taxonomyMock): void {
+            $orderedRows = TaxonomyMockQuestion::query()
+                ->where('taxonomy_mock_id', $taxonomyMock->id)
+                ->orderBy('position')
+                ->orderBy('id')
+                ->get();
+
+            foreach ($orderedRows->values() as $index => $row) {
+                $expectedPosition = $index + 1;
+
+                if ((int) $row->position !== $expectedPosition) {
+                    $row->update(['position' => $expectedPosition]);
+                }
+            }
+
+            $questionIds = TaxonomyMockQuestion::query()
+                ->where('taxonomy_mock_id', $taxonomyMock->id)
+                ->orderBy('position')
+                ->pluck('taxonomy_question_id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+
+            $builderPayload = array_merge((array) ($taxonomyMock->builder_payload ?? []), [
+                'import_mode' => 'expert',
+                'is_expert' => true,
+                'question_ids' => $questionIds,
+                'max_questions' => (int) data_get($taxonomyMock->summary_payload, 'max_questions', data_get($taxonomyMock->builder_payload, 'max_questions', count($questionIds))),
+                'student_view_mode' => (string) data_get($taxonomyMock->summary_payload, 'student_view_mode', data_get($taxonomyMock->builder_payload, 'student_view_mode', 'fixed')),
+                'admin_active' => (bool) data_get($taxonomyMock->summary_payload, 'admin_active', data_get($taxonomyMock->builder_payload, 'admin_active', true)),
+                'allowed_plan_types' => $this->normalizeAllowedPlanTypes((array) data_get($taxonomyMock->summary_payload, 'allowed_plan_types', data_get($taxonomyMock->builder_payload, 'allowed_plan_types', PlanType::all()))),
+            ]);
+            $summaryPayload = array_merge((array) ($taxonomyMock->summary_payload ?? []), [
+                'is_pyq' => false,
+                'is_expert' => true,
+                'question_count' => count($questionIds),
+                'max_questions' => (int) data_get($taxonomyMock->summary_payload, 'max_questions', data_get($taxonomyMock->builder_payload, 'max_questions', count($questionIds))),
+                'student_view_mode' => (string) data_get($taxonomyMock->summary_payload, 'student_view_mode', data_get($taxonomyMock->builder_payload, 'student_view_mode', 'fixed')),
+                'admin_active' => (bool) data_get($taxonomyMock->summary_payload, 'admin_active', data_get($taxonomyMock->builder_payload, 'admin_active', true)),
+                'allowed_plan_types' => $this->normalizeAllowedPlanTypes((array) data_get($taxonomyMock->summary_payload, 'allowed_plan_types', data_get($taxonomyMock->builder_payload, 'allowed_plan_types', PlanType::all()))),
+            ]);
+
+            $taxonomyMock->update([
+                'total_questions' => count($questionIds),
+                'builder_payload' => $builderPayload,
+                'summary_payload' => $summaryPayload,
+                'is_active' => $questionIds !== [] && (bool) data_get($summaryPayload, 'admin_active', true),
+            ]);
+        });
+    }
+
+    /**
+     * @param  array<int, mixed>  $selectedPlans
+     * @return array<int, string>
+     */
+    protected function normalizeAllowedPlanTypes(array $selectedPlans): array
+    {
+        $selectedLookup = collect($selectedPlans)
+            ->map(fn ($planType) => (string) $planType)
+            ->filter(fn (string $planType) => in_array($planType, PlanType::all(), true))
+            ->flip();
+
+        $ordered = collect(PlanType::all())
+            ->filter(fn (string $planType) => $selectedLookup->has($planType))
+            ->values()
+            ->all();
+
+        return $ordered === [] ? PlanType::all() : $ordered;
+    }
+
+    protected function resolveExpertMockReplacementQuestion(TaxonomyMock $taxonomyMock, string $identifier): ?TaxonomyQuestion
+    {
+        $trimmed = trim($identifier);
+
+        if ($trimmed === '') {
+            return null;
+        }
+
+        return TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject')
+            ->where('is_active', true)
+            ->where(function ($query) use ($trimmed) {
+                if (ctype_digit($trimmed)) {
+                    $query->orWhereKey((int) $trimmed);
+                }
+
+                $query->orWhere('question_uid', $trimmed);
+            })
+            ->get()
+            ->first(function (TaxonomyQuestion $question) use ($taxonomyMock) {
+                return (int) ($question->categoryTopic?->masterTopic?->subject?->taxonomy_exam_id ?? 0) === (int) $taxonomyMock->taxonomy_exam_id;
+            });
+    }
+
+    protected function mockDetailRouteName(TaxonomyMock $taxonomyMock): string
+    {
+        return (string) $taxonomyMock->mock_type === 'expert'
+            ? 'admin.taxonomy.expert-mocks.show'
+            : 'admin.taxonomy.mocks.show';
+    }
+
+    /**
+     * @return array<string, mixed>|TaxonomyMock
+     */
+    protected function mockDetailRouteParameters(TaxonomyMock $taxonomyMock): array|TaxonomyMock
+    {
+        return (string) $taxonomyMock->mock_type === 'expert'
+            ? ['taxonomyMock' => $taxonomyMock]
+            : $taxonomyMock;
+    }
+
+    protected function redirectToMockDetail(TaxonomyMock $taxonomyMock): RedirectResponse
+    {
+        return redirect()->route(
+            $this->mockDetailRouteName($taxonomyMock),
+            $this->mockDetailRouteParameters($taxonomyMock)
+        );
+    }
+
     protected function streamQuestionImportTemplateExcel(string $mode, ?TaxonomyMock $taxonomyMock = null): StreamedResponse
     {
         $headers = explode(',', $this->bulkQuestionCsvTemplateHeader());
         $rows = $this->questionImportSampleRows($mode, $taxonomyMock);
-        $filename = $mode === 'pyq'
-            ? 'taxonomy-pyq-import-template'.($taxonomyMock ? '-'.$taxonomyMock->id : '').'.xlsx'
-            : 'taxonomy-bulk-question-template.xlsx';
+        $filename = match (true) {
+            $mode === 'pyq' => 'taxonomy-pyq-import-template'.($taxonomyMock ? '-'.$taxonomyMock->id : '').'.xlsx',
+            $taxonomyMock && (string) $taxonomyMock->mock_type === 'expert' => 'taxonomy-expert-import-template-'.$taxonomyMock->id.'.xlsx',
+            default => 'taxonomy-bulk-question-template.xlsx',
+        };
 
         return $this->streamXlsxDownload($filename, $headers, $rows);
     }

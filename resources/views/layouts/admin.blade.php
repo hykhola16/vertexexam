@@ -40,6 +40,7 @@
                             ['route' => 'admin.taxonomy.questions.index', 'label' => 'Questions', 'active' => 'admin.taxonomy.questions.index|admin.taxonomy.questions.store|admin.taxonomy.questions.update|admin.taxonomy.questions.destroy|admin.questions.*'],
                             ['route' => 'admin.taxonomy.questions.bulk.index', 'label' => 'Bulk Questions', 'active' => 'admin.taxonomy.questions.bulk.*|admin.question-imports.*'],
                             ['route' => 'admin.taxonomy.mocks.index', 'label' => 'Mock Builder', 'active' => 'admin.taxonomy.mocks.index|admin.taxonomy.mocks.edit|admin.taxonomy.mocks.store|admin.taxonomy.mocks.update|admin.mocks.*'],
+                            ['route' => 'admin.taxonomy.expert-mocks.index', 'label' => 'Create Expert Mock', 'active' => 'admin.taxonomy.expert-mocks.*'],
                             ['route' => 'admin.taxonomy.mocks.registry', 'label' => 'Mock List', 'active' => 'admin.taxonomy.mocks.registry|admin.taxonomy.mocks.show'],
                             ['route' => 'admin.footer-section.index', 'label' => 'Footer Section', 'active' => 'admin.footer-section.*'],
                             ['route' => 'admin.students.index', 'label' => 'Students', 'active' => 'admin.students.*'],

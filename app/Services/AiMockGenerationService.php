@@ -109,11 +109,51 @@ class AiMockGenerationService
 
     public function canUserAccessMock(User $user, TaxonomyMock $mock): bool
     {
-        if (! $this->isAiGeneratedMock($mock)) {
-            return true;
+        return (bool) ($this->mockAccess($user, $mock)['allowed'] ?? false);
+    }
+
+    /**
+     * @return array{allowed: bool, message: ?string, reason: ?string}
+     */
+    public function mockAccess(User $user, TaxonomyMock $mock): array
+    {
+        if (! $mock->is_active) {
+            return [
+                'allowed' => false,
+                'message' => 'This mock is currently inactive.',
+                'reason' => 'inactive',
+            ];
         }
 
-        return (int) $this->aiOwnerUserId($mock) === (int) $user->id;
+        if ($this->isAiGeneratedMock($mock) && (int) $this->aiOwnerUserId($mock) !== (int) $user->id) {
+            return [
+                'allowed' => false,
+                'message' => 'This AI mock belongs to another student.',
+                'reason' => 'ownership',
+            ];
+        }
+
+        if ((string) $mock->mock_type === 'expert') {
+            $planType = $this->planService->syncUserPlan($user);
+            $allowedPlanTypes = $this->allowedPlanTypesForMock($mock);
+
+            if (! in_array($planType, $allowedPlanTypes, true)) {
+                return [
+                    'allowed' => false,
+                    'message' => sprintf(
+                        'This expert mock is available only for %s students.',
+                        $this->formatPlanTypeList($allowedPlanTypes)
+                    ),
+                    'reason' => 'plan',
+                ];
+            }
+        }
+
+        return [
+            'allowed' => true,
+            'message' => null,
+            'reason' => null,
+        ];
     }
 
     public function isAiGeneratedMock(TaxonomyMock|array $mock): bool
@@ -219,6 +259,35 @@ class AiMockGenerationService
         $ownerId = Arr::get($summaryPayload, 'ai_owner_user_id', Arr::get($builderPayload, 'ai_owner_user_id'));
 
         return is_numeric($ownerId) ? (int) $ownerId : null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected function allowedPlanTypesForMock(TaxonomyMock $mock): array
+    {
+        $allowedPlanTypes = collect((array) data_get($mock->meta, 'allowed_plan_types', PlanType::all()))
+            ->map(fn ($planType) => (string) $planType)
+            ->filter(fn (string $planType) => in_array($planType, PlanType::all(), true))
+            ->values()
+            ->all();
+
+        return $allowedPlanTypes === [] ? PlanType::all() : $allowedPlanTypes;
+    }
+
+    /**
+     * @param  array<int, string>  $allowedPlanTypes
+     */
+    protected function formatPlanTypeList(array $allowedPlanTypes): string
+    {
+        return collect($allowedPlanTypes)
+            ->map(fn (string $planType) => match ($planType) {
+                PlanType::TRIAL => 'Trial',
+                PlanType::FREE => 'Free',
+                PlanType::PREMIUM => 'Premium',
+                default => ucfirst($planType),
+            })
+            ->implode(', ');
     }
 
     protected function buildMockInput(TaxonomyExam $exam, int $sequence): array
