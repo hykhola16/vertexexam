@@ -249,7 +249,7 @@ class StudentDashboardService
             ],
             'upgrade' => [
                 'manage_url' => route('billing.plans'),
-                'cta_label' => $plan === 'premium' ? 'Manage Plan' : 'Upgrade Account',
+                'cta_label' => $plan === 'premium' ? 'Plan History' : 'Upgrade Plan',
             ],
             'referral' => $referral,
             'platform' => [
@@ -1093,7 +1093,7 @@ class StudentDashboardService
                 'eyebrow' => (string) (($context['free_home_banner']['eyebrow'] ?? '') ?: 'Free Mode'),
                 'title' => (string) (($context['free_home_banner']['title'] ?? '') ?: 'Your 2-day trial has ended'),
                 'subtitle' => (string) (($context['free_home_banner']['subtitle'] ?? '') ?: 'Keep practicing for free while your progress stays safe.'),
-                'cta' => (string) (($context['free_home_banner']['cta'] ?? '') ?: (($context['free_practice_payload'] ?? null) ? 'Start Free Practice' : 'Manage Plan')),
+                'cta' => (string) (($context['free_home_banner']['cta'] ?? '') ?: (($context['free_practice_payload'] ?? null) ? 'Start Free Practice' : 'Upgrade Plan')),
                 'tone' => (string) (($context['free_home_banner']['tone'] ?? '') ?: 'green'),
                 'image_url' => $context['free_home_banner']['image_url'] ?? null,
                 'action_type' => (string) (($context['free_home_banner']['action_type'] ?? '') ?: (($context['free_practice_payload'] ?? null) ? 'practice' : 'profile')),
@@ -1345,8 +1345,8 @@ class StudentDashboardService
 
         return [
             'action_type' => 'profile',
-            'payload' => ['notice' => $upgradeNotice ?: 'Manage your plan to unlock more practice options.'],
-            'cta' => ($context['no_subjects'] ?? false) ? 'Complete Profile' : 'Manage Plan',
+            'payload' => ['notice' => $upgradeNotice ?: 'Upgrade your plan to unlock more practice options.'],
+            'cta' => ($context['no_subjects'] ?? false) ? 'Complete Profile' : 'Upgrade Plan',
         ];
     }
 

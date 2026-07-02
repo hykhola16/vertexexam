@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\MockAttemptController;
 use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
 use App\Http\Controllers\Api\StudentApiController;
+use App\Http\Controllers\Api\StudentPlanHistoryController;
 use App\Http\Controllers\Api\TaxonomyQuestionReportController;
 use App\Http\Controllers\Api\UpgradeAccessController;
 use App\Http\Controllers\ViniChatController;
@@ -48,6 +49,7 @@ Route::middleware(['auth:sanctum', 'single.student.session'])->group(function ()
     Route::post('/generate-login-token', [UpgradeAccessController::class, 'store']);
     Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
     Route::get('/user/profile', [StudentApiController::class, 'profile']);
+    Route::get('/student/plan-history', [StudentPlanHistoryController::class, 'index']);
     Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
     Route::post('/student/profile/verify', [StudentApiController::class, 'verifyProfileUpdate']);
     Route::post('/student/profile/resend', [StudentApiController::class, 'resendProfileUpdateOtp'])->middleware('throttle:6,1');
@@ -74,6 +76,7 @@ Route::middleware(['auth:sanctum', 'single.student.session'])->group(function ()
     Route::get('/practice-sessions/{practiceSession}', [PracticeSessionController::class, 'show']);
     Route::post('/practice-sessions/{practiceSession}/answer', [PracticeSessionController::class, 'answer']);
     Route::post('/practice-sessions/{practiceSession}/complete', [PracticeSessionController::class, 'complete']);
+    Route::post('/practice-sessions/{practiceSession}/report-question', [TaxonomyQuestionReportController::class, 'storeFromPractice'])->middleware('throttle:15,1');
 
     Route::post('/mock-tests/{mockTest}/start', [MockAttemptController::class, 'store']);
     Route::post('/student/ai-mocks/generate', [AiMockController::class, 'store'])->middleware('throttle:6,1');

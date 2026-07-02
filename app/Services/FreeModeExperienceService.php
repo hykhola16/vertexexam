@@ -61,7 +61,7 @@ class FreeModeExperienceService
                     'payload' => $freePracticePayload ?: ['notice' => $upgradeNotice],
                 ],
                 'secondary_cta' => [
-                    'label' => 'Manage Plan',
+                    'label' => 'Upgrade Plan',
                     'action_type' => 'profile',
                     'payload' => ['notice' => $upgradeNotice],
                 ],
@@ -76,7 +76,7 @@ class FreeModeExperienceService
                     'Personalized mentor recommendations',
                 ],
                 'primary_cta' => [
-                    'label' => 'Manage Plan',
+                    'label' => 'Upgrade Plan',
                     'action_type' => 'profile',
                     'payload' => ['notice' => $upgradeNotice],
                 ],
@@ -92,12 +92,12 @@ class FreeModeExperienceService
                 'weekly_remaining' => $weeklyRemaining,
                 'allowed_view' => 'full',
                 'locked_views' => ['subject', 'topic', 'pyq'],
-                'locked_message' => 'Subject, topic, and PYQ tests are locked in free mode. Manage your plan to unlock them.',
+                'locked_message' => 'Subject, topic, and PYQ tests are locked in free mode. Upgrade your plan to unlock them.',
                 'limit_note' => $weeklyRemaining > 0
                     ? sprintf('%d weekly full mock remaining in free mode.', $weeklyRemaining)
-                    : 'Your weekly free full mock has been used. Manage your plan for more tests or wait for the weekly reset.',
+                    : 'Your weekly free full mock has been used. Upgrade your plan for more tests or wait for the weekly reset.',
                 'upgrade_cta' => [
-                    'label' => 'Manage Plan',
+                    'label' => 'Upgrade Plan',
                     'action_type' => 'profile',
                     'payload' => ['notice' => $upgradeNotice],
                 ],

@@ -5,7 +5,6 @@ import {
   Animated,
   AppState,
   BackHandler,
-  Dimensions,
   Easing,
   FlatList,
   Image,
@@ -2506,6 +2505,11 @@ export default function App() {
   const [practiceSessionLoading, setPracticeSessionLoading] = useState(false);
   const [practiceSessionError, setPracticeSessionError] = useState('');
   const [practicePendingPayload, setPracticePendingPayload] = useState(null);
+  const [practiceQuestionReportOpen, setPracticeQuestionReportOpen] = useState(false);
+  const [practiceQuestionReportIssueType, setPracticeQuestionReportIssueType] = useState('wrong_question');
+  const [practiceQuestionReportMoreInfo, setPracticeQuestionReportMoreInfo] = useState('');
+  const [practiceQuestionReportSubmitting, setPracticeQuestionReportSubmitting] = useState(false);
+  const [practiceQuestionReportError, setPracticeQuestionReportError] = useState('');
   const [mockAttempt, setMockAttempt] = useState(null);
   const [mockModalVisible, setMockModalVisible] = useState(false);
   const [mockAttemptLoading, setMockAttemptLoading] = useState(false);
@@ -3767,10 +3771,8 @@ export default function App() {
     };
   }, []);
 
-  async function refreshBootstrap(authToken = token, options = {}) {
-    const { force = false } = options;
-
-    if (!force && bootstrapRequestRef.current) {
+  async function refreshBootstrap(authToken = token) {
+    if (bootstrapRequestRef.current) {
       return bootstrapRequestRef.current;
     }
 
@@ -3778,7 +3780,11 @@ export default function App() {
     setBootstrapError('');
     const request = (async () => {
       try {
-        const data = await fetchJson('/api/student/bootstrap', {}, authToken);
+        const data = await fetchJson(
+          '/api/student/bootstrap',
+          { timeoutMs: 45000 },
+          authToken
+        );
         setBootstrap(data);
         setBootstrapError('');
         if (data?.platform?.branding) {
@@ -3810,6 +3816,11 @@ export default function App() {
     setPracticeSessionLoading(false);
     setPracticeSessionError('');
     setPracticePendingPayload(null);
+    setPracticeQuestionReportOpen(false);
+    setPracticeQuestionReportIssueType('wrong_question');
+    setPracticeQuestionReportMoreInfo('');
+    setPracticeQuestionReportSubmitting(false);
+    setPracticeQuestionReportError('');
     setPracticeSession(null);
   }
 
@@ -4997,18 +5008,21 @@ export default function App() {
     }, authToken);
   }
 
-  const communityWriteLocked = `${bootstrap?.user?.plan_type || ''}`.trim().toLowerCase() !== 'premium';
+  const communityWriteLocked = !(
+    `${bootstrap?.user?.plan_type || ''}`.trim().toLowerCase() === 'premium'
+    || isGooglePlayPremiumActive(bootstrap?.user?.premium_ends_at)
+  );
 
-  async function openCommunityPlanManager(notice = 'Manage your plan status and support details from the app.') {
+  async function openCommunityPlanManager(notice = 'Upgrade your plan and review support details from the app.') {
     openUpgrade(notice);
   }
 
   function requestCommunityWriteAccess() {
-    const notice = 'Manage your Plan to use this feature.';
-    Alert.alert('Manage Plan', notice, [
+    const notice = 'Upgrade your plan to use this feature.';
+    Alert.alert('Upgrade Plan', notice, [
       { text: 'Not now', style: 'cancel' },
       {
-        text: 'Manage Plan',
+        text: 'Upgrade Plan',
         onPress: () => {
           openCommunityPlanManager(notice).catch(() => {});
         },
@@ -5564,6 +5578,22 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitPracticeQuestionReport(payload = {}) {
+    if (!practiceSession?.id) {
+      throw new Error('Question report is not available right now.');
+    }
+
+    const data = await fetchJson(`/api/practice-sessions/${practiceSession.id}/report-question`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    setMessage(data?.message || 'Thanks. Your report has been submitted for review.');
+    refreshBootstrap().catch(() => null);
+
+    return data;
   }
 
   async function startMock(mockId) {
@@ -6702,6 +6732,16 @@ export default function App() {
     practiceSessionVisible,
     practiceSessionLoading,
     practiceSessionError,
+    practiceQuestionReportOpen,
+    setPracticeQuestionReportOpen,
+    practiceQuestionReportIssueType,
+    setPracticeQuestionReportIssueType,
+    practiceQuestionReportMoreInfo,
+    setPracticeQuestionReportMoreInfo,
+    practiceQuestionReportSubmitting,
+    setPracticeQuestionReportSubmitting,
+    practiceQuestionReportError,
+    setPracticeQuestionReportError,
     mockAttempt,
     setMockAttempt,
     mockModalVisible,
@@ -6728,6 +6768,7 @@ export default function App() {
     registerMockViolation,
     answerMock,
     submitCurrentMock,
+    submitPracticeQuestionReport,
     submitMockQuestionReport,
     saveStudentProfile,
     verifyStudentProfileUpdate,
@@ -6903,6 +6944,16 @@ function AppBody({
   practiceSessionVisible,
   practiceSessionLoading,
   practiceSessionError,
+  practiceQuestionReportOpen,
+  setPracticeQuestionReportOpen,
+  practiceQuestionReportIssueType,
+  setPracticeQuestionReportIssueType,
+  practiceQuestionReportMoreInfo,
+  setPracticeQuestionReportMoreInfo,
+  practiceQuestionReportSubmitting,
+  setPracticeQuestionReportSubmitting,
+  practiceQuestionReportError,
+  setPracticeQuestionReportError,
   mockAttempt,
   setMockAttempt,
   mockModalVisible,
@@ -6929,6 +6980,7 @@ function AppBody({
   registerMockViolation,
   answerMock,
   submitCurrentMock,
+  submitPracticeQuestionReport,
   submitMockQuestionReport,
   saveStudentProfile,
   verifyStudentProfileUpdate,
@@ -7072,7 +7124,7 @@ function AppBody({
   const insets = useSafeAreaInsets();
   const supportsAndroidAuthLanding = Platform.OS === 'android';
   const [authFocusedField, setAuthFocusedField] = useState('');
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, fontScale: windowFontScale } = useWindowDimensions();
   const isTinyPhone = screenWidth < 360;
   const isNormalPhone = screenWidth >= 360 && screenWidth < 430;
   const HEADER_H = 46;
@@ -7081,10 +7133,12 @@ function AppBody({
   const STATS_H = 118;
   const MOCK_H = 128;
   const SECTION_HEADER_H = 24;
-  const EXAM_CARD_H = 68;
   const REFER_H = 62;
   const BOTTOM_NAV_H = 66;
+  const BOTTOM_NAV_BUTTON_H = 50;
+  const BOTTOM_NAV_V_PADDING = 8;
   const ASK_VINI_H = 42;
+  const fontScale = Math.max(1, Number(windowFontScale || 1));
   const homeHorizontalPadding = 16;
   const homeCardRadius = 24;
   const homeContentWidth = screenWidth - homeHorizontalPadding * 2;
@@ -7100,8 +7154,13 @@ function AppBody({
     ? Math.min(homeContentWidth, 430 - (homeHorizontalPadding * 2))
     : homeContentWidth;
   const bottomTabHeight = BOTTOM_NAV_H;
-  const viniBottomOffset = 82 + insets.bottom;
-  const homeBottomPadding = 92 + insets.bottom;
+  const bottomTabOffset = 8;
+  const bottomTabDockInset = bottomTabHeight + bottomTabOffset + insets.bottom;
+  const bottomTabContentPadding = bottomTabDockInset + 18;
+  const viniFabLift = 14;
+  const viniBottomOffset = bottomTabDockInset + viniFabLift;
+  const viniBottomReserve = bottomTabDockInset + ASK_VINI_H + 24;
+  const homeBottomPadding = Math.max(bottomTabContentPadding, viniBottomReserve);
   const { palette, theme, themeStyles } = useThemeMode();
   const tokenRef = useRef(token);
   const notificationPollTimerRef = useRef(null);
@@ -7127,6 +7186,9 @@ function AppBody({
   const [homeBannerIndex, setHomeBannerIndex] = useState(0);
   const [homeBannerPaused, setHomeBannerPaused] = useState(false);
   const [showAllExamCategories, setShowAllExamCategories] = useState(false);
+  const [homeStatsContainerWidth, setHomeStatsContainerWidth] = useState(0);
+  const [homeExamRailContainerWidth, setHomeExamRailContainerWidth] = useState(0);
+  const [communityKeyboardVisible, setCommunityKeyboardVisible] = useState(false);
   const scrollRef = useRef(null);
   const homeBannerRef = useRef(null);
   const practiceStripRef = useRef(null);
@@ -7142,6 +7204,10 @@ function AppBody({
   const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
   const [billingSyncing, setBillingSyncing] = useState(false);
   const [billingRestoreLoading, setBillingRestoreLoading] = useState(false);
+  const [planHistoryVisible, setPlanHistoryVisible] = useState(false);
+  const [planHistoryLoading, setPlanHistoryLoading] = useState(false);
+  const [planHistoryError, setPlanHistoryError] = useState('');
+  const [planHistoryItems, setPlanHistoryItems] = useState([]);
 
   useEffect(() => {
     tokenRef.current = token;
@@ -7379,6 +7445,29 @@ function AppBody({
       practiceScrollRef.current?.scrollToEnd({ animated: true });
     }, 700);
   };
+  const submitPracticeQuestionReportSheet = async () => {
+    if (!currentQuestion || practiceQuestionReportSubmitting) {
+      return;
+    }
+
+    setPracticeQuestionReportSubmitting(true);
+    setPracticeQuestionReportError('');
+
+    try {
+      await submitPracticeQuestionReport({
+        session_question_id: currentQuestion.id,
+        issue_type: practiceQuestionReportIssueType,
+        more_info: practiceQuestionReportMoreInfo.trim(),
+      });
+      setPracticeQuestionReportOpen(false);
+      setPracticeQuestionReportIssueType('wrong_question');
+      setPracticeQuestionReportMoreInfo('');
+    } catch (error) {
+      setPracticeQuestionReportError(error?.message || 'Unable to submit the question report right now.');
+    } finally {
+      setPracticeQuestionReportSubmitting(false);
+    }
+  };
   const mockHeroItem = pausedMockHero
     || latestSubmittedMock
     || resolvedFullMocks[0]
@@ -7446,13 +7535,47 @@ function AppBody({
     ? normalizedExamCategories
     : normalizedExamCategories.slice(0, 3);
   const homeExamRailGap = 8;
-  const homeExamRailCardWidth = Math.max(
-    isTinyPhone ? 92 : 104,
-    Math.floor((homeContentWidth - (homeExamRailGap * 2)) / 3),
+  const measuredHomeStatsWidth = homeStatsContainerWidth > 0 ? homeStatsContainerWidth : resolvedHomeContentWidth;
+  const measuredHomeExamRailWidth = homeExamRailContainerWidth > 0 ? homeExamRailContainerWidth : resolvedHomeContentWidth;
+  const homeStatsGap = 8;
+  const homeStatsScalePressure = Math.min(fontScale, 1.6);
+  const homeStatsSafeWidth = Math.max(0, measuredHomeStatsWidth - 2);
+  const homeStatsMinimumCardWidth = Math.max(isTablet ? 136 : 104, Math.round((isTablet ? 136 : 104) * homeStatsScalePressure));
+  const homeStatsColumnCount = Math.max(
+    1,
+    Math.min(
+      3,
+      Math.floor((homeStatsSafeWidth + homeStatsGap) / (homeStatsMinimumCardWidth + homeStatsGap)),
+    ),
   );
-  const homeExamRailCardHeight = Math.max(
-    isTinyPhone ? 118 : 128,
-    Math.min(138, Math.round(homeExamRailCardWidth * 1.08)),
+  const homeStatsCardWidth = Math.max(
+    0,
+    Math.floor((homeStatsSafeWidth - (homeStatsGap * Math.max(0, homeStatsColumnCount - 1))) / Math.max(1, homeStatsColumnCount)),
+  );
+  const homeExamGridMinimumCardWidth = Math.max(isTablet ? 168 : 120, Math.round((isTablet ? 168 : 120) * Math.min(fontScale, 1.2)));
+  const homeExamGridColumnCount = Math.max(
+    1,
+    Math.min(
+      isTablet ? 4 : 3,
+      Math.floor((measuredHomeExamRailWidth + homeExamRailGap) / (homeExamGridMinimumCardWidth + homeExamRailGap)),
+    ),
+  );
+  const homeExamGridCardWidth = Math.max(
+    0,
+    Math.floor((measuredHomeExamRailWidth - (homeExamRailGap * Math.max(0, homeExamGridColumnCount - 1))) / Math.max(1, homeExamGridColumnCount)),
+  );
+  const homeExamRailVisibleColumns = Math.max(1, Math.min(isTablet ? 3 : 2, homeExamGridColumnCount));
+  const homeExamRailCardWidth = Math.max(
+    homeExamGridMinimumCardWidth,
+    Math.floor((measuredHomeExamRailWidth - (homeExamRailGap * Math.max(0, homeExamRailVisibleColumns - 1))) / Math.max(1, homeExamRailVisibleColumns)),
+  );
+  const homeExamRailCardMinHeight = Math.max(
+    theme === 'dark' ? 144 : 138,
+    Math.min(188, Math.round(homeExamRailCardWidth * (fontScale >= 1.3 ? 1.1 : 1.02))),
+  );
+  const homeExamGridCardMinHeight = Math.max(
+    theme === 'dark' ? 140 : 134,
+    Math.min(180, Math.round(homeExamGridCardWidth * (fontScale >= 1.3 ? 1.16 : 1.08))),
   );
   const homeExamLogoWrapSize = Math.max(
     isTinyPhone ? 36 : 40,
@@ -7474,7 +7597,6 @@ function AppBody({
   const accuracyState = getHomeMetricState('accuracy', homeAccuracy);
   const readinessState = getHomeMetricState('readiness', readinessScore);
   const streakState = getHomeMetricState('streak', streakDays);
-  const homeStatsCardWidth = Math.floor((resolvedHomeContentWidth - 16) / 3);
   const homeStatCardPadding = isTinyPhone ? 7 : 8;
   const homeStatLabelFontSize = isTinyPhone ? 11 : 11.5;
   const homeStatStatusFontSize = isTinyPhone ? 9.1 : 9.5;
@@ -7485,6 +7607,9 @@ function AppBody({
   const homeRingSize = isTinyPhone ? 51 : 53;
   const homeRingFontSize = isTinyPhone ? 12.5 : 13;
   const homeBannerBadgeFontSize = 10;
+  const homeExamCategoryGradient = theme === 'dark'
+    ? [palette.panelAlt, palette.panel]
+    : ['#FFFFFF', '#FBFCFF'];
 
   async function submitCommunityReportFromAppBody({ doubtId = null, replyId = null, reason = 'other' } = {}) {
     try {
@@ -7548,6 +7673,10 @@ function AppBody({
       footer: streakState.footer,
     },
   ];
+  const homeStatsRows = [];
+  for (let index = 0; index < homeStatsCards.length; index += homeStatsColumnCount) {
+    homeStatsRows.push(homeStatsCards.slice(index, index + homeStatsColumnCount));
+  }
   const studentFirstName = `${user?.name || 'Student'}`.trim().split(/\s+/)[0] || 'Student';
   const homeBannerCardThemeStyle = {
     backgroundColor: palette.panel,
@@ -7635,10 +7764,10 @@ function AppBody({
       <HeaderThemeToggleButton />
     </View>
   );
-  const homeFabBottomOffset = 76 + insets.bottom;
-  const mentorPageBottomPadding = 110 + insets.bottom;
-  const mentorFabBottomOffset = 81 + insets.bottom;
-  const mockPageBottomPadding = 120 + insets.bottom;
+  const homeFabBottomOffset = viniBottomOffset;
+  const mentorPageBottomPadding = Math.max(110 + insets.bottom, viniBottomReserve);
+  const mentorFabBottomOffset = viniBottomOffset;
+  const mockPageBottomPadding = Math.max(120 + insets.bottom, viniBottomReserve);
   const mockFabBottomOffset = 88 + insets.bottom;
   const handleHomeReferralInvite = async () => {
     if (!referralInvite.referralCode) {
@@ -8010,6 +8139,34 @@ function AppBody({
   const openUpgrade = async (_notice = '') => {
     setBillingModalVisible(true);
   };
+
+  async function loadPlanHistory(authToken = tokenRef.current || token) {
+    setPlanHistoryLoading(true);
+    setPlanHistoryError('');
+
+    try {
+      const response = await fetchJson('/api/student/plan-history?months=12&per_page=50&page=1', {
+        timeoutMs: 30000,
+      }, authToken);
+      setPlanHistoryItems(Array.isArray(response?.data) ? response.data : []);
+      return response;
+    } catch (error) {
+      setPlanHistoryError(error?.message || 'Plan history could not be loaded.');
+      throw error;
+    } finally {
+      setPlanHistoryLoading(false);
+    }
+  }
+
+  async function openPlanHistory() {
+    setPlanHistoryVisible(true);
+
+    try {
+      await loadPlanHistory();
+    } catch {
+      // Error state is shown inside the modal.
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -8675,6 +8832,11 @@ function AppBody({
     }
     setPracticeAiThinking(false);
     setPracticeAiTypedText('');
+    setPracticeQuestionReportOpen(false);
+    setPracticeQuestionReportIssueType('wrong_question');
+    setPracticeQuestionReportMoreInfo('');
+    setPracticeQuestionReportSubmitting(false);
+    setPracticeQuestionReportError('');
   }, [practiceSession?.id, currentQuestion?.id]);
 
   useEffect(() => {
@@ -8726,6 +8888,12 @@ function AppBody({
     homeBannerRef.current?.scrollTo({ x: homeBannerIndex * homeBannerSnapInterval, animated: true });
   }, [homeBannerIndex, homeBannerSnapInterval, screen]);
 
+  useEffect(() => {
+    if (screen !== 'community') {
+      setCommunityKeyboardVisible(false);
+    }
+  }, [screen]);
+
   if (!bootstrap) {
     return (
       <View style={styles.appRoot}>
@@ -8736,7 +8904,7 @@ function AppBody({
         {Platform.OS === 'android' && insets.top > 0 ? (
           <View style={{ height: insets.top, backgroundColor: authStatusBarConfig.backgroundColor }} />
         ) : null}
-        <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safeArea, themeStyles.safeArea]}>
+        <SafeAreaView edges={['left', 'right']} style={[styles.safeArea, themeStyles.safeArea]}>
           {!token ? (
             showAndroidAuthLanding ? (
               <AndroidAuthOnboarding
@@ -9309,25 +9477,19 @@ function AppBody({
       {Platform.OS === 'android' && insets.top > 0 ? (
         <View style={{ height: insets.top, backgroundColor: statusBarConfig.backgroundColor }} />
       ) : null}
-      <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safeArea, themeStyles.safeArea]}>
+      <SafeAreaView edges={['left', 'right']} style={[styles.safeArea, themeStyles.safeArea]}>
 
         {screen === 'home' && (
           <AppPageBannerNative
-            title="Home"
+            title=""
             subtitle=""
             branding={currentBranding}
             tone="home"
-            centeredTitle
-            hideTitle
             leftContent={homeHeaderLeftContent}
             rightContent={homeHeaderRightContent}
             heightOverride={HEADER_H}
-            titleFontSize={20}
-            titleFontWeight="800"
-            sideWidth={148}
             innerPaddingVertical={4}
-            innerPaddingHorizontal={16}
-            centerVerticalInset={4}
+            innerPaddingHorizontal={12}
             marginBottomOverride={0}
           />
         )}
@@ -9391,7 +9553,8 @@ function AppBody({
             onSubmitReply={submitCommunityReply}
             writeLocked={communityWriteLocked}
             onRequestWriteAccess={requestCommunityWriteAccess}
-            bottomDockOffset={BOTTOM_NAV_H + 4 + insets.bottom}
+            onKeyboardVisibilityChange={setCommunityKeyboardVisible}
+            bottomDockOffset={bottomTabDockInset}
           />
         )}
 
@@ -9565,106 +9728,115 @@ function AppBody({
               </View>
             </View>
 
-            <View style={[styles.homePremiumStatsRow, { gap: 8, height: STATS_H, maxHeight: STATS_H, marginTop: -7 }]}>
-              {homeStatsCards.map((card) => (
-                <View
-                  key={card.key}
-                  style={[
-                    styles.homePremiumStatCard,
-                    homeSurfaceCardThemeStyle,
-                    {
-                      width: homeStatsCardWidth,
-                      height: STATS_H,
-                      minHeight: STATS_H,
-                      maxHeight: STATS_H,
-                      padding: homeStatCardPadding,
-                      borderRadius: 18,
-                      position: 'relative',
-                      overflow: 'hidden',
-                    },
-                  ]}
-                >
-                  <View style={styles.homePremiumStatCardContent}>
-                    <View>
-                      <View style={styles.homePremiumStatTopRow}>
-                        <View style={[styles.homePremiumStatIcon, { width: 26, height: 26, borderRadius: 8, backgroundColor: palette.accentSoft }]}>
-                          <Ionicons name={card.icon} size={14} color={palette.accent} />
-                        </View>
-                        <View style={[styles.homePremiumRingWrap, { width: homeRingSize, height: homeRingSize }]}>
-                          <HomePremiumProgressRing
-                            progress={card.progress}
-                            tone={card.tone}
-                            valueText={card.key === 'streak' ? `${streakDays}` : card.value}
-                            valueSubtext={card.key === 'streak' ? formatStreakLabel(streakDays) : ''}
-                            size={homeRingSize}
-                            valueFontSize={card.key === 'streak' ? Math.max(homeRingFontSize - 1, 10) : homeRingFontSize}
-                            valueSecondaryFontSize={card.key === 'streak' ? Math.max(homeRingFontSize - 2, 9) : null}
-                            strokeWidth={4}
-                          />
-                        </View>
-                      </View>
-                      <View style={styles.homePremiumStatLabelWrap}>
-                        <Text
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.8}
-                          style={[styles.homePremiumStatLabel, homeMutedTextColor, { fontSize: homeStatLabelFontSize, marginTop: 0, paddingRight: 0, width: '100%', textAlign: 'left', lineHeight: 14 }]}
-                        >
-                          {card.metricLabel}
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={styles.homePremiumStatMetaBlock}>
+            <View
+              onLayout={(event) => {
+                const nextWidth = Math.max(0, Math.floor(Number(event?.nativeEvent?.layout?.width || 0)));
+                setHomeStatsContainerWidth((current) => current === nextWidth ? current : nextWidth);
+              }}
+              style={[
+                { gap: homeStatsGap, marginTop: -7 },
+              ]}
+            >
+              {homeStatsRows.map((row, rowIndex) => (
+                <View key={`home-stats-row-${rowIndex}`} style={[styles.homePremiumStatsRow, { gap: homeStatsGap }]}>
+                  {row.map((card) => {
+                    const isSingleCardRow = row.length === 1;
+
+                    return (
                       <View
+                        key={card.key}
                         style={[
-                          styles.homePremiumStatusPill,
+                          styles.homePremiumStatCard,
+                          homeSurfaceCardThemeStyle,
                           {
-                            height: homeStatStatusHeight,
-                            paddingHorizontal: homeStatStatusPaddingHorizontal,
-                            paddingVertical: 0,
-                            marginTop: 0,
-                            alignSelf: 'flex-start',
-                            maxWidth: '100%',
+                            minHeight: STATS_H,
+                            width: isSingleCardRow ? homeStatsSafeWidth : homeStatsCardWidth,
+                            padding: homeStatCardPadding,
+                            borderRadius: 18,
+                            position: 'relative',
                           },
-                          card.tone === 'danger'
-                            ? styles.homePremiumStatusDanger
-                            : card.tone === 'success'
-                              ? styles.homePremiumStatusSuccess
-                              : styles.homePremiumStatusWarning,
                         ]}
                       >
-                        <Text
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.78}
-                          style={[
-                            styles.homePremiumStatusText,
-                            { fontSize: homeStatStatusFontSize },
-                            card.tone === 'danger'
-                              ? styles.homePremiumStatusDangerText
-                              : card.tone === 'success'
-                                ? styles.homePremiumStatusSuccessText
-                                : styles.homePremiumStatusWarningText,
-                          ]}
-                        >
-                          {card.statusLabel}
-                        </Text>
+                        <View style={styles.homePremiumStatCardContent}>
+                          <View>
+                            <View style={styles.homePremiumStatTopRow}>
+                              <View style={[styles.homePremiumStatIcon, { width: 26, height: 26, borderRadius: 8, backgroundColor: palette.accentSoft }]}>
+                                <Ionicons name={card.icon} size={14} color={palette.accent} />
+                              </View>
+                              <View style={[styles.homePremiumRingWrap, { width: homeRingSize, height: homeRingSize }]}>
+                                <HomePremiumProgressRing
+                                  progress={card.progress}
+                                  tone={card.tone}
+                                  valueText={card.key === 'streak' ? `${streakDays}` : card.value}
+                                  valueSubtext={card.key === 'streak' ? formatStreakLabel(streakDays) : ''}
+                                  size={homeRingSize}
+                                  valueFontSize={card.key === 'streak' ? Math.max(homeRingFontSize - 1, 10) : homeRingFontSize}
+                                  valueSecondaryFontSize={card.key === 'streak' ? Math.max(homeRingFontSize - 2, 9) : null}
+                                  strokeWidth={4}
+                                />
+                              </View>
+                            </View>
+                            <View style={styles.homePremiumStatLabelWrap}>
+                              <Text
+                                numberOfLines={2}
+                                style={[styles.homePremiumStatLabel, homeMutedTextColor, { fontSize: homeStatLabelFontSize, marginTop: 0, paddingRight: 0, width: '100%', textAlign: 'left', lineHeight: 14 }]}
+                              >
+                                {card.metricLabel}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={styles.homePremiumStatMetaBlock}>
+                            <View
+                              style={[
+                                styles.homePremiumStatusPill,
+                                {
+                                  minHeight: homeStatStatusHeight,
+                                  paddingHorizontal: homeStatStatusPaddingHorizontal,
+                                  paddingVertical: 3,
+                                  marginTop: 0,
+                                  alignSelf: 'flex-start',
+                                  maxWidth: '100%',
+                                },
+                                card.tone === 'danger'
+                                  ? styles.homePremiumStatusDanger
+                                  : card.tone === 'success'
+                                    ? styles.homePremiumStatusSuccess
+                                    : styles.homePremiumStatusWarning,
+                              ]}
+                            >
+                              <Text
+                                numberOfLines={1}
+                                adjustsFontSizeToFit
+                                minimumFontScale={0.78}
+                                style={[
+                                  styles.homePremiumStatusText,
+                                  { fontSize: homeStatStatusFontSize },
+                                  card.tone === 'danger'
+                                    ? styles.homePremiumStatusDangerText
+                                    : card.tone === 'success'
+                                      ? styles.homePremiumStatusSuccessText
+                                      : styles.homePremiumStatusWarningText,
+                                ]}
+                              >
+                                {card.statusLabel}
+                              </Text>
+                            </View>
+                            <Text
+                              numberOfLines={2}
+                              style={[styles.homePremiumStatFooter, homeMutedTextColor, { fontSize: homeStatFooterFontSize, lineHeight: homeStatFooterLineHeight, marginTop: 3, textAlign: 'left', width: '100%' }]}
+                            >
+                              {card.footer}
+                            </Text>
+                          </View>
+                        </View>
                       </View>
-                        <Text
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.88}
-                          style={[styles.homePremiumStatFooter, homeMutedTextColor, { fontSize: homeStatFooterFontSize, lineHeight: homeStatFooterLineHeight, marginTop: 3, textAlign: 'left', width: '100%' }]}
-                        >
-                          {card.footer}
-                        </Text>
-                    </View>
-                  </View>
+                    );
+                  })}
                 </View>
               ))}
             </View>
 
-            <View style={[styles.homePremiumMockCard, homeSurfaceCardThemeStyle, { height: MOCK_H, maxHeight: MOCK_H, padding: 12, borderRadius: 20, marginTop: 0, justifyContent: 'space-between' }]}>
+            <View style={[styles.homePremiumMockCard, homeSurfaceCardThemeStyle, { minHeight: MOCK_H, padding: 12, borderRadius: 20, marginTop: 0, justifyContent: 'space-between' }]}>
               <View style={[styles.homePremiumMockTop, { gap: 10 }]}>
                 <View style={[styles.homePremiumMockIcon, { width: 44, height: 44, borderRadius: 14 }]}>
                   <Ionicons name="clipboard-outline" size={22} color="#FFFFFF" />
@@ -9704,7 +9876,7 @@ function AppBody({
               </Pressable>
             </View>
 
-            <View style={[styles.homePremiumSectionHeader, { marginTop: 0, marginBottom: 0, height: SECTION_HEADER_H }]}>
+            <View style={[styles.homePremiumSectionHeader, { marginTop: 0, marginBottom: 0, minHeight: SECTION_HEADER_H }]}>
               <Text style={[styles.homePremiumSectionTitle, homeStrongTextColor, { fontSize: 18, lineHeight: 22 }]}>Exam Categories</Text>
               {hasExtraExamCategories ? (
                 <Pressable onPress={() => setShowAllExamCategories((current) => !current)}>
@@ -9713,7 +9885,13 @@ function AppBody({
               ) : <View />}
             </View>
 
-            <View style={{ marginTop: 2, minHeight: homeExamRailCardHeight + 10, paddingBottom: 10 }}>
+            <View
+              onLayout={(event) => {
+                const nextWidth = Math.max(0, Math.round(Number(event?.nativeEvent?.layout?.width || 0)));
+                setHomeExamRailContainerWidth((current) => current === nextWidth ? current : nextWidth);
+              }}
+              style={{ marginTop: 2, minHeight: (showAllExamCategories ? homeExamGridCardMinHeight : homeExamRailCardMinHeight) + 10, paddingBottom: 10 }}
+            >
               {showAllExamCategories ? (
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: homeExamRailGap, paddingBottom: 4 }}>
                   {visibleExamCategories.map((category) => {
@@ -9729,16 +9907,15 @@ function AppBody({
                           styles.homePremiumExamRailCard,
                           homeSurfaceCardThemeStyle,
                           {
-                            width: homeExamRailCardWidth,
-                            minHeight: homeExamRailCardHeight,
-                            height: homeExamRailCardHeight,
+                            width: homeExamGridCardWidth,
+                            minHeight: homeExamGridCardMinHeight,
                             borderRadius: 22,
                             opacity: isComing ? 0.96 : 1,
                           },
                         ]}
                       >
                         <LinearGradient
-                          colors={['#FFFFFF', '#FBFCFF']}
+                          colors={homeExamCategoryGradient}
                           start={{ x: 0, y: 0 }}
                           end={{ x: 1, y: 1 }}
                           style={styles.homePremiumExamRailCardSurface}
@@ -9749,9 +9926,9 @@ function AppBody({
                                 styles.homePremiumCurrentBadge,
                                 {
                                   marginTop: 0,
-                                  minHeight: 18,
+                                  minHeight: 22,
                                   paddingHorizontal: 8,
-                                  paddingVertical: 0,
+                                  paddingVertical: 3,
                                   justifyContent: 'center',
                                   backgroundColor: isComing ? palette.panelSoft : `${accent}14`,
                                 },
@@ -9762,7 +9939,7 @@ function AppBody({
                                   styles.homePremiumCurrentBadgeText,
                                   {
                                     color: isComing ? palette.textSoft : accent,
-                                    fontSize: 7.4,
+                                    fontSize: 10,
                                   },
                                 ]}
                               >
@@ -9825,23 +10002,23 @@ function AppBody({
                               )}
                             </View>
 
-                            <Text numberOfLines={2} style={[styles.homePremiumExamRailTitle, homeStrongTextColor, { fontSize: isTinyPhone ? 10 : 10.8, lineHeight: isTinyPhone ? 12 : 13.2 }]}>
+                            <Text numberOfLines={2} style={[styles.homePremiumExamRailTitle, homeStrongTextColor, { fontSize: isTinyPhone ? 11.5 : 12.5, lineHeight: isTinyPhone ? 14 : 16 }]}>
                               {category.title}
                             </Text>
                             {category.subtitle ? (
-                              <Text numberOfLines={2} style={[homeMutedTextColor, { fontWeight: '600', textAlign: 'center' }, { fontSize: isTinyPhone ? 6.7 : 7.1, lineHeight: isTinyPhone ? 8.4 : 8.9 }]}>
+                              <Text numberOfLines={2} style={[homeMutedTextColor, { fontWeight: '600', textAlign: 'center' }, { fontSize: isTinyPhone ? 10 : 10.6, lineHeight: isTinyPhone ? 12.5 : 13.5 }]}>
                                 {category.subtitle}
                               </Text>
                             ) : null}
                             {category.description ? (
-                              <Text numberOfLines={2} style={[styles.homePremiumExamRailSubtitle, homeMutedTextColor, { fontSize: isTinyPhone ? 6.8 : 7.4, lineHeight: isTinyPhone ? 8.8 : 9.4, marginTop: 2 }]}>
+                              <Text numberOfLines={2} style={[styles.homePremiumExamRailSubtitle, homeMutedTextColor, { fontSize: isTinyPhone ? 10 : 10.4, lineHeight: isTinyPhone ? 12.5 : 13.5, marginTop: 4 }]}>
                                 {category.description}
                               </Text>
                             ) : null}
                           </View>
 
                           <View style={styles.homePremiumExamRailFooter}>
-                            <View style={[styles.homePremiumExamRailArrow, { backgroundColor: isComing ? '#F8FAFC' : `${accent}10` }]}>
+                            <View style={[styles.homePremiumExamRailArrow, { backgroundColor: isComing ? palette.panelSoft : (theme === 'dark' ? `${accent}22` : `${accent}10`) }]}>
                               <Ionicons name="chevron-forward" size={12} color={isComing ? palette.textSoft : accent} />
                             </View>
                           </View>
@@ -9855,7 +10032,7 @@ function AppBody({
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ paddingRight: 2, gap: homeExamRailGap, paddingBottom: 4 }}
-                style={{ height: homeExamRailCardHeight + 4 }}
+                style={{ flexGrow: 0 }}
               >
                 {visibleExamCategories.map((category) => {
                   const isComing = category.tone === 'coming';
@@ -9871,15 +10048,14 @@ function AppBody({
                         homeSurfaceCardThemeStyle,
                         {
                           width: homeExamRailCardWidth,
-                          minHeight: homeExamRailCardHeight,
-                          height: homeExamRailCardHeight,
+                          minHeight: homeExamRailCardMinHeight,
                           borderRadius: 22,
                           opacity: isComing ? 0.96 : 1,
                         },
                       ]}
                     >
                       <LinearGradient
-                        colors={['#FFFFFF', '#FBFCFF']}
+                        colors={homeExamCategoryGradient}
                         start={{ x: 0, y: 0 }}
                         end={{ x: 1, y: 1 }}
                         style={styles.homePremiumExamRailCardSurface}
@@ -9890,9 +10066,9 @@ function AppBody({
                               styles.homePremiumCurrentBadge,
                               {
                                 marginTop: 0,
-                                minHeight: 18,
+                                minHeight: 22,
                                 paddingHorizontal: 8,
-                                paddingVertical: 0,
+                                paddingVertical: 3,
                                 justifyContent: 'center',
                                 backgroundColor: isComing ? palette.panelSoft : `${accent}14`,
                               },
@@ -9903,7 +10079,7 @@ function AppBody({
                                 styles.homePremiumCurrentBadgeText,
                                 {
                                   color: isComing ? palette.textSoft : accent,
-                                  fontSize: 7.4,
+                                  fontSize: 10,
                                 },
                               ]}
                             >
@@ -9966,23 +10142,23 @@ function AppBody({
                             )}
                           </View>
 
-                          <Text numberOfLines={2} style={[styles.homePremiumExamRailTitle, homeStrongTextColor, { fontSize: isTinyPhone ? 10 : 10.8, lineHeight: isTinyPhone ? 12 : 13.2 }]}>
+                          <Text numberOfLines={2} style={[styles.homePremiumExamRailTitle, homeStrongTextColor, { fontSize: isTinyPhone ? 11.5 : 12.5, lineHeight: isTinyPhone ? 14 : 16 }]}>
                             {category.title}
                           </Text>
                           {category.subtitle ? (
-                            <Text numberOfLines={2} style={[homeMutedTextColor, { fontWeight: '600', textAlign: 'center' }, { fontSize: isTinyPhone ? 6.7 : 7.1, lineHeight: isTinyPhone ? 8.4 : 8.9 }]}>
+                            <Text numberOfLines={2} style={[homeMutedTextColor, { fontWeight: '600', textAlign: 'center' }, { fontSize: isTinyPhone ? 10 : 10.6, lineHeight: isTinyPhone ? 12.5 : 13.5 }]}>
                               {category.subtitle}
                             </Text>
                           ) : null}
                           {category.description ? (
-                            <Text numberOfLines={2} style={[styles.homePremiumExamRailSubtitle, homeMutedTextColor, { fontSize: isTinyPhone ? 6.8 : 7.4, lineHeight: isTinyPhone ? 8.8 : 9.4, marginTop: 2 }]}>
+                            <Text numberOfLines={2} style={[styles.homePremiumExamRailSubtitle, homeMutedTextColor, { fontSize: isTinyPhone ? 10 : 10.4, lineHeight: isTinyPhone ? 12.5 : 13.5, marginTop: 4 }]}>
                               {category.description}
                             </Text>
                           ) : null}
                         </View>
 
                         <View style={styles.homePremiumExamRailFooter}>
-                          <View style={[styles.homePremiumExamRailArrow, { backgroundColor: isComing ? '#F8FAFC' : `${accent}10` }]}>
+                          <View style={[styles.homePremiumExamRailArrow, { backgroundColor: isComing ? palette.panelSoft : (theme === 'dark' ? `${accent}22` : `${accent}10`) }]}>
                             <Ionicons name="chevron-forward" size={12} color={isComing ? palette.textSoft : accent} />
                           </View>
                         </View>
@@ -9995,7 +10171,7 @@ function AppBody({
             </View>
 
             <Pressable
-              style={({ pressed }) => [styles.homePremiumReferBanner, homeSurfaceCardThemeStyle, { height: REFER_H, maxHeight: REFER_H, padding: 10, borderRadius: 18, marginTop: 0, marginBottom: 22 }, getCardPressState(pressed)]}
+              style={({ pressed }) => [styles.homePremiumReferBanner, homeSurfaceCardThemeStyle, { minHeight: REFER_H, padding: 10, borderRadius: 18, marginTop: 0, marginBottom: 22 }, getCardPressState(pressed)]}
               onPress={handleHomeReferralInvite}
             >
               <Text style={[styles.homePremiumReferEmoji, { fontSize: 30 }]}>🎁</Text>
@@ -10023,16 +10199,15 @@ function AppBody({
               />
             ) : freeModeEnabled ? (
               <View style={{ position: 'relative' }}>
-                <AppPageBannerNative
+                <MainTabHeaderNative
                   title="Mentor"
-                  subtitle="Premium AI guidance is locked in Free Mode"
-                  branding={currentBranding}
                   tone="mentor"
-                  rightContent={<HeaderThemeToggleButton />}
-                  bleed
+                  branding={currentBranding}
                   bleedInset={pageHorizontalPadding}
-                  subtitleLines={1}
-                  icon="lock-closed-outline"
+                  leftContent={mentorHeaderLeftContent}
+                  centerContent={mentorHeaderCenterContent}
+                  rightContent={mentorHeaderRightContent}
+                  icon="hardware-chip-outline"
                 />
                 <View style={{
                   borderRadius: 24,
@@ -10054,7 +10229,7 @@ function AppBody({
                       {freeMentor.title || 'AI Mentor is available in Premium'}
                     </Text>
                     <Text style={{ marginTop: 10, fontSize: 14, lineHeight: 22, textAlign: 'center', color: palette.textSoft }}>
-                      {freeMentor.subtitle || 'Manage your plan to access weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.'}
+                      {freeMentor.subtitle || 'Upgrade your plan to access weak-topic guidance, smart practice sets, coverage-gap recovery, and personalized AI recommendations.'}
                     </Text>
                   </View>
                   <View style={{ marginTop: 18, gap: 10 }}>
@@ -10069,7 +10244,7 @@ function AppBody({
                   </View>
                   <View style={{ marginTop: 18, gap: 10 }}>
                     <Pressable style={({ pressed }) => [styles.primaryButton, getButtonPressState(pressed)]} onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}>
-                      <Text style={styles.primaryButtonText}>{freeMentor.primary_cta?.label || 'Manage Plan'}</Text>
+                      <Text style={styles.primaryButtonText}>Upgrade Plan</Text>
                     </Pressable>
                     <Pressable
                       style={({ pressed }) => [
@@ -10162,24 +10337,14 @@ function AppBody({
 
         {screen === 'mock' && (
           <>
-            <AppPageBannerNative
+            <MainTabHeaderNative
               title="Mock Test"
-              subtitle=""
-              branding={currentBranding}
               tone="mock"
-              centeredTitle
+              branding={currentBranding}
+              bleedInset={pageHorizontalPadding}
               leftContent={mockHeaderLeftContent}
               rightContent={mockHeaderRightContent}
-              heightOverride={46}
-              titleFontSize={20}
-              titleFontWeight="800"
-              sideWidth={148}
-              innerPaddingVertical={4}
-              innerPaddingHorizontal={16}
-              centerVerticalInset={4}
-              marginBottomOverride={0}
-              bleed
-              bleedInset={pageHorizontalPadding}
+              icon="clipboard-outline"
             />
 
             {!isMockSubscreen && (
@@ -10239,11 +10404,11 @@ function AppBody({
                   This test lane is locked in Free Mode
                 </Text>
                 <Text style={{ marginTop: 8, color: palette.textSoft, fontSize: 14, lineHeight: 22, textAlign: 'center' }}>
-                  {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Manage your plan to access them.'}
+                  {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Upgrade your plan to access them.'}
                 </Text>
                 <View style={{ width: '100%', marginTop: 18, gap: 10 }}>
                   <Pressable style={({ pressed }) => [styles.primaryButton, getButtonPressState(pressed)]} onPress={() => openUpgrade(freeModeExperience?.upgrade_notice)}>
-                    <Text style={styles.primaryButtonText}>{freeMockExperience.upgrade_cta?.label || 'Manage Plan'}</Text>
+                    <Text style={styles.primaryButtonText}>{freeMockExperience.upgrade_cta?.label || 'Upgrade Plan'}</Text>
                   </Pressable>
                   <Pressable style={({ pressed }) => [styles.secondaryButton, themeStyles.secondaryButton, getButtonPressState(pressed)]} onPress={() => setMockView('full')}>
                     <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>Open Full Mock</Text>
@@ -10354,6 +10519,7 @@ function AppBody({
             onWithdrawDeleteAccount={withdrawStudentAccountDeletion}
             onLogout={logoutStudent}
             onOpenUpgrade={openUpgrade}
+            onOpenPlanHistory={openPlanHistory}
             onToast={setToastMessage}
             onShowPermissionPrompt={openPermissionPrompt}
             onOpenAppPermissions={openAppPermissionsManager}
@@ -10369,6 +10535,7 @@ function AppBody({
       </ScrollView>
       )}
 
+      {!(screen === 'community' && communityThread && communityKeyboardVisible) ? (
       <View
         style={[
           styles.tabBar,
@@ -10376,11 +10543,11 @@ function AppBody({
           {
             left: 14,
             right: 14,
-            bottom: 8 + insets.bottom,
+            bottom: bottomTabOffset + insets.bottom,
             height: BOTTOM_NAV_H,
             minHeight: BOTTOM_NAV_H,
             borderRadius: 24,
-            paddingVertical: 10,
+            paddingVertical: BOTTOM_NAV_V_PADDING,
             paddingHorizontal: 6,
             zIndex: 40,
           },
@@ -10394,7 +10561,7 @@ function AppBody({
               style={[
                 styles.tabButton,
                 active && styles.tabButtonActive,
-                { minHeight: 50, height: 50, paddingVertical: 4, borderRadius: 18, width: active ? 52 : undefined },
+                { minHeight: BOTTOM_NAV_BUTTON_H, height: BOTTOM_NAV_BUTTON_H, paddingVertical: 4, borderRadius: 18, width: active ? 52 : undefined },
               ]}
               onPress={() => {
                 setScreen(key);
@@ -10422,6 +10589,7 @@ function AppBody({
           );
         })}
       </View>
+      ) : null}
 
       {isViniEnabled && !practiceSession && screen !== 'community' && (
         <Animated.View
@@ -10484,9 +10652,31 @@ function AppBody({
                 <>
                   <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
                     <Text style={[styles.title, themeStyles.title, { flex: 1, marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
-                    <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5, textAlign: 'right' }]}>
-                      Question {(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) + 1} of {(practiceSession?.session_questions || []).length}
-                    </Text>
+                    <View style={{ alignItems: 'flex-end', gap: 8 }}>
+                      <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5, textAlign: 'right' }]}>
+                        Question {(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) + 1} of {(practiceSession?.session_questions || []).length}
+                      </Text>
+                      <Pressable
+                        style={({ pressed }) => [{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 19,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: 'rgba(248, 113, 113, 0.14)',
+                          borderWidth: 1,
+                          borderColor: 'rgba(248, 113, 113, 0.3)',
+                        }, getButtonPressState(pressed)]}
+                        onPress={() => {
+                          setPracticeQuestionReportIssueType('wrong_question');
+                          setPracticeQuestionReportMoreInfo('');
+                          setPracticeQuestionReportError('');
+                          setPracticeQuestionReportOpen(true);
+                        }}
+                      >
+                        <Ionicons name="warning-outline" size={18} color="#F87171" />
+                      </Pressable>
+                    </View>
                   </View>
                   <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5 }]}>
                     {currentQuestion.question.subject?.name} • {currentQuestion.question.topic?.name}
@@ -10741,6 +10931,143 @@ function AppBody({
                     })}
                   </ScrollView>
                 </View>
+                {practiceQuestionReportOpen ? (
+                  <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingHorizontal: 20, paddingVertical: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15, 23, 42, 0.72)' }}>
+                    <View style={{ width: '100%', maxWidth: 420, borderRadius: 24, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 16, backgroundColor: palette.panel, borderWidth: 1, borderColor: 'rgba(248, 113, 113, 0.24)' }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: '#F87171', fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 }}>Report Question</Text>
+                          <Text style={{ marginTop: 8, color: palette.textStrong, fontSize: 20, fontWeight: '800' }}>Tell admin what is wrong</Text>
+                        </View>
+                        <Pressable
+                          style={({ pressed }) => [{
+                            width: 38,
+                            height: 38,
+                            borderRadius: 19,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: palette.panelAlt,
+                            borderWidth: 1,
+                            borderColor: palette.borderStrong,
+                          }, getButtonPressState(pressed)]}
+                          onPress={() => {
+                            setPracticeQuestionReportOpen(false);
+                            setPracticeQuestionReportError('');
+                          }}
+                        >
+                          <Ionicons name="close" size={18} color={palette.textSoft} />
+                        </Pressable>
+                      </View>
+
+                      <View style={{ marginTop: 18, gap: 10 }}>
+                        {MOCK_QUESTION_REPORT_OPTIONS.map((option) => {
+                          const active = practiceQuestionReportIssueType === option.value;
+
+                          return (
+                            <Pressable
+                              key={`practice-report-${option.value}`}
+                              style={({ pressed }) => [{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 12,
+                                borderRadius: 18,
+                                paddingHorizontal: 14,
+                                paddingVertical: 13,
+                                backgroundColor: active ? 'rgba(248, 113, 113, 0.08)' : palette.panelAlt,
+                                borderWidth: 1,
+                                borderColor: active ? 'rgba(248, 113, 113, 0.32)' : palette.border,
+                              }, getButtonPressState(pressed)]}
+                              onPress={() => setPracticeQuestionReportIssueType(option.value)}
+                            >
+                              <View style={{
+                                width: 20,
+                                height: 20,
+                                borderRadius: 10,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                borderWidth: 1,
+                                borderColor: active ? '#F87171' : palette.borderStrong,
+                                backgroundColor: active ? '#F87171' : 'transparent',
+                              }}>
+                                {active ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFFFFF' }} /> : null}
+                              </View>
+                              <Text style={{ flex: 1, color: palette.textStrong, fontSize: 13.5, fontWeight: '700' }}>{option.label}</Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+
+                      <View style={{ marginTop: 18 }}>
+                        <Text style={{ color: palette.textSoft, fontSize: 12.5, fontWeight: '600' }}>More Info (Optional)</Text>
+                        <TextInput
+                          value={practiceQuestionReportMoreInfo}
+                          onChangeText={setPracticeQuestionReportMoreInfo}
+                          placeholder="Add any extra detail for the admin team"
+                          placeholderTextColor={palette.textMuted}
+                          multiline
+                          maxLength={1000}
+                          textAlignVertical="top"
+                          style={{
+                            minHeight: 108,
+                            marginTop: 10,
+                            borderRadius: 18,
+                            paddingHorizontal: 14,
+                            paddingVertical: 12,
+                            backgroundColor: palette.panelAlt,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            color: palette.textStrong,
+                            fontSize: 13,
+                          }}
+                        />
+                      </View>
+
+                      {practiceQuestionReportError ? (
+                        <View style={{ marginTop: 14, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: 'rgba(239, 68, 68, 0.1)', borderWidth: 1, borderColor: 'rgba(239, 68, 68, 0.22)' }}>
+                          <Text style={{ color: '#FCA5A5', fontSize: 12.5, lineHeight: 18 }}>{practiceQuestionReportError}</Text>
+                        </View>
+                      ) : null}
+
+                      <View style={{ marginTop: 18, flexDirection: 'row', gap: 10 }}>
+                        <Pressable
+                          style={({ pressed }) => [{
+                            flex: 1,
+                            height: 46,
+                            borderRadius: 14,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: palette.panelAlt,
+                            borderWidth: 1,
+                            borderColor: palette.borderStrong,
+                          }, getButtonPressState(pressed)]}
+                          onPress={() => {
+                            setPracticeQuestionReportOpen(false);
+                            setPracticeQuestionReportError('');
+                          }}
+                        >
+                          <Text style={{ color: palette.textStrong, fontSize: 13, fontWeight: '700' }}>Cancel</Text>
+                        </Pressable>
+                        <Pressable
+                          style={({ pressed }) => [{
+                            flex: 1,
+                            height: 46,
+                            borderRadius: 14,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: palette.accent,
+                            opacity: practiceQuestionReportSubmitting ? 0.7 : 1,
+                          }, getButtonPressState(pressed)]}
+                          disabled={practiceQuestionReportSubmitting}
+                          onPress={submitPracticeQuestionReportSheet}
+                        >
+                          <Text style={{ color: palette.inverse, fontSize: 13, fontWeight: '800' }}>
+                            {practiceQuestionReportSubmitting ? 'Submitting...' : 'Submit'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+                ) : null}
               </>
             ) : null}
           </View>
@@ -10807,7 +11134,6 @@ function AppBody({
         halfYearlyProduct={halfYearlyPlayProduct}
         yearlyProduct={yearlyPlayProduct}
         premiumEndsAt={bootstrap?.user?.premium_ends_at}
-        coinsBalance={coinsBalance}
         busy={busy || billingSyncing}
         restoreLoading={billingRestoreLoading}
         processingProductId={billingProcessingProductId}
@@ -10815,6 +11141,15 @@ function AppBody({
         onClose={() => setBillingModalVisible(false)}
         onBuy={requestGooglePlayProductPurchase}
         onRestore={restoreGooglePlayPurchases}
+      />
+
+      <PlanHistoryModalNative
+        visible={planHistoryVisible}
+        items={planHistoryItems}
+        loading={planHistoryLoading}
+        errorMessage={planHistoryError}
+        onClose={() => setPlanHistoryVisible(false)}
+        onRetry={() => loadPlanHistory().catch(() => {})}
       />
 
       {!!(toastMessage || message) && (
@@ -10873,7 +11208,6 @@ function GooglePlayBillingModal({
   halfYearlyProduct,
   yearlyProduct,
   premiumEndsAt,
-  coinsBalance,
   busy,
   restoreLoading,
   processingProductId,
@@ -10883,9 +11217,14 @@ function GooglePlayBillingModal({
   onRestore,
 }) {
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const {
+    width,
+    height,
+    fontScale: windowFontScale,
+  } = useWindowDimensions();
   const sheetMaxHeight = Math.max(420, Math.min(height * 0.86, 760));
-  const compactLayout = width < 382;
+  const fontScale = Math.max(1, Number(windowFontScale || 1));
+  const compactLayout = width < 390 || fontScale >= 1.15;
   const halfYearlyPricing = Array.isArray(pricingPlans)
     ? pricingPlans.find((item) => `${item?.slug || ''}` === 'premium-half-yearly-pack') || null
     : null;
@@ -10936,11 +11275,7 @@ function GooglePlayBillingModal({
       footnote: 'Longest premium validity with monthly AI coin refill.',
     },
   ];
-  const premiumExpiryLabel = formatProfileDateLabel(premiumEndsAt);
   const premiumActive = isGooglePlayPremiumActive(premiumEndsAt);
-  const premiumSubtext = premiumActive && premiumExpiryLabel !== '--'
-    ? `Valid till ${premiumExpiryLabel}`
-    : 'Upgrade anytime';
   const featureChips = [
     'AI Mentor',
     'Mock Analysis',
@@ -10952,60 +11287,25 @@ function GooglePlayBillingModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <SafeAreaView style={[styles.viniOverlay, { backgroundColor: 'rgba(15,23,42,0.62)' }]}>
+      <SafeAreaView edges={['left', 'right', 'top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(15,23,42,0.62)' }]}>
         <View style={[styles.billingSheet, { maxHeight: sheetMaxHeight, minHeight: Math.min(sheetMaxHeight, 420), paddingBottom: insets.bottom + 18 }]}>
           <ScrollView contentContainerStyle={styles.billingScrollContent} showsVerticalScrollIndicator={false}>
             <View style={styles.billingHeader}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.billingEyebrow}>PREMIUM ACCESS</Text>
                 <Text style={styles.billingTitle}>Manage Premium</Text>
-                <Text style={styles.billingSubtitle}>
-                  Choose your final premium plan. Separate AI coin purchase is disabled, and premium includes monthly AI coin refills.
-                </Text>
               </View>
-              <Pressable style={({ pressed }) => [styles.billingCloseButton, getButtonPressState(pressed)]} onPress={onClose}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close premium plans"
+                style={({ pressed }) => [styles.billingCloseButton, getButtonPressState(pressed)]}
+                onPress={onClose}
+              >
                 <Ionicons name="close" size={24} color="#111827" />
               </Pressable>
             </View>
 
-            <View style={styles.billingStatusSummary}>
-              <View style={styles.billingStatusSummaryCell}>
-                <View style={[styles.billingStatusSummaryIcon, styles.billingStatusSummaryIconPurple]}>
-                  <Ionicons name="sparkles" size={20} color="#6D28D9" />
-                </View>
-                <View style={styles.billingStatusSummaryBody}>
-                  <Text style={styles.billingStatusSummaryLabel}>Premium Plan</Text>
-                  <Text style={styles.billingStatusSummaryValue}>Premium Access</Text>
-                  <Text style={styles.billingStatusSummarySubtext}>{premiumSubtext}</Text>
-                </View>
-              </View>
-              <View style={styles.billingStatusSummaryDivider} />
-              <View style={styles.billingStatusSummaryCell}>
-                <View style={[styles.billingStatusSummaryIcon, styles.billingStatusSummaryIconViolet]}>
-                  <Ionicons name="wallet-outline" size={20} color="#7C3AED" />
-                </View>
-                <View style={styles.billingStatusSummaryBody}>
-                  <Text style={styles.billingStatusSummaryLabel}>AI Coins</Text>
-                  <Text style={styles.billingStatusSummaryValue}>50 every month</Text>
-                  <Text style={styles.billingStatusSummarySubtext}>Auto-refilled • Current {coinsBalance} coins</Text>
-                </View>
-              </View>
-            </View>
-
-            {!connected ? (
-              <View style={styles.billingConnectionCard}>
-                <Text style={styles.billingConnectionText}>
-                  {expoIapNativeModule
-                    ? 'Google Play Billing is connecting. If this takes too long, reopen the sheet and try again.'
-                    : GOOGLE_PLAY_UNAVAILABLE_MESSAGE}
-                </Text>
-              </View>
-            ) : null}
-
             <View style={styles.billingSection}>
-              <Text style={styles.billingSectionTitle}>Final Premium Plans</Text>
-              <Text style={styles.billingSectionSubtitle}>Half Yearly and Yearly are the only active premium plans.</Text>
-
               {planCards.map((card) => {
                 const pricingSource = `${card.pricing?.pricing_source || card.pricing?.source || ''}`.trim();
                 const hasReferral = pricingSource === 'student_referral' || pricingSource === 'partner_referral';
@@ -11065,7 +11365,7 @@ function GooglePlayBillingModal({
                     </View>
 
                     <View style={[styles.billingOfferBodyRow, compactLayout && styles.billingOfferBodyRowStacked]}>
-                      <View style={styles.billingOfferPrimaryPane}>
+                      <View style={[styles.billingOfferPrimaryPane, compactLayout && styles.billingOfferPaneStacked]}>
                         <Text style={styles.billingPremiumCardTitle}>{card.title}</Text>
                         <Text style={styles.billingPremiumCardSubtitle}>{card.subtitle}</Text>
 
@@ -11097,7 +11397,7 @@ function GooglePlayBillingModal({
                         </View>
                       </View>
 
-                      <View style={styles.billingOfferFeaturePane}>
+                      <View style={[styles.billingOfferFeaturePane, compactLayout && styles.billingOfferPaneStacked]}>
                         {featureChips.map((feature) => (
                           <View key={`${card.key}-${feature}`} style={styles.billingFeatureChip}>
                             <Ionicons name="checkmark-circle" size={16} color="#16A34A" />
@@ -11169,6 +11469,205 @@ function GooglePlayBillingModal({
               <Ionicons name="headset-outline" size={16} color="#64748B" />
               <Text style={styles.billingSupportHint}>Need help? Contact support</Text>
             </View>
+          </ScrollView>
+        </View>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function PlanHistoryModalNative({
+  visible,
+  items,
+  loading = false,
+  errorMessage = '',
+  onClose,
+  onRetry,
+}) {
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const { palette, theme } = useThemeMode();
+  const sheetMaxHeight = Math.max(420, Math.min(height * 0.86, 760));
+  const hasItems = Array.isArray(items) && items.length > 0;
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <SafeAreaView edges={['left', 'right', 'top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(15,23,42,0.62)' }]}>
+        <View
+          style={{
+            maxHeight: sheetMaxHeight,
+            minHeight: Math.min(sheetMaxHeight, 420),
+            marginHorizontal: 14,
+            marginTop: 20,
+            borderRadius: 28,
+            backgroundColor: palette.panel,
+            borderWidth: 1,
+            borderColor: palette.borderStrong,
+            paddingBottom: insets.bottom + 16,
+            overflow: 'hidden',
+          }}
+        >
+          <View
+            style={{
+              paddingHorizontal: 18,
+              paddingTop: 18,
+              paddingBottom: 14,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderBottomWidth: 1,
+              borderBottomColor: palette.border,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '800', letterSpacing: 0.8 }}>
+                PREMIUM ACCESS
+              </Text>
+              <Text style={{ marginTop: 4, color: palette.textStrong, fontSize: 22, fontWeight: '900' }}>
+                Plan History
+              </Text>
+              <Text style={{ marginTop: 4, color: palette.textSoft, fontSize: 12.5, lineHeight: 18 }}>
+                Last 12 months of website and Android premium purchases.
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close plan history"
+              style={({ pressed }) => [
+                {
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: palette.panelSoft,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                },
+                getButtonPressState(pressed),
+              ]}
+              onPress={onClose}
+            >
+              <Ionicons name="close" size={22} color={palette.textStrong} />
+            </Pressable>
+          </View>
+
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} showsVerticalScrollIndicator={false}>
+            {loading ? (
+              <View style={{ borderRadius: 20, padding: 18, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.border }}>
+                <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '800' }}>Loading plan history...</Text>
+                <Text style={{ marginTop: 6, color: palette.textSoft, fontSize: 12.5, lineHeight: 18 }}>
+                  Pulling your premium subscription purchases from website and Google Play.
+                </Text>
+              </View>
+            ) : null}
+
+            {!loading && errorMessage ? (
+              <View style={{ borderRadius: 20, padding: 18, backgroundColor: theme === 'dark' ? 'rgba(127,29,29,0.35)' : '#FEF2F2', borderWidth: 1, borderColor: theme === 'dark' ? 'rgba(248,113,113,0.32)' : '#FECACA' }}>
+                <Text style={{ color: theme === 'dark' ? '#FCA5A5' : '#B91C1C', fontSize: 13.5, fontWeight: '800' }}>
+                  Plan history could not be loaded
+                </Text>
+                <Text style={{ marginTop: 6, color: theme === 'dark' ? '#FECACA' : '#991B1B', fontSize: 12.5, lineHeight: 18 }}>
+                  {errorMessage}
+                </Text>
+                <Pressable
+                  style={({ pressed }) => [
+                    {
+                      marginTop: 12,
+                      alignSelf: 'flex-start',
+                      minHeight: 34,
+                      borderRadius: 999,
+                      paddingHorizontal: 14,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: palette.panel,
+                      borderWidth: 1,
+                      borderColor: palette.borderStrong,
+                    },
+                    getButtonPressState(pressed),
+                  ]}
+                  onPress={onRetry}
+                >
+                  <Text style={{ color: palette.textStrong, fontSize: 12.5, fontWeight: '800' }}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {!loading && !errorMessage && !hasItems ? (
+              <View style={{ borderRadius: 20, padding: 18, backgroundColor: palette.panelSoft, borderWidth: 1, borderColor: palette.border }}>
+                <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '800' }}>No plan purchases found</Text>
+                <Text style={{ marginTop: 6, color: palette.textSoft, fontSize: 12.5, lineHeight: 18 }}>
+                  No premium plan history was found for the last 12 months on this account.
+                </Text>
+              </View>
+            ) : null}
+
+            {!loading && !errorMessage && hasItems ? items.map((item, index) => {
+              const provider = `${item?.provider || ''}`.replace(/_/g, ' ').trim();
+              const channel = `${item?.channel || ''}`.trim();
+              const status = `${item?.status || ''}`.trim().toLowerCase();
+              const statusColors = status === 'active'
+                ? { bg: theme === 'dark' ? 'rgba(22,163,74,0.18)' : '#DCFCE7', text: theme === 'dark' ? '#86EFAC' : '#166534' }
+                : status === 'scheduled'
+                  ? { bg: theme === 'dark' ? 'rgba(59,130,246,0.2)' : '#DBEAFE', text: theme === 'dark' ? '#93C5FD' : '#1D4ED8' }
+                : status === 'expired'
+                  ? { bg: theme === 'dark' ? 'rgba(148,163,184,0.2)' : '#E2E8F0', text: theme === 'dark' ? '#CBD5E1' : '#475569' }
+                : status === 'pending'
+                  ? { bg: theme === 'dark' ? 'rgba(245,158,11,0.18)' : '#FEF3C7', text: theme === 'dark' ? '#FCD34D' : '#92400E' }
+                  : (status === 'failed' || status === 'cancelled' || status === 'reversed' || status === 'refunded')
+                    ? { bg: theme === 'dark' ? 'rgba(239,68,68,0.18)' : '#FEE2E2', text: theme === 'dark' ? '#FCA5A5' : '#991B1B' }
+                    : { bg: theme === 'dark' ? 'rgba(239,68,68,0.18)' : '#FEE2E2', text: theme === 'dark' ? '#FCA5A5' : '#991B1B' };
+
+              return (
+                <View
+                  key={`${item?.id || index}`}
+                  style={{
+                    borderRadius: 22,
+                    padding: 16,
+                    backgroundColor: palette.panelSoft,
+                    borderWidth: 1,
+                    borderColor: palette.borderStrong,
+                    gap: 10,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '900' }}>
+                        {item?.plan_label || 'Premium Plan'}
+                      </Text>
+                      <Text style={{ marginTop: 3, color: palette.textSoft, fontSize: 12.5, lineHeight: 18 }}>
+                        {[capitalize(channel || '--'), provider ? capitalize(provider) : '--'].join(' • ')}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                      <Text style={{ color: palette.textStrong, fontSize: 16, fontWeight: '900' }}>
+                        {item?.formatted_amount || formatPlanHistoryAmount(item?.amount, item?.currency)}
+                      </Text>
+                      <View style={{ borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: statusColors.bg }}>
+                        <Text style={{ color: statusColors.text, fontSize: 11, fontWeight: '800' }}>
+                          {item?.status_label || capitalize(status || 'unknown')}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ color: palette.textSoft, fontSize: 12.5 }}>
+                      {`Purchased: ${formatProfileDateLabel(item?.purchased_at)}`}
+                    </Text>
+                    <Text style={{ color: palette.textSoft, fontSize: 12.5 }}>
+                      {`Valid from: ${formatProfileDateLabel(item?.period_start)}`}
+                    </Text>
+                    <Text style={{ color: palette.textSoft, fontSize: 12.5 }}>
+                      {`${status === 'expired' ? 'Expired' : 'Expires'}: ${formatProfileDateLabel(item?.period_end)}`}
+                    </Text>
+                    <Text style={{ color: palette.textSoft, fontSize: 12.5 }}>
+                      {`Order: ${item?.order_reference || '--'}`}
+                    </Text>
+                  </View>
+                </View>
+              );
+            }) : null}
           </ScrollView>
         </View>
       </SafeAreaView>
@@ -11452,9 +11951,10 @@ function CommunityScreen({
   onSubmitReply,
   writeLocked = false,
   onRequestWriteAccess,
+  onKeyboardVisibilityChange,
   bottomDockOffset = 76,
 }) {
-  const { width: screenWidth, height: windowHeight } = useWindowDimensions();
+  const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isSmallPhone = screenWidth < 360;
   const isTablet = screenWidth >= 768;
@@ -11465,38 +11965,37 @@ function CommunityScreen({
     .slice()
     .sort((a, b) => getCommunityItemTimestamp(b) - getCommunityItemTimestamp(a)), [items]);
   const communityFeedFilterOptions = useMemo(() => getCommunityFeedFilterOptions(visibleCommunityItems), [visibleCommunityItems]);
-  const communityBottomSpace = 125 + insets.bottom;
+  const communityListClearance = 8;
+  const communityFabSize = 56;
+  const communityFabGap = 10;
+  const communityFabBottom = Math.max(0, bottomDockOffset) + communityFabGap;
+  const communityBottomSpace = communityFabBottom + communityFabSize + 16;
   const replyInputMinHeight = 44;
   const replyInputMaxHeight = 136;
   const feedListRef = useRef(null);
   const previousTopItemRef = useRef(null);
-  const baselineWindowHeightRef = useRef(windowHeight);
-  const replyStableViewportHeightRef = useRef(0);
   const [isReplyKeyboardVisible, setIsReplyKeyboardVisible] = useState(false);
   const [replyKeyboardHeight, setReplyKeyboardHeight] = useState(0);
-  const [replyViewportHeight, setReplyViewportHeight] = useState(0);
   const [replyInputHeight, setReplyInputHeight] = useState(replyInputMinHeight);
+  const [replyComposerHeight, setReplyComposerHeight] = useState(writeLocked ? 74 : 84);
   const [communityImageViewerUri, setCommunityImageViewerUri] = useState('');
-  const resizedWindowKeyboardHeight = Math.max(0, baselineWindowHeightRef.current - windowHeight);
-  const layoutKeyboardHeight = replyStableViewportHeightRef.current > 0 && replyViewportHeight > 0
-    ? Math.max(0, replyStableViewportHeightRef.current - replyViewportHeight)
+  const keyboardVisible = isReplyKeyboardVisible || replyKeyboardHeight > 0;
+  const communityReplyClosedBottomInset = Math.max(0, bottomDockOffset);
+  const communityReplyFallbackBottomInset = Platform.OS === 'android'
+    ? (keyboardVisible ? 0 : communityReplyClosedBottomInset)
+    : (keyboardVisible ? Math.max(0, replyKeyboardHeight - insets.bottom) : communityReplyClosedBottomInset);
+  const communityKeyboardListInset = Platform.OS === 'ios' && keyboardVisible
+    ? Math.max(0, replyKeyboardHeight - insets.bottom)
     : 0;
-  const communityUsesViewportResize = Platform.OS === 'android' && layoutKeyboardHeight > 40;
-  const effectiveKeyboardHeight = communityUsesViewportResize
-    ? layoutKeyboardHeight
-    : Math.max(replyKeyboardHeight, resizedWindowKeyboardHeight);
-  const keyboardInsetOffset = Math.max(0, effectiveKeyboardHeight - insets.bottom);
-  const keyboardVisible = isReplyKeyboardVisible || effectiveKeyboardHeight > 40;
-  const keyboardDockOffset = communityUsesViewportResize
-    ? 8
-    : resizedWindowKeyboardHeight > 40
-      ? 8
-      : Math.max(8, keyboardInsetOffset + 8);
-  const communityReplyDockBottom = keyboardVisible ? keyboardDockOffset : bottomDockOffset;
-  const communityReplyBarHeight = writeLocked ? 58 : Math.max(56, replyInputHeight + 16);
-  const communityThreadBottomPadding = 20;
+  const communityThreadBottomPadding = replyComposerHeight
+    + communityKeyboardListInset
+    + (keyboardVisible ? communityListClearance : communityReplyClosedBottomInset + communityListClearance);
   const communityReplySideBleed = Math.max(0, contentPadding - 6);
   const closeCommunityThread = () => {
+    Keyboard.dismiss();
+    setIsReplyKeyboardVisible(false);
+    setReplyKeyboardHeight(0);
+    onKeyboardVisibilityChange?.(false);
     setThread(null);
     onCancelReplyEdit?.();
   };
@@ -11529,22 +12028,8 @@ function CommunityScreen({
   }, []);
 
   useEffect(() => {
-    if (!keyboardVisible) {
-      baselineWindowHeightRef.current = windowHeight;
-      if (replyViewportHeight > 0) {
-        replyStableViewportHeightRef.current = replyViewportHeight;
-      }
-    }
-  }, [keyboardVisible, replyViewportHeight, windowHeight]);
-
-  useEffect(() => {
-    if (thread) {
-      return;
-    }
-
-    setReplyViewportHeight(0);
-    replyStableViewportHeightRef.current = 0;
-  }, [thread]);
+    onKeyboardVisibilityChange?.(Boolean(thread && keyboardVisible));
+  }, [keyboardVisible, onKeyboardVisibilityChange, thread]);
 
   useEffect(() => {
     if (thread || !visibleCommunityItems.length) return;
@@ -11575,6 +12060,73 @@ function CommunityScreen({
       setReplyInputHeight(replyInputMinHeight);
     }
   }, [replyDraft.text]);
+
+  const replyComposer = (
+    <View
+      onLayout={(event) => {
+        const nextHeight = Math.max(56, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
+        setReplyComposerHeight((current) => current === nextHeight ? current : nextHeight);
+      }}
+      style={styles.communityReplyFooter}
+    >
+      {!writeLocked && replyDraft.imagePreview ? (
+        <View style={[styles.communityReplyPreviewInline, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
+          <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Remove attached reply image"
+            hitSlop={6}
+            style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]}
+            onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '', existingImageUrl: '', removeImage: true }))}
+          >
+            <Ionicons name="close" size={14} color={palette.textStrong} />
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View style={styles.communityReplyDock}>
+        {writeLocked ? (
+          <View style={[styles.communityReplyBar, styles.communityReplyLockBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+            <Pressable style={[styles.communityReplyLockButton, { backgroundColor: palette.accent }]} onPress={onRequestWriteAccess}>
+              <Text style={[styles.communityReplyLockButtonText, { color: palette.inverse }]}>Answer</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={[styles.communityReplyBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
+            <TextInput
+              style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
+              placeholder={editingReplyId ? 'Edit your reply' : 'Write a reply'}
+              placeholderTextColor={palette.muted}
+              multiline
+              blurOnSubmit={false}
+              textAlignVertical="top"
+              scrollEnabled={replyInputHeight >= replyInputMaxHeight}
+              value={replyDraft.text}
+              onFocus={() => setIsReplyKeyboardVisible(true)}
+              onBlur={() => setIsReplyKeyboardVisible(false)}
+              onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
+              onContentSizeChange={(event) => {
+                const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
+                const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
+                setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
+              }}
+            />
+            <Pressable accessibilityRole="button" accessibilityLabel="Attach image to reply" hitSlop={6} style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
+              <Ionicons name="image-outline" size={20} color={palette.textStrong} />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Send reply" hitSlop={6} style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
+              <Ionicons name="send" size={16} color={palette.inverse} />
+            </Pressable>
+            {editingReplyId ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Cancel reply edit" hitSlop={6} style={[styles.communityReplyCancel, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCancelReplyEdit}>
+                <Text style={[styles.communityReplyCancelText, { color: palette.textStrong }]}>Cancel</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        )}
+      </View>
+    </View>
+  );
 
   const renderFeedCard = ({ item }) => (
     <CommunityDoubtCard
@@ -11609,34 +12161,19 @@ function CommunityScreen({
   return (
     <View style={[styles.communityScreen, { backgroundColor: palette.appBg, paddingHorizontal: contentPadding, paddingTop: 0, width: '100%', maxWidth: isTablet ? 860 : undefined, alignSelf: 'center' }]}>
         <View style={styles.communityHeading}>
-          <AppPageBannerNative
+          <MainTabHeaderNative
             title="Community"
-            subtitle=""
-            branding={branding}
             tone="home"
-            rightContent={<HeaderThemeToggleButton />}
-            bleed
+            branding={branding}
             bleedInset={contentPadding}
-            subtitleLines={1}
+            leftContent={thread ? <HeaderBackButton onPress={closeCommunityThread} /> : undefined}
+            rightContent={<HeaderThemeToggleButton />}
             icon="people-outline"
-            heightOverride={46}
-            titleFontSize={20}
-            titleFontWeight="800"
-            innerPaddingVertical={4}
-            marginBottomOverride={0}
           />
         </View>
 
       {thread ? (
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 8) : 0}
-          style={styles.communityThreadContainer}
-          onLayout={(event) => {
-            const nextHeight = Math.max(0, Math.ceil(Number(event?.nativeEvent?.layout?.height || 0)));
-            setReplyViewportHeight((current) => current === nextHeight ? current : nextHeight);
-          }}
-        >
+        <View style={styles.communityThreadContainer}>
           {threadLoading ? (
             <View style={styles.communityLoadingWrap}>
               <ActivityIndicator color={palette.accent} />
@@ -11695,60 +12232,30 @@ function CommunityScreen({
                 ) : null}
               />
 
-              <View style={[styles.communityReplyFooter, { marginHorizontal: -communityReplySideBleed, paddingBottom: communityReplyDockBottom }]}>
-                {!writeLocked && replyDraft.imagePreview ? (
-                  <View style={[styles.communityReplyPreviewInline, { backgroundColor: palette.panel, borderColor: palette.borderStrong }]}>
-                    <Image source={{ uri: replyDraft.imagePreview }} style={styles.communityPreviewImage} />
-                    <Pressable style={[styles.communityPreviewRemove, { backgroundColor: palette.overlay }]} onPress={() => setReplyDraft((current) => ({ ...current, image: null, imagePreview: '', existingImageUrl: '', removeImage: true }))}>
-                      <Ionicons name="close" size={14} color={palette.textStrong} />
-                    </Pressable>
-                  </View>
-                ) : null}
-
-                <View style={styles.communityReplyDock}>
-                  {writeLocked ? (
-                    <View style={[styles.communityReplyBar, styles.communityReplyLockBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-                      <Pressable style={[styles.communityReplyLockButton, { backgroundColor: palette.accent }]} onPress={onRequestWriteAccess}>
-                        <Text style={[styles.communityReplyLockButtonText, { color: palette.inverse }]}>Answer</Text>
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <View style={[styles.communityReplyBar, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
-                      <TextInput
-                        style={[styles.communityReplyInput, { height: replyInputHeight, color: palette.textStrong, borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}
-                        placeholder={editingReplyId ? 'Edit your reply' : 'Write a reply'}
-                        placeholderTextColor={palette.muted}
-                        multiline
-                        blurOnSubmit={false}
-                        textAlignVertical="top"
-                        scrollEnabled={replyInputHeight >= replyInputMaxHeight}
-                        value={replyDraft.text}
-                        onFocus={() => setIsReplyKeyboardVisible(true)}
-                        onChangeText={(text) => setReplyDraft((current) => ({ ...current, text }))}
-                        onContentSizeChange={(event) => {
-                          const measured = Number(event?.nativeEvent?.contentSize?.height || replyInputMinHeight);
-                          const nextHeight = Math.max(replyInputMinHeight, Math.min(replyInputMaxHeight, Math.ceil(measured)));
-                          setReplyInputHeight((current) => current === nextHeight ? current : nextHeight);
-                        }}
-                      />
-                      <Pressable style={[styles.communityReplyIconButton, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onPickReplyImage}>
-                        <Ionicons name="image-outline" size={20} color={palette.textStrong} />
-                      </Pressable>
-                      <Pressable style={[styles.communityReplySend, { backgroundColor: palette.accent, opacity: replyBusy || !replyDraft.text.trim() ? 0.45 : 1 }]} disabled={replyBusy || !replyDraft.text.trim()} onPress={onSubmitReply}>
-                        <Ionicons name="send" size={16} color={palette.inverse} />
-                      </Pressable>
-                      {editingReplyId ? (
-                        <Pressable style={[styles.communityReplyCancel, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]} onPress={onCancelReplyEdit}>
-                          <Text style={[styles.communityReplyCancelText, { color: palette.textStrong }]}>Cancel</Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  )}
+              {hasKeyboardController ? (
+                <KeyboardStickyView
+                  offset={{ closed: -communityReplyClosedBottomInset, opened: 0 }}
+                  style={[styles.communityReplySticky, { left: -communityReplySideBleed, right: -communityReplySideBleed }]}
+                >
+                  {replyComposer}
+                </KeyboardStickyView>
+              ) : (
+                <View
+                  style={[
+                    styles.communityReplySticky,
+                    {
+                      left: -communityReplySideBleed,
+                      right: -communityReplySideBleed,
+                      bottom: communityReplyFallbackBottomInset,
+                    },
+                  ]}
+                >
+                  {replyComposer}
                 </View>
-              </View>
+              )}
             </View>
           )}
-        </KeyboardAvoidingView>
+        </View>
       ) : (
         <>
           <ScrollView
@@ -11844,7 +12351,19 @@ function CommunityScreen({
             {loadingMore ? <Text style={[styles.communityLoadingMoreText, { color: palette.muted }]}>Loading more...</Text> : <View style={styles.communityListSpacer} />}
           </ScrollView>
 
-          <Pressable style={[styles.communityFab, { backgroundColor: palette.accent, borderColor: palette.borderStrong }]} onPress={writeLocked ? onRequestWriteAccess : () => setComposerVisible(true)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Ask a doubt"
+            style={[
+              styles.communityFab,
+              {
+                backgroundColor: palette.accent,
+                borderColor: palette.borderStrong,
+                bottom: communityFabBottom,
+              },
+            ]}
+            onPress={writeLocked ? onRequestWriteAccess : () => setComposerVisible(true)}
+          >
             <Ionicons name="add" size={24} color={palette.inverse} />
           </Pressable>
         </>
@@ -12449,6 +12968,72 @@ function formatProfilePlanLabel(planType) {
   return normalized ? capitalize(normalized) : '--';
 }
 
+function resolveStudentPlanState(bootstrap = {}) {
+  const subscription = bootstrap?.subscription || bootstrap?.plan_rule || {};
+  const user = bootstrap?.user || {};
+  const explicitState = `${subscription?.plan_state || user?.plan_state || ''}`.trim().toLowerCase();
+
+  if (['premium', 'trial', 'free'].includes(explicitState)) {
+    return explicitState;
+  }
+
+  if (subscription?.is_premium === true) {
+    return 'premium';
+  }
+
+  if (subscription?.is_trial === true) {
+    return 'trial';
+  }
+
+  const premiumEndsAt = user?.premium_ends_at ? new Date(user.premium_ends_at) : null;
+  const trialEndsAt = user?.trial_ends_at ? new Date(user.trial_ends_at) : null;
+  const premiumActive = premiumEndsAt && !Number.isNaN(premiumEndsAt.getTime()) && premiumEndsAt.getTime() > Date.now();
+  const trialActive = trialEndsAt && !Number.isNaN(trialEndsAt.getTime()) && trialEndsAt.getTime() > Date.now();
+  const normalizedPlanType = `${user?.plan_type || ''}`.trim().toLowerCase();
+
+  if (normalizedPlanType === 'premium' && premiumActive) {
+    return 'premium';
+  }
+
+  if (normalizedPlanType === 'trial' && trialActive) {
+    return 'trial';
+  }
+
+  return 'free';
+}
+
+function resolveStudentPlanExpiryValue(bootstrap = {}, planState = 'free') {
+  if (planState === 'premium') {
+    return bootstrap?.user?.premium_ends_at || bootstrap?.subscription?.ends_at || null;
+  }
+
+  if (planState === 'trial') {
+    return bootstrap?.user?.trial_ends_at || bootstrap?.subscription?.ends_at || null;
+  }
+
+  return null;
+}
+
+function buildPlanAction({
+  planState,
+  onOpenUpgrade,
+  onOpenPlanHistory,
+}) {
+  if (planState === 'premium') {
+    return {
+      label: 'Plan History',
+      icon: 'receipt-outline',
+      onPress: onOpenPlanHistory,
+    };
+  }
+
+  return {
+    label: 'Upgrade Plan',
+    icon: 'arrow-up-circle-outline',
+    onPress: onOpenUpgrade,
+  };
+}
+
 function formatProfileDateLabel(value) {
   if (!value) {
     return '--';
@@ -12460,6 +13045,24 @@ function formatProfileDateLabel(value) {
   }
 
   return parsed.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function formatPlanHistoryAmount(amount, currency = 'INR') {
+  const numericAmount = Number(amount || 0);
+
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    return '--';
+  }
+
+  try {
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency: `${currency || 'INR'}`.trim() || 'INR',
+      maximumFractionDigits: numericAmount % 1 === 0 ? 0 : 2,
+    }).format(numericAmount);
+  } catch {
+    return `₹${numericAmount}`;
+  }
 }
 
 function getProfileDailyLimitLabel(planRule = {}) {
@@ -12693,6 +13296,7 @@ function ProfileScreen({
   onWithdrawDeleteAccount,
   onLogout,
   onOpenUpgrade,
+  onOpenPlanHistory,
   onToast,
   onShowPermissionPrompt,
   onOpenAppPermissions,
@@ -12754,13 +13358,19 @@ function ProfileScreen({
     ? 'Submitting...'
     : (profilePhoneChanged ? 'Sending OTP...' : 'Submitting...');
 
-  const isPremium = bootstrap.user.plan_type === 'premium';
+  const planState = resolveStudentPlanState(bootstrap);
+  const isPremium = planState === 'premium';
   const examOptions = getMobileProfileExamOptions(bootstrap);
   const districtOptions = useMemo(() => profileStateDistricts[profileForm.state] || [], [profileForm.state]);
   const resolvedContentPadding = 16;
   const isDarkTheme = theme === 'dark';
-  const planLabel = formatProfilePlanLabel(bootstrap.user.plan_type);
-  const planEndsAt = formatProfileDateLabel(bootstrap.user.premium_ends_at || bootstrap.user.trial_ends_at || null);
+  const planLabel = formatProfilePlanLabel(planState);
+  const planEndsAt = formatProfileDateLabel(resolveStudentPlanExpiryValue(bootstrap, planState));
+  const planAction = buildPlanAction({
+    planState,
+    onOpenUpgrade,
+    onOpenPlanHistory,
+  });
   const deletionScheduledLabel = formatProfileDateLabel(accountDeletionRequest?.scheduled_for || null);
   const coinsBalance = Math.max(0, Number(bootstrap.wallet?.coins_balance ?? bootstrap.referral?.coins ?? 0));
   const coinsLine = `${coinsBalance} coin${coinsBalance === 1 ? '' : 's'} left`;
@@ -13324,29 +13934,15 @@ function ProfileScreen({
   if (subScreen === 'edit') {
     return (
       <View style={styles.profileScreen}>
-        <AppPageBannerNative
-          title="Profile"
-          subtitle="Manage your account."
-          branding={branding}
+        <DetailHeaderNative
+          title="Edit Profile"
           tone="profile"
-          rightContent={<HeaderThemeToggleButton />}
-          bleed
+          branding={branding}
           bleedInset={resolvedContentPadding}
-          subtitleLines={1}
+          onBack={() => setSubScreen('main')}
+          rightContent={<HeaderThemeToggleButton />}
           icon="person-outline"
-          heightOverride={46}
-          titleFontSize={20}
-          titleFontWeight="800"
-          innerPaddingVertical={4}
-          marginBottomOverride={0}
         />
-        <View style={styles.profileSubHeader}>
-          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
-            <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
-            <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
-          </Pressable>
-          <Text style={[styles.profileSubTitle, { color: palette.textStrong }]}>Edit Profile</Text>
-        </View>
 
         <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
           <View style={styles.profileEditHero}>
@@ -13432,29 +14028,15 @@ function ProfileScreen({
   if (subScreen === 'password') {
     return (
       <View style={styles.profileScreen}>
-        <AppPageBannerNative
-          title="Security"
-          subtitle="Manage your account."
-          branding={branding}
+        <DetailHeaderNative
+          title="Change Password"
           tone="profile"
-          rightContent={<HeaderThemeToggleButton />}
-          bleed
+          branding={branding}
           bleedInset={resolvedContentPadding}
-          subtitleLines={1}
+          onBack={() => setSubScreen('main')}
+          rightContent={<HeaderThemeToggleButton />}
           icon="shield-checkmark-outline"
-          heightOverride={46}
-          titleFontSize={20}
-          titleFontWeight="800"
-          innerPaddingVertical={4}
-          marginBottomOverride={0}
         />
-        <View style={styles.profileSubHeader}>
-          <Pressable style={({ pressed }) => [styles.backButton, themeStyles.backButton, getButtonPressState(pressed)]} onPress={() => setSubScreen('main')}>
-            <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
-            <Text style={[styles.backButtonText, themeStyles.backButtonText]}>Back</Text>
-          </Pressable>
-          <Text style={[styles.profileSubTitle, { color: palette.textStrong }]}>Change Password</Text>
-        </View>
 
         <View style={[styles.profileCard, { backgroundColor: palette.panel, borderColor: palette.borderStrong, shadowColor: palette.textStrong }]}>
           <View style={styles.profileFormStack}>
@@ -13493,21 +14075,13 @@ function ProfileScreen({
 
   return (
     <View style={[styles.profileScreen, { gap: 10, paddingBottom: 0 }]}>
-      <AppPageBannerNative
+      <MainTabHeaderNative
         title="Profile"
-        subtitle="Manage your account."
-        branding={branding}
         tone="profile"
-        rightContent={<HeaderThemeToggleButton />}
-        bleed
+        branding={branding}
         bleedInset={resolvedContentPadding}
-        subtitleLines={1}
+        rightContent={<HeaderThemeToggleButton />}
         icon="person-outline"
-        heightOverride={46}
-        titleFontSize={20}
-        titleFontWeight="800"
-        innerPaddingVertical={4}
-        marginBottomOverride={0}
       />
       <View
         style={[
@@ -13545,7 +14119,7 @@ function ProfileScreen({
           </View>
           <View
             style={{
-              width: 108,
+              width: 118,
               minHeight: 84,
               borderRadius: 18,
               borderWidth: 1,
@@ -13570,20 +14144,23 @@ function ProfileScreen({
                 styles.profileUpgradeButton,
                 {
                   width: '100%',
-                  minHeight: 30,
+                  minHeight: 34,
                   borderRadius: 12,
-                  paddingHorizontal: 10,
+                  paddingHorizontal: 8,
                   paddingVertical: 0,
+                  gap: 5,
+                  flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'center',
                   ...heroActionButtonStyle,
                 },
                 getButtonPressState(pressed),
               ]}
-              onPress={() => onOpenUpgrade?.()}
+              onPress={planAction.onPress}
             >
+              <Ionicons name={planAction.icon} size={14} color={heroActionTextColor} />
               <Text style={[styles.profileUpgradeText, { color: heroActionTextColor, fontSize: 11.5, fontWeight: '800' }]}>
-                Manage Plan
+                {planAction.label}
               </Text>
             </Pressable>
           </View>
@@ -13917,8 +14494,8 @@ function JobsAlertSettingsNative({
   branding = null,
 }) {
   const { width: screenWidth } = useWindowDimensions();
-  const { themeMode, palette } = useThemeMode();
-  const isDarkTheme = themeMode === 'dark';
+  const { theme, palette } = useThemeMode();
+  const isDarkTheme = theme === 'dark';
   const resolvedContentPadding = screenWidth < 390 ? 14 : 18;
   const [workspace, setWorkspace] = useState(() => normalizeJobsAlertPayload({}));
   const [loading, setLoading] = useState(true);
@@ -14253,33 +14830,23 @@ function JobsAlertSettingsNative({
 
   return (
     <View style={[styles.profileScreen, { gap: 10, paddingBottom: 0 }]}>
-      <AppPageBannerNative
+      <DetailHeaderNative
         title="Job Alerts"
-        branding={branding}
         tone="profile"
-        rightContent={<HeaderThemeToggleButton />}
-        bleed
+        branding={branding}
         bleedInset={resolvedContentPadding}
-        subtitleLines={2}
+        onBack={onBack}
+        rightContent={<HeaderThemeToggleButton />}
         icon="notifications-outline"
-        heightOverride={54}
-        titleFontSize={20}
-        titleFontWeight="800"
-        innerPaddingVertical={6}
-        marginBottomOverride={0}
       />
-
-      <View style={styles.profileSubHeader}>
-        <Pressable style={({ pressed }) => [styles.backButton, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }, getButtonPressState(pressed)]} onPress={onBack}>
-          <Ionicons name="chevron-back-outline" size={18} color={palette.textStrong} />
-          <Text style={[styles.backButtonText, { color: palette.textStrong }]}>Back</Text>
-        </Pressable>
-        <Text style={[styles.profileSubTitle, { color: palette.textStrong }]}>Alerts on this device</Text>
-      </View>
 
       <View style={[styles.profileCard, { borderRadius: 22, padding: 15, minHeight: 170, ...heroCardStyle }]}>
         <View style={styles.jobsAlertStatusRow}>
           <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.jobsAlertEyebrow, { color: palette.textSoft }]}>Alerts on this device</Text>
+            <Text style={[styles.jobsAlertHeroBody, { color: palette.textSoft, marginTop: 4 }]}>
+              Manage notification access and recruitment coverage for this installation.
+            </Text>
           </View>
           <View style={[styles.jobsAlertStatusBadge, { backgroundColor: statusTone.bg, borderColor: statusTone.border }]}>
             <Ionicons name={statusTone.icon} size={15} color={statusTone.text} />
@@ -14643,6 +15210,116 @@ function HeaderThemeToggleButton() {
     <Pressable style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 38, height: 38, borderRadius: 12 }, getButtonPressState(pressed)]} onPress={toggleTheme}>
       <Ionicons name={theme === 'dark' ? 'sunny-outline' : 'moon-outline'} size={20} color="#FFFFFF" />
     </Pressable>
+  );
+}
+
+function HeaderBackButton({ onPress }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+      hitSlop={8}
+      style={({ pressed }) => [styles.appPageBannerActionButtonSoft, { width: 42, height: 42, borderRadius: 14 }, getButtonPressState(pressed)]}
+      onPress={onPress}
+    >
+      <Ionicons name="chevron-back-outline" size={20} color="#FFFFFF" />
+    </Pressable>
+  );
+}
+
+const MAIN_TAB_HEADER = Object.freeze({
+  height: 58,
+  titleFontSize: 20,
+  titleFontWeight: '800',
+  sideWidth: 56,
+  paddingVertical: 6,
+  paddingHorizontal: 14,
+  centerInset: 6,
+});
+
+const DETAIL_HEADER = Object.freeze({
+  height: 58,
+  titleFontSize: 18,
+  titleFontWeight: '800',
+  sideWidth: 56,
+  paddingVertical: 6,
+  paddingHorizontal: 14,
+  centerInset: 6,
+});
+
+const TALL_DETAIL_HEADER = Object.freeze({
+  height: 58,
+  paddingVertical: 6,
+  paddingHorizontal: 14,
+});
+
+function MainTabHeaderNative({
+  title,
+  tone,
+  branding,
+  bleedInset,
+  leftContent = null,
+  rightContent = null,
+  centerContent = null,
+  icon = 'sparkles-outline',
+}) {
+  return (
+    <AppPageBannerNative
+      title={title}
+      subtitle=""
+      branding={branding}
+      tone={tone}
+      centeredTitle
+      leftContent={leftContent}
+      centerContent={centerContent}
+      rightContent={rightContent}
+      icon={icon}
+      heightOverride={MAIN_TAB_HEADER.height}
+      titleFontSize={MAIN_TAB_HEADER.titleFontSize}
+      titleFontWeight={MAIN_TAB_HEADER.titleFontWeight}
+      sideWidth={MAIN_TAB_HEADER.sideWidth}
+      titleLines={1}
+      innerPaddingVertical={MAIN_TAB_HEADER.paddingVertical}
+      innerPaddingHorizontal={MAIN_TAB_HEADER.paddingHorizontal}
+      centerVerticalInset={MAIN_TAB_HEADER.centerInset}
+      marginBottomOverride={0}
+      bleed
+      bleedInset={bleedInset}
+    />
+  );
+}
+
+function DetailHeaderNative({
+  title,
+  tone,
+  branding,
+  bleedInset,
+  onBack,
+  rightContent = null,
+  icon = 'arrow-back-outline',
+}) {
+  return (
+    <AppPageBannerNative
+      title={title}
+      subtitle=""
+      branding={branding}
+      tone={tone}
+      centeredTitle
+      leftContent={<HeaderBackButton onPress={onBack} />}
+      rightContent={rightContent}
+      icon={icon}
+      heightOverride={DETAIL_HEADER.height}
+      titleFontSize={DETAIL_HEADER.titleFontSize}
+      titleFontWeight={DETAIL_HEADER.titleFontWeight}
+      sideWidth={DETAIL_HEADER.sideWidth}
+      titleLines={1}
+      innerPaddingVertical={DETAIL_HEADER.paddingVertical}
+      innerPaddingHorizontal={DETAIL_HEADER.paddingHorizontal}
+      centerVerticalInset={DETAIL_HEADER.centerInset}
+      marginBottomOverride={0}
+      bleed
+      bleedInset={bleedInset}
+    />
   );
 }
 
@@ -15033,7 +15710,7 @@ function ActionRow({ label, icon, onPress }) {
 }
 
 function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null }) {
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, fontScale } = useWindowDimensions();
   const { palette, themeStyles } = useThemeMode();
   const [subjectHeroIndex, setSubjectHeroIndex] = useState(0);
   const [subjectHeroPaused, setSubjectHeroPaused] = useState(false);
@@ -15057,8 +15734,18 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
   const subjectResumeHeroIndex = findResumeHeroCardIndexNative(subjectHeroCards);
   const subjectHeroWidth = screenWidth - (contentPadding * 2);
   const subjectHeroSnapInterval = subjectHeroWidth + 8;
-  const primaryRotation = `${22 + ((Math.min(readiness, 50) / 50) * 180)}deg`;
-  const secondaryRotation = `${202 + ((Math.max(readiness - 50, 0) / 50) * 180)}deg`;
+  const resolvedMentorFontScale = Math.max(1, Number(fontScale || 1));
+  const compactReadinessLayout = screenWidth < 360 || resolvedMentorFontScale >= 1.3;
+  const readinessRingSize = compactReadinessLayout ? 68 : 82;
+  const detailHeaderLeftContent = (
+    <View style={styles.mentorDetailBannerLead}>
+      <HeaderBackButton onPress={onBack} />
+      <View style={styles.mentorDetailBannerCopy}>
+        <Text numberOfLines={1} style={styles.mentorDetailBannerTitle}>{detail.title}</Text>
+        <Text numberOfLines={1} style={styles.mentorDetailBannerSubtitle}>Improve this subject with AI guidance</Text>
+      </View>
+    </View>
+  );
 
   useEffect(() => {
     setSubjectHeroIndex(subjectResumeHeroIndex >= 0 ? subjectResumeHeroIndex : 0);
@@ -15083,61 +15770,169 @@ function MentorSubjectScreen({ detail, busy, onBack, onStart, branding = null })
 
   return (
     <View style={styles.mentorDetailScreen}>
-      <AppPageBannerNative
-        title={detail.title}
-        subtitle="Improve this subject with AI guidance"
-        branding={branding}
-        tone="mentor"
-        bleed
-        bleedInset={contentPadding}
-        icon="book-outline"
-        heightOverride={75}
-        innerPaddingVertical={14}
-        innerPaddingHorizontal={16}
-        marginBottomOverride={8}
-      />
-      <Pressable style={({ pressed }) => [styles.mentorDetailBack, themeStyles.mentorDetailBack, getButtonPressState(pressed)]} onPress={onBack}>
-        <Ionicons name="arrow-back-outline" size={16} color={palette.textStrong} />
-        <Text style={[styles.mentorDetailBackText, themeStyles.mentorDetailBackText]}>Back</Text>
-      </Pressable>
-
-      <View style={styles.mentorInsightGrid}>
-        <View style={[styles.mentorInsightCard, themeStyles.mentorInsightCard]}>
-          <Text style={[styles.mentorInsightTitle, themeStyles.mentorInsightTitle]}>Exam Readiness</Text>
-          <View style={styles.mentorInsightBody}>
-            <View style={styles.mentorRingWrap}>
-              <View style={[styles.mentorRingTrack, themeStyles.mentorRingTrack]} />
-              <View style={[styles.mentorRingArcPrimary, themeStyles.mentorRingArcPrimary, { transform: [{ rotate: primaryRotation }] }]} />
-              <View style={[styles.mentorRingArcSecondary, themeStyles.mentorRingArcSecondary, { opacity: readiness > 50 ? 1 : 0, transform: [{ rotate: secondaryRotation }] }]} />
-              <Text style={[styles.mentorRingValue, themeStyles.mentorRingValue]}>{detail.readiness}%</Text>
+      <View style={styles.mentorDetailTopBlock}>
+        <AppPageBannerNative
+          title=""
+          subtitle=""
+          branding={branding}
+          tone="mentor"
+          leftContent={detailHeaderLeftContent}
+          rightContent={(
+            <View style={styles.appPageBannerIconWrapBold}>
+              <Ionicons name="book-outline" size={24} color="#FFFFFF" />
             </View>
-            <View style={styles.mentorInsightCopy}>
-              <Text style={[styles.mentorInsightSubject, themeStyles.mentorInsightSubject]}>{detail.title}</Text>
-              <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Built from submitted mocks, subject coverage, revision and recent study</Text>
-            </View>
-          </View>
-        </View>
+          )}
+          bleed
+          bleedInset={contentPadding}
+          heightOverride={TALL_DETAIL_HEADER.height}
+          innerPaddingVertical={TALL_DETAIL_HEADER.paddingVertical}
+          innerPaddingHorizontal={TALL_DETAIL_HEADER.paddingHorizontal}
+          marginBottomOverride={0}
+        />
 
-        <View style={[styles.mentorInsightCard, themeStyles.mentorInsightCard]}>
-          <Text style={[styles.mentorInsightTitle, themeStyles.mentorInsightTitle]}>Subject Insights</Text>
-          <View style={styles.mentorInsightStack}>
-            <View style={[styles.mentorMicroCard, themeStyles.mentorMicroCard]}>
-              <View>
-                <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Performance Trend</Text>
-                <View style={[styles.mentorTrendPill, themeStyles.mentorTrendPill]}>
-                  <Text style={[styles.mentorTrendPillText, themeStyles.mentorTrendPillText]}>{detail.trendLabel}</Text>
-                  <Ionicons name={trendIconName} size={11} color={palette.accent} />
+        <View style={styles.mentorInsightGrid}>
+          <View
+            style={[
+              styles.mentorInsightCard,
+              themeStyles.mentorInsightCard,
+              styles.mentorInsightCardFull,
+            ]}
+          >
+            <View style={styles.mentorReadinessHeaderRow}>
+              <Text
+                style={[
+                  styles.mentorInsightTitle,
+                  themeStyles.mentorInsightTitle,
+                  styles.mentorReadinessHeading,
+                ]}
+              >
+                Exam Readiness
+              </Text>
+
+              <View style={styles.mentorReadinessSubjectBlock}>
+                <Text
+                  numberOfLines={2}
+                  style={[
+                    styles.mentorInsightSubject,
+                    themeStyles.mentorInsightSubject,
+                  ]}
+                >
+                  {detail.title}
+                </Text>
+
+                <Text
+                  style={[
+                    styles.mentorInsightText,
+                    themeStyles.mentorInsightText,
+                    styles.mentorReadinessDescription,
+                  ]}
+                >
+                  Based on mocks, coverage, revision and recent study
+                </Text>
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.mentorReadinessStatsRow,
+                compactReadinessLayout ? styles.mentorReadinessStatsRowCompact : null,
+              ]}
+            >
+              <View
+                style={[
+                  styles.mentorReadinessRingCell,
+                  {
+                    width: readinessRingSize + 8,
+                    minWidth: readinessRingSize + 8,
+                  },
+                ]}
+              >
+                <HomePremiumProgressRing
+                  progress={readiness}
+                  tone={readiness >= 60 ? 'success' : readiness >= 30 ? 'warning' : 'danger'}
+                  valueText={`${Math.round(readiness)}%`}
+                  size={readinessRingSize}
+                  valueFontSize={compactReadinessLayout ? 16 : 19}
+                  strokeWidth={compactReadinessLayout ? 6 : 7}
+                />
+              </View>
+
+              <View
+                style={[
+                  styles.mentorReadinessStatCell,
+                  styles.mentorReadinessStatDivider,
+                  { borderLeftColor: palette.borderStrong },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.mentorInsightText,
+                    themeStyles.mentorInsightText,
+                    styles.mentorReadinessStatLabel,
+                  ]}
+                >
+                  Performance Trend
+                </Text>
+
+                <View
+                  style={[
+                    styles.mentorTrendPill,
+                    themeStyles.mentorTrendPill,
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.mentorTrendPillText,
+                      themeStyles.mentorTrendPillText,
+                    ]}
+                  >
+                    {detail.trendLabel}
+                  </Text>
+
+                  <Ionicons
+                    name={trendIconName}
+                    size={11}
+                    color={palette.accent}
+                  />
                 </View>
               </View>
-            </View>
 
-            <View style={[styles.mentorMicroCard, themeStyles.mentorMicroCard]}>
-              <View>
-                <Text style={[styles.mentorInsightText, themeStyles.mentorInsightText]}>Total Study Time</Text>
-                <Text style={[styles.mentorMicroValue, themeStyles.mentorMicroValue]}>{detail.studyTime}</Text>
-              </View>
-              <View style={[styles.mentorWatchIcon, themeStyles.mentorWatchIcon]}>
-                <Ionicons name="time-outline" size={16} color={palette.accent} />
+              <View
+                style={[
+                  styles.mentorReadinessStatCell,
+                  styles.mentorReadinessStatDivider,
+                  { borderLeftColor: palette.borderStrong },
+                ]}
+              >
+                <View style={styles.mentorReadinessStudyHeader}>
+                  <View>
+                    <Text
+                      style={[
+                        styles.mentorInsightText,
+                        themeStyles.mentorInsightText,
+                        styles.mentorReadinessStatLabel,
+                      ]}
+                    >
+                      Total Study Time
+                    </Text>
+                    <Text
+                      style={[
+                        styles.mentorMicroValue,
+                        themeStyles.mentorMicroValue,
+                        styles.mentorReadinessStudyValue,
+                      ]}
+                    >
+                      {detail.studyTime}
+                    </Text>
+                  </View>
+
+                  <Ionicons
+                    name="time-outline"
+                    size={15}
+                    color={palette.accent}
+                  />
+                </View>
               </View>
             </View>
           </View>
@@ -17020,25 +17815,15 @@ function MentorScreenNative({
 
   return (
     <View style={styles.mentorCompactScreen}>
-      <AppPageBannerNative
+      <MainTabHeaderNative
         title="Mentor"
-        subtitle=""
-        branding={branding}
         tone="mentor"
-        centeredTitle
+        branding={branding}
+        bleedInset={contentPadding}
         leftContent={headerLeftContent}
         centerContent={headerCenterContent}
         rightContent={headerRightContent}
-        heightOverride={46}
-        titleFontSize={20}
-        titleFontWeight="800"
-        sideWidth={148}
-        innerPaddingVertical={4}
-        innerPaddingHorizontal={16}
-        centerVerticalInset={4}
-        marginBottomOverride={0}
-        bleed
-        bleedInset={contentPadding}
+        icon="hardware-chip-outline"
       />
 
       <View style={styles.mentorCompactContent}>
@@ -17329,6 +18114,7 @@ function AppPageBannerNative({
   titleFontSize = null,
   titleFontWeight = null,
   sideWidth = null,
+  titleLines = null,
   innerPaddingVertical = null,
   innerPaddingHorizontal = null,
   centerVerticalInset = null,
@@ -17348,12 +18134,13 @@ function AppPageBannerNative({
   const resolvedSideWidth = sideWidth || (isHomeBanner ? 108 : null);
   const resolvedVerticalPadding = innerPaddingVertical ?? (isHomeBanner ? 18 : null);
   const resolvedCenterInset = centerVerticalInset ?? (isHomeBanner ? 18 : null);
+  const resolvedTitleLines = titleLines ?? (centeredTitle ? 1 : 2);
 
   return (
     <View style={[
       styles.appPageBanner,
       isHomeBanner && styles.appPageBannerHome,
-      resolvedHeight ? { minHeight: resolvedHeight, height: resolvedHeight } : null,
+      resolvedHeight ? { minHeight: resolvedHeight } : null,
       typeof marginBottomOverride === 'number' ? { marginBottom: marginBottomOverride } : null,
       bleed && { marginHorizontal: -bleedInset },
     ]}>
@@ -17369,7 +18156,7 @@ function AppPageBannerNative({
       <View style={[
         styles.appPageBannerInner,
         isHomeBanner && styles.appPageBannerInnerHome,
-        resolvedHeight ? { minHeight: resolvedHeight, height: resolvedHeight } : null,
+        resolvedHeight ? { minHeight: resolvedHeight } : null,
         innerPaddingHorizontal !== null ? { paddingHorizontal: innerPaddingHorizontal } : null,
         resolvedVerticalPadding !== null ? { paddingTop: resolvedVerticalPadding, paddingBottom: resolvedVerticalPadding } : null,
       ]}>
@@ -17398,7 +18185,15 @@ function AppPageBannerNative({
               {centerContent ? centerContent : (
                 <>
                   {!hideTitle ? (
-                    <Text style={[styles.appPageBannerTitle, styles.appPageBannerTitleCentered, isHomeBanner && styles.appPageBannerTitleHome, titleFontSize ? { fontSize: titleFontSize, lineHeight: titleFontSize + 4 } : null, titleFontWeight ? { fontWeight: titleFontWeight } : null, { color: titleColor }]}>{title}</Text>
+                    <Text
+                      numberOfLines={resolvedTitleLines}
+                      ellipsizeMode="tail"
+                      adjustsFontSizeToFit={centeredTitle}
+                      minimumFontScale={centeredTitle ? 0.82 : undefined}
+                      style={[styles.appPageBannerTitle, styles.appPageBannerTitleCentered, isHomeBanner && styles.appPageBannerTitleHome, titleFontSize ? { fontSize: titleFontSize, lineHeight: titleFontSize + 4 } : null, titleFontWeight ? { fontWeight: titleFontWeight } : null, { color: titleColor }]}
+                    >
+                      {title}
+                    </Text>
                   ) : null}
                   {!!subtitle ? (
                     <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, styles.appPageBannerSubtitleCentered, { color: subtitleColor }]}>{subtitle}</Text>
@@ -17427,7 +18222,15 @@ function AppPageBannerNative({
                     )}
                   </View>
                   <View style={styles.appPageBannerCopy}>
-                    <Text style={[styles.appPageBannerTitle, { color: titleColor }]}>{title}</Text>
+                    <Text
+                      numberOfLines={resolvedTitleLines}
+                      ellipsizeMode="tail"
+                      adjustsFontSizeToFit={centeredTitle}
+                      minimumFontScale={centeredTitle ? 0.82 : undefined}
+                      style={[styles.appPageBannerTitle, { color: titleColor }]}
+                    >
+                      {title}
+                    </Text>
                     {!!subtitle ? (
                       <Text numberOfLines={subtitleLines} ellipsizeMode="tail" style={[styles.appPageBannerSubtitle, { color: subtitleColor }]}>{subtitle}</Text>
                     ) : null}
@@ -20767,13 +21570,6 @@ function createThemeStyles(palette, theme) {
     sectionHeaderTitle: {
       color: palette.textStrong,
     },
-    backButton: {
-      backgroundColor: palette.panelSoft,
-      borderColor: palette.borderStrong,
-    },
-    backButtonText: {
-      color: palette.textStrong,
-    },
     aiAnalysisButton: {
       backgroundColor: palette.panelAlt,
       borderColor: palette.borderStrong,
@@ -21033,24 +21829,6 @@ function createThemeStyles(palette, theme) {
       shadowColor: palette.textStrong,
     },
     mentorInsightTitle: {
-      color: palette.textStrong,
-    },
-    mentorRingTrack: {
-      borderColor: palette.borderStrong,
-    },
-    mentorRingArcPrimary: {
-      borderTopColor: palette.accent,
-      borderLeftColor: palette.accent,
-      borderRightColor: 'transparent',
-      borderBottomColor: 'transparent',
-    },
-    mentorRingArcSecondary: {
-      borderBottomColor: palette.accent,
-      borderLeftColor: palette.accent,
-      borderTopColor: 'transparent',
-      borderRightColor: 'transparent',
-    },
-    mentorRingValue: {
       color: palette.textStrong,
     },
     mentorInsightSubject: {
@@ -23425,6 +24203,32 @@ const styles = StyleSheet.create({
   mentorDetailScreen: {
     gap: 12,
   },
+  mentorDetailTopBlock: {
+    gap: 0,
+  },
+  mentorDetailBannerLead: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  mentorDetailBannerCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  mentorDetailBannerTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    lineHeight: 18,
+    fontWeight: '800',
+  },
+  mentorDetailBannerSubtitle: {
+    marginTop: 1,
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 10.5,
+    lineHeight: 12,
+  },
   mentorDetailBack: {
     alignSelf: 'flex-start',
     minHeight: 34,
@@ -23453,9 +24257,8 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   mentorInsightGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    marginTop: 0,
+    flexDirection: 'column',
     gap: 12,
   },
   mentorInsightCard: {
@@ -23469,53 +24272,34 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
     elevation: 3,
   },
+  mentorInsightCardFull: {
+    width: '100%',
+    minHeight: 0,
+  },
   mentorInsightTitle: {
     fontSize: 13,
     fontWeight: '600',
   },
-  mentorInsightBody: {
-    marginTop: 14,
+  mentorReadinessHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    alignItems: 'flex-start',
+    gap: 14,
   },
-  mentorRingWrap: {
-    width: 78,
-    height: 78,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
+  mentorReadinessHeading: {
+    flexBasis: 118,
+    maxWidth: '36%',
+    flexShrink: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
   },
-  mentorRingTrack: {
-    position: 'absolute',
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    borderWidth: 7,
-  },
-  mentorRingArcPrimary: {
-    position: 'absolute',
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    borderWidth: 7,
-    transform: [{ rotate: '22deg' }],
-  },
-  mentorRingArcSecondary: {
-    position: 'absolute',
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    borderWidth: 7,
-    transform: [{ rotate: '226deg' }],
-  },
-  mentorRingValue: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  mentorInsightCopy: {
+  mentorReadinessSubjectBlock: {
     flex: 1,
-    gap: 3,
+    minWidth: 0,
+    gap: 4,
+  },
+  mentorReadinessDescription: {
+    flexShrink: 1,
   },
   mentorInsightSubject: {
     fontSize: 14,
@@ -23529,9 +24313,44 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 14,
   },
-  mentorInsightStack: {
+  mentorReadinessStatsRow: {
+    marginTop: 18,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  mentorReadinessStatsRowCompact: {
     marginTop: 14,
-    gap: 10,
+  },
+  mentorReadinessRingCell: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingRight: 8,
+  },
+  mentorReadinessStatCell: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  mentorReadinessStatDivider: {
+    borderLeftWidth: 1,
+  },
+  mentorReadinessStatLabel: {
+    flexShrink: 1,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  mentorReadinessStudyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 5,
+  },
+  mentorReadinessStudyValue: {
+    marginTop: 8,
+    fontSize: 16,
+    lineHeight: 20,
   },
   mentorMicroCard: {
     borderRadius: 16,
@@ -24712,6 +25531,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
     lineHeight: 24,
+    flexShrink: 1,
   },
   appPageBannerTitleHome: {
     fontSize: 22,
@@ -24767,6 +25587,7 @@ const styles = StyleSheet.create({
     bottom: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
   },
   appPageBannerCenterContentHome: {
     left: 108,
@@ -24792,12 +25613,13 @@ const styles = StyleSheet.create({
   },
   appPageBannerCenterInlineTitle: {
     color: '#FFFFFF',
-    fontSize: 20,
-    lineHeight: 24,
-    fontWeight: '800',
+    fontSize: MAIN_TAB_HEADER.titleFontSize,
+    lineHeight: MAIN_TAB_HEADER.titleFontSize + 4,
+    fontWeight: MAIN_TAB_HEADER.titleFontWeight,
   },
   appPageBannerTitleCentered: {
     textAlign: 'center',
+    width: '100%',
   },
   appPageBannerSubtitleCentered: {
     textAlign: 'center',
@@ -25087,7 +25909,8 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   homePremiumStatCard: {
-    flex: 1,
+    flexGrow: 0,
+    flexShrink: 0,
     minHeight: 170,
     backgroundColor: '#FFFFFF',
     borderRadius: 22,
@@ -25102,6 +25925,8 @@ const styles = StyleSheet.create({
   },
   homePremiumStatCardContent: {
     flex: 1,
+    justifyContent: 'space-between',
+    gap: 8,
   },
   homePremiumStatIcon: {
     width: 38,
@@ -25122,6 +25947,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
     width: '100%',
     justifyContent: 'center',
+    minWidth: 0,
   },
   homePremiumStatLabel: {
     marginTop: 10,
@@ -25172,8 +25998,8 @@ const styles = StyleSheet.create({
   homePremiumStatMetaBlock: {
     width: '100%',
     alignItems: 'flex-start',
-    paddingHorizontal: 2,
-    marginTop: 4,
+    paddingHorizontal: 0,
+    marginTop: 6,
   },
   homePremiumStatusDanger: {
     backgroundColor: '#FEE2E2',
@@ -25307,8 +26133,9 @@ const styles = StyleSheet.create({
   homePremiumExamRailCardSurface: {
     flex: 1,
     paddingHorizontal: 8,
-    paddingTop: 6,
-    paddingBottom: 7,
+    paddingTop: 8,
+    paddingBottom: 10,
+    justifyContent: 'space-between',
   },
   homePremiumExamRailStatusRow: {
     flexDirection: 'row',
@@ -25320,6 +26147,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-start',
     paddingHorizontal: 2,
+    minWidth: 0,
   },
   homePremiumExamRailLogoWrap: {
     width: 50,
@@ -25368,7 +26196,7 @@ const styles = StyleSheet.create({
   homePremiumExamRailFooter: {
     alignItems: 'flex-end',
     justifyContent: 'flex-end',
-    marginTop: 4,
+    marginTop: 8,
   },
   homePremiumExamRailArrow: {
     width: 24,
@@ -26077,17 +26905,6 @@ const styles = StyleSheet.create({
   profileSpeedChipText: {
     fontSize: 12,
     fontWeight: '600',
-  },
-  profileSubHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 4,
-  },
-  profileSubTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    lineHeight: 28,
   },
   profileEditHero: {
     flexDirection: 'row',
@@ -26888,8 +27705,8 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   communityReplyIconButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
@@ -26897,8 +27714,8 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
   },
   communityReplySend: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -26910,7 +27727,7 @@ const styles = StyleSheet.create({
   },
   communityReplyCancel: {
     minWidth: 62,
-    height: 40,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
@@ -26926,16 +27743,24 @@ const styles = StyleSheet.create({
     width: '100%',
     flexShrink: 0,
   },
+  communityReplySticky: {
+    position: 'absolute',
+    bottom: 0,
+    zIndex: 50,
+    elevation: 20,
+  },
   communityReplyPreviewInline: {
     width: '100%',
     marginBottom: 8,
     borderRadius: 12,
     borderWidth: 1,
     padding: 8,
+    minHeight: 84,
+    justifyContent: 'center',
   },
   communityPreviewImage: {
-    width: '100%',
-    aspectRatio: 16 / 9,
+    width: 112,
+    height: 68,
     borderRadius: 12,
   },
   communityPreviewRemove: {
@@ -27003,7 +27828,6 @@ const styles = StyleSheet.create({
   communityFab: {
     position: 'absolute',
     left: 16,
-    bottom: 92,
     width: 56,
     height: 56,
     borderRadius: 28,
@@ -27013,7 +27837,8 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    zIndex: 45,
+    elevation: 12,
   },
   communityComposerOverlay: {
     flex: 1,
@@ -27396,7 +28221,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     borderWidth: 1,
     borderTopWidth: 0,
-    paddingVertical: 10,
+    paddingVertical: 8,
     paddingHorizontal: 6,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -27898,20 +28723,6 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontSize: 14,
     paddingVertical: 0,
-  },
-  backButton: {
-    marginBottom: 16,
-    height: 46,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  backButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
   },
   searchInput: {
     borderRadius: 22,
@@ -29069,12 +29880,6 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: '#0F172A',
   },
-  billingSubtitle: {
-    marginTop: 6,
-    fontSize: 14.5,
-    lineHeight: 21,
-    color: '#64748B',
-  },
   billingCloseButton: {
     width: 52,
     height: 52,
@@ -29085,102 +29890,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
-  billingStatusSummary: {
-    flexDirection: 'row',
-    marginTop: 18,
-    marginHorizontal: 22,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#D8E1F0',
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-  },
-  billingStatusSummaryCell: {
-    flex: 1,
-    minHeight: 108,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  billingStatusSummaryDivider: {
-    width: 1,
-    backgroundColor: '#E5E7EB',
-    marginVertical: 14,
-  },
-  billingStatusSummaryIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  billingStatusSummaryIconPurple: {
-    backgroundColor: '#EDE9FE',
-  },
-  billingStatusSummaryIconViolet: {
-    backgroundColor: '#F3E8FF',
-  },
-  billingStatusSummaryBody: {
-    flex: 1,
-  },
-  billingStatusSummaryLabel: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#64748B',
-  },
-  billingStatusSummaryValue: {
-    marginTop: 3,
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: '900',
-    color: '#0F172A',
-  },
-  billingStatusSummarySubtext: {
-    marginTop: 4,
-    fontSize: 12,
-    lineHeight: 16,
-    color: '#64748B',
-  },
   billingScrollContent: {
     paddingBottom: 8,
-    gap: 18,
-  },
-  billingConnectionCard: {
-    marginTop: 2,
-    marginHorizontal: 22,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  billingConnectionText: {
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: '700',
-    color: '#1E3A8A',
+    gap: 12,
   },
   billingSection: {
     paddingHorizontal: 22,
-  },
-  billingSectionTitle: {
-    marginTop: 6,
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '900',
-    color: '#111827',
-  },
-  billingSectionSubtitle: {
-    marginTop: 2,
-    fontSize: 13,
-    lineHeight: 18,
-    color: '#64748B',
+    paddingTop: 2,
   },
   billingPremiumCard: {
-    marginTop: 10,
+    marginTop: 0,
     borderRadius: 24,
     borderWidth: 1.5,
     backgroundColor: '#FFFFFF',
@@ -29259,6 +29978,13 @@ const styles = StyleSheet.create({
   },
   billingOfferBodyRowStacked: {
     flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 12,
+  },
+  billingOfferPaneStacked: {
+    width: '100%',
+    flex: 0,
+    alignSelf: 'stretch',
   },
   billingOfferPrimaryPane: {
     flex: 1,
@@ -29331,12 +30057,9 @@ const styles = StyleSheet.create({
     color: '#16A34A',
     fontWeight: '700',
   },
-  billingFeatureGrid: {
-    flexDirection: 'column',
-    gap: 8,
-    marginTop: 0,
-  },
   billingFeatureChip: {
+    width: '100%',
+    alignSelf: 'stretch',
     minHeight: 42,
     borderRadius: 999,
     backgroundColor: '#F8FAFC',
@@ -29348,11 +30071,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  billingFeatureChipHalf: {
-    width: '48.5%',
-  },
   billingFeatureChipText: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     fontSize: 13,
     lineHeight: 17,
     fontWeight: '700',

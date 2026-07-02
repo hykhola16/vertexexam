@@ -64,9 +64,14 @@ class CommunityImageService
         }
 
         $relativePath = trim($directory, '/').'/community-'.now()->format('YmdHis').'-'.Str::lower(Str::random(10)).'.webp';
-        Storage::disk('public')->put($relativePath, $bestBinary);
+        $disk = Storage::disk('s3');
 
-        return Storage::url($relativePath);
+        $disk->put($relativePath, $bestBinary, [
+            'ContentType' => 'image/webp',
+            'CacheControl' => 'public, max-age=31536000, immutable',
+        ]);
+
+        return $disk->url($relativePath);
     }
 
     public function deleteStoredImage(?string $storedPath): void
@@ -76,7 +81,7 @@ class CommunityImageService
             return;
         }
 
-        Storage::disk('public')->delete($relativePath);
+        Storage::disk('s3')->delete($relativePath);
     }
 
     protected function resizeImage($sourceImage, int $maxDimension)

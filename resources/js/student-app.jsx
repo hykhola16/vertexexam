@@ -3695,7 +3695,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                                 onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
                             >
                                 <Crown className="h-4 w-4" />
-                                {freeMentor.primary_cta?.label || 'Manage Plan'}
+                                {freeMentor.primary_cta?.label || 'Upgrade Plan'}
                             </button>
                             <button
                                 type="button"
@@ -5101,7 +5101,7 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
                                     onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
                                     className="rounded-xl bg-[#311a8b] px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
                                 >
-                                    {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
+                                    {freeMockExperience.upgrade_cta?.label || 'Upgrade Plan'}
                                 </button>
                                 <button
                                     type="button"
@@ -5629,7 +5629,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                                     onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
                                     className="rounded-xl bg-[#1d4ed8] px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
                                 >
-                                    {freeMockExperience.upgrade_cta?.label || 'Manage Plan'}
+                                    {freeMockExperience.upgrade_cta?.label || 'Upgrade Plan'}
                                 </button>
                                 <button
                                     type="button"
@@ -7670,14 +7670,14 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
                 <div className="ve-profile-modal">
                     <div className="ve-profile-modal__backdrop" onClick={() => setWriteLockOpen(false)} />
                     <div className="ve-profile-modal__panel">
-                        <h3 className="ve-profile-modal__title">Manage Plan</h3>
-                        <p className="ve-profile-modal__copy">Manage your Plan to use this feature.</p>
+                        <h3 className="ve-profile-modal__title">Upgrade Plan</h3>
+                        <p className="ve-profile-modal__copy">Upgrade your plan to use this feature.</p>
                         <div className="ve-profile-modal__actions">
                             <button type="button" className="ve-profile-modal__button is-cancel" onClick={() => setWriteLockOpen(false)}>
                                 Not now
                             </button>
                             <button type="button" className="ve-profile-modal__button is-primary" onClick={handleManageCommunityPlan}>
-                                Manage Plan
+                                Upgrade Plan
                             </button>
                         </div>
                     </div>
@@ -7988,7 +7988,7 @@ function ProfilePage({
     const faqUrl = `${branding?.faq_url || bootstrap?.platform?.branding?.faq_url || ''}`.trim();
     const supportWhatsappUrl = supportWhatsapp ? `https://wa.me/${supportWhatsapp.replace(/\D+/g, '')}` : '';
     const versionLabel = profileVersion || '--';
-    const planButtonLabel = isPremium ? 'Manage Plan' : 'Upgrade Plan';
+    const planButtonLabel = isPremium ? 'Plan History' : 'Upgrade Plan';
     const planDateLabel = isPremium ? planEndsAt : 'Not available';
     const heroBadgeLabel = isPremium ? 'Premium User' : `${planLabel} Plan`;
     const referralInvite = buildReferralInvitePayload(bootstrap.user, branding);
@@ -8897,7 +8897,7 @@ function ProfilePage({
                                 </div>
                             </div>
                             <button type="button" className="ve-profile-side-card__button" onClick={handleManagePlan}>
-                                {bootstrap.upgrade?.cta_label || (isPremium ? 'Manage Subscription' : 'Upgrade Now')}
+                                {bootstrap.upgrade?.cta_label || planButtonLabel}
                             </button>
                         </section>
 

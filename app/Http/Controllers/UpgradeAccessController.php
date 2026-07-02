@@ -25,7 +25,7 @@ class UpgradeAccessController extends Controller
         $plainToken = trim((string) $request->query('token', ''));
         if ($plainToken === '') {
             return view('payments.upgrade-token-expired', [
-                'reason' => 'Secure sign-in token missing hai. App se dobara Manage Plan open karein.',
+                'reason' => 'Secure sign-in token missing hai. App se dobara Upgrade Plan open karein.',
             ]);
         }
 
