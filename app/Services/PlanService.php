@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\PlanAccessRule;
 use App\Models\TaxonomyMock;
+use App\Models\TaxonomyMockAttempt;
 use App\Models\User;
 use App\Support\PlanType;
 use Carbon\Carbon;
@@ -19,6 +20,23 @@ class PlanService
     ];
 
     protected const TRIAL_SAME_SUBJECT_SECTIONAL_LIMIT = 3;
+
+    protected const RULE_GUARDED_PRACTICE_MODES = [
+        'subject',
+        'topic',
+        'weak_subject',
+        'mixed',
+        'timed',
+        'pyq',
+    ];
+
+    protected const MENTOR_PRACTICE_MODES = [
+        'mentor_weak_topic',
+        'mentor_full_improvement',
+        'mentor_trial_weak_topics',
+        'coverage_gap',
+        'discovery',
+    ];
 
     protected const DEFAULT_RULES = [
         PlanType::TRIAL => [
@@ -120,6 +138,37 @@ class PlanService
         $rule = $this->ruleFor($user);
         $usage = $this->practiceUsage($user);
         $plan = $this->syncUserPlan($user);
+        $normalizedMode = Str::lower(trim($mode));
+        $allowedModes = $this->allowedPracticeModesForPlan($rule, $plan);
+
+        if ($this->isMentorPracticeMode($normalizedMode)) {
+            if (! $this->hasUnlockedMentor($user)) {
+                return [
+                    'allowed' => false,
+                    'count' => 0,
+                    'difficulty' => null,
+                    'message' => $this->mentorUnlockPracticeMessage(),
+                ];
+            }
+
+            if ($plan === PlanType::FREE) {
+                return [
+                    'allowed' => false,
+                    'count' => 0,
+                    'difficulty' => null,
+                    'message' => 'Upgrade your plan to access AI Mentor practice.',
+                ];
+            }
+        }
+
+        if ($this->isRuleGuardedPracticeMode($normalizedMode) && ! in_array($normalizedMode, $allowedModes, true)) {
+            return [
+                'allowed' => false,
+                'count' => 0,
+                'difficulty' => null,
+                'message' => $this->practiceModeBlockedMessage($plan, $allowedModes),
+            ];
+        }
 
         if ($plan === PlanType::FREE) {
             $remaining = max(0, $rule->daily_random_practice_limit - $usage['today_questions']);
@@ -147,6 +196,11 @@ class PlanService
             'difficulty' => null,
             'message' => null,
         ];
+    }
+
+    public function hasUnlockedMentor(User $user): bool
+    {
+        return $this->mentorUnlockingAttempt($user) !== null;
     }
 
     public function guardMock(User $user, mixed $mockTest = null): array
@@ -364,5 +418,63 @@ class PlanService
     protected function defaultRuleAttributes(string $planType): array
     {
         return self::DEFAULT_RULES[$planType] ?? self::DEFAULT_RULES[PlanType::TRIAL];
+    }
+
+    protected function mentorUnlockingAttempt(User $user): ?TaxonomyMockAttempt
+    {
+        return TaxonomyMockAttempt::query()
+            ->with('mockTest')
+            ->where('user_id', $user->id)
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->where('time_spent_seconds', '>=', 600)
+            ->whereHas('mockTest', fn ($query) => $query->whereIn('mock_type', ['full', 'expert', 'pyq']))
+            ->latest('submitted_at')
+            ->latest('id')
+            ->first();
+    }
+
+    protected function allowedPracticeModesForPlan(PlanAccessRule $rule, string $plan): array
+    {
+        $configuredModes = is_array($rule->allowed_modes) ? $rule->allowed_modes : [];
+        $defaultModes = self::DEFAULT_RULES[$plan]['allowed_modes'] ?? [];
+
+        return collect($configuredModes !== [] ? $configuredModes : $defaultModes)
+            ->map(fn ($entry) => Str::lower(trim((string) $entry)))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    protected function isRuleGuardedPracticeMode(string $mode): bool
+    {
+        return in_array($mode, self::RULE_GUARDED_PRACTICE_MODES, true);
+    }
+
+    protected function isMentorPracticeMode(string $mode): bool
+    {
+        return in_array($mode, self::MENTOR_PRACTICE_MODES, true);
+    }
+
+    protected function practiceModeBlockedMessage(string $plan, array $allowedModes): string
+    {
+        if ($plan === PlanType::FREE && $allowedModes === ['mixed']) {
+            return 'Free plan currently allows only mixed practice sessions.';
+        }
+
+        $allowedList = implode(', ', array_map(
+            fn (string $entry) => Str::title(str_replace('_', ' ', $entry)),
+            $allowedModes
+        ));
+
+        return $allowedList !== ''
+            ? 'This practice mode is not available on your current plan. Allowed modes: '.$allowedList.'.'
+            : 'This practice mode is not available on your current plan.';
+    }
+
+    protected function mentorUnlockPracticeMessage(): string
+    {
+        return 'Complete 1 Full, Expert, or PYQ mock with at least 10 minutes spent to unlock Mentor.';
     }
 }

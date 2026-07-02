@@ -62,6 +62,8 @@
 /result-screen-*.png
 /subject-standing-*.png
 /public/images/referrals/refer-and-earn-poster.generated-backup.png
+/vertexexam-student-web-ui.zip
+/temp-vite-inspect/
 
 credentials.json
 credentials/android/keystore.jks

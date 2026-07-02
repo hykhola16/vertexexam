@@ -1965,6 +1965,7 @@ function AndroidAuthOnboarding({
   onContinueFreePlan,
 }) {
   const { width, height } = useWindowDimensions();
+  const [pagerWidth, setPagerWidth] = useState(width);
   const isCompactWidth = width <= 360;
   const isTallWidth = width >= 390;
   const isShortHeight = height <= 720;
@@ -1978,14 +1979,23 @@ function AndroidAuthOnboarding({
   const heroLineHeight = heroTitleSize + (isVeryShortHeight ? 5 : 6);
   const mascotSize = isVeryShortHeight ? (isCompactWidth ? 198 : 220) : (isCompactWidth ? 240 : 265);
   const featureCardHeight = isVeryShortHeight ? (isCompactWidth ? 118 : 124) : (isCompactWidth ? 130 : 138);
-  const heroFeatureMarginTop = isVeryShortHeight ? (isCompactWidth ? 56 : 68) : (isCompactWidth ? 84 : 96);
+  const heroFeatureMarginTop = isVeryShortHeight
+    ? (isCompactWidth ? 22 : 28)
+    : isShortHeight
+      ? (isCompactWidth ? 30 : 36)
+      : (isCompactWidth ? 42 : 48);
   const trustStripHeight = isVeryShortHeight ? 48 : (isShortHeight ? 52 : 58);
   const heroCtaHeight = isVeryShortHeight ? 46 : (isShortHeight ? 50 : 54);
   const screenTwoFeatureHeight = isVeryShortHeight ? (isCompactWidth ? 88 : 92) : (isShortHeight ? 88 : (isCompactWidth ? 98 : 102));
   const planPriceSize = isVeryShortHeight ? (isCompactWidth ? 38 : 42) : (isCompactWidth ? 42 : 46);
   const footerTextSize = isVeryShortHeight ? 8.1 : (isCompactWidth ? 8.5 : 8.8);
   const screenWidth = width;
+  const resolvedPagerWidth = Math.max(1, Number(pagerWidth || width));
   const heroHorizontalPadding = isCompactWidth ? 16 : 20;
+
+  useEffect(() => {
+    setPagerWidth(width);
+  }, [width]);
 
   useEffect(() => {
     Animated.parallel([
@@ -2079,9 +2089,20 @@ function AndroidAuthOnboarding({
 
   const goToPage = (nextIndex) => {
     const target = Math.max(0, Math.min(1, nextIndex));
-    pagerRef.current?.scrollTo({ x: target * screenWidth, animated: true });
+    pagerRef.current?.scrollTo({ x: target * resolvedPagerWidth, animated: true });
     setPageIndex(target);
   };
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      pagerRef.current?.scrollTo({
+        x: pageIndex * resolvedPagerWidth,
+        animated: false,
+      });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [pageIndex, resolvedPagerWidth]);
 
   const heroAnimatedStyle = {
     opacity: entryOpacity,
@@ -2123,14 +2144,30 @@ function AndroidAuthOnboarding({
       <ScrollView
         horizontal
         pagingEnabled
+        nestedScrollEnabled
+        directionalLockEnabled
+        bounces={false}
+        overScrollMode="never"
+        disableIntervalMomentum
+        decelerationRate="fast"
+        snapToInterval={resolvedPagerWidth}
+        snapToAlignment="start"
         ref={pagerRef}
+        style={styles.onboardingPager}
         showsHorizontalScrollIndicator={false}
+        onLayout={(event) => {
+          const nextWidth = Math.floor(Number(event?.nativeEvent?.layout?.width || 0));
+
+          if (nextWidth > 0) {
+            setPagerWidth((current) => current === nextWidth ? current : nextWidth);
+          }
+        }}
         onMomentumScrollEnd={(event) => {
-          const next = Math.round(event.nativeEvent.contentOffset.x / Math.max(1, screenWidth));
+          const next = Math.round(event.nativeEvent.contentOffset.x / resolvedPagerWidth);
           setPageIndex(next);
         }}
         scrollEventThrottle={16}
-        contentContainerStyle={{ width: screenWidth * 2 }}
+        contentContainerStyle={styles.onboardingPagerContent}
       >
         <LinearGradient
           colors={['#08002E', '#16005F', '#24008C']}
@@ -2139,102 +2176,115 @@ function AndroidAuthOnboarding({
           style={[
             styles.onboardingPage,
             {
-              width: screenWidth,
-              paddingTop: insets.top + (isVeryShortHeight ? 4 : (isShortHeight ? 8 : 14)),
-              paddingBottom: insets.bottom + (isVeryShortHeight ? 8 : (isShortHeight ? 12 : 18)),
-              paddingHorizontal: heroHorizontalPadding,
+              width: resolvedPagerWidth,
             },
           ]}
         >
-          <View style={styles.onboardingHeader}>
-            <View style={styles.onboardingHeaderBrand}>
-              <Image source={localAppLogo} style={styles.onboardingHeaderLogo} resizeMode="cover" />
-              <View style={styles.onboardingHeaderCopy}>
-                <Text style={styles.onboardingHeaderTitle}>VERTEX EXAM</Text>
-                <Text style={styles.onboardingHeaderSubtitle}>AI Govt Exam Preparation</Text>
-              </View>
-            </View>
-            <Pressable style={({ pressed }) => [styles.onboardingLoginButton, getButtonPressState(pressed)]} onPress={onOpenLogin}>
-              <Text style={styles.onboardingLoginButtonText}>Login</Text>
-            </Pressable>
-          </View>
-
-          <View style={[styles.onboardingHero, { marginTop: isVeryShortHeight ? 10 : (isShortHeight ? 18 : 26) }]}>
-            <View style={styles.onboardingBadge}>
-              <LandingFeatureIllustration type="sparkles" size={14} color="#FACC15" />
-              <Text style={styles.onboardingBadgeText}>AI Guided Exam Preparation</Text>
-            </View>
-
-            <View style={[styles.onboardingHeroBody, { maxWidth: isVeryShortHeight ? 194 : (isCompactWidth ? 206 : 220) }]}>
-              <Text style={[styles.onboardingHeroTitle, { fontSize: heroTitleSize, lineHeight: heroLineHeight }]}>
-                Crack{'\n'}
-                <Text style={styles.onboardingHeroTitleHighlight}>Govt Job</Text>{'\n'}
-                Exam
-              </Text>
-              <Text style={styles.onboardingHeroSubtitle}>
-                Smart practice, AI guidance and real exam experience to help you succeed.
-              </Text>
-            </View>
-
-            <Animated.View style={[styles.onboardingMascotWrap, { right: isVeryShortHeight ? (isCompactWidth ? -10 : -6) : (isCompactWidth ? -24 : -16), top: isVeryShortHeight ? (isCompactWidth ? 118 : 98) : (isCompactWidth ? 106 : 90), transform: [{ translateY: mascotFloat }] }]}>
-              <Image source={localLandingMascot} style={{ width: mascotSize, height: mascotSize }} resizeMode="contain" />
-            </Animated.View>
-          </View>
-
-          <View style={[styles.onboardingHeroFeatureRow, { marginTop: heroFeatureMarginTop }]}>
-            {heroCards.map((card, index) => (
-              <Animated.View
-                key={card.title}
-                style={[
-                  styles.onboardingHeroFeatureCard,
-                  {
-                    height: featureCardHeight,
-                    opacity: entryOpacity,
-                    transform: [{ translateY: Animated.add(entryTranslateY, new Animated.Value(index * 2)) }],
-                  },
-                ]}
-              >
-                <View style={styles.onboardingHeroFeatureIconCircle}>
-                  {card.type === 'bot' ? <VertexRobotHeadIcon size={34} /> : <LandingFeatureIllustration type={card.type} size={34} color={card.iconColor} />}
-                </View>
-                <Text style={styles.onboardingHeroFeatureTitle}>{card.title}</Text>
-                <Text style={styles.onboardingHeroFeatureDesc}>{card.desc}</Text>
-              </Animated.View>
-            ))}
-          </View>
-
-          <View style={[styles.onboardingTrustStrip, { height: trustStripHeight }]}>
-            {heroTrustItems.map((item, index) => (
-              <React.Fragment key={item.title}>
-                <View style={styles.onboardingTrustItem}>
-                  <LandingFeatureIllustration type={item.type} size={22} color={item.color} />
-                  <Text style={styles.onboardingTrustText}>
-                    <Text style={styles.onboardingTrustTextStrong}>{item.title}{'\n'}</Text>
-                    {item.subtitle}
-                  </Text>
-                </View>
-                {index < heroTrustItems.length - 1 ? <View style={styles.onboardingTrustDivider} /> : null}
-              </React.Fragment>
-            ))}
-          </View>
-
-          <Pressable
-            style={({ pressed }) => [styles.onboardingPrimaryLightCta, { height: heroCtaHeight }, getButtonPressState(pressed)]}
-            onPress={onStartFreeTrial}
+          <ScrollView
+            style={styles.onboardingFirstPageScroll}
+            contentContainerStyle={[
+              styles.onboardingFirstPageContent,
+              {
+                paddingTop: isVeryShortHeight ? 4 : (isShortHeight ? 8 : 14),
+                paddingBottom: Math.max(insets.bottom, 8) + (isVeryShortHeight ? 8 : (isShortHeight ? 12 : 18)),
+                paddingHorizontal: heroHorizontalPadding,
+              },
+            ]}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            nestedScrollEnabled
+            overScrollMode="never"
           >
-            <LandingFeatureIllustration type="rocket" size={22} color="#6D28D9" />
-            <Text style={styles.onboardingPrimaryLightCtaText}>Start 2-Day Free Trial</Text>
-          </Pressable>
+            <View style={styles.onboardingHeader}>
+              <View style={styles.onboardingHeaderBrand}>
+                <Image source={localAppLogo} style={styles.onboardingHeaderLogo} resizeMode="cover" />
+                <View style={styles.onboardingHeaderCopy}>
+                  <Text style={styles.onboardingHeaderTitle}>VERTEX EXAM</Text>
+                  <Text style={styles.onboardingHeaderSubtitle}>AI Govt Exam Preparation</Text>
+                </View>
+              </View>
+              <Pressable style={({ pressed }) => [styles.onboardingLoginButton, getButtonPressState(pressed)]} onPress={onOpenLogin}>
+                <Text style={styles.onboardingLoginButtonText}>Login</Text>
+              </Pressable>
+            </View>
 
-          <Text style={styles.onboardingLoginHint}>
-            Already have an account?{' '}
-            <Text style={styles.onboardingLoginHintLink} onPress={onOpenLogin}>Login</Text>
-          </Text>
+            <View style={[styles.onboardingHero, { marginTop: isVeryShortHeight ? 10 : (isShortHeight ? 18 : 26) }]}>
+              <View style={styles.onboardingBadge}>
+                <LandingFeatureIllustration type="sparkles" size={14} color="#FACC15" />
+                <Text style={styles.onboardingBadgeText}>AI Guided Exam Preparation</Text>
+              </View>
 
-          <View style={styles.onboardingDots}>
-            <OnboardingDot active={pageIndex === 0} dark />
-            <OnboardingDot active={pageIndex === 1} dark />
-          </View>
+              <View style={[styles.onboardingHeroBody, { maxWidth: isVeryShortHeight ? 194 : (isCompactWidth ? 206 : 220) }]}>
+                <Text style={[styles.onboardingHeroTitle, { fontSize: heroTitleSize, lineHeight: heroLineHeight }]}>
+                  Crack{'\n'}
+                  <Text style={styles.onboardingHeroTitleHighlight}>Govt Job</Text>{'\n'}
+                  Exam
+                </Text>
+                <Text style={styles.onboardingHeroSubtitle}>
+                  Smart practice, AI guidance and real exam experience to help you succeed.
+                </Text>
+              </View>
+
+              <Animated.View style={[styles.onboardingMascotWrap, { right: isVeryShortHeight ? (isCompactWidth ? -10 : -6) : (isCompactWidth ? -24 : -16), top: isVeryShortHeight ? (isCompactWidth ? 118 : 98) : (isCompactWidth ? 106 : 90), transform: [{ translateY: mascotFloat }] }]}>
+                <Image source={localLandingMascot} style={{ width: mascotSize, height: mascotSize }} resizeMode="contain" />
+              </Animated.View>
+            </View>
+
+            <View style={[styles.onboardingHeroFeatureRow, { marginTop: heroFeatureMarginTop }]}>
+              {heroCards.map((card, index) => (
+                <Animated.View
+                  key={card.title}
+                  style={[
+                    styles.onboardingHeroFeatureCard,
+                    {
+                      height: featureCardHeight,
+                      opacity: entryOpacity,
+                      transform: [{ translateY: Animated.add(entryTranslateY, new Animated.Value(index * 2)) }],
+                    },
+                  ]}
+                >
+                  <View style={styles.onboardingHeroFeatureIconCircle}>
+                    {card.type === 'bot' ? <VertexRobotHeadIcon size={34} /> : <LandingFeatureIllustration type={card.type} size={34} color={card.iconColor} />}
+                  </View>
+                  <Text style={styles.onboardingHeroFeatureTitle}>{card.title}</Text>
+                  <Text style={styles.onboardingHeroFeatureDesc}>{card.desc}</Text>
+                </Animated.View>
+              ))}
+            </View>
+
+            <View style={[styles.onboardingTrustStrip, { height: trustStripHeight }]}>
+              {heroTrustItems.map((item, index) => (
+                <React.Fragment key={item.title}>
+                  <View style={styles.onboardingTrustItem}>
+                    <LandingFeatureIllustration type={item.type} size={22} color={item.color} />
+                    <Text style={styles.onboardingTrustText}>
+                      <Text style={styles.onboardingTrustTextStrong}>{item.title}{'\n'}</Text>
+                      {item.subtitle}
+                    </Text>
+                  </View>
+                  {index < heroTrustItems.length - 1 ? <View style={styles.onboardingTrustDivider} /> : null}
+                </React.Fragment>
+              ))}
+            </View>
+
+            <Pressable
+              style={({ pressed }) => [styles.onboardingPrimaryLightCta, { height: heroCtaHeight }, getButtonPressState(pressed)]}
+              onPress={onStartFreeTrial}
+            >
+              <LandingFeatureIllustration type="rocket" size={22} color="#6D28D9" />
+              <Text style={styles.onboardingPrimaryLightCtaText}>Start 2-Day Free Trial</Text>
+            </Pressable>
+
+            <Text style={styles.onboardingLoginHint}>
+              Already have an account?{' '}
+              <Text style={styles.onboardingLoginHintLink} onPress={onOpenLogin}>Login</Text>
+            </Text>
+
+            <View style={styles.onboardingDots}>
+              <OnboardingDot active={pageIndex === 0} dark />
+              <OnboardingDot active={pageIndex === 1} dark />
+            </View>
+          </ScrollView>
         </LinearGradient>
 
         <View
@@ -2242,7 +2292,7 @@ function AndroidAuthOnboarding({
             styles.onboardingPage,
             styles.onboardingLightPage,
             {
-              width: screenWidth,
+              width: resolvedPagerWidth,
               paddingTop: isVeryShortHeight ? 4 : 7,
               paddingBottom: Math.max(insets.bottom, isVeryShortHeight ? 2 : (isShortHeight ? 4 : 8)),
               paddingHorizontal: isCompactWidth ? 14 : 16,
@@ -2320,7 +2370,7 @@ function AndroidAuthOnboarding({
               </Pressable>
             </View>
 
-            <View style={[styles.onboardingDots, { marginTop: 14 }]}>
+            <View style={[styles.onboardingDots, { marginTop: 6 }]}>
               <OnboardingDot active={pageIndex === 0} />
               <OnboardingDot active={pageIndex === 1} />
             </View>
@@ -7185,6 +7235,7 @@ function AppBody({
   const [deferredHomeReady, setDeferredHomeReady] = useState(false);
   const [homeBannerIndex, setHomeBannerIndex] = useState(0);
   const [homeBannerPaused, setHomeBannerPaused] = useState(false);
+  const [homeBannerRatios, setHomeBannerRatios] = useState({});
   const [showAllExamCategories, setShowAllExamCategories] = useState(false);
   const [homeStatsContainerWidth, setHomeStatsContainerWidth] = useState(0);
   const [homeExamRailContainerWidth, setHomeExamRailContainerWidth] = useState(0);
@@ -7371,6 +7422,8 @@ function AppBody({
   const diagnosticCard = trialExperience?.diagnostic_card || null;
   const mentorLocked = Boolean(trialExperience?.mentor_locked && diagnosticCard);
   const mentorLock = trialExperience?.mentor_lock || {};
+  const showMentorDiagnosticLock = mentorLocked && diagnosticCard;
+  const showFreeMentorWall = freeModeEnabled && !showMentorDiagnosticLock;
   const lockedMockViews = freeMockExperience?.locked_views || [];
   const isLockedFreeMockView = freeModeEnabled && lockedMockViews.includes(mockView);
   const revisionIds = revisionQueue.map((item) => item.question_id);
@@ -7537,20 +7590,12 @@ function AppBody({
   const homeExamRailGap = 8;
   const measuredHomeStatsWidth = homeStatsContainerWidth > 0 ? homeStatsContainerWidth : resolvedHomeContentWidth;
   const measuredHomeExamRailWidth = homeExamRailContainerWidth > 0 ? homeExamRailContainerWidth : resolvedHomeContentWidth;
-  const homeStatsGap = 8;
-  const homeStatsScalePressure = Math.min(fontScale, 1.6);
+  const homeStatsGap = isTinyPhone ? 4 : 6;
   const homeStatsSafeWidth = Math.max(0, measuredHomeStatsWidth - 2);
-  const homeStatsMinimumCardWidth = Math.max(isTablet ? 136 : 104, Math.round((isTablet ? 136 : 104) * homeStatsScalePressure));
-  const homeStatsColumnCount = Math.max(
-    1,
-    Math.min(
-      3,
-      Math.floor((homeStatsSafeWidth + homeStatsGap) / (homeStatsMinimumCardWidth + homeStatsGap)),
-    ),
-  );
+  const homeStatsColumnCount = 3;
   const homeStatsCardWidth = Math.max(
     0,
-    Math.floor((homeStatsSafeWidth - (homeStatsGap * Math.max(0, homeStatsColumnCount - 1))) / Math.max(1, homeStatsColumnCount)),
+    Math.floor((homeStatsSafeWidth - (homeStatsGap * 2)) / 3),
   );
   const homeExamGridMinimumCardWidth = Math.max(isTablet ? 168 : 120, Math.round((isTablet ? 168 : 120) * Math.min(fontScale, 1.2)));
   const homeExamGridColumnCount = Math.max(
@@ -7597,15 +7642,15 @@ function AppBody({
   const accuracyState = getHomeMetricState('accuracy', homeAccuracy);
   const readinessState = getHomeMetricState('readiness', readinessScore);
   const streakState = getHomeMetricState('streak', streakDays);
-  const homeStatCardPadding = isTinyPhone ? 7 : 8;
-  const homeStatLabelFontSize = isTinyPhone ? 11 : 11.5;
-  const homeStatStatusFontSize = isTinyPhone ? 9.1 : 9.5;
-  const homeStatFooterFontSize = isTinyPhone ? 9.1 : 9.5;
-  const homeStatFooterLineHeight = isTinyPhone ? 10.5 : 11;
+  const homeStatCardPadding = isTinyPhone ? 5 : 7;
+  const homeStatLabelFontSize = isTinyPhone ? 9.5 : 10.5;
+  const homeStatStatusFontSize = isTinyPhone ? 7.8 : 8.8;
+  const homeStatFooterFontSize = isTinyPhone ? 8 : 9;
+  const homeStatFooterLineHeight = isTinyPhone ? 9.5 : 10.5;
   const homeStatStatusHeight = isTinyPhone ? 18 : 19;
   const homeStatStatusPaddingHorizontal = isTinyPhone ? 7 : 8;
-  const homeRingSize = isTinyPhone ? 51 : 53;
-  const homeRingFontSize = isTinyPhone ? 12.5 : 13;
+  const homeRingSize = isTinyPhone ? 44 : 49;
+  const homeRingFontSize = isTinyPhone ? 10.5 : 12;
   const homeBannerBadgeFontSize = 10;
   const homeExamCategoryGradient = theme === 'dark'
     ? [palette.panelAlt, palette.panel]
@@ -7673,10 +7718,7 @@ function AppBody({
       footer: streakState.footer,
     },
   ];
-  const homeStatsRows = [];
-  for (let index = 0; index < homeStatsCards.length; index += homeStatsColumnCount) {
-    homeStatsRows.push(homeStatsCards.slice(index, index + homeStatsColumnCount));
-  }
+  const homeStatsRows = [homeStatsCards];
   const studentFirstName = `${user?.name || 'Student'}`.trim().split(/\s+/)[0] || 'Student';
   const homeBannerCardThemeStyle = {
     backgroundColor: palette.panel,
@@ -9605,22 +9647,33 @@ function AppBody({
                 {resolvedHomeBanners.map((banner) => {
                   const bannerImageUrl = resolveApiAssetUrl(banner.image_url || '');
                   const isImageOnlyBanner = Boolean(banner?.image_only && bannerImageUrl);
+                  const bannerKey = String(banner.id || banner.title || bannerImageUrl || 'home-banner');
+                  const resolvedBannerAspectRatio = Number(homeBannerRatios[bannerKey]) || Number(banner?.aspect_ratio) || (16 / 9);
+                  const imageOnlyBannerHeight = Math.max(
+                    150,
+                    Math.min(
+                      360,
+                      Math.round(homeBannerWidth / resolvedBannerAspectRatio),
+                    ),
+                  );
+                  const resolvedBannerHeight = isImageOnlyBanner ? imageOnlyBannerHeight : AI_CARD_H;
 
                   return (
                     <Pressable
-                      key={banner.id || banner.title}
+                      key={bannerKey}
                       style={({ pressed }) => [
                         styles.homePremiumAiCard,
                         homeBannerCardThemeStyle,
                         {
                           width: homeBannerWidth,
-                          minHeight: AI_CARD_H,
-                          height: AI_CARD_H,
-                          maxHeight: AI_CARD_H,
+                          minHeight: resolvedBannerHeight,
+                          height: resolvedBannerHeight,
+                          maxHeight: resolvedBannerHeight,
                           borderRadius: 22,
                           paddingTop: isImageOnlyBanner ? 0 : 0.8,
                           paddingHorizontal: isImageOnlyBanner ? 0 : 14,
                           paddingBottom: isImageOnlyBanner ? 0 : 0.8,
+                          backgroundColor: isImageOnlyBanner ? '#050B14' : homeBannerCardThemeStyle.backgroundColor,
                           overflow: 'hidden',
                         },
                         getCardPressState(pressed),
@@ -9631,7 +9684,27 @@ function AppBody({
                         <Image
                           source={{ uri: bannerImageUrl }}
                           style={styles.homeBannerImageOnly}
-                          resizeMode="cover"
+                          resizeMode="contain"
+                          onLoad={(event) => {
+                            const source = event?.nativeEvent?.source;
+                            const sourceWidth = Number(source?.width || 0);
+                            const sourceHeight = Number(source?.height || 0);
+
+                            if (sourceWidth > 0 && sourceHeight > 0) {
+                              const nextRatio = sourceWidth / sourceHeight;
+
+                              setHomeBannerRatios((current) => {
+                                if (Math.abs(Number(current[bannerKey] || 0) - nextRatio) < 0.001) {
+                                  return current;
+                                }
+
+                                return {
+                                  ...current,
+                                  [bannerKey]: nextRatio,
+                                };
+                              });
+                            }
+                          }}
                         />
                       ) : (
                         <>
@@ -9740,8 +9813,6 @@ function AppBody({
               {homeStatsRows.map((row, rowIndex) => (
                 <View key={`home-stats-row-${rowIndex}`} style={[styles.homePremiumStatsRow, { gap: homeStatsGap }]}>
                   {row.map((card) => {
-                    const isSingleCardRow = row.length === 1;
-
                     return (
                       <View
                         key={card.key}
@@ -9750,7 +9821,7 @@ function AppBody({
                           homeSurfaceCardThemeStyle,
                           {
                             minHeight: STATS_H,
-                            width: isSingleCardRow ? homeStatsSafeWidth : homeStatsCardWidth,
+                            width: homeStatsCardWidth,
                             padding: homeStatCardPadding,
                             borderRadius: 18,
                             position: 'relative',
@@ -9760,8 +9831,8 @@ function AppBody({
                         <View style={styles.homePremiumStatCardContent}>
                           <View>
                             <View style={styles.homePremiumStatTopRow}>
-                              <View style={[styles.homePremiumStatIcon, { width: 26, height: 26, borderRadius: 8, backgroundColor: palette.accentSoft }]}>
-                                <Ionicons name={card.icon} size={14} color={palette.accent} />
+                              <View style={[styles.homePremiumStatIcon, { width: isTinyPhone ? 22 : 24, height: isTinyPhone ? 22 : 24, borderRadius: 8, backgroundColor: palette.accentSoft }]}>
+                                <Ionicons name={card.icon} size={isTinyPhone ? 12 : 13} color={palette.accent} />
                               </View>
                               <View style={[styles.homePremiumRingWrap, { width: homeRingSize, height: homeRingSize }]}>
                                 <HomePremiumProgressRing
@@ -9779,7 +9850,7 @@ function AppBody({
                             <View style={styles.homePremiumStatLabelWrap}>
                               <Text
                                 numberOfLines={2}
-                                style={[styles.homePremiumStatLabel, homeMutedTextColor, { fontSize: homeStatLabelFontSize, marginTop: 0, paddingRight: 0, width: '100%', textAlign: 'left', lineHeight: 14 }]}
+                                style={[styles.homePremiumStatLabel, homeMutedTextColor, { fontSize: homeStatLabelFontSize, marginTop: 0, paddingRight: 0, width: '100%', textAlign: 'left', lineHeight: isTinyPhone ? 12 : 13 }]}
                               >
                                 {card.metricLabel}
                               </Text>
@@ -10197,7 +10268,7 @@ function AppBody({
                 onStart={(payload) => payload && startPractice(payload)}
                 branding={currentBranding}
               />
-            ) : freeModeEnabled ? (
+            ) : showFreeMentorWall ? (
               <View style={{ position: 'relative' }}>
                 <MainTabHeaderNative
                   title="Mentor"
@@ -10306,7 +10377,7 @@ function AppBody({
                     onOpenSubject={openPracticeDetail}
                   />
                 </View>
-                {mentorLocked && diagnosticCard ? (
+                {showMentorDiagnosticLock ? (
                   <View pointerEvents="box-none" style={{ position: 'absolute', inset: 0, justifyContent: 'flex-start', alignItems: 'center', paddingTop: 24, paddingHorizontal: 16, paddingBottom: 16 }}>
                     <BlurView intensity={32} tint={theme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFillObject} />
                     <View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: theme === 'dark' ? 'rgba(15,23,42,0.22)' : 'rgba(248,250,252,0.28)' }} />
@@ -10315,9 +10386,9 @@ function AppBody({
                         <View style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ede9fe' }}>
                           <Ionicons name="lock-closed-outline" size={24} color="#311A8B" />
                         </View>
-                        <Text style={{ marginTop: 14, fontSize: 22, fontWeight: '800', color: '#1e293b' }}>{mentorLock.title || 'Take Diagnostic Mock'}</Text>
+                        <Text style={{ marginTop: 14, fontSize: 22, fontWeight: '800', color: '#1e293b' }}>{mentorLock.title || 'Complete 1 Mock to Unlock Mentor'}</Text>
                         <Text style={{ marginTop: 8, fontSize: 14, lineHeight: 22, textAlign: 'center', color: '#64748b' }}>
-                          {mentorLock.subtitle || 'Mentor unlocks after your diagnostic baseline. Finish all 40 questions to activate weak-topic guidance.'}
+                          {mentorLock.subtitle || 'Mentor unlocks after you complete 1 Full, Expert, or PYQ mock.'}
                         </Text>
                       </View>
                       <View style={{ marginTop: 16, borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#dbe4f0', backgroundColor: '#f8fafc' }}>
@@ -10325,7 +10396,7 @@ function AppBody({
                         <Text style={{ marginTop: 4, fontSize: 13, color: '#64748b' }}>{diagnosticCard.meta}</Text>
                       </View>
                       <Pressable style={({ pressed }) => [{ marginTop: 16, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#311A8B' }, getButtonPressState(pressed)]} onPress={() => handleMockItemAction(diagnosticCard)}>
-                        <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '800' }}>{mentorLock.cta || diagnosticCard.cta_label || 'Start Diagnostic'}</Text>
+                        <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '800' }}>{mentorLock.cta || diagnosticCard.cta_label || 'Open Mock'}</Text>
                       </Pressable>
                     </View>
                   </View>
@@ -10637,7 +10708,7 @@ function AppBody({
       <Modal visible={practiceSessionVisible} animationType="slide" onRequestClose={closePracticeSessionShell}>
         <SafeAreaView style={[styles.modalShell, themeStyles.modalShell]}>
           <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 0, paddingBottom: 0, justifyContent: 'flex-start' }}>
-            <View style={[styles.questionCard, themeStyles.questionCard, { paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16, borderRadius: 20 }]}>
+            <View style={[styles.questionCard, themeStyles.questionCard, { paddingTop: 8, paddingBottom: 8, paddingHorizontal: 16, borderRadius: 20 }]}>
               {practiceSessionLoading ? (
                 <>
                   <Text style={[styles.title, themeStyles.title, { marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
@@ -10650,13 +10721,28 @@ function AppBody({
                 </>
               ) : currentQuestion ? (
                 <>
-                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-                    <Text style={[styles.title, themeStyles.title, { flex: 1, marginBottom: 0, fontSize: 20, lineHeight: 26 }]}>Practice Session</Text>
-                    <View style={{ alignItems: 'flex-end', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.title, themeStyles.title, { marginBottom: 0, fontSize: 20, lineHeight: 26 }]}
+                      >
+                        Practice Session
+                      </Text>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 0, fontSize: 11.5, lineHeight: 16 }]}
+                      >
+                        {currentQuestion.question.subject?.name} {' • '} {currentQuestion.question.topic?.name}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
                       <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5, textAlign: 'right' }]}>
                         Question {(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) + 1} of {(practiceSession?.session_questions || []).length}
                       </Text>
                       <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Report question"
                         style={({ pressed }) => [{
                           width: 38,
                           height: 38,
@@ -10678,9 +10764,6 @@ function AppBody({
                       </Pressable>
                     </View>
                   </View>
-                  <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5 }]}>
-                    {currentQuestion.question.subject?.name} • {currentQuestion.question.topic?.name}
-                  </Text>
                 </>
               ) : (
                 <>
@@ -10736,7 +10819,7 @@ function AppBody({
                     ))}
                   </View>
                   {renderQuestionDiagramNative(currentQuestion.question.diagram, palette, 'practice-question-diagram')}
-                  <View style={{ marginTop: 16, gap: 12 }}>
+                  <View style={{ marginTop: 2, gap: 2 }}>
                     {(currentQuestion.question.options || []).map((option) => {
                         const tone = getPracticeOptionToneNative(currentQuestion, option, palette);
                         return (
@@ -10747,8 +10830,8 @@ function AppBody({
                               alignItems: 'center',
                               gap: 10,
                               paddingHorizontal: 14,
-                              paddingVertical: 10,
-                              borderRadius: 16,
+                              paddingVertical: 8,
+                              borderRadius: 14,
                               backgroundColor: tone.backgroundColor,
                               borderWidth: 1,
                               borderColor: tone.borderColor,
@@ -11217,14 +11300,9 @@ function GooglePlayBillingModal({
   onRestore,
 }) {
   const insets = useSafeAreaInsets();
-  const {
-    width,
-    height,
-    fontScale: windowFontScale,
-  } = useWindowDimensions();
-  const sheetMaxHeight = Math.max(420, Math.min(height * 0.86, 760));
-  const fontScale = Math.max(1, Number(windowFontScale || 1));
-  const compactLayout = width < 390 || fontScale >= 1.15;
+  const { width } = useWindowDimensions();
+  const isTabletPlanLayout = width >= 600;
+  const stackedPlanLayout = !isTabletPlanLayout;
   const halfYearlyPricing = Array.isArray(pricingPlans)
     ? pricingPlans.find((item) => `${item?.slug || ''}` === 'premium-half-yearly-pack') || null
     : null;
@@ -11286,10 +11364,18 @@ function GooglePlayBillingModal({
   const disableRestore = restoreLoading || busy || !connected;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <SafeAreaView edges={['left', 'right', 'top']} style={[styles.viniOverlay, { backgroundColor: 'rgba(15,23,42,0.62)' }]}>
-        <View style={[styles.billingSheet, { maxHeight: sheetMaxHeight, minHeight: Math.min(sheetMaxHeight, 420), paddingBottom: insets.bottom + 18 }]}>
-          <ScrollView contentContainerStyle={styles.billingScrollContent} showsVerticalScrollIndicator={false}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      statusBarTranslucent={false}
+      navigationBarTranslucent={false}
+      onRequestClose={onClose}
+    >
+      <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.billingFullScreen}>
+        <StatusBar backgroundColor="#FFFFFF" barStyle="dark-content" />
+        <View style={styles.billingFullScreenSurface}>
+          <ScrollView contentContainerStyle={[styles.billingScrollContent, { paddingBottom: insets.bottom + 18 }]} showsVerticalScrollIndicator={false}>
             <View style={styles.billingHeader}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.billingEyebrow}>PREMIUM ACCESS</Text>
@@ -11364,8 +11450,8 @@ function GooglePlayBillingModal({
                       <Text style={[styles.billingPremiumBadgeText, { color: card.badgeColor }]}>{card.badge}</Text>
                     </View>
 
-                    <View style={[styles.billingOfferBodyRow, compactLayout && styles.billingOfferBodyRowStacked]}>
-                      <View style={[styles.billingOfferPrimaryPane, compactLayout && styles.billingOfferPaneStacked]}>
+                    <View style={[styles.billingOfferBodyRow, stackedPlanLayout && styles.billingOfferBodyRowStacked]}>
+                      <View style={[styles.billingOfferPrimaryPane, stackedPlanLayout && styles.billingOfferPaneStacked]}>
                         <Text style={styles.billingPremiumCardTitle}>{card.title}</Text>
                         <Text style={styles.billingPremiumCardSubtitle}>{card.subtitle}</Text>
 
@@ -11397,7 +11483,7 @@ function GooglePlayBillingModal({
                         </View>
                       </View>
 
-                      <View style={[styles.billingOfferFeaturePane, compactLayout && styles.billingOfferPaneStacked]}>
+                      <View style={[styles.billingOfferFeaturePane, stackedPlanLayout && styles.billingOfferPaneStacked]}>
                         {featureChips.map((feature) => (
                           <View key={`${card.key}-${feature}`} style={styles.billingFeatureChip}>
                             <Ionicons name="checkmark-circle" size={16} color="#16A34A" />
@@ -19029,7 +19115,7 @@ function buildMockResultSummaryNative(attempt) {
         text: line,
       })),
     smartInsights,
-    smartInsightsEligible: ['full', 'pyq'].includes(mockType),
+    smartInsightsEligible: ['full', 'expert', 'pyq'].includes(mockType),
     nextSteps,
     askAiLines,
     performanceLabel,
@@ -20169,7 +20255,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
 
   const submittedAttemptSwitcher = Array.isArray(attempt?.attempt_switcher) ? attempt.attempt_switcher : [];
   const resultMockType = `${resultSummary.mockType || attempt?.mock_test?.mock_type || ''}`.trim().toLowerCase();
-  const showSmartInsightsLayout = ['full', 'pyq'].includes(resultMockType);
+  const showSmartInsightsLayout = ['full', 'expert', 'pyq'].includes(resultMockType);
   const showWeakStrongOnlyLayout = resultMockType === 'subject';
   const showTopicMinimalLayout = resultMockType === 'topic';
   const openWeakPractice = () => {
@@ -24878,9 +24964,29 @@ const styles = StyleSheet.create({
   },
   onboardingRoot: {
     flex: 1,
+    width: '100%',
+    overflow: 'hidden',
+  },
+  onboardingPager: {
+    flex: 1,
+    width: '100%',
+    overflow: 'hidden',
+  },
+  onboardingPagerContent: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
   },
   onboardingPage: {
+    height: '100%',
+    flexGrow: 0,
+    flexShrink: 0,
+    overflow: 'hidden',
+  },
+  onboardingFirstPageScroll: {
     flex: 1,
+  },
+  onboardingFirstPageContent: {
+    flexGrow: 1,
   },
   onboardingLightPage: {
     backgroundColor: '#FFFFFF',
@@ -25119,7 +25225,8 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   onboardingScreenTwoMain: {
-    flexGrow: 1,
+    flexGrow: 0,
+    flexShrink: 0,
   },
   onboardingBackButton: {
     width: 36,
@@ -25310,7 +25417,7 @@ const styles = StyleSheet.create({
     color: '#4C1D95',
   },
   onboardingFooterTrust: {
-    marginTop: 14,
+    marginTop: 8,
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: '#E5E7EB',
@@ -25786,6 +25893,8 @@ const styles = StyleSheet.create({
   },
   homeBannerImageOnly: {
     ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
   },
   homeBannerImageOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -25902,7 +26011,9 @@ const styles = StyleSheet.create({
     width: 10,
   },
   homePremiumStatsRow: {
+    width: '100%',
     flexDirection: 'row',
+    alignItems: 'stretch',
     gap: 10,
   },
   homePremiumStatsRowWrap: {
@@ -29844,6 +29955,15 @@ const styles = StyleSheet.create({
   pyqSubtitle: {
     fontSize: 12,
   },
+  billingFullScreen: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  billingFullScreenSurface: {
+    flex: 1,
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+  },
   billingSheet: {
     alignSelf: 'center',
     width: '100%',
@@ -29983,15 +30103,19 @@ const styles = StyleSheet.create({
   },
   billingOfferPaneStacked: {
     width: '100%',
+    maxWidth: '100%',
     flex: 0,
+    flexBasis: 'auto',
     alignSelf: 'stretch',
   },
   billingOfferPrimaryPane: {
     flex: 1,
+    flexBasis: 0,
     minWidth: 0,
   },
   billingOfferFeaturePane: {
-    flex: 1.02,
+    flex: 1,
+    flexBasis: 0,
     minWidth: 0,
     gap: 8,
   },

@@ -255,7 +255,7 @@ class TaxonomyStudentFlowTest extends TestCase
         $before->assertOk()
             ->assertJsonPath('ui.trial_experience.mentor_locked', true)
             ->assertJsonPath('ui.trial_experience.diagnostic_card.id', $mock->id)
-            ->assertJsonPath('ui.trial_experience.mentor_lock.subtitle', 'Mentor unlocks after you submit one Full Mock or PYQ Mock with at least 10 minutes spent in that test.');
+            ->assertJsonPath('ui.trial_experience.mentor_lock.subtitle', 'Mentor unlocks after you submit one Full, Expert, or PYQ Mock with at least 10 minutes spent in that test.');
 
         $start = $this->postJson("/student-api/mock-tests/{$mock->id}/start")->assertCreated();
         $attempt = $start->json();
@@ -360,10 +360,9 @@ class TaxonomyStudentFlowTest extends TestCase
         $bootstrap->assertOk()
             ->assertJsonPath('ui.free_mode_experience.enabled', true)
             ->assertJsonPath('ui.free_mode_experience.mock.allowed_view', 'full')
-            ->assertJsonPath('ui.home.banners.0.title', 'Your 2-day trial has ended')
-            ->assertJsonPath('ui.home.banners.0.action_type', 'practice')
-            ->assertJsonPath('ui.home.banners.0.payload.mode', 'mixed')
-            ->assertJsonPath('ui.home.banners.0.payload.question_count', 10);
+            ->assertJsonPath('ui.home.banners.0.title', 'Free Full Mock')
+            ->assertJsonPath('ui.home.banners.0.action_type', 'mock')
+            ->assertJsonPath('ui.home.banners.0.payload.mock_id', $fullMock->id);
 
         $this->postJson("/student-api/mock-tests/{$fullMock->id}/start")
             ->assertCreated();
@@ -1849,6 +1848,11 @@ class TaxonomyStudentFlowTest extends TestCase
     {
         [$exam, $subject, $masterA, $masterB, $categoryA1, $categoryA2, $categoryB1] = $this->buildBasicTaxonomy();
         $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+        $unlockQuestion = $this->createTaxonomyQuestion($categoryA1, 'Unlock mentor mock question', 'A', 'medium');
+        $unlockMock = $this->createTaxonomyMock($exam, 'Unlock Mentor Full Mock', 'full', [$unlockQuestion], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
 
         foreach (range(1, 10) as $index) {
             $this->createTaxonomyQuestion($categoryA1, 'A1 subject session question '.$index, 'A', 'medium');
@@ -1868,6 +1872,13 @@ class TaxonomyStudentFlowTest extends TestCase
         $this->createCategoryWeakness($user, $categoryB1, 54, 44, 11);
         $this->createMasterWeakness($user, $masterA, 82, 2, 2, 1.0);
         $this->createMasterWeakness($user, $masterB, 61, 1, 1, 1.0);
+        $this->createSubmittedMockAttempt(
+            $unlockMock,
+            $user,
+            now()->subHours(2),
+            now()->subHour(),
+            650
+        );
 
         $subjectCard = collect(
             $this->actingAs($user)
@@ -1892,6 +1903,11 @@ class TaxonomyStudentFlowTest extends TestCase
     {
         [$exam, $subject, $masterA, $masterB, $categoryA1] = $this->buildSingleMasterTaxonomy();
         $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+        $unlockQuestion = $this->createTaxonomyQuestion($categoryA1, 'Unlock resume mentor mock question', 'A', 'medium');
+        $unlockMock = $this->createTaxonomyMock($exam, 'Unlock Resume Mentor Mock', 'full', [$unlockQuestion], [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterA->id,
+        ]);
 
         $questions = collect(range(1, 12))
             ->map(fn (int $index) => $this->createTaxonomyQuestion($categoryA1, 'Resume question '.$index, 'A', 'medium'));
@@ -1903,6 +1919,13 @@ class TaxonomyStudentFlowTest extends TestCase
             'selected_exam_id' => $legacyExamId,
             'preferred_language' => 'english',
         ]);
+        $this->createSubmittedMockAttempt(
+            $unlockMock,
+            $user,
+            now()->subHours(3),
+            now()->subHours(2),
+            700
+        );
 
         $session = TaxonomyPracticeSession::query()->create([
             'user_id' => $user->id,
@@ -1995,6 +2018,74 @@ class TaxonomyStudentFlowTest extends TestCase
                 ->where('mode', 'mentor_weak_topic')
                 ->count()
         );
+    }
+
+    public function test_locked_premium_user_cannot_start_mentor_practice_session_directly_via_api(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+        $questions = collect(range(1, 10))
+            ->map(fn (int $index) => $this->createTaxonomyQuestion($categoryA1, 'Locked mentor question '.$index, 'A', 'medium'));
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/practice-sessions', [
+                'exam_id' => $exam->id,
+                'subject_id' => $subject->id,
+                'topic_id' => $masterA->id,
+                'mode' => 'mentor_weak_topic',
+                'question_count' => 10,
+                'taxonomy_question_ids' => $questions->pluck('id')->all(),
+                'taxonomy_master_topic_ids' => [$masterA->id],
+                'language' => 'english',
+                'explanation_mode' => 'smart',
+                'mentor' => [
+                    'kind' => 'weakest_master_topic',
+                    'master_topic_id' => $masterA->id,
+                    'master_topic_name' => $masterA->name,
+                    'subject_name' => $subject->name,
+                ],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('plan')
+            ->assertJsonPath('errors.plan.0', 'Complete 1 Full, Expert, or PYQ mock with at least 10 minutes spent to unlock Mentor.');
+    }
+
+    public function test_free_user_cannot_start_subject_practice_session_directly_via_api(): void
+    {
+        [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
+
+        foreach (range(1, 12) as $index) {
+            $this->createTaxonomyQuestion($categoryA1, 'Free locked subject question '.$index, 'A', 'medium');
+        }
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'free',
+            'selected_exam_id' => $legacyExamId,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/practice-sessions', [
+                'exam_id' => $exam->id,
+                'subject_id' => $subject->id,
+                'topic_id' => $masterA->id,
+                'mode' => 'subject',
+                'question_count' => 10,
+                'language' => 'english',
+                'explanation_mode' => 'smart',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('plan')
+            ->assertJsonPath('errors.plan.0', 'Free plan currently allows only mixed practice sessions.');
     }
 
     public function test_hssc_group_d_mock_uses_five_options_with_explicit_not_attempted_and_blank_penalty_scoring(): void
@@ -2106,6 +2197,7 @@ class TaxonomyStudentFlowTest extends TestCase
     public function test_custom_mock_scoring_and_duration_can_still_be_used_for_editable_builder_mocks(): void
     {
         [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+        $exam->update(['supports_optional_fifth_option' => true]);
         $q1 = $this->createTaxonomyQuestion($categoryA1, 'Custom Q1', 'A', 'easy');
         $q2 = $this->createTaxonomyQuestion($categoryA1, 'Custom Q2', 'A', 'easy');
         $q3 = $this->createTaxonomyQuestion($categoryA1, 'Custom Q3', 'A', 'easy');

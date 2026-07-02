@@ -1049,9 +1049,9 @@ class StudentDashboardService
                 'id' => 'state-mentor-locked',
                 'priority' => 1000,
                 'eyebrow' => 'Unlock AI Mentor',
-                'title' => (string) (($context['diagnostic_card']['title'] ?? '') ?: 'Take Diagnostic Mock'),
+                'title' => (string) (($context['diagnostic_card']['title'] ?? '') ?: 'Complete 1 Mock to Unlock Mentor'),
                 'subtitle' => $this->mentorUnlockRuleText(),
-                'cta' => (string) (($context['diagnostic_card']['cta_label'] ?? '') ?: 'Start Diagnostic'),
+                'cta' => (string) (($context['diagnostic_card']['cta_label'] ?? '') ?: 'Open Mock'),
                 'tone' => 'orange',
                 'image_url' => null,
                 'action_type' => (string) (($context['diagnostic_card']['action_type'] ?? '') ?: 'mock_center'),
@@ -1304,7 +1304,7 @@ class StudentDashboardService
             return [
                 'action_type' => (string) (($diagnosticCard['action_type'] ?? '') ?: 'mock_center'),
                 'payload' => is_array($diagnosticCard['payload'] ?? null) ? $diagnosticCard['payload'] : [],
-                'cta' => (string) (($diagnosticCard['cta_label'] ?? '') ?: 'Start Diagnostic'),
+                'cta' => (string) (($diagnosticCard['cta_label'] ?? '') ?: 'Open Mock'),
             ];
         }
 
@@ -1668,10 +1668,10 @@ class StudentDashboardService
 
     protected function buildDiagnosticState(User $user, Collection $mockLibrary): array
     {
-        $isTrial = $user->plan_type === 'trial';
+        $requiresMentorUnlock = in_array($user->plan_type, ['free', 'trial', 'premium'], true);
         $unlockingAttempt = $this->resolveMentorUnlockingAttempt($user);
         $completed = $unlockingAttempt !== null;
-        $mentorLocked = $isTrial && ! $completed;
+        $mentorLocked = $requiresMentorUnlock && ! $completed;
         $card = $mentorLocked
             ? ($this->prioritizeFullMocks($mockLibrary)->first()
                 ?? $mockLibrary->first(fn (array $item) => (bool) ($item['is_pyq'] ?? false) || ($item['generated_type'] ?? null) === 'pyq'))
@@ -1694,9 +1694,9 @@ class StudentDashboardService
             'mentor_locked' => $mentorLocked,
             'diagnostic_card' => $card,
             'mentor_lock' => [
-                'title' => 'Take Diagnostic Mock',
+                'title' => 'Complete 1 Mock to Unlock Mentor',
                 'subtitle' => $this->mentorUnlockRuleText(),
-                'cta' => $mentorLocked ? ($card['cta_label'] ?? 'Start Diagnostic') : 'Mentor Unlocked',
+                'cta' => $mentorLocked ? ($card['cta_label'] ?? 'Open Mock') : 'Mentor Unlocked',
             ],
         ];
     }

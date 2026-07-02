@@ -2061,7 +2061,16 @@ function AppScaffold(props) {
                             theme={theme}
                             onToggleTheme={onToggleTheme}
                             onStart={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
-                            onStartDiagnostic={() => runMockCardAction(bootstrap?.ui?.trial_experience?.diagnostic_card || null)}
+                            onStartDiagnostic={() => {
+                                const diagnosticItem = bootstrap?.ui?.trial_experience?.diagnostic_card || null;
+
+                                if (diagnosticItem) {
+                                    runMockCardAction(diagnosticItem);
+                                    return;
+                                }
+
+                                navigate('/mock?view=full');
+                            }}
                             onOpenUpgrade={(notice) => openUpgradePortal(notice)}
                             onOpenVini={isViniEnabled ? () => setViniOpen(true) : undefined}
                             onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
@@ -3402,7 +3411,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                             <h3 className="ve-home-assistant-card__title">{mentorLocked ? 'Unlock your coach' : "Hi! I'm Vini"}</h3>
                             <p className="ve-home-assistant-card__subtitle">
                                 {mentorLocked
-                                    ? 'Finish your diagnostic mock to unlock mentor guidance.'
+                                    ? 'Complete 1 Full, Expert, or PYQ mock to unlock mentor guidance.'
                                     : (coachWhySummary || coachSummary || 'Your AI study buddy is ready to help today.')}
                             </p>
                         </div>
@@ -3428,7 +3437,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
                                 }
                             }}
                         >
-                            {mentorLocked ? (diagnosticCard?.cta_label || 'Start Diagnostic') : (viniEnabled ? 'Ask Vini Anything' : coachPrimaryLabel)}
+                            {mentorLocked ? (diagnosticCard?.cta_label || 'Open Mock') : (viniEnabled ? 'Ask Vini Anything' : coachPrimaryLabel)}
                             <ArrowRight className="h-4 w-4" />
                         </button>
                         </section>
@@ -3491,6 +3500,8 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const mentorLocked = Boolean(trialExperience?.mentor_locked);
     const diagnosticCard = trialExperience?.diagnostic_card || null;
     const mentorLock = trialExperience?.mentor_lock || {};
+    const showMentorDiagnosticLock = mentorLocked;
+    const showFreeMentorWall = freeModeEnabled && !showMentorDiagnosticLock;
     const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
@@ -3633,7 +3644,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
         return <SubjectMentorScreen detail={selectedSubjectDetail} busy={busy} onBack={closeSubjectDetail} onStart={onStart} branding={branding} />;
     }
 
-    if (freeModeEnabled) {
+    if (showFreeMentorWall) {
         return (
             <div className="ve-mentor-page">
                 <div className="ve-mentor-shell">
@@ -4023,22 +4034,24 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
                         </aside>
                     </div>
 
-                    {mentorLocked && diagnosticCard ? (
+                    {showMentorDiagnosticLock ? (
                         <div className="ve-mentor-lock-overlay">
                             <section className="ve-mentor-lock-card">
                                 <span className="ve-mentor-lock-card__icon">
                                     <Lock className="h-6 w-6" />
                                 </span>
-                                <h3 className="ve-mentor-lock-card__title">{mentorLock.title || 'Take Diagnostic Mock'}</h3>
+                                <h3 className="ve-mentor-lock-card__title">{mentorLock.title || 'Complete 1 Mock to Unlock Mentor'}</h3>
                                 <p className="ve-mentor-lock-card__subtitle">
-                                    {mentorLock.subtitle || 'Mentor unlocks after your diagnostic baseline. Finish the diagnostic to activate weak-topic guidance.'}
+                                    {mentorLock.subtitle || 'Mentor unlocks after you complete 1 Full, Expert, or PYQ mock.'}
                                 </p>
-                                <div className="ve-mentor-lock-card__meta">
-                                    <p>{diagnosticCard.title}</p>
-                                    <span>{diagnosticCard.meta}</span>
-                                </div>
+                                {diagnosticCard ? (
+                                    <div className="ve-mentor-lock-card__meta">
+                                        <p>{diagnosticCard.title}</p>
+                                        <span>{diagnosticCard.meta}</span>
+                                    </div>
+                                ) : null}
                                 <button type="button" className="ve-mentor-lock-card__button" onClick={() => onStartDiagnostic?.()}>
-                                    {mentorLock.cta || diagnosticCard.cta_label || 'Start Diagnostic'}
+                                    {mentorLock.cta || diagnosticCard?.cta_label || 'Open Mock'}
                                 </button>
                             </section>
                         </div>
@@ -11429,11 +11442,6 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
     const isLightTheme = theme === 'light';
     const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
-    const reviewQuestion = reviewCurrent?.question ?? {};
-    const reviewQuestionLanguage = String(reviewQuestion.language || '').trim().toLowerCase();
-    const reviewQuestionHasEnglish = Boolean(String(reviewQuestion.question_text_en || reviewQuestion.explanation_en || '').trim());
-    const reviewQuestionHasHindi = Boolean(String(reviewQuestion.question_text_hi || reviewQuestion.explanation_hi || '').trim());
-    const reviewQuestionIsBilingual = reviewQuestionLanguage === 'bilingual' || (!reviewQuestionLanguage && reviewQuestionHasEnglish && reviewQuestionHasHindi);
     const submitLock = attempt?.submit_lock || {};
     const liveElapsedSeconds = Math.max(
         Number(attempt?.elapsed_seconds || 0),
@@ -11537,6 +11545,11 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const reviewPool = filteredReviewAnswers.length ? filteredReviewAnswers : (attempt.answers || []);
     const reviewCurrent = reviewPool.find((item) => item.id === reviewAnswerId) || reviewPool[0] || null;
     const reviewIndex = reviewPool.findIndex((item) => item.id === reviewCurrent?.id) ?? 0;
+    const reviewQuestion = reviewCurrent?.question ?? {};
+    const reviewQuestionLanguage = String(reviewQuestion.language || '').trim().toLowerCase();
+    const reviewQuestionHasEnglish = Boolean(String(reviewQuestion.question_text_en || reviewQuestion.explanation_en || '').trim());
+    const reviewQuestionHasHindi = Boolean(String(reviewQuestion.question_text_hi || reviewQuestion.explanation_hi || '').trim());
+    const reviewQuestionIsBilingual = reviewQuestionLanguage === 'bilingual' || (!reviewQuestionLanguage && reviewQuestionHasEnglish && reviewQuestionHasHindi);
 
     useEffect(() => {
         if (!reviewPool.length) return;

@@ -245,7 +245,7 @@ class PlatformSettingsService
     public function publicBranding(): array
     {
         $branding = $this->section('branding');
-        $defaultLogoUrl = asset('images/brand/logo.png');
+        $defaultLogoUrl = $this->normalizePublicAssetUrl(asset('images/brand/logo.png'));
 
         return [
             'website_name' => $branding['website_name'],
@@ -502,7 +502,7 @@ class PlatformSettingsService
             return null;
         }
 
-        $url = asset('storage/'.$path);
+        $url = $this->normalizePublicAssetUrl(asset('storage/'.$path));
         $absolutePath = storage_path('app/public/'.$path);
 
         if (! is_file($absolutePath)) {
@@ -510,6 +510,33 @@ class PlatformSettingsService
         }
 
         return $url.'?v='.filemtime($absolutePath);
+    }
+
+    protected function normalizePublicAssetUrl(?string $url): ?string
+    {
+        if (! $url) {
+            return null;
+        }
+
+        $shouldUseHttps = false;
+
+        if (app()->bound('request')) {
+            $request = request();
+            $forwardedProto = strtolower((string) $request->headers->get('x-forwarded-proto', ''));
+
+            $shouldUseHttps = $request->isSecure() || str_contains($forwardedProto, 'https');
+        }
+
+        if (! $shouldUseHttps) {
+            $appUrl = strtolower((string) config('app.url', ''));
+            $shouldUseHttps = str_starts_with($appUrl, 'https://');
+        }
+
+        if (! $shouldUseHttps || ! str_starts_with(strtolower($url), 'http://')) {
+            return $url;
+        }
+
+        return 'https://'.substr($url, 7);
     }
 
     protected function normalizeSection(string $section, array $resolved): array
