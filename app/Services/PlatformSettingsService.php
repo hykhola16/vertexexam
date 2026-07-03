@@ -245,7 +245,7 @@ class PlatformSettingsService
     public function publicBranding(): array
     {
         $branding = $this->section('branding');
-        $defaultLogoUrl = $this->normalizePublicAssetUrl(secure_asset('images/brand/logo.png'));
+        $defaultLogoUrl = $this->normalizePublicAssetUrl($this->defaultBrandingAssetUrl('images/brand/logo.png'));
 
         return [
             'website_name' => $branding['website_name'],
@@ -537,6 +537,18 @@ class PlatformSettingsService
         }
 
         return 'https://'.substr($url, 7);
+    }
+
+    protected function defaultBrandingAssetUrl(string $path): string
+    {
+        if (app()->bound('request')) {
+            $request = request();
+            return $request->isSecure()
+                ? secure_asset($path)
+                : asset($path);
+        }
+
+        return secure_asset($path);
     }
 
     protected function normalizeSection(string $section, array $resolved): array
