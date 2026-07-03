@@ -245,7 +245,7 @@ class PlatformSettingsService
     public function publicBranding(): array
     {
         $branding = $this->section('branding');
-        $defaultLogoUrl = $this->normalizePublicAssetUrl(asset('images/brand/logo.png'));
+        $defaultLogoUrl = $this->normalizePublicAssetUrl(secure_asset('images/brand/logo.png'));
 
         return [
             'website_name' => $branding['website_name'],
