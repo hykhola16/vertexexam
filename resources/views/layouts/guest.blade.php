@@ -19,14 +19,21 @@
         @php($isPremiumAuthRoute = request()->routeIs('login') || request()->routeIs('register'))
         @if ($isPremiumAuthRoute)
             <style>
+                .vertex-auth-page,
+                .vertex-auth-shell {
+                    --vertex-auth-text-strong: var(--text-strong, #111827);
+                    --vertex-auth-text-main: var(--text-main, #334155);
+                    --vertex-auth-text-soft: var(--text-soft, #64748b);
+                }
+
                 .vertex-auth-page {
                     min-height: 100vh;
                     background:
                         radial-gradient(circle at 0% 0%, rgba(124, 58, 237, 0.12), transparent 30%),
                         radial-gradient(circle at 100% 18%, rgba(37, 99, 235, 0.12), transparent 28%),
                         linear-gradient(180deg, #f8fafc 0%, #eef2ff 55%, #f8fafc 100%);
-                    color: #111827;
-                    font-family: 'Space Grotesk', Inter, 'Plus Jakarta Sans', sans-serif;
+                    color: var(--vertex-auth-text-strong);
+                    font-family: 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
                 }
 
                 .vertex-auth-shell {
@@ -107,7 +114,7 @@
                     font-weight: 800;
                     letter-spacing: 0.12em;
                     text-transform: uppercase;
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                 }
 
                 .vertex-auth-brand-tagline {
@@ -126,7 +133,7 @@
                     line-height: 1.08;
                     font-weight: 800;
                     letter-spacing: -0.045em;
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                 }
 
                 .vertex-auth-hero-highlight {
@@ -199,7 +206,7 @@
                     margin-top: 16px;
                     font-size: 15px;
                     font-weight: 800;
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                 }
 
                 .vertex-auth-feature-copy {
@@ -227,7 +234,7 @@
                     border: 1px solid #e5e7eb;
                     background: #ffffff;
                     padding: 0 18px;
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                     font-size: 15px;
                     font-weight: 500;
                     box-shadow: none;
@@ -265,7 +272,7 @@
                     line-height: 1.12;
                     font-weight: 800;
                     letter-spacing: -0.04em;
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                 }
 
                 .vertex-auth-subtitle {
@@ -346,7 +353,7 @@
                     gap: 10px;
                     font-size: 14px;
                     font-weight: 700;
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                 }
 
                 .vertex-auth-country-flag {
@@ -409,7 +416,7 @@
                 }
 
                 .vertex-auth-link-secondary:hover {
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                 }
 
                 .vertex-auth-legal {
@@ -517,7 +524,7 @@
                 .vertex-auth-local-credentials summary {
                     cursor: pointer;
                     font-weight: 700;
-                    color: #111827;
+                    color: var(--vertex-auth-text-strong);
                     list-style: none;
                 }
 

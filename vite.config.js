@@ -6,11 +6,11 @@ export default defineConfig({
     plugins: [
         react(),
         laravel({
-            input: {
-                'resources/css/app.css': 'resources/css/app.css',
-                'resources/js/app.js': 'resources/js/app.js',
-                'resources/js/student-app.jsx': 'resources/js/student-app.jsx',
-            },
+            input: [
+                'resources/css/app.css',
+                'resources/js/app.js',
+                'resources/js/student-app.jsx',
+            ],
             refresh: true,
         }),
     ],

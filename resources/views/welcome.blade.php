@@ -63,12 +63,15 @@
                 --landing-accent-orange: #f59e0b;
                 --landing-ring-track: #e7eaf3;
                 --landing-ring-inner: #ffffff;
-                --landing-ring-text: #111827;
+                --landing-text-strong: var(--text-strong, #111827);
+                --landing-text-main: var(--text-main, #334155);
+                --landing-text-soft: var(--text-soft, #64748b);
+                --landing-ring-text: var(--landing-text-strong);
                 --landing-mock-mini-surface: rgba(255, 255, 255, 0.9);
                 --landing-mock-mini-label: #667085;
-                --landing-mock-mini-value: #0f172a;
+                --landing-mock-mini-value: var(--landing-text-strong);
                 --landing-mock-score-tone: #b45309;
-                --landing-mock-score-value: #0f172a;
+                --landing-mock-score-value: var(--landing-text-strong);
             }
 
             html {
@@ -307,7 +310,7 @@
                 position: relative;
                 border-radius: 24px;
                 background: rgba(255, 255, 255, 0.96);
-                color: #111827;
+                color: var(--landing-text-strong);
                 border: 1px solid rgba(255, 255, 255, 0.18);
                 box-shadow: var(--landing-shadow-strong);
                 overflow: hidden;
@@ -1007,7 +1010,7 @@
                 background: rgba(255, 255, 255, 0.94);
                 border: 1px solid rgba(255, 255, 255, 0.5);
                 box-shadow: 0 40px 90px rgba(0, 0, 0, 0.28);
-                color: #111827;
+                color: var(--landing-text-strong);
                 overflow: hidden;
                 z-index: 2;
             }
@@ -1033,7 +1036,7 @@
 
             .landing-dashboard-title {
                 margin-top: 10px;
-                color: #111827;
+                color: var(--landing-text-strong);
                 font-size: 28px;
                 line-height: 1.02;
                 font-weight: 900;
@@ -1074,7 +1077,7 @@
                 place-items: center;
                 font-size: 18px;
                 font-weight: 900;
-                color: #111827;
+                color: var(--landing-text-strong);
                 z-index: 1;
             }
 
@@ -1109,7 +1112,7 @@
 
             .landing-dashboard-metric-value {
                 margin-top: 7px;
-                color: #111827;
+                color: var(--landing-text-strong);
                 font-size: 22px;
                 font-weight: 900;
                 letter-spacing: -0.04em;
@@ -1131,7 +1134,7 @@
                 align-items: center;
                 justify-content: space-between;
                 gap: 12px;
-                color: #111827;
+                color: var(--landing-text-strong);
                 font-size: 12px;
                 font-weight: 700;
             }
@@ -1423,12 +1426,12 @@
                     backdrop-filter: blur(22px);
                     animation: landingFloat 7.5s ease-in-out infinite;
                     z-index: 3;
-                    color: #111827;
+                    color: var(--landing-text-strong);
                 }
 
                 .landing-float-card-title {
                     font-size: 22px;
-                    color: #111827;
+                    color: var(--landing-text-strong);
                 }
 
                 .landing-float-card-copy {

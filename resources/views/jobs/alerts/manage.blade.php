@@ -24,7 +24,7 @@
         }
 
         * { box-sizing: border-box; }
-        html, body { margin: 0; padding: 0; background: var(--alerts-bg); color: var(--alerts-text); font-family: "Poppins", Inter, system-ui, sans-serif; }
+        html, body { margin: 0; padding: 0; background: var(--alerts-bg); color: var(--alerts-text); font-family: "Poppins", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
         img { max-width: 100%; display: block; }
         button, input { font: inherit; }
         a { color: inherit; text-decoration: none; }

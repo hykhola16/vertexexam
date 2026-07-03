@@ -20,7 +20,6 @@ import {
     CircleAlert,
     ClipboardCheck,
     Clock3,
-    Cpu,
     Crown,
     Filter,
     Flame,
@@ -2014,7 +2013,8 @@ function AppScaffold(props) {
     const isProfileRoute = location.pathname === '/profile';
     const isHomeRoute = location.pathname === '/';
     const isMentorRoute = location.pathname === '/mentor';
-    const isFullBleedStudentRoute = isPracticeRoute || isMockRoute || isCommunityRoute || isProfileRoute || isHomeRoute || isMentorRoute;
+    const isRevisionRoute = location.pathname === '/revision';
+    const isFullBleedStudentRoute = isPracticeRoute || isMockRoute || isCommunityRoute || isProfileRoute || isHomeRoute || isMentorRoute || isRevisionRoute;
     const isViniEnabled = bootstrap?.platform?.vini?.enabled !== false;
 
     useEffect(() => {
@@ -2024,13 +2024,20 @@ function AppScaffold(props) {
     }, [isViniEnabled, viniOpen]);
 
     return (
-        <div className={clsx('student-shell min-h-screen', (isPracticeRoute || isCommunityRoute || isProfileRoute) ? 'bg-[#f8f9fc] pb-28 lg:pb-0' : 'pb-28 lg:pb-0')} data-theme-mode={theme}>
-            <div className="w-full lg:pl-[244px]">
-            <div className={clsx('mx-auto flex min-h-screen flex-col', isFullBleedStudentRoute ? 'w-full max-w-none px-0 pt-0 pb-20 lg:pb-8' : 'w-full max-w-[860px] px-4 pt-4 pb-10 sm:px-5 lg:pb-8')}>
+        <div className="student-shell" data-theme-mode={theme}>
+            <div className="student-layout-offset w-full">
+            <div
+                className={clsx(
+                    'mx-auto flex min-h-screen flex-col',
+                    isFullBleedStudentRoute
+                        ? 'student-app-content--practice w-full px-0 pt-0'
+                        : 'student-app-content--standard w-full max-w-[860px] px-4 pt-4 sm:px-5'
+                )}
+            >
                 {notice && (
-                    <div className="mb-4 flex items-center justify-between rounded-2xl border border-orange-400/30 bg-orange-500/10 px-4 py-3 text-sm text-orange-100">
-                        <span>{notice}</span>
-                        <button type="button" onClick={() => setNotice('')} className="text-orange-200">Dismiss</button>
+                    <div className="student-notice" role="alert" aria-live="polite">
+                        <span className="student-notice__text">{notice}</span>
+                        <button type="button" onClick={() => setNotice('')} className="student-notice__dismiss">Dismiss</button>
                     </div>
                 )}
 
@@ -2189,8 +2196,8 @@ function AppScaffold(props) {
             <BottomNav currentPath={location.pathname} theme={theme} />
 
             {isViniEnabled && !practiceSession && !(isCommunityRoute && community.thread) && (
-                <div className="pointer-events-none fixed bottom-[4.15rem] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 px-1 lg:bottom-24 lg:w-full lg:max-w-none lg:px-8">
-                    <div className="flex justify-end lg:mx-auto lg:max-w-[1120px]">
+                <div className="student-vini-dock">
+                    <div className="student-vini-dock__inner">
                         <button
                             type="button"
                             onClick={() => setViniOpen(true)}
@@ -2625,36 +2632,36 @@ function notificationToneStyles(type = 'info') {
 
     if (normalized === 'success') {
         return {
-            iconBg: '#dcfce7',
-            iconColor: '#16a34a',
-            labelBg: '#dcfce7',
-            labelColor: '#166534',
+            iconBg: 'var(--success-soft)',
+            iconColor: 'var(--success)',
+            labelBg: 'var(--success-soft)',
+            labelColor: 'var(--success)',
         };
     }
 
     if (normalized === 'warning') {
         return {
-            iconBg: '#fef3c7',
-            iconColor: '#d97706',
-            labelBg: '#fef3c7',
-            labelColor: '#92400e',
+            iconBg: 'var(--warning-soft)',
+            iconColor: 'var(--warning)',
+            labelBg: 'var(--warning-soft)',
+            labelColor: 'var(--warning)',
         };
     }
 
-    if (normalized === 'error') {
+    if (normalized === 'error' || normalized === 'danger') {
         return {
-            iconBg: '#fee2e2',
-            iconColor: '#dc2626',
-            labelBg: '#fee2e2',
-            labelColor: '#991b1b',
+            iconBg: 'var(--danger-soft)',
+            iconColor: 'var(--danger)',
+            labelBg: 'var(--danger-soft)',
+            labelColor: 'var(--danger)',
         };
     }
 
     return {
-        iconBg: '#dbeafe',
-        iconColor: '#2563eb',
-        labelBg: '#dbeafe',
-        labelColor: '#1d4ed8',
+        iconBg: 'var(--info-soft)',
+        iconColor: 'var(--info)',
+        labelBg: 'var(--info-soft)',
+        labelColor: 'var(--info)',
     };
 }
 
@@ -2664,107 +2671,90 @@ function NotificationsSheetWeb({ visible, notifications, unreadCount, onClose, o
     }
 
     return (
-        <div className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/55 px-4 py-4 backdrop-blur-sm" onClick={onClose}>
-            <div
-                className="w-full max-w-lg rounded-[28px] border bg-white shadow-[0_28px_80px_rgba(15,23,42,0.28)]"
-                style={{ borderColor: '#dbe4f0' }}
-                onClick={(event) => event.stopPropagation()}
-            >
-                <div className="flex items-start justify-between gap-4 border-b px-5 py-4" style={{ borderColor: '#e2e8f0' }}>
-                    <div>
-                        <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#2563eb]">Notification Center</p>
-                        <h2 className="mt-1 text-[22px] font-bold text-[#0f172a]">Notifications</h2>
-                        <p className="mt-1 text-sm text-[#64748b]">
+        <div
+            className="student-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="notification-modal-title"
+            onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                    onClose?.();
+                }
+            }}
+        >
+            <div className="student-modal__panel student-modal__panel--notifications">
+                <div className="student-modal__header">
+                    <div className="student-modal__copy">
+                        <p className="student-modal__eyebrow">Notification Center</p>
+                        <h2 id="notification-modal-title" className="student-modal__title">Notifications</h2>
+                        <p className="student-modal__subtitle">
                             {unreadCount > 0 ? `${unreadCount} new update${unreadCount === 1 ? '' : 's'}` : 'You are all caught up.'}
                         </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="student-modal__actions">
                         {notifications.length > 0 ? (
-                            <button
-                                type="button"
-                                onClick={onClearAll}
-                                className="rounded-full border px-3 py-1.5 text-xs font-semibold text-[#1e293b] transition duration-150 hover:bg-[#f8fafc]"
-                                style={{ borderColor: '#dbe4f0' }}
-                            >
+                            <button type="button" onClick={onClearAll} className="student-button student-button--secondary student-button--small">
                                 Clear Notifications
                             </button>
                         ) : null}
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border text-[#1e293b] transition duration-150 hover:bg-[#f8fafc]"
-                            style={{ borderColor: '#dbe4f0' }}
-                            aria-label="Close notifications"
-                        >
-                            <X className="h-4 w-4" />
+                        <button type="button" onClick={onClose} className="student-icon-button" aria-label="Close notifications">
+                            <X className="h-5 w-5" />
                         </button>
                     </div>
                 </div>
 
-                <div className="max-h-[72vh] space-y-3 overflow-y-auto px-5 py-4">
+                <div className="student-modal__body student-notification-list">
                     {!notifications.length ? (
-                        <div className="rounded-[22px] border border-dashed border-[#dbe4f0] bg-[#f8fafc] px-5 py-6">
-                            <p className="text-sm font-semibold text-[#0f172a]">No notifications yet.</p>
-                            <p className="mt-1 text-sm text-[#64748b]">Admin announcements and in-app updates will appear here.</p>
+                        <div className="student-empty-state">
+                            <Bell className="student-empty-state__icon" />
+                            <p className="student-empty-state__title">No notifications yet.</p>
+                            <p className="student-empty-state__text">Admin announcements and in-app updates will appear here.</p>
                         </div>
                     ) : notifications.map((item) => {
                         const tone = notificationToneStyles(item.type);
                         const hasAction = `${item?.action_url || ''}`.trim() !== '';
 
                         return (
-                            <div
-                                key={String(item.id)}
-                                className="rounded-[22px] border bg-[#f8fafc] p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]"
-                                style={{ borderColor: item.is_read ? '#dbe4f0' : '#bfdbfe' }}
-                            >
-                                <div className="flex items-start gap-3">
-                                    <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl" style={{ background: tone.iconBg, color: tone.iconColor }}>
-                                        <Bell className="h-4.5 w-4.5" />
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                        <div className="flex items-start justify-between gap-3">
-                                            <div className="min-w-0">
-                                                <div className="flex items-center gap-2">
-                                                    <p className="truncate text-sm font-bold text-[#0f172a]">{item.title}</p>
-                                                    {!item.is_read ? <span className="h-2 w-2 shrink-0 rounded-full bg-[#ef4444]" /> : null}
-                                                </div>
-                                                <p className="mt-1 text-sm leading-6 text-[#475569]">{item.body || 'No details available for this update.'}</p>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={(event) => {
-                                                    event.stopPropagation();
-                                                    onDeleteItem(item);
-                                                }}
-                                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-600 transition duration-150 hover:bg-red-100"
-                                                aria-label="Delete notification"
-                                            >
-                                                <X className="h-3.5 w-3.5" />
-                                            </button>
-                                        </div>
-
-                                        <div className="mt-3 flex items-center justify-between gap-3">
-                                            <span className="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.18em]" style={{ background: tone.labelBg, color: tone.labelColor }}>
-                                                {labelize(item.type || 'info')}
-                                            </span>
-                                            <span className="text-xs font-medium text-[#64748b]">
-                                                {item.published_at ? formatRelativeTime(item.published_at) : 'Recently'}
-                                            </span>
-                                        </div>
-
-                                        {hasAction ? (
-                                            <button
-                                                type="button"
-                                                onClick={() => onOpenItem(item)}
-                                                className="mt-3 inline-flex items-center gap-2 rounded-full border border-[#dbe4f0] bg-white px-3 py-1.5 text-xs font-semibold text-[#1d4ed8] transition duration-150 hover:bg-[#eff6ff]"
-                                            >
-                                                Open
-                                                <ArrowRight className="h-3.5 w-3.5" />
-                                            </button>
-                                        ) : null}
-                                    </div>
+                            <article key={String(item.id)} className={clsx('student-notification-card', !item.is_read && 'is-unread')}>
+                                <div className="student-notification-card__icon" style={{ background: tone.iconBg, color: tone.iconColor }}>
+                                    <Bell className="h-5 w-5" />
                                 </div>
-                            </div>
+                                <div className="student-notification-card__body">
+                                    <div className="student-notification-card__top">
+                                        <div className="student-notification-card__copy">
+                                            <div className="student-notification-card__title-row">
+                                                <h3 className="student-notification-card__title">{item.title}</h3>
+                                                {!item.is_read ? <span className="student-notification-card__unread-dot" /> : null}
+                                            </div>
+                                            <p className="student-notification-card__text">{item.body || 'No details available for this update.'}</p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => onDeleteItem(item)}
+                                            className="student-icon-button student-icon-button--danger student-icon-button--small"
+                                            aria-label={`Delete notification ${item.title || ''}`.trim()}
+                                        >
+                                            <X className="h-4 w-4" />
+                                        </button>
+                                    </div>
+
+                                    <div className="student-notification-card__footer">
+                                        <span className="student-badge" style={{ background: tone.labelBg, color: tone.labelColor }}>
+                                            {labelize(item.type || 'info')}
+                                        </span>
+                                        <time className="student-notification-card__time">
+                                            {item.published_at ? formatRelativeTime(item.published_at) : 'Recently'}
+                                        </time>
+                                    </div>
+
+                                    {hasAction ? (
+                                        <button type="button" onClick={() => onOpenItem(item)} className="student-button student-button--secondary student-button--small">
+                                            Open
+                                            <ArrowRight className="h-4 w-4" />
+                                        </button>
+                                    ) : null}
+                                </div>
+                            </article>
                         );
                     })}
                 </div>
@@ -2773,9 +2763,112 @@ function NotificationsSheetWeb({ visible, notifications, unreadCount, onClose, o
     );
 }
 
+function StudentHeaderBrandMark({ branding, title }) {
+    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const brandInitial = branding?.brand_initial || 'V';
+
+    return (
+        <div className="student-header__logo" aria-hidden="true">
+            {logoUrl ? (
+                <img src={logoUrl} alt="" className="student-header__logo-image" />
+            ) : (
+                <span className="student-header__logo-fallback">{brandInitial}</span>
+            )}
+        </div>
+    );
+}
+
+function StudentMainHeader({
+    tone = 'home',
+    branding = null,
+    eyebrow = '',
+    title,
+    subtitle = '',
+    badge = null,
+    searchContent = null,
+    actions = null,
+    className = '',
+}) {
+    return (
+        <header className={clsx('student-main-header', `student-main-header--${tone}`, className)}>
+            <div className="student-main-header__inner">
+                <div className="student-main-header__brand">
+                    <StudentHeaderBrandMark branding={branding} title={title} />
+                    {badge ? <span className="student-main-header__badge">{badge}</span> : null}
+                    <div className="student-main-header__copy">
+                        {eyebrow ? <span className="student-main-header__eyebrow">{eyebrow}</span> : null}
+                        <h1 className="student-main-header__title">{title}</h1>
+                        {subtitle ? <p className="student-main-header__subtitle">{subtitle}</p> : null}
+                    </div>
+                </div>
+
+                {searchContent ? (
+                    <div className="student-main-header__search-slot">
+                        {searchContent}
+                    </div>
+                ) : null}
+
+                {actions ? (
+                    <div className="student-main-header__actions">
+                        {actions}
+                    </div>
+                ) : null}
+            </div>
+        </header>
+    );
+}
+
+function StudentDetailHeader({
+    tone = 'home',
+    title,
+    subtitle = '',
+    onBack,
+    rightContent = null,
+    className = '',
+}) {
+    return (
+        <header className={clsx('student-detail-header', `student-detail-header--${tone}`, className)}>
+            <div className="student-detail-header__inner">
+                <button
+                    type="button"
+                    className="student-detail-header__back"
+                    onClick={onBack}
+                    aria-label="Back"
+                >
+                    <ArrowLeft className="h-5 w-5" />
+                </button>
+
+                <div className="student-detail-header__copy">
+                    <h1 className="student-detail-header__title">{title}</h1>
+                    {subtitle ? <p className="student-detail-header__subtitle">{subtitle}</p> : null}
+                </div>
+
+                <div className="student-detail-header__actions">
+                    {rightContent || <span className="student-detail-header__action-spacer" aria-hidden="true" />}
+                </div>
+            </div>
+        </header>
+    );
+}
+
+function StudentHeaderIconButton({ label, onClick, children, className = '' }) {
+    return (
+        <button
+            type="button"
+            className={clsx('student-header__action', className)}
+            onClick={onClick}
+            aria-label={label}
+            title={label}
+        >
+            {children}
+        </button>
+    );
+}
+
 function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStartPractice, onStartMockId, theme = 'light', onToggleTheme, onShowNotice, onOpenVini, onOpenNotifications, notificationUnreadCount = 0 }) {
     const [bannerIndex, setBannerIndex] = useState(0);
     const [bannerPaused, setBannerPaused] = useState(false);
+    const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
     const [showAllExamCategories, setShowAllExamCategories] = useState(false);
     const homeUi = bootstrap.ui?.home || {};
     const catalog = bootstrap.catalog || {};
@@ -3128,7 +3221,20 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
     };
 
     useEffect(() => {
-        if (bannerPaused || displayHomeBanners.length <= 1) {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+            return undefined;
+        }
+
+        const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const syncPreference = () => setPrefersReducedMotion(mediaQuery.matches);
+        syncPreference();
+        mediaQuery.addEventListener?.('change', syncPreference);
+
+        return () => mediaQuery.removeEventListener?.('change', syncPreference);
+    }, []);
+
+    useEffect(() => {
+        if (bannerPaused || prefersReducedMotion || displayHomeBanners.length <= 1) {
             return undefined;
         }
 
@@ -3137,53 +3243,43 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         }, 6000);
 
         return () => window.clearInterval(interval);
-    }, [bannerPaused, displayHomeBanners.length]);
+    }, [bannerPaused, prefersReducedMotion, displayHomeBanners.length]);
 
     return (
         <div className="ve-home-page">
-            <header className="ve-home-header ve-home-header--bleed">
-                <div className="ve-home-header__inner">
-                    <div className="ve-home-header__brand">
-                        <div className="ve-home-header__logo">
-                            {logoUrl ? (
-                                <img src={logoUrl} alt="Vertex Exam logo" className="ve-home-header__logo-image" />
-                            ) : (
-                                <span className="ve-home-header__logo-fallback">{brandInitial}</span>
-                            )}
-                        </div>
-                        <div className="ve-home-header__copy">
-                            <span className="ve-home-header__greeting">Hi,</span>
-                            <h1 className="ve-home-header__name">{firstName}</h1>
-                            <p className="ve-home-header__subtitle">Let&apos;s make today productive!</p>
-                        </div>
-                    </div>
-
-                    <button type="button" className="ve-home-header__search" aria-label="Search">
-                        <Search className="ve-home-header__search-icon h-4 w-4" />
-                        <span className="ve-home-header__search-placeholder">Search anything...</span>
-                    </button>
-
-                    <div className="ve-home-header__actions">
-                        <button type="button" onClick={onToggleTheme} className="ve-home-header__action" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}>
+            <StudentMainHeader
+                tone="home"
+                branding={branding}
+                eyebrow="Hi,"
+                title={firstName}
+                subtitle="Let's make today productive!"
+                actions={(
+                    <>
+                        <StudentHeaderIconButton
+                            label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                            onClick={onToggleTheme}
+                        >
                             <ThemeIcon className="h-5 w-5" />
-                        </button>
-                        <button
-                            type="button"
-                            className="ve-home-header__action"
-                            aria-label="Notifications"
+                        </StudentHeaderIconButton>
+                        <StudentHeaderIconButton
+                            label="Notifications"
                             onClick={() => onOpenNotifications?.()}
+                            className="student-header__action--notification"
                         >
                             <Bell className="h-5 w-5" />
                             {unreadCount > 0 ? (
-                                <span className="ve-home-header__dot">{Math.min(99, unreadCount)}</span>
+                                <span className="student-header__dot">{Math.min(99, unreadCount)}</span>
                             ) : null}
-                        </button>
-                        <button type="button" onClick={() => navigate('/profile')} className="ve-home-header__action" aria-label="Profile">
+                        </StudentHeaderIconButton>
+                        <StudentHeaderIconButton
+                            label="Profile"
+                            onClick={() => navigate('/profile')}
+                        >
                             <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
-                        </button>
-                    </div>
-                </div>
-            </header>
+                        </StudentHeaderIconButton>
+                    </>
+                )}
+            />
 
             <div className="ve-home-shell">
                 <div className="ve-home-layout">
@@ -3481,6 +3577,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
 }
 
 function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgrade, onOpenVini, onToggleTheme, theme = 'light', onOpenNotifications, notificationUnreadCount = 0 }) {
+    const navigate = useNavigate();
     const recommendation = bootstrap.recommendation || {};
     const overview = bootstrap.overview || {};
     const mentorUi = bootstrap.ui?.mentor || {};
@@ -3507,6 +3604,40 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
     const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const ThemeIcon = theme === 'light' ? Moon : Sun;
+    const mentorHeader = (
+        <StudentMainHeader
+            tone="mentor"
+            branding={branding}
+            title="Mentor"
+            subtitle="Smart guidance for your success"
+            actions={(
+                <>
+                    <StudentHeaderIconButton
+                        label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                        onClick={onToggleTheme}
+                    >
+                        <ThemeIcon className="h-5 w-5" />
+                    </StudentHeaderIconButton>
+                    <StudentHeaderIconButton
+                        label="Notifications"
+                        onClick={() => onOpenNotifications?.()}
+                        className="student-header__desktop-action student-header__action--notification"
+                    >
+                        <Bell className="h-5 w-5" />
+                        {unreadCount > 0 ? <span className="student-header__dot">{Math.min(99, unreadCount)}</span> : null}
+                    </StudentHeaderIconButton>
+
+                    <StudentHeaderIconButton
+                        label="Profile"
+                        onClick={() => navigate('/profile')}
+                        className="student-header__desktop-action"
+                    >
+                        <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
+                    </StudentHeaderIconButton>
+                </>
+            )}
+        />
+    );
 
     const discoveryCard = resolvedMentorMiniCards.find((card) => String(card.title).toLowerCase().includes('new coverage')) || {};
     const coverageCard = resolvedMentorMiniCards.find((card) => isRevisionGapLabel(card?.title)) || {};
@@ -3648,34 +3779,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
         return (
             <div className="ve-mentor-page">
                 <div className="ve-mentor-shell">
-                    <header className="ve-mentor-header ve-mentor-header--bleed">
-                        <div className="ve-mentor-header__inner">
-                            <div className="ve-mentor-header__brand">
-                                <div className="ve-mentor-header__logo">
-                                    {logoUrl ? (
-                                        <img src={logoUrl} alt="Vertex Exam logo" className="ve-mentor-header__logo-image" />
-                                    ) : (
-                                        <span className="ve-mentor-header__logo-fallback">{brandInitial}</span>
-                                    )}
-                                </div>
-                                <div className="ve-mentor-header__title-wrap">
-                                    <span className="ve-mentor-header__center-badge">
-                                        <Cpu className="h-4 w-4" />
-                                    </span>
-                                    <div className="ve-mentor-header__copy">
-                                        <h1 className="ve-mentor-header__title">Mentor</h1>
-                                        <p className="ve-mentor-header__subtitle">Premium AI guidance is locked in Free Mode</p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="ve-mentor-header__actions">
-                                <button type="button" onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)} className="ve-mentor-header__action" aria-label="Upgrade">
-                                    <Crown className="h-5 w-5" />
-                                </button>
-                            </div>
-                        </div>
-                    </header>
+                    {mentorHeader}
 
                     <section className="ve-mentor-free-card">
                         <span className="ve-mentor-free-card__icon">
@@ -3734,46 +3838,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     return (
         <div className="ve-mentor-page">
             <div className="ve-mentor-shell">
-                <header className="ve-mentor-header ve-mentor-header--bleed">
-                    <div className="ve-mentor-header__inner">
-                        <div className="ve-mentor-header__brand">
-                            <div className="ve-mentor-header__logo">
-                                {logoUrl ? (
-                                    <img src={logoUrl} alt="Vertex Exam logo" className="ve-mentor-header__logo-image" />
-                                ) : (
-                                    <span className="ve-mentor-header__logo-fallback">{brandInitial}</span>
-                                )}
-                            </div>
-                            <div className="ve-mentor-header__title-wrap">
-                                <span className="ve-mentor-header__center-badge">
-                                    <Cpu className="h-4 w-4" />
-                                </span>
-                                <div className="ve-mentor-header__copy">
-                                    <h1 className="ve-mentor-header__title">Mentor</h1>
-                                    <p className="ve-mentor-header__subtitle">Smart guidance for your success</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        <button type="button" className="ve-mentor-header__search" aria-label="Search">
-                            <Search className="ve-mentor-header__search-icon h-4 w-4" />
-                            <span className="ve-mentor-header__search-placeholder">Search topics, tests, doubts...</span>
-                        </button>
-
-                        <div className="ve-mentor-header__actions">
-                            <button type="button" onClick={onToggleTheme} className="ve-mentor-header__action" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}>
-                                <ThemeIcon className="h-5 w-5" />
-                            </button>
-                            <button type="button" onClick={() => onOpenNotifications?.()} className="ve-mentor-header__action ve-mentor-header__action--desktop relative" aria-label="Notifications">
-                                <Bell className="h-5 w-5" />
-                                {unreadCount > 0 ? <span className="ve-mentor-header__dot">{Math.min(99, unreadCount)}</span> : null}
-                            </button>
-                            <button type="button" onClick={onOpenUpgrade ? () => onOpenUpgrade('Use your profile section for account details.') : undefined} className="ve-mentor-header__action ve-mentor-header__action--desktop" aria-label="Profile">
-                                <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
-                            </button>
-                        </div>
-                    </div>
-                </header>
+                {mentorHeader}
 
                 <div className="ve-mentor-shell__content">
                     <div className={clsx('ve-mentor-layout', mentorLocked && 've-mentor-shell__content--locked')}>
@@ -4645,18 +4710,17 @@ function SubjectMentorScreen({ detail, busy, onBack, onStart, branding = null })
 
     return (
         <div className="subject-mentor">
-            <AppPageBannerWeb
+            <StudentDetailHeader
+                tone="mentor"
                 title={detail.title}
                 subtitle="Improve this subject with AI guidance"
-                icon={BookOpen}
-                branding={branding}
-                className="app-page-banner--subject-detail"
+                onBack={onBack}
+                rightContent={(
+                    <span className="student-detail-header__icon" aria-hidden="true">
+                        <BookOpen className="h-5 w-5" />
+                    </span>
+                )}
             />
-
-            <button type="button" onClick={onBack} className="subject-mentor__back">
-                <ArrowLeft className="h-4 w-4" />
-                <span>Back</span>
-            </button>
 
             <div className="subject-mentor__insights">
                 <article className="subject-mentor__insight">
@@ -5055,18 +5119,19 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
 
                     <div className="pt-3">
                         <div className="mb-3 flex items-center justify-between gap-3">
-                            <h3 className="text-base font-semibold text-[#1e293b]">Previous Attempts</h3>
+                            <h3 className="text-base font-semibold" style={{ color: 'var(--text-strong)' }}>Previous Attempts</h3>
                             <button
                                 type="button"
                                 onClick={showSoonToast}
-                                className="rounded-full border border-[#dbe4f0] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e293b] transition duration-100 active:scale-[0.97] active:opacity-90"
+                                className="rounded-full border px-3 py-1.5 text-xs font-semibold transition duration-100 active:scale-[0.97] active:opacity-90"
+                                style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', color: 'var(--text-strong)' }}
                             >
                                 AI Analysis
                             </button>
                         </div>
                         <div className="space-y-2.5">
                             {previousAttempts.length === 0 && (
-                                <div className="rounded-xl border border-dashed border-[#dbe4f0] bg-white px-4 py-5 text-sm text-[#64748b]">
+                                <div className="rounded-xl border border-dashed px-4 py-5 text-sm" style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', color: 'var(--text-soft)' }}>
                                     No mock attempts yet. Start your first real mock from the library below.
                                 </div>
                             )}
@@ -5075,20 +5140,21 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
                                     type="button"
                                     key={attempt.id || attempt.title}
                                     onClick={() => handleMockItemAction(attempt)}
-                                    className="flex w-full items-center justify-between rounded-xl border border-[#dbe4f0] bg-white px-3 py-3 text-left shadow-[0_8px_24px_rgba(15,23,42,0.04)] transition duration-100 active:scale-[0.97] active:opacity-90"
+                                    className="flex w-full items-center justify-between rounded-xl border px-3 py-3 text-left transition duration-100 active:scale-[0.97] active:opacity-90"
+                                    style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
                                 >
                                     <div className="flex items-center gap-2.5">
-                                        <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#dbe4f0] bg-[#f8fafc]">
-                                            <ClipboardCheck className="h-4 w-4 text-[#1e293b]" />
+                                        <div className="flex h-9 w-9 items-center justify-center rounded-lg border" style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)' }}>
+                                            <ClipboardCheck className="h-4 w-4" style={{ color: 'var(--text-strong)' }} />
                                         </div>
                                         <div className="flex flex-col">
-                                            <span className="text-sm font-semibold text-[#1e293b]">{attempt.title}</span>
-                                            <span className="text-xs text-[#64748b]">{attempt.date}</span>
+                                            <span className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>{attempt.title}</span>
+                                            <span className="text-xs" style={{ color: 'var(--text-soft)' }}>{attempt.date}</span>
                                         </div>
                                     </div>
                                     <div className="flex flex-col items-end">
-                                        <span className="text-sm font-semibold text-[#1e293b]">{attempt.score}</span>
-                                        <span className="text-xs text-[#64748b]">{attempt.trend}</span>
+                                        <span className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>{attempt.score}</span>
+                                        <span className="text-xs" style={{ color: 'var(--text-soft)' }}>{attempt.trend}</span>
                                     </div>
                                 </button>
                             ))}
@@ -5100,26 +5166,34 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
             {isSubscreen && (
                 isLockedFreeView ? (
                     <div className="px-4">
-                        <div className="rounded-[24px] border border-[#dbe4f0] bg-white p-6 text-center shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-                            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#ede9fe] text-[#311a8b]">
+                        <div
+                            className="rounded-[24px] border p-6 text-center"
+                            style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
+                        >
+                            <div
+                                className="mx-auto flex h-14 w-14 items-center justify-center rounded-full"
+                                style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                            >
                                 <Lock className="h-6 w-6" />
                             </div>
-                            <h3 className="mt-4 text-[22px] font-bold text-[#1e293b]">This test lane is locked in Free Mode</h3>
-                            <p className="mt-2 text-[14px] leading-6 text-[#64748b]">
+                            <h3 className="mt-4 text-[22px] font-bold" style={{ color: 'var(--text-strong)' }}>This test lane is locked in Free Mode</h3>
+                            <p className="mt-2 text-[14px] leading-6" style={{ color: 'var(--text-soft)' }}>
                                 {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Upgrade to unlock them.'}
                             </p>
                             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:justify-center">
                                 <button
                                     type="button"
                                     onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
-                                    className="rounded-xl bg-[#311a8b] px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
+                                    className="rounded-xl px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
+                                    style={{ background: 'var(--accent)' }}
                                 >
                                     {freeMockExperience.upgrade_cta?.label || 'Upgrade Plan'}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => navigate('/mock?view=full')}
-                                    className="rounded-xl border border-[#dbe4f0] bg-white px-5 py-3 text-[14px] font-semibold text-[#1e293b] transition duration-150 active:scale-[0.98]"
+                                    className="rounded-xl border px-5 py-3 text-[14px] font-semibold transition duration-150 active:scale-[0.98]"
+                                    style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
                                 >
                                     Open Full Mock
                                 </button>
@@ -5145,7 +5219,10 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
 
             {toast && (
                 <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2">
-                    <div className="rounded-2xl border border-[#dbe7ff] bg-white/95 px-4 py-3 text-center text-sm font-semibold text-[#0f172a] shadow-[0_18px_42px_rgba(37,99,235,0.16)] backdrop-blur-xl">
+                    <div
+                        className="rounded-2xl border px-4 py-3 text-center text-sm font-semibold backdrop-blur-xl"
+                        style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 92%, transparent)', color: 'var(--text-strong)', boxShadow: 'var(--shadow)' }}
+                    >
                         {toast}
                     </div>
                 </div>
@@ -5249,6 +5326,33 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
         { id: 'topic', label: 'Topic Test', subtitle: firstTopicMock?.meta || `${Object.values(topicGroups).flat().length || '--'} live tests`, count: Object.values(topicGroups).flat().length, icon: Layers3, tone: 'green' },
         { id: 'pyq', label: 'PYQ Test', subtitle: pyqMocks[0]?.meta || (pyqMocks.length ? `${pyqMocks.length} live tests` : 'Previous year questions'), count: pyqMocks.length, icon: History, tone: 'orange' },
     ];
+    const closeMockSubscreen = () => {
+        setSearchTerm('');
+        setShowTypeFilters(false);
+        navigate('/mock');
+    };
+    const mockHeaderActions = (
+        <>
+            <StudentHeaderIconButton label="Toggle theme" onClick={() => onToggleTheme?.()}>
+                <ThemeIcon className="h-5 w-5" />
+            </StudentHeaderIconButton>
+            <StudentHeaderIconButton
+                label="Notifications"
+                onClick={() => onOpenNotifications?.()}
+                className="student-header__desktop-action student-header__action--notification"
+            >
+                <Bell className="h-5 w-5" />
+                {unreadCount > 0 ? <span className="student-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
+            </StudentHeaderIconButton>
+            <StudentHeaderIconButton
+                label={`Profile for ${firstName}`}
+                onClick={() => navigate('/profile')}
+                className="student-header__desktop-action"
+            >
+                <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
+            </StudentHeaderIconButton>
+        </>
+    );
 
     const handleMockItemAction = (item, action = null) => {
         if (!item) {
@@ -5319,59 +5423,26 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
 
     return (
         <div className="ve-mock-page">
-            <header className={clsx('ve-mock-header', isSubscreen && 've-mock-header--bleed')}>
-                <div className="ve-mock-header__inner">
-                    <div className="ve-mock-header__brand">
-                        <div className="ve-mock-header__logo">
-                            {logoUrl ? (
-                                <img src={logoUrl} alt="Vertex Exam" className="ve-mock-header__logo-image" />
-                            ) : (
-                                <span className="ve-mock-header__logo-fallback">{brandInitial}</span>
-                            )}
-                        </div>
-                        <div className="ve-mock-header__copy">
-                            <h1 className="ve-mock-header__title">{isSubscreen && mockView !== 'full' ? getMockViewLabel(mockView) : 'Mock Test'}</h1>
-                            <p className="ve-mock-header__subtitle">
-                                {isSubscreen ? 'Practice mocks with live library data.' : 'Practice mocks. Track performance. Improve every day.'}
-                            </p>
-                        </div>
-                    </div>
-                    <div className="ve-mock-header__search">
-                        <Search className="ve-mock-header__search-icon" />
-                        <span className="ve-mock-header__search-placeholder">Search tests by name, subject or topic...</span>
-                    </div>
-                    <div className="ve-mock-header__actions">
-                        <button type="button" className="ve-mock-header__action" onClick={() => onToggleTheme?.()} aria-label="Toggle theme">
-                            <ThemeIcon className="h-5 w-5" />
-                        </button>
-                        <button type="button" className="ve-mock-header__action ve-mock-header__action--desktop" aria-label="Notifications" onClick={() => onOpenNotifications?.()}>
-                            <Bell className="h-5 w-5" />
-                            {unreadCount > 0 ? <span className="ve-mock-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
-                        </button>
-                        <button type="button" className="ve-mock-header__profile ve-mock-header__action--desktop" aria-label={`Profile for ${firstName}`}>
-                            <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
-                            <span>{firstName}</span>
-                        </button>
-                    </div>
-                </div>
-            </header>
+            {isSubscreen ? (
+                <StudentDetailHeader
+                    tone="mock"
+                    title={getMockViewLabel(mockView)}
+                    subtitle="Practice mocks with live library data."
+                    onBack={closeMockSubscreen}
+                    rightContent={<div className="student-main-header__actions">{mockHeaderActions}</div>}
+                />
+            ) : (
+                <StudentMainHeader
+                    tone="mock"
+                    branding={branding}
+                    title="Mock Test"
+                    subtitle="Practice mocks. Track performance. Improve every day."
+                    actions={mockHeaderActions}
+                />
+            )}
 
             <div className="ve-mock-shell">
                 <div className={clsx('ve-mock-search-row', isSubscreen && 've-mock-search-row--subscreen')}>
-                    {isSubscreen ? (
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setSearchTerm('');
-                                setShowTypeFilters(false);
-                                navigate('/mock');
-                            }}
-                            className="ve-mock-back-button"
-                        >
-                            <ChevronLeft className="h-4 w-4" />
-                            <span>Back</span>
-                        </button>
-                    ) : null}
                     <div className="ve-mock-searchbar">
                         <Search className="ve-mock-searchbar__icon" />
                         <input
@@ -5628,26 +5699,34 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                     </div>
                 ) : isLockedFreeView ? (
                     <div className="px-4">
-                        <div className="rounded-[24px] border border-[#dbe4f0] bg-white p-6 text-center shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-                            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#dbeafe] text-[#1d4ed8]">
+                        <div
+                            className="rounded-[24px] border p-6 text-center"
+                            style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
+                        >
+                            <div
+                                className="mx-auto flex h-14 w-14 items-center justify-center rounded-full"
+                                style={{ background: 'var(--info-soft)', color: 'var(--info)' }}
+                            >
                                 <Lock className="h-6 w-6" />
                             </div>
-                            <h3 className="mt-4 text-[22px] font-bold text-[#1e293b]">This test lane is locked in Free Mode</h3>
-                            <p className="mt-2 text-[14px] leading-6 text-[#64748b]">
+                            <h3 className="mt-4 text-[22px] font-bold" style={{ color: 'var(--text-strong)' }}>This test lane is locked in Free Mode</h3>
+                            <p className="mt-2 text-[14px] leading-6" style={{ color: 'var(--text-soft)' }}>
                                 {freeMockExperience.locked_message || 'Subject, topic, and PYQ tests are locked in free mode. Upgrade to unlock them.'}
                             </p>
                             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:justify-center">
                                 <button
                                     type="button"
                                     onClick={() => onOpenUpgrade?.(freeModeExperience.upgrade_notice)}
-                                    className="rounded-xl bg-[#1d4ed8] px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
+                                    className="rounded-xl px-5 py-3 text-[14px] font-semibold text-white transition duration-150 active:scale-[0.98]"
+                                    style={{ background: 'var(--info)' }}
                                 >
                                     {freeMockExperience.upgrade_cta?.label || 'Upgrade Plan'}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => navigate('/mock?view=full')}
-                                    className="rounded-xl border border-[#dbe4f0] bg-white px-5 py-3 text-[14px] font-semibold text-[#1e293b] transition duration-150 active:scale-[0.98]"
+                                    className="rounded-xl border px-5 py-3 text-[14px] font-semibold transition duration-150 active:scale-[0.98]"
+                                    style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
                                 >
                                     Open Full Mock
                                 </button>
@@ -5691,7 +5770,10 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
 
             {toast && (
                 <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2">
-                    <div className="rounded-2xl border border-[#dbe7ff] bg-white/95 px-4 py-3 text-center text-sm font-semibold text-[#0f172a] shadow-[0_18px_42px_rgba(37,99,235,0.16)] backdrop-blur-xl">
+                    <div
+                        className="rounded-2xl border px-4 py-3 text-center text-sm font-semibold backdrop-blur-xl"
+                        style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 92%, transparent)', color: 'var(--text-strong)', boxShadow: 'var(--shadow)' }}
+                    >
                         {toast}
                     </div>
                 </div>
@@ -5828,19 +5910,25 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                         </div>
 
                         {showAiGeneratorCard ? (
-                            <div className="mb-4 rounded-[24px] border border-[#dbe4f0] bg-white p-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                            <div
+                                className="mb-4 rounded-[24px] border p-5"
+                                style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
+                            >
                                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                                     <div className="min-w-0 flex-1">
-                                        <div className="inline-flex items-center gap-2 rounded-full bg-[#eef2ff] px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em] text-[#4338ca]">
+                                        <div
+                                            className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em]"
+                                            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                                        >
                                             <Sparkles className="h-3.5 w-3.5" />
                                             AI Mock
                                         </div>
-                                        <h4 className="mt-3 text-[20px] font-black text-[#0f172a]">{aiMockCard.title || 'Generate AI Mock'}</h4>
-                                        <p className="mt-2 w-full max-w-none text-[14px] leading-6 text-[#64748b]">
+                                        <h4 className="mt-3 text-[20px] font-black" style={{ color: 'var(--text-strong)' }}>{aiMockCard.title || 'Generate AI Mock'}</h4>
+                                        <p className="mt-2 w-full max-w-none text-[14px] leading-6" style={{ color: 'var(--text-soft)' }}>
                                             {aiMockCard.description || 'Create a fresh full-length mock from the active HSSC CET Group D question pool.'}
                                         </p>
                                         {aiMockCard.disabled_reason ? (
-                                            <p className="mt-2 text-[13px] font-semibold text-[#2563eb]">{aiMockCard.disabled_reason}</p>
+                                            <p className="mt-2 text-[13px] font-semibold" style={{ color: 'var(--info)' }}>{aiMockCard.disabled_reason}</p>
                                         ) : null}
                                     </div>
                                     <div className="shrink-0 lg:pt-1">
@@ -5856,16 +5944,15 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                                                 onGenerateAiMock?.();
                                             }}
                                             className={clsx(
-                                                'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black text-white transition duration-150 active:scale-[0.98]',
-                                                aiMockCard.locked
-                                                    ? 'bg-[#0f63f6]'
-                                                    : aiMockCard.can_generate
-                                                        ? 'bg-[#0f63f6]'
-                                                        : 'cursor-not-allowed bg-[#e2e8f0]'
+                                                'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black transition duration-150 active:scale-[0.98]',
+                                                !aiMockCard.locked && !aiMockCard.can_generate && 'cursor-not-allowed'
                                             )}
-                                            style={{ color: '#ffffff' }}
+                                            style={{
+                                                background: aiMockCard.locked || aiMockCard.can_generate ? 'var(--info)' : 'var(--border-strong)',
+                                                color: aiMockCard.locked || aiMockCard.can_generate ? '#ffffff' : 'var(--text-soft)',
+                                            }}
                                         >
-                                            <span className="text-white" style={{ color: '#ffffff' }}>
+                                            <span style={{ color: aiMockCard.locked || aiMockCard.can_generate ? '#ffffff' : 'var(--text-soft)' }}>
                                                 {aiMockCard.cta_label || 'Generate AI Mock'}
                                             </span>
                                         </button>
@@ -6581,12 +6668,12 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
                         type="button"
                         key={tab}
                         onClick={() => onSelect(tab)}
-                        className={clsx(
-                            'shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 active:scale-[0.97] active:opacity-90',
+                        className="shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition duration-100 active:scale-[0.97] active:opacity-90"
+                        style={
                             selected === tab
-                                ? 'border-[#cfe1fb] bg-[#dbeafe] text-[#1e293b]'
-                                : 'border-[#dbe4f0] bg-white text-[#64748b]'
-                        )}
+                                ? { borderColor: 'var(--accent-soft)', background: 'var(--accent-soft)', color: 'var(--accent)' }
+                                : { borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', color: 'var(--text-soft)' }
+                        }
                     >
                         {tab}
                     </button>
@@ -6596,7 +6683,7 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
             <div className="mt-3 space-y-3">
                 {renderedGroups.length ? renderedGroups.map(([group, items]) => (
                     <div key={group} className="space-y-2.5">
-                        <h3 className="text-sm font-semibold text-[#1e293b]">{group}</h3>
+                        <h3 className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>{group}</h3>
                         <div className="space-y-2.5">
                             {items.map((item) => (
                                 <MockActionCard key={`${group}-${item.title}`} item={item} onStart={onStart} />
@@ -6604,7 +6691,10 @@ function MockGroupedContent({ tabs, groups, selected, onSelect, query, onStart }
                         </div>
                     </div>
                 )) : (
-                    <div className="rounded-3xl border border-dashed border-[#dbe4f0] bg-white px-4 py-6 text-sm text-[#64748b]">
+                    <div
+                        className="rounded-3xl border border-dashed px-4 py-6 text-sm"
+                        style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', color: 'var(--text-soft)' }}
+                    >
                         No tests found for this search.
                     </div>
                 )}
@@ -6628,12 +6718,13 @@ function MockListCard({ item, onStart }) {
                     handleStart();
                 }
             }}
-            className="w-full cursor-pointer rounded-[18px] border border-[#dbe4f0] bg-white p-[14px] text-left shadow-[0_8px_24px_rgba(15,23,42,0.04)] transition duration-100 focus:outline-none focus:ring-2 focus:ring-sky-500/20 active:scale-[0.97] active:opacity-90"
+            className="w-full cursor-pointer rounded-[18px] border p-[14px] text-left transition duration-100 focus:outline-none focus:ring-2 focus:ring-sky-500/20 active:scale-[0.97] active:opacity-90"
+            style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
         >
-            <p className="text-[15px] font-semibold text-[#1e293b]">{item.title}</p>
-            <p className="mt-1.5 text-sm text-[#64748b]">{item.meta}</p>
-            {item.difficulty ? <p className="mt-1 text-sm text-[#94a3b8]">{item.difficulty}</p> : null}
-            {isPaused ? <div className="mt-2 inline-flex rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-700">Paused • Resume Test</div> : null}
+            <p className="text-[15px] font-semibold" style={{ color: 'var(--text-strong)' }}>{item.title}</p>
+            <p className="mt-1.5 text-sm" style={{ color: 'var(--text-soft)' }}>{item.meta}</p>
+            {item.difficulty ? <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>{item.difficulty}</p> : null}
+            {isPaused ? <div className="mt-2 inline-flex rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em]" style={{ borderColor: 'var(--info)', background: 'var(--info-soft)', color: 'var(--info)' }}>Paused • Resume Test</div> : null}
             <div className="mt-2.5 flex justify-end">
                 <button
                     type="button"
@@ -6641,7 +6732,8 @@ function MockListCard({ item, onStart }) {
                         event.stopPropagation();
                         handleStart();
                     }}
-                    className="rounded-2xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition duration-100 hover:bg-orange-400 active:scale-[0.97] active:brightness-110"
+                    className="rounded-2xl px-4 py-2 text-sm font-semibold text-white transition duration-100 active:scale-[0.97] active:brightness-110"
+                    style={{ background: 'var(--action-primary)' }}
                 >
                     {item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}
                 </button>
@@ -6665,27 +6757,32 @@ function MockActionCard({ item, onStart }) {
 
     if (isDead) {
         return (
-            <div className="mock-card w-full rounded-[14px] border border-dashed border-white/15 bg-white/5 p-[14px] text-left opacity-85">
+            <div
+                className="mock-card w-full rounded-[14px] border border-dashed p-[14px] text-left opacity-85"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--surface)', color: 'var(--text-main)' }}
+            >
                 <div className="flex items-start justify-between gap-3">
-                    <p className="text-[15px] font-semibold text-white">{item.title}</p>
-                    <span className="inline-flex rounded-full border border-amber-300/30 bg-amber-400/12 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-100">
+                    <p className="text-[15px] font-semibold" style={{ color: 'var(--text-strong)' }}>{item.title}</p>
+                    <span className="inline-flex rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em]" style={{ borderColor: 'var(--warning)', background: 'var(--warning-soft)', color: 'var(--warning)' }}>
                         {item.dead_badge || 'Soon'}
                     </span>
                 </div>
-                <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
-                {item.difficulty ? <p className="mt-1 text-sm text-slate-400">{item.difficulty}</p> : null}
+                <p className="mt-1.5 text-sm" style={{ color: 'var(--text-soft)' }}>{item.meta}</p>
+                {item.difficulty ? <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>{item.difficulty}</p> : null}
                 <div className="mt-3 grid grid-cols-2 gap-2">
                     <button
                         type="button"
                         disabled
-                        className="w-full cursor-not-allowed rounded-2xl bg-slate-700/70 px-4 py-2.5 text-sm font-semibold text-slate-200 opacity-80"
+                        className="w-full cursor-not-allowed rounded-2xl px-4 py-2.5 text-sm font-semibold opacity-80"
+                        style={{ background: 'var(--surface-alt)', color: 'var(--text-soft)' }}
                     >
                         {item.cta_label || 'Coming Soon'}
                     </button>
                     <button
                         type="button"
                         disabled
-                        className="w-full cursor-not-allowed rounded-2xl border border-slate-600 bg-slate-900/50 px-4 py-2.5 text-sm font-semibold text-slate-300 opacity-80"
+                        className="w-full cursor-not-allowed rounded-2xl border px-4 py-2.5 text-sm font-semibold opacity-80"
+                        style={{ borderColor: 'var(--border-strong)', background: 'var(--surface)', color: 'var(--text-soft)' }}
                     >
                         Preview Soon
                     </button>
@@ -6717,25 +6814,25 @@ function MockActionCard({ item, onStart }) {
                     handleStart(isCompleted ? 'result' : null);
                 }
             }}
-            className="mock-card w-full cursor-pointer rounded-[14px] p-[14px] text-left transition duration-100 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-orange-500/30 active:scale-[0.97] active:opacity-90"
+            className="mock-card w-full cursor-pointer rounded-[14px] p-[14px] text-left transition duration-100 focus:outline-none focus:ring-2 focus:ring-orange-500/30 active:scale-[0.97] active:opacity-90"
         >
             <div className="flex items-start justify-between gap-3">
                 <div>
-                    <p className="text-[15px] font-semibold text-white">{item.title}</p>
-                    <p className="mt-1.5 text-sm text-slate-300">{item.meta}</p>
+                    <p className="text-[15px] font-semibold" style={{ color: 'var(--text-strong)' }}>{item.title}</p>
+                    <p className="mt-1.5 text-sm" style={{ color: 'var(--text-soft)' }}>{item.meta}</p>
                 </div>
                 {showAttemptCards ? (
-                    <ChevronDown className={clsx('mt-0.5 h-[18px] w-[18px] text-slate-300 transition-transform duration-300 ease-out', !expanded && '-rotate-90')} />
+                    <ChevronDown className={clsx('mt-0.5 h-[18px] w-[18px] transition-transform duration-300 ease-out', !expanded && '-rotate-90')} style={{ color: 'var(--text-soft)' }} />
                 ) : null}
             </div>
-            {item.difficulty ? <p className="mt-1 text-sm text-slate-400">{item.difficulty}</p> : null}
-            {isPaused ? <div className="mt-2 inline-flex rounded-full border border-sky-300/30 bg-sky-400/12 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-100">Paused • Resume Test</div> : null}
+            {item.difficulty ? <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>{item.difficulty}</p> : null}
+            {isPaused ? <div className="mt-2 inline-flex rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em]" style={{ borderColor: 'var(--info)', background: 'var(--info-soft)', color: 'var(--info)' }}>Paused • Resume Test</div> : null}
             {showAttemptCards ? (
                 <div
                     className={clsx('overflow-hidden transition-[max-height,opacity] duration-300 ease-out', !expanded && 'pointer-events-none opacity-0')}
                     style={{ maxHeight: expanded ? '320px' : '0px', opacity: expanded ? 1 : 0 }}
                 >
-                    <div className="mt-3 rounded-[12px] bg-white/6 py-2">
+                    <div className="mt-3 rounded-[12px] py-2" style={{ background: 'var(--surface-soft)' }}>
                         <FullMockAttemptCards item={item} onOpenItem={onStart} />
                     </div>
                 </div>
@@ -6748,7 +6845,8 @@ function MockActionCard({ item, onStart }) {
                             handleStart('reattempt');
                         }}
                         disabled={reattemptDisabled}
-                        className="w-full rounded-2xl bg-[#0f63f6] px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="w-full rounded-2xl px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
+                        style={{ background: 'var(--info)' }}
                     >
                         {reattemptDisabled ? 'Max Attempts Used' : 'Reattempt'}
                     </button>
@@ -6760,7 +6858,7 @@ function MockActionCard({ item, onStart }) {
                                 handleStart('result');
                             }}
                             className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]"
-                            style={{ borderColor: '#dbe4f0', background: '#f8fafc', color: '#1e293b' }}
+                            style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
                         >
                             Analyse Result
                         </button>
@@ -6771,7 +6869,7 @@ function MockActionCard({ item, onStart }) {
                                 handleStart('explanation');
                             }}
                             className="rounded-2xl border px-3 py-2.5 text-sm font-semibold transition duration-100 active:scale-[0.97]"
-                            style={{ borderColor: 'rgba(196,181,253,0.45)', background: '#f5f3ff', color: '#4c1d95' }}
+                            style={{ borderColor: 'var(--accent-soft)', background: 'color-mix(in srgb, var(--accent-soft) 86%, var(--panel-strong))', color: 'var(--accent)' }}
                         >
                             Explanation
                         </button>
@@ -6785,7 +6883,8 @@ function MockActionCard({ item, onStart }) {
                             event.stopPropagation();
                             handleStart();
                         }}
-                        className="w-full rounded-2xl bg-[#0f63f6] px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97]"
+                        className="w-full rounded-2xl px-4 py-2.5 text-sm font-semibold text-white transition duration-100 active:scale-[0.97]"
+                        style={{ background: 'var(--info)' }}
                     >
                         {item.cta_label || (isPaused ? 'Resume Test' : 'Start Test')}
                     </button>
@@ -7108,56 +7207,74 @@ function getMockViewLabel(mockView) {
 }
 
 function RevisionPage({ bootstrap, busy, onStartRevision }) {
-    const questionIds = bootstrap.revision_queue.map((item) => item.question_id);
+    const revisionQueue = Array.isArray(bootstrap.revision_queue) ? bootstrap.revision_queue : [];
+    const questionIds = revisionQueue.map((item) => item.question_id).filter(Boolean);
+    const hasRevisionQuestions = questionIds.length > 0;
 
     return (
-        <div className="space-y-5">
-            <AppPageBannerWeb
+        <div className="student-page student-page--revision">
+            <StudentMainHeader
+                tone="revision"
+                branding={bootstrap.platform?.branding || null}
                 title="Revision"
                 subtitle="Revisit the questions that need another look."
-                subtitleLines={1}
-                icon={RefreshCcw}
-                branding={bootstrap.platform?.branding || null}
             />
 
-            <SectionCard title="Retention Engine" icon={RefreshCcw} actionLabel={busy ? 'Starting...' : 'Start Queue'} onAction={() => questionIds.length && onStartRevision(questionIds)}>
-                <div className="grid grid-cols-2 gap-3">
-                    <MetricMini label="Due Today" value={bootstrap.revision_queue.length} />
-                    <MetricMini label="Readiness Hint" value={bootstrap.readiness.band} />
-                    <MetricMini label="Completed" value={bootstrap.revision_queue.filter((item) => item.status === 'mastered').length} />
-                    <MetricMini label="Queue Time" value={`${Math.max(5, bootstrap.revision_queue.length * 4)} min`} />
-                </div>
-            </SectionCard>
-
-            <div className="grid grid-cols-2 gap-3">
-                {revisionCategories.map(([label, key]) => (
-                    <div key={key} className="rounded-[20px] border border-[#dbe4f0] bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-                        <p className="text-sm font-semibold text-[#1e293b]">{label}</p>
-                        <p className="mt-2 text-2xl font-semibold text-[#0f63f6]">{bootstrap.revision_queue.filter((item) => item.source === key || item.status === key).length}</p>
+            <div className="student-page__content student-page__content--reading">
+                <SectionCard
+                    title="Retention Engine"
+                    icon={RefreshCcw}
+                    actionLabel={busy ? 'Starting...' : (hasRevisionQuestions ? 'Start Queue' : 'Queue Empty')}
+                    actionDisabled={busy || !hasRevisionQuestions}
+                    onAction={() => onStartRevision(questionIds)}
+                >
+                    <div className="revision-metrics-grid">
+                        <MetricMini label="Due Today" value={revisionQueue.length} />
+                        <MetricMini label="Readiness Hint" value={bootstrap.readiness?.band || 'Building'} />
+                        <MetricMini label="Completed" value={revisionQueue.filter((item) => item.status === 'mastered').length} />
+                        <MetricMini label="Queue Time" value={hasRevisionQuestions ? `${Math.max(5, revisionQueue.length * 4)} min` : '0 min'} />
                     </div>
-                ))}
-            </div>
+                </SectionCard>
 
-            <SectionCard title="Smart Revision Queue" icon={History}>
-                <div className="space-y-3">
-                    {bootstrap.revision_queue.map((item) => (
-                        <div key={item.id} className="rounded-2xl border border-[#dbe4f0] bg-[#f8fafc] p-4">
-                            <div className="flex items-center justify-between gap-3">
-                                <div>
-                                    <p className="text-sm font-semibold text-[#1e293b]">{item.subject} • {item.topic}</p>
-                                    <p className="mt-1 text-xs text-[#64748b]">{labelize(item.source)} • {item.estimated_time}</p>
-                                </div>
-                                <span className="rounded-full bg-[#dbeafe] px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-[#1d4ed8]">{item.due_at || 'Ready'}</span>
-                            </div>
+                <div className="revision-category-grid">
+                    {revisionCategories.map(([label, key]) => (
+                        <div key={key} className="student-card student-card--compact">
+                            <p className="student-card__label">{label}</p>
+                            <p className="student-card__metric">{revisionQueue.filter((item) => item.source === key || item.status === key).length}</p>
                         </div>
                     ))}
                 </div>
-            </SectionCard>
+
+                <SectionCard title="Smart Revision Queue" icon={History}>
+                    {hasRevisionQuestions ? (
+                        <div className="space-y-3">
+                            {revisionQueue.map((item) => (
+                                <div key={item.id} className="student-soft-card">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <p className="student-soft-card__title">{item.subject} • {item.topic}</p>
+                                            <p className="student-soft-card__meta">{labelize(item.source)} • {item.estimated_time}</p>
+                                        </div>
+                                        <span className="student-badge revision-queue-badge">{item.due_at || 'Ready'}</span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="student-empty-state">
+                            <History className="student-empty-state__icon" />
+                            <p className="student-empty-state__title">No revision questions due.</p>
+                            <p className="student-empty-state__text">Complete practice or mock tests and your revision queue will appear here.</p>
+                        </div>
+                    )}
+                </SectionCard>
+            </div>
         </div>
     );
 }
 
 function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, onOpenUpgrade, onOpenNotifications, notificationUnreadCount = 0 }) {
+    const navigate = useNavigate();
     const loadMoreRef = useRef(null);
     const composerImageRef = useRef(null);
     const replyImageRef = useRef(null);
@@ -7238,62 +7355,74 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
     const requestCommunityWriteAccess = () => setWriteLockOpen(true);
     const handleManageCommunityPlan = () => {
         setWriteLockOpen(false);
-        onOpenUpgrade?.('Manage your Plan to use this feature.');
+        onOpenUpgrade?.('Upgrade your plan to use this feature.');
     };
 
     return (
         <div className="ve-community-page">
-            <header className={clsx('ve-community-header', community.thread && 've-community-header--thread')}>
-                <div className="ve-community-header__inner">
-                    <div className="ve-community-header__brand">
-                        <div className="ve-community-header__logo">
-                            {logoUrl ? (
-                                <img src={logoUrl} alt="Vertex Exam" className="ve-community-header__logo-image" />
-                            ) : (
-                                <span className="ve-community-header__logo-fallback">{brandInitial}</span>
-                            )}
-                        </div>
-                        <div className="ve-community-header__copy">
-                            <h1 className="ve-community-header__title">Community</h1>
-                            <p className="ve-community-header__subtitle">Ask doubts, share knowledge &amp; grow together.</p>
-                        </div>
-                    </div>
-
-                    <div className="ve-community-header__search">
-                        <Search className="ve-community-header__search-icon" />
-                        <input
-                            type="text"
-                            value={community.query}
-                            onChange={(event) => community.setQuery(event.target.value)}
-                            className="ve-community-header__search-input"
-                            placeholder="Search questions, topics or users..."
-                        />
-                        <button
-                            type="button"
-                            className="ve-community-header__search-filter"
-                            onClick={() => filterBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                            aria-label="Scroll to community filters"
-                        >
-                            <Filter className="h-4.5 w-4.5" />
-                            <span>Filters</span>
-                        </button>
-                    </div>
-
-                    <div className="ve-community-header__actions">
-                        <button type="button" className="ve-community-header__action" onClick={() => onToggleTheme?.()} aria-label="Toggle theme">
+            {community.thread ? (
+                <StudentDetailHeader
+                    tone="community"
+                    title="Community"
+                    subtitle="Discussion thread"
+                    onBack={community.closeThread}
+                    rightContent={(
+                        <StudentHeaderIconButton label="Toggle theme" onClick={() => onToggleTheme?.()}>
                             <ThemeIcon className="h-5 w-5" />
-                        </button>
-                        <button type="button" className="ve-community-header__action ve-community-header__action--desktop" aria-label="Notifications" onClick={() => onOpenNotifications?.()}>
-                            <Bell className="h-5 w-5" />
-                            {unreadCount > 0 ? <span className="ve-community-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
-                        </button>
-                        <button type="button" className="ve-community-header__profile ve-community-header__action--desktop" aria-label={`Profile for ${firstName}`}>
-                            <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
-                            <span>{firstName}</span>
-                        </button>
-                    </div>
-                </div>
-            </header>
+                        </StudentHeaderIconButton>
+                    )}
+                />
+            ) : (
+                <StudentMainHeader
+                    tone="community"
+                    branding={branding}
+                    title="Community"
+                    subtitle="Ask doubts, share knowledge & grow together."
+                    searchContent={(
+                        <div className="student-header-search">
+                            <Search className="student-header-search__icon" />
+                            <input
+                                type="text"
+                                value={community.query}
+                                onChange={(event) => community.setQuery(event.target.value)}
+                                className="student-header-search__input"
+                                placeholder="Search questions, topics or users..."
+                            />
+                            <button
+                                type="button"
+                                className="student-header-search__filter"
+                                onClick={() => filterBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                                aria-label="Scroll to community filters"
+                            >
+                                <Filter className="h-4 w-4" />
+                                <span>Filters</span>
+                            </button>
+                        </div>
+                    )}
+                    actions={(
+                        <>
+                            <StudentHeaderIconButton label="Toggle theme" onClick={() => onToggleTheme?.()}>
+                                <ThemeIcon className="h-5 w-5" />
+                            </StudentHeaderIconButton>
+                            <StudentHeaderIconButton
+                                label="Notifications"
+                                onClick={() => onOpenNotifications?.()}
+                                className="student-header__desktop-action student-header__action--notification"
+                            >
+                                <Bell className="h-5 w-5" />
+                                {unreadCount > 0 ? <span className="student-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
+                            </StudentHeaderIconButton>
+                            <StudentHeaderIconButton
+                                label={`Profile for ${firstName}`}
+                                onClick={() => navigate('/profile')}
+                                className="student-header__desktop-action"
+                            >
+                                <HeaderAvatarBadge avatarUrl={bootstrap.user.avatar_url || ''} name={firstName} />
+                            </StudentHeaderIconButton>
+                        </>
+                    )}
+                />
+            )}
 
             {!community.thread ? (
                 <div className="ve-community-shell">
@@ -7456,13 +7585,6 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
                 </div>
             ) : (
                 <div className="ve-community-shell ve-community-shell--thread">
-                    <div className="ve-community-thread-backbar">
-                        <button type="button" className="ve-community-thread-backbar__button" onClick={community.closeThread} aria-label="Back to community feed">
-                            <ArrowLeft className="h-4 w-4" />
-                            <span>Back</span>
-                        </button>
-                    </div>
-
                     <div className="ve-community-thread">
                         <div className="ve-community-thread__scroll">
                             {community.threadLoading ? (
@@ -7521,6 +7643,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
                                     value={community.replyDraft.text}
                                     onChange={(event) => community.setReplyDraft((current) => ({ ...current, text: event.target.value }))}
                                     className="community-replybar__input"
+                                    aria-label={community.editingReplyId ? 'Edit your reply' : 'Write a reply'}
                                     placeholder={community.editingReplyId ? 'Edit your reply' : 'Write a reply'}
                                 />
                                 <button type="button" className="community-replybar__icon" onClick={() => replyImageRef.current?.click()} aria-label="Attach image">
@@ -7570,19 +7693,31 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
             )}
 
             {community.composerOpen && canWriteCommunity && (
-                <div className="community-sheet">
-                    <div className="community-sheet__backdrop" onClick={community.closeComposer} />
+                <div className="community-sheet" role="dialog" aria-modal="true" aria-labelledby="community-composer-title">
+                    <div className="community-sheet__backdrop" onClick={community.closeComposer} aria-hidden="true" />
                     <div className="community-sheet__panel">
                         <div className="community-sheet__topbar">
                             <span className="community-sheet__topbar-side" aria-hidden="true" />
-                            <h2 className="community-sheet__title">{community.editingDoubtId ? 'Edit Post' : 'Ask a Doubt'}</h2>
+                            <h2 id="community-composer-title" className="community-sheet__title">{community.editingDoubtId ? 'Edit Post' : 'Ask a Doubt'}</h2>
                             <button type="button" className="community-sheet__close" onClick={community.closeComposer} aria-label="Close ask a doubt">
                                 <X className="h-5 w-5" />
                             </button>
                         </div>
 
                         <div className="community-sheet__content">
-                            <div className="community-sheet__upload" onClick={() => composerImageRef.current?.click()} role="button" tabIndex={0}>
+                            <div
+                                className="community-sheet__upload"
+                                onClick={() => composerImageRef.current?.click()}
+                                onKeyDown={(event) => {
+                                    if (event.key === 'Enter' || event.key === ' ') {
+                                        event.preventDefault();
+                                        composerImageRef.current?.click();
+                                    }
+                                }}
+                                role="button"
+                                tabIndex={0}
+                                aria-label="Add an image to this community post"
+                            >
                                 {!community.composer.imagePreview ? (
                                     <div className="community-sheet__upload-placeholder">
                                         <ImagePlus className="h-5 w-5" />
@@ -7610,10 +7745,11 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
                                     </div>
                                 )}
                             </div>
-                            <input ref={composerImageRef} type="file" accept="image/*" className="hidden" onChange={onComposerImageChange} />
+                            <input ref={composerImageRef} type="file" accept="image/*" className="hidden" aria-label="Choose community post image" onChange={onComposerImageChange} />
 
                             <input
                                 className="community-sheet__input"
+                                aria-label="Community post title"
                                 placeholder="Enter title"
                                 maxLength={100}
                                 value={community.composer.title}
@@ -7622,6 +7758,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
 
                             <textarea
                                 className="community-sheet__textarea"
+                                aria-label="Community post description"
                                 placeholder="Describe your doubt"
                                 value={community.composer.description}
                                 onChange={(event) => community.setComposer((current) => ({ ...current, description: event.target.value }))}
@@ -7630,6 +7767,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
                             <div className="community-sheet__tags">
                                 <input
                                     className="community-sheet__input"
+                                    aria-label="Search community tags"
                                     placeholder="Search tags"
                                     value={community.composer.tagSearch}
                                     onChange={(event) => community.setComposer((current) => ({ ...current, tagSearch: event.target.value }))}
@@ -7643,6 +7781,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
                                                     key={tag}
                                                     type="button"
                                                     className={clsx('community-sheet__tag-chip', community.composer.tags.includes(tag) && 'community-sheet__tag-chip--selected')}
+                                                    aria-pressed={community.composer.tags.includes(tag)}
                                                     onClick={() => toggleTag(tag)}
                                                 >
                                                     {community.composer.tags.includes(tag) && <Check className="h-3.5 w-3.5" />}
@@ -7668,7 +7807,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
             )}
 
             {viewerImageUrl && (
-                <div className="ve-community-image-viewer">
+                <div className="ve-community-image-viewer" role="dialog" aria-modal="true" aria-label="Community image preview">
                     <button type="button" className="ve-community-image-viewer__backdrop" onClick={() => setViewerImageUrl('')} aria-label="Close image preview" />
                     <div className="ve-community-image-viewer__panel">
                         <button type="button" className="ve-community-image-viewer__close" onClick={() => setViewerImageUrl('')} aria-label="Close image preview">
@@ -7680,8 +7819,8 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
             )}
 
             {writeLockOpen && (
-                <div className="ve-profile-modal">
-                    <div className="ve-profile-modal__backdrop" onClick={() => setWriteLockOpen(false)} />
+                <div className="ve-profile-modal" role="dialog" aria-modal="true" aria-label="Upgrade plan required">
+                    <div className="ve-profile-modal__backdrop" onClick={() => setWriteLockOpen(false)} aria-hidden="true" />
                     <div className="ve-profile-modal__panel">
                         <h3 className="ve-profile-modal__title">Upgrade Plan</h3>
                         <p className="ve-profile-modal__copy">Upgrade your plan to use this feature.</p>
@@ -8489,10 +8628,6 @@ function ProfilePage({
             <ProfileSubScreen
                 title="Edit Profile"
                 onBack={() => setScreen('main')}
-                branding={bootstrap.platform?.branding || null}
-                className="app-page-banner--profile"
-                avatarUrl={avatarPreview}
-                avatarName={profileForm.name}
                 footer={(
                     <button
                         type="button"
@@ -8573,10 +8708,6 @@ function ProfilePage({
             <ProfileSubScreen
                 title="Change Password"
                 onBack={() => setScreen('main')}
-                branding={bootstrap.platform?.branding || null}
-                className="app-page-banner--profile"
-                avatarUrl={avatarPreview}
-                avatarName={profileForm.name}
                 footer={(
                     <button
                         type="button"
@@ -8608,42 +8739,34 @@ function ProfilePage({
 
     return (
         <div className="ve-profile-page">
-            <header className="ve-profile-header">
-                <div className="ve-profile-header__inner">
-                    <div className="ve-profile-header__brand">
-                        <div className="ve-profile-header__logo">
-                            {logoUrl ? (
-                                <img src={logoUrl} alt="Vertex Exam" className="ve-profile-header__logo-image" />
-                            ) : (
-                                <span className="ve-profile-header__logo-fallback">{brandInitial}</span>
-                            )}
-                        </div>
-                        <div className="ve-profile-header__copy">
-                            <h1 className="ve-profile-header__title">Profile</h1>
-                            <p className="ve-profile-header__subtitle">Manage your account.</p>
-                        </div>
-                    </div>
-
-                    <div className="ve-profile-header__search">
-                        <Search className="ve-profile-header__search-icon" />
-                        <span className="ve-profile-header__search-placeholder">Search for tests, topics, questions...</span>
-                    </div>
-
-                    <div className="ve-profile-header__actions">
-                        <button type="button" className="ve-profile-header__action" onClick={() => onToggleTheme?.()} aria-label="Toggle theme">
+            <StudentMainHeader
+                tone="profile"
+                branding={branding}
+                title="Profile"
+                subtitle="Manage your account."
+                actions={(
+                    <>
+                        <StudentHeaderIconButton label="Toggle theme" onClick={() => onToggleTheme?.()}>
                             <ThemeIcon className="h-5 w-5" />
-                        </button>
-                        <button type="button" className="ve-profile-header__action ve-profile-header__action--desktop relative" aria-label="Notifications" onClick={() => onOpenNotifications?.()}>
+                        </StudentHeaderIconButton>
+                        <StudentHeaderIconButton
+                            label="Notifications"
+                            onClick={() => onOpenNotifications?.()}
+                            className="student-header__desktop-action student-header__action--notification"
+                        >
                             <Bell className="h-5 w-5" />
-                            {unreadCount > 0 ? <span className="ve-profile-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
-                        </button>
-                        <button type="button" className="ve-profile-header__profile ve-profile-header__action--desktop" aria-label={`Profile for ${profileName}`}>
+                            {unreadCount > 0 ? <span className="student-header__dot">{unreadCount > 9 ? '9+' : unreadCount}</span> : null}
+                        </StudentHeaderIconButton>
+                        <StudentHeaderIconButton
+                            label={`Edit profile for ${profileName}`}
+                            onClick={() => setScreen('edit')}
+                            className="student-header__desktop-action"
+                        >
                             <HeaderAvatarBadge avatarUrl={avatarPreview} name={profileName} className="ve-profile-header__profile-badge" />
-                            <span>{profileName}</span>
-                        </button>
-                    </div>
-                </div>
-            </header>
+                        </StudentHeaderIconButton>
+                    </>
+                )}
+            />
 
             <div className="ve-profile-shell">
                 <div className="ve-profile-layout">
@@ -8705,49 +8828,57 @@ function ProfilePage({
 
                         <section className="ve-profile-card">
                             <h3 className="ve-profile-card__title">Refer &amp; Earn</h3>
-                            <div className="mt-4 rounded-[22px] border border-violet-100 bg-[linear-gradient(135deg,rgba(124,58,237,0.08),rgba(37,99,235,0.04))] p-4 sm:p-5">
+                            <div
+                                className="mt-4 rounded-[22px] border p-4 sm:p-5"
+                                style={{
+                                    borderColor: 'var(--border-strong)',
+                                    background: 'linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--info) 6%, transparent))',
+                                }}
+                            >
                                 <div className="flex items-start gap-3">
-                                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-violet-100 text-violet-700">
+                                    <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
                                         <Gift className="h-5 w-5" />
                                     </span>
                                     <div className="min-w-0 flex-1">
-                                        <p className="text-sm font-black text-slate-900">Invite friends and unlock rewards</p>
-                                        <p className="mt-1 text-sm leading-6 text-slate-600">
+                                        <p className="text-sm font-black" style={{ color: 'var(--text-strong)' }}>Invite friends and unlock rewards</p>
+                                        <p className="mt-1 text-sm leading-6" style={{ color: 'var(--text-soft)' }}>
                                             You get {signupRewardCoins} AI coins when a friend registers with your code, {halfYearlyReferralDays} premium days on a half yearly premium purchase, and {yearlyReferralDays} premium days on a yearly premium purchase.
                                         </p>
                                     </div>
                                 </div>
 
                                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                                    <div className="rounded-2xl border border-white/70 bg-white/80 px-4 py-3">
-                                        <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Invited</p>
-                                        <p className="mt-2 text-2xl font-black text-slate-900">{invitedCount}</p>
+                                    <div className="rounded-2xl border px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
+                                        <p className="text-[11px] font-black uppercase tracking-[0.18em]" style={{ color: 'var(--text-soft)' }}>Invited</p>
+                                        <p className="mt-2 text-2xl font-black" style={{ color: 'var(--text-strong)' }}>{invitedCount}</p>
                                     </div>
-                                    <div className="rounded-2xl border border-white/70 bg-white/80 px-4 py-3">
-                                        <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Converted</p>
-                                        <p className="mt-2 text-2xl font-black text-slate-900">{convertedCount}</p>
+                                    <div className="rounded-2xl border px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
+                                        <p className="text-[11px] font-black uppercase tracking-[0.18em]" style={{ color: 'var(--text-soft)' }}>Converted</p>
+                                        <p className="mt-2 text-2xl font-black" style={{ color: 'var(--text-strong)' }}>{convertedCount}</p>
                                     </div>
-                                    <div className="rounded-2xl border border-white/70 bg-white/80 px-4 py-3">
-                                        <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Premium Days</p>
-                                        <p className="mt-2 text-2xl font-black text-slate-900">{premiumDaysEarned}</p>
+                                    <div className="rounded-2xl border px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
+                                        <p className="text-[11px] font-black uppercase tracking-[0.18em]" style={{ color: 'var(--text-soft)' }}>Premium Days</p>
+                                        <p className="mt-2 text-2xl font-black" style={{ color: 'var(--text-strong)' }}>{premiumDaysEarned}</p>
                                     </div>
                                 </div>
 
-                                <div className="mt-4 rounded-2xl border border-dashed border-violet-200 bg-white/80 px-4 py-3">
-                                    <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-500">Your Referral Code</p>
+                                <div className="mt-4 rounded-2xl border border-dashed px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
+                                    <p className="text-[11px] font-black uppercase tracking-[0.18em]" style={{ color: 'var(--text-soft)' }}>Your Referral Code</p>
                                     <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-                                        <strong className="text-lg font-black tracking-[0.18em] text-slate-900">{referralInvite.referralCode || '--'}</strong>
+                                        <strong className="text-lg font-black tracking-[0.18em]" style={{ color: 'var(--text-strong)' }}>{referralInvite.referralCode || '--'}</strong>
                                         <div className="flex flex-wrap gap-2">
                                             <button
                                                 type="button"
-                                                className="inline-flex min-h-[42px] items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700"
+                                                className="inline-flex min-h-[42px] items-center justify-center rounded-2xl border px-4 text-sm font-bold"
+                                                style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', color: 'var(--text-strong)' }}
                                                 onClick={handleCopyReferralCode}
                                             >
                                                 Copy Code
                                             </button>
                                             <button
                                                 type="button"
-                                                className="inline-flex min-h-[42px] items-center justify-center rounded-2xl bg-violet-600 px-4 text-sm font-bold text-white shadow-[0_14px_30px_rgba(124,58,237,0.24)]"
+                                                className="inline-flex min-h-[42px] items-center justify-center rounded-2xl px-4 text-sm font-bold text-white"
+                                                style={{ background: 'var(--accent)', boxShadow: 'var(--shadow)' }}
                                                 onClick={handleShareReferral}
                                             >
                                                 Invite Friends
@@ -8970,8 +9101,8 @@ function ProfilePage({
             </div>
 
             {logoutConfirmVisible ? (
-                <div className="ve-profile-modal">
-                    <div className="ve-profile-modal__backdrop" onClick={() => setLogoutConfirmVisible(false)} />
+                <div className="ve-profile-modal" role="dialog" aria-modal="true" aria-label="Logout confirmation">
+                    <div className="ve-profile-modal__backdrop" onClick={() => setLogoutConfirmVisible(false)} aria-hidden="true" />
                     <div className="ve-profile-modal__panel">
                         <h3 className="ve-profile-modal__title">Logout?</h3>
                         <p className="ve-profile-modal__copy">Are you sure you want to logout?</p>
@@ -8988,8 +9119,8 @@ function ProfilePage({
             ) : null}
 
             {deleteConfirmVisible ? (
-                <div className="ve-profile-modal">
-                    <div className="ve-profile-modal__backdrop" onClick={deleteBusy ? undefined : closeDeleteRequestModal} />
+                <div className="ve-profile-modal" role="dialog" aria-modal="true" aria-label="Account deletion confirmation">
+                    <div className="ve-profile-modal__backdrop" onClick={deleteBusy ? undefined : closeDeleteRequestModal} aria-hidden="true" />
                     <div className="ve-profile-modal__panel">
                         {accountDeletionRequest ? (
                             <>
@@ -9047,8 +9178,8 @@ function ProfilePage({
             ) : null}
 
             {examChangeConfirmVisible && examChangeTarget ? (
-                <div className="ve-profile-modal">
-                    <div className="ve-profile-modal__backdrop" onClick={cancelExamChange} />
+                <div className="ve-profile-modal" role="dialog" aria-modal="true" aria-label="Change target exam confirmation">
+                    <div className="ve-profile-modal__backdrop" onClick={cancelExamChange} aria-hidden="true" />
                     <div className="ve-profile-modal__panel">
                         <h3 className="ve-profile-modal__title">Change exam?</h3>
                         <p className="ve-profile-modal__copy">
@@ -9068,7 +9199,10 @@ function ProfilePage({
 
             {notice && (
                 <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2">
-                    <div className="rounded-2xl border border-[#dbe7ff] bg-white/95 px-4 py-3 text-center text-sm font-semibold text-[#0f172a] shadow-[0_18px_42px_rgba(37,99,235,0.16)] backdrop-blur-xl">
+                    <div
+                        className="rounded-2xl border px-4 py-3 text-center text-sm font-semibold backdrop-blur-xl"
+                        style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 92%, transparent)', color: 'var(--text-strong)', boxShadow: 'var(--shadow)' }}
+                    >
                         {notice}
                     </div>
                 </div>
@@ -9174,37 +9308,28 @@ function HeaderAvatarBadge({ avatarUrl, name, className = 've-header-avatar-badg
     return <span className={className}>{getInitials(name)}</span>;
 }
 
-function ProfileSubScreen({ title, onBack, children, footer, branding = null, className = '', avatarUrl = '', avatarName = '' }) {
+function ProfileSubScreen({ title, onBack, children, footer, className = '' }) {
     return (
-        <div className="space-y-4 pb-24">
-            <AppPageBannerWeb
-                title={title === 'Change Password' ? 'Security' : 'Profile'}
-                subtitle="Manage your account."
-                subtitleLines={1}
-                icon={title === 'Change Password' ? Lock : UserRound}
-                branding={branding}
-                className={className}
-                avatarUrl={title === 'Change Password' ? '' : avatarUrl}
-                avatarName={avatarName}
+        <div className={clsx('student-subpage', className)}>
+            <StudentDetailHeader
+                tone="profile"
+                title={title}
+                subtitle={title === 'Change Password' ? 'Keep your account secure.' : 'Update your account details.'}
+                onBack={onBack}
+                rightContent={(
+                    <span className="student-detail-header__icon" aria-hidden="true">
+                        {title === 'Change Password' ? <Lock className="h-5 w-5" /> : <UserRound className="h-5 w-5" />}
+                    </span>
+                )}
             />
 
-            <div className="flex items-center gap-3">
-                <button
-                    type="button"
-                    onClick={onBack}
-                    className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-[#dbe4f0] bg-white px-3 text-sm font-medium text-[#1e293b] shadow-[0_8px_24px_rgba(15,23,42,0.04)] transition duration-150 active:scale-[0.98]"
-                >
-                    <ArrowLeft className="h-4 w-4" />
-                    <span>Back</span>
-                </button>
-                <h2 className="text-[22px] font-bold text-[#1e293b]">{title}</h2>
+            <div className="student-subpage__content">
+                <section className="student-card student-card--form">
+                    {children}
+                </section>
+
+                {footer ? <div className="student-subpage__footer">{footer}</div> : null}
             </div>
-
-            <section className="space-y-4 rounded-[20px] border border-[#dbe4f0] bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]">
-                {children}
-            </section>
-
-            {footer}
         </div>
     );
 }
@@ -9634,7 +9759,7 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
         return (
             <FullscreenPlayer title="Mock Result" subtitle={attempt.mock_test?.title || 'Mock review'} onClose={onClose}>
                 <div className="space-y-4">
-                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                    <div className="rounded-xl p-4" style={{ background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}>
                         <div className="flex items-center gap-2 text-[16px] font-bold text-[#9a5a1d]">
                             <CircleAlert className="h-4 w-4" />
                             <span>{resultSummary.headline}</span>
@@ -9646,25 +9771,25 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
                                 ['Percentile', resultSummary.percentileText],
                                 ['Accuracy', resultSummary.accuracyText],
                             ].map(([label, value]) => (
-                                <div key={label} className="mb-3 flex h-[70px] w-[48%] flex-col justify-center rounded-xl border border-[#e9edf5] bg-[#f7f9fc] px-3">
-                                    <p className="text-[12px] text-[#6b7280]">{label}</p>
-                                    <p className="mt-1 text-[20px] font-bold text-[#111827]">{value}</p>
+                                <div key={label} className="mb-3 flex h-[70px] w-[48%] flex-col justify-center rounded-xl border px-3" style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)' }}>
+                                    <p className="text-[12px]" style={{ color: 'var(--text-soft)' }}>{label}</p>
+                                    <p className="mt-1 text-[20px] font-bold" style={{ color: 'var(--text-strong)' }}>{value}</p>
                                 </div>
                             ))}
                         </div>
                     </div>
 
-                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
-                        <div className="flex items-center justify-between gap-2 text-[#374151]">
+                    <div className="rounded-xl p-4" style={{ background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}>
+                        <div className="flex items-center justify-between gap-2" style={{ color: 'var(--text-main)' }}>
                             <div className="flex w-[24%] items-center gap-1"><span className="text-[#16a34a]">✔</span><span className="text-[12px]">Attempted: {resultSummary.attempted}</span></div>
                             <div className="flex w-[24%] items-center gap-1"><span className="text-[#16a34a]">✔</span><span className="text-[12px]">Correct: {resultSummary.correct}</span></div>
                             <div className="flex w-[24%] items-center gap-1"><span className="text-[#dc2626]">✖</span><span className="text-[12px]">Incorrect: {resultSummary.incorrect}</span></div>
-                            <div className="flex w-[24%] items-center gap-1"><span className="text-[#6b7280]">○</span><span className="text-[12px]">Unattempted: {resultSummary.unattempted}</span></div>
+                            <div className="flex w-[24%] items-center gap-1"><span style={{ color: 'var(--text-soft)' }}>○</span><span className="text-[12px]">Unattempted: {resultSummary.unattempted}</span></div>
                         </div>
                     </div>
 
-                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
-                        <p className="text-[14px] font-semibold text-[#111827]">{resultSummary.resolvedCutoffRangeText || resultSummary.cutoffRangeText}</p>
+                    <div className="rounded-xl p-4" style={{ background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}>
+                        <p className="text-[14px] font-semibold" style={{ color: 'var(--text-strong)' }}>{resultSummary.resolvedCutoffRangeText || resultSummary.cutoffRangeText}</p>
                         <div className="relative mt-4 h-6">
                             <div className="absolute left-0 right-0 top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-[#e5e7eb]"></div>
                             {resultSummary.cutoffAvailable && resultSummary.cutoffStartPercent !== null && resultSummary.cutoffEndPercent !== null ? (
@@ -9672,18 +9797,18 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
                             ) : null}
                             <div className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-[#1d4ed8] shadow" style={{ left: `calc(${resultSummary.scorePercent}% - 6px)` }}></div>
                         </div>
-                        <p className="mt-3 text-[14px] text-[#374151]">{resultSummary.belowText}</p>
-                        <p className="mt-1 text-[14px] font-semibold text-[#111827]">{resultSummary.clearText}</p>
+                        <p className="mt-3 text-[14px]" style={{ color: 'var(--text-main)' }}>{resultSummary.belowText}</p>
+                        <p className="mt-1 text-[14px] font-semibold" style={{ color: 'var(--text-strong)' }}>{resultSummary.clearText}</p>
                     </div>
 
                     {resultSummary.sections.length > 0 && (
-                        <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                        <div className="rounded-xl p-4" style={{ background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}>
                             <div className="space-y-4">
                                 {resultSummary.sections.map((section) => (
                                     <div key={section.name} className="space-y-2">
                                         <div className="flex items-center justify-between gap-3">
-                                            <p className="text-[16px] font-semibold text-[#111827]">{section.name}</p>
-                                            <p className="text-[13px] text-[#4b5563]">{section.correct} sahi • {section.wrong} galat • {section.unattempted} baki</p>
+                                            <p className="text-[16px] font-semibold" style={{ color: 'var(--text-strong)' }}>{section.name}</p>
+                                            <p className="text-[13px]" style={{ color: 'var(--text-main)' }}>{section.correct} sahi • {section.wrong} galat • {section.unattempted} baki</p>
                                         </div>
                                         <div className="flex h-2 overflow-hidden rounded-full bg-[#e5e7eb]">
                                             <div className="h-full bg-[#16a34a]" style={{ width: `${(section.correct / section.total) * 100}%` }}></div>
@@ -9697,14 +9822,14 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
                     )}
 
                     {resultSummary.weakTopics.length > 0 && (
-                        <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
-                            <p className="text-[20px] font-bold text-[#111827]">Aapke weak topics</p>
+                        <div className="rounded-xl p-4" style={{ background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}>
+                            <p className="text-[20px] font-bold" style={{ color: 'var(--text-strong)' }}>Aapke weak topics</p>
                             <div className="mt-4 space-y-3">
                                 {resultSummary.weakTopics.map((topic) => (
                                     <div key={topic.topic_id} className="flex items-center justify-between rounded-xl border border-[#fee2e2] bg-[#fff7f7] px-3 py-3">
                                         <div>
-                                            <p className="text-[15px] font-semibold text-[#111827]">{topic.topic_name}</p>
-                                            <p className="mt-1 text-[13px] text-[#6b7280]">{topic.subject_name}</p>
+                                            <p className="text-[15px] font-semibold" style={{ color: 'var(--text-strong)' }}>{topic.topic_name}</p>
+                                            <p className="mt-1 text-[13px]" style={{ color: 'var(--text-soft)' }}>{topic.subject_name}</p>
                                         </div>
                                         <span className="text-[18px] text-[#dc2626]">x</span>
                                     </div>
@@ -9713,26 +9838,26 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
                         </div>
                     )}
 
-                    <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
+                    <div className="rounded-xl p-4" style={{ background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}>
                         <div className="flex items-center justify-between gap-3">
-                            <p className="text-[20px] font-bold text-[#111827]">AI Insights</p>
+                            <p className="text-[20px] font-bold" style={{ color: 'var(--text-strong)' }}>AI Insights</p>
                             <button type="button" onClick={triggerResultAiExplain} className="rounded-full bg-[#dbeafe] px-3 py-2 text-[12px] font-semibold text-[#1d4ed8]">AI se pucho</button>
                         </div>
                         <div className="mt-4 space-y-3">
                             {resultSummary.insights.map((insight, index) => (
                                 <div key={`${insight.text}-${index}`} className="flex items-start gap-3 rounded-xl border border-[#f1e6d7] bg-[#fffaf2] px-3 py-3">
                                     <div className="mt-1 flex h-6 w-6 items-center justify-center rounded-full bg-[#f7d9a7] text-[12px] font-bold text-[#9a5a1d]">{insight.icon}</div>
-                                    <p className="text-[14px] text-[#4b5563]">{insight.text}</p>
+                                    <p className="text-[14px]" style={{ color: 'var(--text-main)' }}>{insight.text}</p>
                                 </div>
                             ))}
                         </div>
                         {resultAiOpen && (
                             <div className="mt-4 rounded-2xl border border-[#dbe7f5] bg-[#f8fbff] p-4">
                                 {resultAiThinking ? (
-                                    <p className="text-[14px] font-medium text-[#4b5563]">AI thinking...</p>
+                                    <p className="text-[14px] font-medium" style={{ color: 'var(--text-main)' }}>AI thinking...</p>
                                 ) : (
                                     <div className="max-h-[40vh] overflow-y-auto">
-                                        <p className="whitespace-pre-wrap text-[14px] leading-7 text-[#374151]">{resultAiTypedText}</p>
+                                        <p className="whitespace-pre-wrap text-[14px] leading-7" style={{ color: 'var(--text-main)' }}>{resultAiTypedText}</p>
                                     </div>
                                 )}
                             </div>
@@ -9740,11 +9865,11 @@ function MockPlayer({ attempt, busy, onClose, onAnswer, onSubmit }) {
                     </div>
 
                     {resultSummary.nextSteps.length > 0 && (
-                        <div className="rounded-xl bg-white p-4 shadow-[0_8px_24px_rgba(0,0,0,0.06)]">
-                            <p className="text-[20px] font-bold text-[#111827]">Ab kya karein</p>
+                        <div className="rounded-xl p-4" style={{ background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}>
+                            <p className="text-[20px] font-bold" style={{ color: 'var(--text-strong)' }}>Ab kya karein</p>
                             <div className="mt-4 space-y-3">
                                 {resultSummary.nextSteps.map((step) => (
-                                    <p key={`${step.topic_id}-${step.text}`} className="rounded-xl border border-[#dbeafe] bg-[#f8fbff] px-3 py-3 text-[14px] text-[#374151]">{step.text}</p>
+                                    <p key={`${step.topic_id}-${step.text}`} className="rounded-xl border border-[#dbeafe] bg-[#f8fbff] px-3 py-3 text-[14px]" style={{ color: 'var(--text-main)' }}>{step.text}</p>
                                 ))}
                             </div>
                         </div>
@@ -9978,22 +10103,26 @@ function BilingualQuestionView({ item, index, total, onAnswer, onSkip, onBookmar
 
 function FullscreenPlayer({ title, subtitle, onClose, children }) {
     return (
-        <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-5 backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
-            <div className="mx-auto max-w-md">
-                <div className="mb-4 flex items-center justify-between rounded-3xl border px-4 py-4" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
-                    <div>
-                        <p className="text-xs uppercase tracking-[0.25em] text-orange-200/70">{title}</p>
-                        <p className="mt-1 text-sm" style={{ color: 'var(--text-strong)' }}>{subtitle}</p>
+        <div className="student-runner" role="dialog" aria-modal="true" aria-label={title}>
+            <div className="student-runner__shell">
+                <div className="student-runner__header">
+                    <div className="student-runner__copy">
+                        <p className="student-runner__eyebrow">{title}</p>
+                        <p className="student-runner__subtitle">{subtitle}</p>
                     </div>
-                    <button type="button" onClick={onClose} className="icon-badge">Close</button>
+                    <button type="button" onClick={onClose} className="student-button student-button--secondary">
+                        Close
+                    </button>
                 </div>
-                {children}
+                <div className="student-runner__body">
+                    {children}
+                </div>
             </div>
         </div>
     );
 }
 
-function SectionCard({ title, icon: Icon, actionLabel, onAction, children }) {
+function SectionCard({ title, icon: Icon, actionLabel, actionDisabled = false, onAction, children }) {
     return (
         <section className="rounded-[24px] border p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
             <div className="mb-4 flex items-center justify-between gap-3">
@@ -10004,7 +10133,13 @@ function SectionCard({ title, icon: Icon, actionLabel, onAction, children }) {
                     <h2 className="text-base font-semibold" style={{ color: 'var(--text-strong)' }}>{title}</h2>
                 </div>
                 {actionLabel && (
-                    <button type="button" onClick={onAction} className="inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-medium" style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}>
+                    <button
+                        type="button"
+                        onClick={onAction}
+                        disabled={actionDisabled}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-full border px-3 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                        style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
+                    >
                         {actionLabel}
                     </button>
                 )}
@@ -10081,42 +10216,39 @@ function ViniChatModal({ open, onClose, draft, onDraftChange, onSend, sending, m
         return null;
     }
 
-    const isLight = theme === 'light';
-
     return (
-        <div className={clsx('fixed inset-0 z-50 flex items-end justify-center px-3 py-4 backdrop-blur-sm', isLight ? 'bg-slate-950/35' : 'bg-slate-950/70')} onClick={onClose}>
-            <div className={clsx('flex h-[78vh] w-full max-w-md flex-col overflow-hidden rounded-[30px] shadow-2xl', isLight ? 'border border-slate-200 bg-white shadow-slate-900/20' : 'border border-white/10 bg-slate-950 shadow-black/50')} onClick={(event) => event.stopPropagation()}>
-                <div className={clsx('flex items-center justify-between px-5 py-4', isLight ? 'border-b border-slate-200' : 'border-b border-white/10')}>
+        <div
+            className="student-vini-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Vini AI chat"
+            onClick={onClose}
+        >
+            <div className="student-vini-modal__panel" onClick={(event) => event.stopPropagation()}>
+                <div className="student-vini-modal__header">
                     <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-orange-200">Vini AI</p>
-                        <h3 className={clsx('mt-1 text-lg font-semibold', isLight ? 'text-slate-900' : 'text-white')}>Exam Mentor</h3>
+                        <p className="student-vini-modal__eyebrow">Vini AI</p>
+                        <h3 className="student-vini-modal__title">Exam Mentor</h3>
                     </div>
-                    <button type="button" onClick={onClose} className={clsx('inline-flex h-11 w-11 items-center justify-center rounded-2xl border', isLight ? 'border-slate-200 bg-slate-100 text-slate-700' : 'border-white/10 bg-white/10 text-white')}>
+                    <button type="button" onClick={onClose} className="student-icon-button" aria-label="Close Vini chat">
                         <X className="h-4 w-4" />
                     </button>
                 </div>
 
-                <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+                <div className="student-vini-modal__body">
                     {messages.length === 0 ? (
-                        <div className={clsx('rounded-3xl border p-4', isLight ? 'border-slate-200 bg-slate-50' : 'border-white/10 bg-white/5')}>
-                            <p className={clsx('text-sm font-medium', isLight ? 'text-slate-900' : 'text-white')}>Poocho jo bhi exam, topic, mock analysis, formula, ya current affairs se related ho.</p>
-                            {coachPrompt ? <p className={clsx('mt-2 text-xs leading-5', isLight ? 'text-slate-500' : 'text-slate-300')}>{coachPrompt}</p> : null}
+                        <div className="student-vini-modal__welcome">
+                            <p className="student-vini-modal__welcome-title">Poocho jo bhi exam, topic, mock analysis, formula, ya current affairs se related ho.</p>
+                            {coachPrompt ? <p className="student-vini-modal__welcome-copy">{coachPrompt}</p> : null}
                         </div>
                     ) : null}
 
                     {messages.map((item) => (
                         <div key={item.id} className={clsx('flex', item.role === 'user' ? 'justify-end' : 'justify-start')}>
-                            <div className={clsx(
-                                'max-w-[86%] rounded-3xl px-4 py-3 text-sm leading-6',
-                                item.role === 'user'
-                                    ? 'bg-orange-500 text-white'
-                                    : isLight
-                                        ? 'border border-slate-200 bg-slate-50 text-slate-900'
-                                        : 'border border-white/10 bg-white/5 text-slate-100'
-                            )}>
+                            <div className={clsx('student-vini-modal__message', item.role === 'user' ? 'student-vini-modal__message--user' : 'student-vini-modal__message--assistant')}>
                                 <p>{item.text}</p>
                                 {item.role === 'assistant' && item.source ? (
-                                    <span className={clsx('mt-2 inline-flex rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em]', isLight ? 'border-slate-200 text-slate-500' : 'border-white/10 text-slate-300')}>
+                                    <span className="student-vini-modal__source">
                                         {labelize(item.source)}
                                     </span>
                                 ) : null}
@@ -10126,27 +10258,27 @@ function ViniChatModal({ open, onClose, draft, onDraftChange, onSend, sending, m
 
                     {sending ? (
                         <div className="flex justify-start">
-                            <div className={clsx('max-w-[86%] rounded-3xl border px-4 py-3 text-sm', isLight ? 'border-slate-200 bg-slate-50 text-slate-700' : 'border-white/10 bg-white/5 text-slate-200')}>
+                            <div className="student-vini-modal__message student-vini-modal__message--assistant">
                                 Vini is thinking...
                             </div>
                         </div>
                     ) : null}
                 </div>
 
-                <div className={clsx('px-4 py-4', isLight ? 'border-t border-slate-200' : 'border-t border-white/10')}>
+                <div className="student-vini-modal__composer">
                     <div className="flex items-end gap-3">
                         <textarea
                             rows={2}
                             value={draft}
                             onChange={(event) => onDraftChange(event.target.value)}
                             placeholder="Ask Vini about a topic, current affairs, mock mistake, ya formula..."
-                            className={clsx('min-h-[52px] flex-1 resize-none rounded-2xl border px-4 py-3 text-sm outline-none', isLight ? 'border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400' : 'border-white/10 bg-white/5 text-white placeholder:text-slate-400')}
+                            className="student-vini-modal__textarea"
                         />
                         <button
                             type="button"
                             onClick={onSend}
                             disabled={sending || !draft.trim()}
-                            className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500 text-white disabled:cursor-not-allowed disabled:opacity-50"
+                            className="student-vini-modal__send"
                         >
                             <Send className="h-4 w-4" />
                         </button>
@@ -10159,25 +10291,17 @@ function ViniChatModal({ open, onClose, draft, onDraftChange, onSend, sending, m
 
 function BottomNav({ currentPath, theme = 'light' }) {
     const normalizedPath = currentPath === '/progress' ? '/community' : currentPath;
-    const isLight = theme === 'light';
     return (
-        <nav
-            className={clsx(
-                'fixed bottom-3 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 rounded-[26px] px-2 py-2 lg:top-4 lg:bottom-4 lg:left-4 lg:w-[212px] lg:max-w-none lg:-translate-x-0 lg:rounded-[30px] lg:px-3 lg:py-4',
-                isLight
-                    ? 'border border-[#e2e8f0] bg-white shadow-[0_10px_28px_rgba(15,23,42,0.10)] lg:shadow-[0_16px_40px_rgba(15,23,42,0.10)]'
-                    : 'border border-white/10 bg-slate-950/92 shadow-[0_12px_34px_rgba(2,6,23,0.55)] backdrop-blur-xl'
-            )}
-        >
-            <div className="grid grid-cols-5 gap-1 lg:flex lg:h-full lg:flex-col lg:gap-3">
+        <nav className="student-bottom-nav">
+            <div className="student-bottom-nav__inner grid grid-cols-5 gap-1 lg:flex lg:h-full lg:flex-col lg:gap-3">
                 <div
                     className={clsx(
                         'hidden lg:flex lg:flex-col lg:gap-1 lg:rounded-[22px] lg:px-4 lg:py-4',
-                        isLight ? 'lg:border lg:border-[#ede9fe] lg:bg-[#faf7ff]' : 'lg:border lg:border-white/10 lg:bg-white/5'
+                        theme === 'light' ? 'lg:border lg:border-[#ede9fe] lg:bg-[#faf7ff]' : 'lg:border lg:border-white/10 lg:bg-white/5'
                     )}
                 >
-                    <span className={clsx('text-[11px] font-semibold uppercase tracking-[0.24em]', isLight ? 'text-[#7c3aed]' : 'text-fuchsia-200')}>Vertex Exam</span>
-                    <span className={clsx('text-sm font-semibold', isLight ? 'text-[#0f172a]' : 'text-white')}>Navigation</span>
+                    <span className={clsx('text-[11px] font-semibold uppercase tracking-[0.24em]', theme === 'light' ? 'text-[#7c3aed]' : 'text-fuchsia-200')}>Vertex Exam</span>
+                    <span className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>Navigation</span>
                 </div>
                 {navItems.map((item) => {
                     const Icon = item.icon;
@@ -10188,18 +10312,12 @@ function BottomNav({ currentPath, theme = 'light' }) {
                             to={item.path}
                             aria-label={item.label}
                             className={clsx(
-                                'flex min-h-[52px] flex-col items-center justify-center rounded-[18px] px-1 py-2 text-[10px] font-semibold transition lg:min-h-[56px] lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-3 lg:text-[14px]',
-                                active
-                                    ? (isLight
-                                        ? 'bg-[#ede9fe] text-[#311a8b] shadow-[0_6px_14px_rgba(124,58,237,0.16)]'
-                                        : 'bg-fuchsia-500/16 text-fuchsia-100 shadow-[0_10px_24px_rgba(124,58,237,0.22)]')
-                                    : (isLight
-                                        ? 'text-[#64748b] hover:bg-[#f5f3ff] hover:text-[#4c1d95]'
-                                        : 'text-slate-300 hover:bg-white/6 hover:text-white')
+                                'student-bottom-nav__item px-1 py-2 transition lg:flex-row lg:justify-start lg:gap-3 lg:px-4 lg:py-3 lg:text-[14px]',
+                                active && 'is-active'
                             )}
                         >
-                            <Icon className="mb-1 h-4 w-4 lg:mb-0 lg:h-5 lg:w-5" />
-                            <span>{item.label}</span>
+                            <Icon className="student-bottom-nav__icon mb-1 lg:mb-0" />
+                            <span className="student-bottom-nav__label">{item.label}</span>
                         </Link>
                     );
                 })}
@@ -11142,16 +11260,16 @@ function MockIntroSheet({ mock, busy = false, errorText = '', onClose, onStart }
     };
 
     return (
-        <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-5 backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
+        <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-5 backdrop-blur-xl" style={{ background: 'var(--overlay)' }} role="dialog" aria-modal="true" aria-labelledby="mock-intro-title">
             <div className="mx-auto max-w-md">
                 <div className="rounded-[30px] border p-5 shadow-2xl" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
                     <div className="flex items-start justify-between gap-4">
                         <div>
                             <p className="text-xs uppercase tracking-[0.26em] text-orange-200/70">Exam Instructions</p>
-                            <h2 className="mt-2 text-2xl font-semibold" style={{ color: 'var(--text-strong)' }}>{mock.title}</h2>
+                            <h2 id="mock-intro-title" className="mt-2 text-2xl font-semibold" style={{ color: 'var(--text-strong)' }}>{mock.title}</h2>
                             <p className="mt-2 text-sm" style={{ color: 'var(--text-soft)' }}>{mock.exam || 'Vertex Exam mock test'} will begin after you confirm the rules below.</p>
                         </div>
-                        <button type="button" onClick={onClose} className="icon-badge">
+                        <button type="button" onClick={onClose} className="icon-badge" aria-label="Close mock instructions">
                             <X className="h-4 w-4" />
                         </button>
                     </div>
@@ -11442,6 +11560,63 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     const timerTone = remainingSeconds <= 60 ? 'text-red-400 animate-pulse' : 'text-emerald-400';
     const isLightTheme = theme === 'light';
     const aiExplainButtonTone = getAiExplainButtonTone(isLightTheme);
+    const runnerEyebrowColor = isLightTheme ? 'var(--accent)' : 'rgba(254, 215, 170, 0.82)';
+    const runnerSelectedTone = isLightTheme
+        ? { borderColor: 'rgba(14, 116, 144, 0.28)', background: 'rgba(56, 189, 248, 0.16)', color: '#075985', boxShadow: '0 0 0 5px rgba(56, 189, 248, 0.10)' }
+        : { borderColor: 'rgba(125, 211, 252, 0.7)', background: 'rgba(56, 189, 248, 0.15)', color: '#e0f2fe', boxShadow: '0 0 0 5px rgba(56, 189, 248, 0.08)' };
+    const runnerDefaultTone = { borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' };
+    const runnerWarningTone = isLightTheme
+        ? { borderColor: 'rgba(239, 68, 68, 0.2)', background: 'rgba(239, 68, 68, 0.08)', color: '#b91c1c' }
+        : { borderColor: 'rgba(239, 68, 68, 0.3)', background: 'rgba(239, 68, 68, 0.1)', color: '#fecaca' };
+    const runnerSaveNextTone = isLightTheme
+        ? { background: 'var(--info)', color: '#ffffff' }
+        : { background: '#38bdf8', color: '#082f49' };
+    const getRunnerStripTone = (state) => {
+        if (state === 'attempted') {
+            return isLightTheme
+                ? { borderColor: 'rgba(56, 189, 248, 0.38)', background: 'rgba(56, 189, 248, 0.18)', color: '#075985' }
+                : { borderColor: 'rgba(125, 211, 252, 0.6)', background: '#38bdf8', color: '#082f49' };
+        }
+
+        if (state === 'review') {
+            return isLightTheme
+                ? { borderColor: 'rgba(245, 158, 11, 0.38)', background: 'rgba(251, 191, 36, 0.2)', color: '#92400e' }
+                : { borderColor: 'rgba(253, 186, 116, 0.6)', background: '#f59e0b', color: '#451a03' };
+        }
+
+        return isLightTheme
+            ? { borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-soft)' }
+            : { borderColor: 'rgba(100, 116, 139, 0.4)', background: 'rgba(51, 65, 85, 0.74)', color: '#e2e8f0' };
+    };
+    const getReviewStripTone = (state) => {
+        if (state === 'correct') {
+            return isLightTheme
+                ? { borderColor: 'rgba(22, 163, 74, 0.34)', background: 'rgba(22, 163, 74, 0.16)', color: '#166534' }
+                : { borderColor: 'rgba(110, 231, 183, 0.52)', background: '#34d399', color: '#052e16' };
+        }
+
+        if (state === 'wrong') {
+            return isLightTheme
+                ? { borderColor: 'rgba(220, 38, 38, 0.3)', background: 'rgba(248, 113, 113, 0.14)', color: '#b91c1c' }
+                : { borderColor: 'rgba(251, 113, 133, 0.52)', background: '#fb7185', color: '#4c0519' };
+        }
+
+        if (state === 'attempted') {
+            return isLightTheme
+                ? { borderColor: 'rgba(56, 189, 248, 0.38)', background: 'rgba(56, 189, 248, 0.18)', color: '#075985' }
+                : { borderColor: 'rgba(125, 211, 252, 0.6)', background: '#38bdf8', color: '#082f49' };
+        }
+
+        if (state === 'skipped') {
+            return isLightTheme
+                ? { borderColor: 'rgba(245, 158, 11, 0.38)', background: 'rgba(251, 191, 36, 0.2)', color: '#92400e' }
+                : { borderColor: 'rgba(253, 186, 116, 0.6)', background: '#f59e0b', color: '#451a03' };
+        }
+
+        return isLightTheme
+            ? { borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-soft)' }
+            : { borderColor: 'rgba(100, 116, 139, 0.4)', background: 'rgba(51, 65, 85, 0.74)', color: '#e2e8f0' };
+    };
     const submitLock = attempt?.submit_lock || {};
     const liveElapsedSeconds = Math.max(
         Number(attempt?.elapsed_seconds || 0),
@@ -12090,12 +12265,8 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                             className={clsx(
                                                 'flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-sm font-semibold transition duration-150',
                                                 isCurrent && 'scale-110',
-                                                state === 'correct' && 'border-emerald-300/70 bg-emerald-400 text-slate-950',
-                                                state === 'wrong' && 'border-rose-300/70 bg-rose-400 text-slate-950',
-                                                state === 'attempted' && 'border-sky-300/60 bg-sky-400 text-slate-950',
-                                                state === 'fifth_option' && 'border-slate-500/40 bg-slate-700/50 text-slate-200',
-                                                state === 'skipped' && 'border-orange-300/70 bg-orange-400 text-slate-950',
                                             )}
+                                            style={getReviewStripTone(state)}
                                         >
                                             {answerIndex + 1}
                                         </button>
@@ -12235,17 +12406,17 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
     if (attempt.status === 'submitted') {
         return (
             <div className="ve-mock-result-view">
-                <header className="ve-mock-result-header">
-                    <div className="ve-mock-result-header__inner">
-                        <button type="button" onClick={onClose} className="ve-mock-result-header__button" aria-label="Back to tests">
-                            <ChevronLeft className="h-5 w-5" />
-                        </button>
-                        <h1 className="ve-mock-result-header__title">Mock Test Result</h1>
-                        <button type="button" onClick={() => setSubmittedTab('explanation')} className="ve-mock-result-header__button" aria-label="View solutions">
+                <StudentDetailHeader
+                    tone="mock"
+                    title="Mock Test Result"
+                    subtitle={attempt.mock_test?.title || 'Analyse performance and review solutions.'}
+                    onBack={onClose}
+                    rightContent={(
+                        <StudentHeaderIconButton label="View solutions" onClick={() => setSubmittedTab('explanation')}>
                             <ClipboardList className="h-5 w-5" />
-                        </button>
-                    </div>
-                </header>
+                        </StudentHeaderIconButton>
+                    )}
+                />
 
                 {submittedAttemptSwitcher.length ? (
                     <div className="px-4 pt-3">
@@ -12580,30 +12751,33 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
 
     return (
         <div className="fixed inset-0 z-50 overflow-hidden backdrop-blur-xl" style={{ background: 'var(--overlay)' }}>
-            <div className="mx-auto flex h-full max-w-md flex-col px-4 pb-4 pt-0">
+            <div className="mx-auto flex h-full w-full max-w-[920px] flex-col px-4 pb-4 pt-0 sm:px-5 lg:px-6">
                 <div className="rounded-b-[28px] rounded-t-none border border-t-0 px-4 py-3" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)', boxShadow: 'var(--shadow)' }}>
-                    <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-2">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="flex min-w-0 items-center gap-2">
                             <button type="button" onClick={onPause} className="inline-flex h-10 items-center gap-2 rounded-2xl border px-3 text-sm font-semibold" style={{ background: 'var(--surface-soft)', borderColor: 'var(--border-strong)', color: 'var(--text-strong)' }}>
                                 <PauseCircle className="h-4 w-4" />
                                 Pause
                             </button>
-                            <div>
-                                <p className="text-xs uppercase tracking-[0.25em] text-orange-200/70">Live Exam</p>
-                                <p className="mt-1 text-sm" style={{ color: 'var(--text-strong)' }}>{attempt.mock_test?.title || 'Mock Attempt'}</p>
+                            <div className="min-w-0">
+                                <p className="text-xs uppercase tracking-[0.25em]" style={{ color: runnerEyebrowColor }}>Live Exam</p>
+                                <p className="mt-1 truncate text-sm" style={{ color: 'var(--text-strong)' }}>{attempt.mock_test?.title || 'Mock Attempt'}</p>
                             </div>
                         </div>
-                        <div className="text-right">
+                        <div className="text-left sm:text-right">
                             <p className="text-[11px] uppercase tracking-[0.22em]" style={{ color: 'var(--text-muted)' }}>Total Timer</p>
                             <p className={clsx('mt-1 text-xl font-semibold', timerTone)}>{formatExamClock(remainingSeconds)}</p>
                         </div>
                     </div>
                     {warningText && (
-                        <div className="mt-3 rounded-2xl border border-red-500/30 bg-red-500/10 px-3 py-3 text-sm font-medium text-red-200">{warningText}</div>
+                        <div className="mt-3 rounded-2xl border px-3 py-3 text-sm font-medium" style={runnerWarningTone}>{warningText}</div>
                     )}
                     <div className="mt-3 flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
-                            <div className={clsx('flex h-11 w-11 items-center justify-center rounded-full border text-sm font-semibold', draftSelections[current.id] ? 'border-sky-300/70 bg-sky-400/15 text-sky-100 shadow-[0_0_0_5px_rgba(56,189,248,0.08)]' : '')} style={draftSelections[current.id] ? undefined : { borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}>
+                            <div
+                                className="flex h-11 w-11 items-center justify-center rounded-full border text-sm font-semibold"
+                                style={draftSelections[current.id] ? runnerSelectedTone : runnerDefaultTone}
+                            >
                                 {index + 1}
                             </div>
                             <div>
@@ -12619,7 +12793,7 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
 
                 {summaryOpen ? (
                     <div className="mt-3 flex-1 overflow-y-auto rounded-[30px] border p-5" style={{ background: 'var(--panel-strong)', borderColor: 'var(--border-strong)' }}>
-                        <p className="text-xs uppercase tracking-[0.25em] text-orange-200/70">Submission Summary</p>
+                        <p className="text-xs uppercase tracking-[0.25em]" style={{ color: runnerEyebrowColor }}>Submission Summary</p>
                         <h2 className="mt-2 text-2xl font-semibold" style={{ color: 'var(--text-strong)' }}>{attempt.mock_test?.title}</h2>
                         <p className="mt-2 text-sm leading-6" style={{ color: 'var(--text-soft)' }}>{summaryReason}</p>
                         <div className="mt-5 grid grid-cols-2 gap-3">
@@ -12672,8 +12846,19 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                     {current.question.options.map((option) => {
                                         const selected = (draftSelections[current.id] ?? current.selected_option_id ?? null) === option.id;
                                         return (
-                                            <button key={option.id} type="button" onClick={() => handleSelectOption(option.id)} className={clsx('flex w-full items-center gap-2.5 rounded-[20px] border-0 px-4 py-2 text-left transition duration-100 active:scale-[0.98]', selected ? 'shadow-[0_0_0_4px_rgba(56,189,248,0.08)]' : 'hover:bg-white/8')} style={{ background: selected ? 'rgba(56,189,248,0.12)' : 'var(--surface)' }}>
-                                                <span className={clsx('flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold', selected ? 'text-sky-100' : '')} style={{ background: selected ? 'rgba(56,189,248,0.2)' : 'var(--surface-soft)', color: selected ? undefined : 'var(--text-soft)' }}>{option.option_key}</span>
+                                            <button
+                                                key={option.id}
+                                                type="button"
+                                                onClick={() => handleSelectOption(option.id)}
+                                                className={clsx('flex w-full items-center gap-2.5 rounded-[20px] border-0 px-4 py-2 text-left transition duration-100 active:scale-[0.98]', selected && 'shadow-[0_0_0_4px_rgba(56,189,248,0.08)]')}
+                                                style={{ background: selected ? runnerSelectedTone.background : 'var(--surface)' }}
+                                            >
+                                                <span
+                                                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 text-[11px] font-semibold"
+                                                    style={{ background: selected ? runnerSelectedTone.background : 'var(--surface-soft)', color: selected ? runnerSelectedTone.color : 'var(--text-soft)' }}
+                                                >
+                                                    {option.option_key}
+                                                </span>
                                                 <span className="flex-1 text-sm leading-5" style={{ color: selected ? 'var(--text-strong)' : 'var(--text-main)' }}>{option.option_text}</span>
                                             </button>
                                         );
@@ -12681,10 +12866,18 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                 </div>
                             </div>
                         </div>
-                        <div className="mt-3 grid grid-cols-3 gap-2">
+                        <div className="mock-runner__actions mt-3 grid grid-cols-3 gap-2">
                             <button type="button" disabled={busy} onClick={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, markForReview: true, openSummary: isLastQuestion })} className="primary-cta justify-center">Mark & Next</button>
                             <button type="button" disabled={busy} onClick={() => persistCurrent({ clearSelection: true })} className="secondary-cta justify-center">Clear</button>
-                            <button type="button" disabled={busy} onClick={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, openSummary: isLastQuestion })} className="justify-center rounded-2xl bg-sky-400 px-4 py-3 text-sm font-semibold text-sky-950 transition duration-100 hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.97]">{isLastQuestion ? 'Submit' : 'Save & Next'}</button>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, openSummary: isLastQuestion })}
+                                className="justify-center rounded-2xl px-4 py-3 text-sm font-semibold transition duration-100 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.97]"
+                                style={runnerSaveNextTone}
+                            >
+                                {isLastQuestion ? 'Submit' : 'Save & Next'}
+                            </button>
                         </div>
                         <div ref={stripContainerRef} className="no-scrollbar mt-3 overflow-x-auto">
                             <div className="flex min-w-full items-center gap-2 pb-1">
@@ -12699,7 +12892,8 @@ function MockExamPlayer({ attempt, busy, submittedView = 'result', theme = 'ligh
                                                 if (node) stripRefs.current.set(answer.id, node);
                                             }}
                                             onClick={() => handleNavigate(answer.id)}
-                                            className={clsx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-sm font-semibold transition duration-150', isCurrent && 'scale-110', state === 'attempted' && 'border-sky-300/60 bg-sky-400 text-slate-950', state === 'review' && 'border-orange-300/70 bg-orange-400 text-slate-950', state === 'unattempted' && 'border-slate-500/40 bg-slate-700/50 text-slate-200')}
+                                            className={clsx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-sm font-semibold transition duration-150', isCurrent && 'scale-110')}
+                                            style={getRunnerStripTone(state)}
                                         >
                                             {answerIndex + 1}
                                         </button>

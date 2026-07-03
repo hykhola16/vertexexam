@@ -126,7 +126,7 @@
                 padding: 0;
                 background: var(--page-bg);
                 color: var(--text-primary);
-                font-family: "Poppins", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                font-family: "Poppins", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                 min-width: 0;
                 overflow-x: hidden;
             }

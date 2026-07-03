@@ -110,7 +110,7 @@
                 overflow-x: hidden;
                 background: var(--jobs-bg);
                 color: var(--jobs-text);
-                font-family: 'Poppins', Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+                font-family: 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             }
 
             body {
