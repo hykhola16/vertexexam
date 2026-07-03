@@ -229,29 +229,6 @@ const profileStateDistricts = {
         'Panchkula',
         'Panipat',
         'Rewari',
-        'Rohtak',
-        'Sirsa',
-        'Sonipat',
-        'Yamunanagar',
-    ],
-    Rajasthan: [
-        'Ajmer',
-        'Alwar',
-        'Anupgarh',
-        'Balotra',
-        'Banswara',
-        'Baran',
-        'Barmer',
-        'Beawar',
-        'Bharatpur',
-        'Bhilwara',
-        'Bikaner',
-        'Bundi',
-        'Chittorgarh',
-        'Churu',
-        'Dausa',
-        'Deeg',
-        'Dholpur',
         'Didwana',
         'Dudu',
         'Dungarpur',
@@ -654,6 +631,47 @@ function StudentApp() {
         }
     };
 
+    const handlePracticeAnswer = async (payload) => {
+        const previousSession = practiceSessionRef.current;
+        const sessionId = previousSession?.id;
+
+        if (! sessionId) {
+            return previousSession;
+        }
+
+        setBusy(true);
+        setPracticeSession((current) => current?.id === sessionId
+            ? applyOptimisticPracticeAnswer(current, payload)
+            : current
+        );
+
+        try {
+            const syncedSession = await answerPractice(sessionId, payload);
+
+            setPracticeSession((current) => current?.id === sessionId
+                ? mergePracticeSessionSnapshot(syncedSession, current)
+                : current
+            );
+
+            return syncedSession;
+        } catch (error) {
+            setPracticeSession((current) => current?.id === sessionId
+                ? previousSession
+                : current
+            );
+
+            setNotice(
+                error?.response?.data?.message
+                || error?.response?.data?.errors?.questions?.[0]
+                || 'Practice answer could not be saved.'
+            );
+
+            throw error;
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const queueMockSave = (runner) => {
         mockSaveQueueRef.current = mockSaveQueueRef.current
             .catch(() => null)
@@ -745,6 +763,7 @@ function StudentApp() {
                 setNotice={setNotice}
                 practiceSession={practiceSession}
                 setPracticeSession={setPracticeSession}
+                onPracticeAnswer={handlePracticeAnswer}
                 mockAttempt={mockAttempt}
                 setMockAttempt={setMockAttempt}
                 mockSubmittedView={mockSubmittedView}
@@ -904,31 +923,6 @@ function useCommunityStore(setNotice) {
             removeImage: false,
         });
     };
-
-    const handlePracticeAnswer = async (payload) => {
-        const previousSession = practiceSessionRef.current;
-        const sessionId = previousSession?.id;
-
-        if (! sessionId) {
-            return previousSession;
-        }
-
-        setBusy(true);
-        setPracticeSession((current) => current?.id === sessionId ? applyOptimisticPracticeAnswer(current, payload) : current);
-
-        try {
-            const syncedSession = await answerPractice(sessionId, payload);
-            setPracticeSession((current) => current?.id === sessionId ? mergePracticeSessionSnapshot(syncedSession, current) : current);
-            return syncedSession;
-        } catch (error) {
-            setPracticeSession((current) => current?.id === sessionId ? previousSession : current);
-            setNotice(error?.response?.data?.message || error?.response?.data?.errors?.questions?.[0] || 'Practice answer could not be saved.');
-            throw error;
-        } finally {
-            setBusy(false);
-        }
-    };
-
     const cancelReplyEdit = () => {
         setEditingReplyId(null);
         setReplyDraft(emptyReplyDraft);
@@ -1529,7 +1523,7 @@ function getActionErrorMessage(error, fallback = 'Something went wrong.') {
 function AppScaffold(props) {
     const location = useLocation();
     const navigate = useNavigate();
-    const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, mockAttempt, setMockAttempt, mockSubmittedView, setMockSubmittedView, onMockAnswer, onOpenSubmittedAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
+    const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, onPracticeAnswer, mockAttempt, setMockAttempt, mockSubmittedView, setMockSubmittedView, onMockAnswer, onOpenSubmittedAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
     const community = useCommunityStore(setNotice);
     const [mockIntro, setMockIntro] = useState(null);
     const [mockIntroBusy, setMockIntroBusy] = useState(false);
@@ -2245,7 +2239,7 @@ function AppScaffold(props) {
                     busy={busy}
                     theme={theme}
                     onClose={() => setPracticeSession(null)}
-                    onAnswer={handlePracticeAnswer}
+                    onAnswer={onPracticeAnswer}
                     onComplete={() => onAction(async () => {
                         await completePractice(practiceSession.id);
                         setPracticeSession(null);
