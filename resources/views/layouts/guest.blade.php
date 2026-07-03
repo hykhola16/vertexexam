@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
+        @php
+            $authBrandLogoUrl = data_get($platformBranding ?? [], 'app_logo_url')
+                ?: data_get($platformBranding ?? [], 'website_logo_url');
+        @endphp
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -82,6 +86,10 @@
                 }
 
                 .vertex-auth-logo {
+                    display: block;
+                    max-width: 100%;
+                    max-height: 100%;
+                    flex: 0 0 auto;
                     width: 50px;
                     height: 50px;
                     border-radius: 18px;
@@ -681,8 +689,8 @@
                 <div class="vertex-auth-shell">
                     <section class="vertex-auth-brand-panel">
                         <div class="vertex-auth-brand-row">
-                            @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                                <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="vertex-auth-logo">
+                            @if ($authBrandLogoUrl)
+                                <img src="{{ $authBrandLogoUrl }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="vertex-auth-logo">
                             @else
                                 <div class="vertex-auth-logo-fallback">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                             @endif

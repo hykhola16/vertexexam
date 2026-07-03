@@ -543,7 +543,7 @@ function getStudentBrandingSeed() {
 }
 
 function StudentBootstrapLoader({ branding = defaultStudentBranding }) {
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || branding?.favicon_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || branding?.favicon_url || null;
     const brandName = `${branding?.website_name || branding?.app_name || 'Vertex Exam'}`.trim() || 'Vertex Exam';
 
     return (
@@ -2758,7 +2758,7 @@ function NotificationsSheetWeb({ visible, notifications, unreadCount, onClose, o
 }
 
 function StudentHeaderBrandMark({ branding, title }) {
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
     const brandInitial = branding?.brand_initial || 'V';
 
     return (
@@ -2886,7 +2886,7 @@ function HomePage({ bootstrap, navigate, onCoachAction, onMockCardAction, onStar
         ? homeUi.exam_categories
         : homeExamCategories;
     const branding = bootstrap.platform?.branding || null;
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
     const referralInvite = buildReferralInvitePayload(bootstrap.user, branding);
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
@@ -3593,7 +3593,7 @@ function PracticePage({ bootstrap, busy, onStart, onStartDiagnostic, onOpenUpgra
     const mentorLock = trialExperience?.mentor_lock || {};
     const showMentorDiagnosticLock = mentorLocked;
     const showFreeMentorWall = freeModeEnabled && !showMentorDiagnosticLock;
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
     const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
@@ -5245,7 +5245,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
     const topicGroups = mockUi.topic_groups || {};
     const pyqMocks = useMemo(() => sortMocksByDisplaySequence(mockUi.pyq_mocks || []), [mockUi.pyq_mocks]);
     const branding = bootstrap.platform?.branding || null;
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
     const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const firstName = bootstrap.user?.name?.split(' ')?.[0] || 'Student';
@@ -6958,7 +6958,7 @@ function renderMentorSubjectIcon(title) {
 }
 
 function AppPageBannerWeb({ title, subtitle, icon: Icon = Sparkles, rightContent = null, className = '', subtitleLines = 2, branding = null, avatarUrl = '', avatarName = '' }) {
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
     const brandInitial = branding?.brand_initial || 'V';
 
     return (
@@ -7277,7 +7277,7 @@ function CommunityPage({ community, bootstrap, theme = 'light', onToggleTheme, o
     const [writeLockOpen, setWriteLockOpen] = useState(false);
     const ThemeIcon = theme === 'light' ? Moon : Sun;
     const branding = bootstrap?.platform?.branding || null;
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap?.user?.name || 'Vertex Exam').slice(0, 1);
     const unreadCount = Number(notificationUnreadCount || bootstrap?.notifications_meta?.unread_count || countUnreadNotifications(bootstrap?.notifications || []));
     const firstName = bootstrap?.user?.name?.split(' ')?.[0] || 'Student';
@@ -8078,7 +8078,7 @@ function ProfilePage({
     const districtOptions = useMemo(() => profileStateDistricts[profileForm.state] || [], [profileForm.state]);
     const ThemeIcon = theme === 'light' ? Moon : Sun;
     const branding = bootstrap.platform?.branding || null;
-    const logoUrl = branding?.website_logo_url || branding?.app_logo_url || null;
+    const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
     const brandInitial = branding?.brand_initial || getInitials(bootstrap.user?.name || 'Vertex Exam').slice(0, 1);
     const unreadCount = Number(notificationUnreadCount || bootstrap.notifications_meta?.unread_count || countUnreadNotifications(bootstrap.notifications || []));
     const profileName = bootstrap.user?.name || 'Student';
@@ -8141,6 +8141,11 @@ function ProfilePage({
     const invitedCount = Number(bootstrap.referral?.invited || 0);
     const convertedCount = Number(bootstrap.referral?.converted || 0);
     const premiumDaysEarned = Number(bootstrap.referral?.premium_days_earned || 0);
+    const referralMetricItems = [
+        { key: 'invited', label: 'Invited', value: invitedCount },
+        { key: 'converted', label: 'Converted', value: convertedCount },
+        { key: 'premium-days', label: 'Premium Days', value: premiumDaysEarned },
+    ];
     const signupRewardCoins = Number(bootstrap.referral?.reward_rules?.signup_coins || 2);
     const halfYearlyReferralDays = Number(bootstrap.referral?.reward_rules?.half_yearly_premium_days || 15);
     const yearlyReferralDays = Number(bootstrap.referral?.reward_rules?.yearly_premium_days || 30);
@@ -8841,19 +8846,19 @@ function ProfilePage({
                                     </div>
                                 </div>
 
-                                <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                                    <div className="rounded-2xl border px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
-                                        <p className="text-[11px] font-black uppercase tracking-[0.18em]" style={{ color: 'var(--text-soft)' }}>Invited</p>
-                                        <p className="mt-2 text-2xl font-black" style={{ color: 'var(--text-strong)' }}>{invitedCount}</p>
-                                    </div>
-                                    <div className="rounded-2xl border px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
-                                        <p className="text-[11px] font-black uppercase tracking-[0.18em]" style={{ color: 'var(--text-soft)' }}>Converted</p>
-                                        <p className="mt-2 text-2xl font-black" style={{ color: 'var(--text-strong)' }}>{convertedCount}</p>
-                                    </div>
-                                    <div className="rounded-2xl border px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
-                                        <p className="text-[11px] font-black uppercase tracking-[0.18em]" style={{ color: 'var(--text-soft)' }}>Premium Days</p>
-                                        <p className="mt-2 text-2xl font-black" style={{ color: 'var(--text-strong)' }}>{premiumDaysEarned}</p>
-                                    </div>
+                                <div
+                                    className="student-profile-referral-metrics"
+                                    style={{
+                                        borderColor: 'var(--border-strong)',
+                                        background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)',
+                                    }}
+                                >
+                                    {referralMetricItems.map((item) => (
+                                        <div key={item.key} className="student-profile-referral-metric">
+                                            <p className="student-profile-referral-metric__label" style={{ color: 'var(--text-soft)' }}>{item.label}</p>
+                                            <p className="student-profile-referral-metric__value" style={{ color: 'var(--text-strong)' }}>{item.value}</p>
+                                        </div>
+                                    ))}
                                 </div>
 
                                 <div className="mt-4 rounded-2xl border border-dashed px-4 py-3" style={{ borderColor: 'var(--border-strong)', background: 'color-mix(in srgb, var(--panel-strong) 82%, var(--surface-soft) 18%)' }}>
