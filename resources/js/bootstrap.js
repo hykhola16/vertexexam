@@ -11,3 +11,6 @@ const csrfToken = document
 if (csrfToken) {
     window.axios.defaults.headers.common['X-CSRF-TOKEN'] = csrfToken;
 }
+
+// Send cookies (session) with cross-site requests to the student API
+window.axios.defaults.withCredentials = true;

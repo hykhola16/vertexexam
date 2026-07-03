@@ -34,10 +34,11 @@
             );
 
             /*
-             * Favicon configured na ho to secure default logo use hoga.
+             * Favicon configured na ho to current request scheme wala
+             * default logo use hoga, taki local HTTP dev break na ho.
              */
             if (! $studentFaviconUrl) {
-                $studentFaviconUrl = secure_asset('images/brand/logo.png');
+                $studentFaviconUrl = asset('images/brand/logo.png');
             }
 
             $studentBrandingPayload = [
@@ -63,7 +64,7 @@
             content="width=device-width, initial-scale=1, viewport-fit=cover"
         >
         <meta name="csrf-token" content="{{ csrf_token() }}">
-        <meta name="student-api-base" content="{{ secure_url('/student-api') }}">
+        <meta name="student-api-base" content="{{ url('/student-api') }}">
         <meta name="theme-color" content="#EA580C">
         <meta name="msapplication-navbutton-color" content="#EA580C">
         <meta name="mobile-web-app-capable" content="yes">
@@ -90,7 +91,7 @@
 
         <link
             rel="manifest"
-            href="{{ secure_asset('manifest.webmanifest') }}"
+            href="{{ asset('manifest.webmanifest') }}"
         >
 
         <script>
