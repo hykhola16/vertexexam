@@ -98,7 +98,13 @@ class TaxonomyMockBuilderService
 
         $selectedQuestions = $this->buildSelectedQuestions(
             $resolvedSubjects,
-            (string) $input['order_mode']
+            (string) $input['order_mode'],
+            collect(Arr::get($builderState, 'exclude_question_ids', []))
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn (int $id) => $id > 0)
+                ->unique()
+                ->values()
+                ->all()
         );
         $scoring = $this->resolveScoringConfig($exam, $input);
         $resolvedDurationMinutes = max(1, (int) $input['duration_minutes']);
@@ -491,9 +497,11 @@ class TaxonomyMockBuilderService
         ];
     }
 
-    protected function buildSelectedQuestions(Collection $resolvedSubjects, string $orderMode): array
+    protected function buildSelectedQuestions(Collection $resolvedSubjects, string $orderMode, array $excludeQuestionIds = []): array
     {
-        $subjectSelections = $resolvedSubjects->values()->map(function (array $subject, int $laneIndex) {
+        $excludedQuestionIds = array_values(array_unique(array_map('intval', $excludeQuestionIds)));
+
+        $subjectSelections = $resolvedSubjects->values()->map(function (array $subject, int $laneIndex) use ($excludedQuestionIds) {
             $segmentCounts = array_map(fn (array $segment) => (int) $segment['count'], $subject['segments']);
             $remainingTargets = $subject['difficulty_targets'];
             $remainingSlots = $subject['question_count'];
@@ -510,6 +518,7 @@ class TaxonomyMockBuilderService
                 ->select(['id', 'taxonomy_category_topic_id', 'difficulty'])
                 ->where('is_active', true)
                 ->whereIn('taxonomy_category_topic_id', $subjectCategoryIds)
+                ->when(! empty($excludedQuestionIds), fn ($query) => $query->whereNotIn('id', $excludedQuestionIds))
                 ->get()
                 ->map(function (TaxonomyQuestion $question) {
                     return [
@@ -521,7 +530,7 @@ class TaxonomyMockBuilderService
 
             if ($pool->count() < $subject['question_count']) {
                 throw ValidationException::withMessages([
-                    'builder_state' => "Not enough active questions are available in {$subject['subject_name']} to build this mock.",
+                    'builder_state' => "Not enough active questions are available in {$subject['subject_name']} to build this mock after recent AI mock cooldown filtering.",
                 ]);
             }
 

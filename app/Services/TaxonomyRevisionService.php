@@ -6,18 +6,14 @@ use App\Models\TaxonomyBookmark;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomyRevisionItem;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 class TaxonomyRevisionService
 {
     public function queue(User $user): array
     {
-        return TaxonomyRevisionItem::query()
-            ->with(['question.categoryTopic.masterTopic.subject'])
-            ->where('user_id', $user->id)
-            ->orderByRaw("CASE WHEN due_at IS NULL THEN 1 ELSE 0 END")
-            ->orderBy('due_at')
-            ->limit(8)
-            ->get()
+        return $this->queueItems($user)
             ->map(fn (TaxonomyRevisionItem $item) => [
                 'id' => $item->id,
                 'source' => $item->source,
@@ -28,6 +24,59 @@ class TaxonomyRevisionService
                 'question_id' => $item->taxonomy_question_id,
                 'estimated_time' => ($item->meta['estimated_time'] ?? 4).' min',
             ])->toArray();
+    }
+
+    protected function queueItems(User $user, int $limit = 8): Collection
+    {
+        $limit = max(1, $limit);
+        $batchSize = max(24, $limit * 4);
+        $offset = 0;
+        $selected = collect();
+        $seenQuestionIds = [];
+
+        while ($selected->count() < $limit) {
+            $batch = $this->queueQuery($user)
+                ->offset($offset)
+                ->limit($batchSize)
+                ->get();
+
+            if ($batch->isEmpty()) {
+                break;
+            }
+
+            foreach ($batch as $item) {
+                $questionId = (int) $item->taxonomy_question_id;
+
+                if ($questionId <= 0 || array_key_exists($questionId, $seenQuestionIds)) {
+                    continue;
+                }
+
+                $seenQuestionIds[$questionId] = true;
+                $selected->push($item);
+
+                if ($selected->count() >= $limit) {
+                    break;
+                }
+            }
+
+            if ($batch->count() < $batchSize) {
+                break;
+            }
+
+            $offset += $batch->count();
+        }
+
+        return $selected->values();
+    }
+
+    protected function queueQuery(User $user): Builder
+    {
+        return TaxonomyRevisionItem::query()
+            ->with(['question.categoryTopic.masterTopic.subject'])
+            ->where('user_id', $user->id)
+            ->orderByRaw("CASE WHEN due_at IS NULL THEN 1 ELSE 0 END")
+            ->orderBy('due_at')
+            ->orderBy('id');
     }
 
     public function syncFromAnswer(User $user, TaxonomyQuestion $question, bool $isCorrect, string $source = 'wrong_question'): void

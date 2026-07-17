@@ -44,9 +44,7 @@ class HomeExamCategoryController extends Controller
     {
         $data = $this->validateCategory($request);
         $linkedExamId = filled($data['taxonomy_exam_id'] ?? null) ? (int) $data['taxonomy_exam_id'] : null;
-        $state = $linkedExamId
-            ? ($data['state'] === 'current' ? 'current' : 'active')
-            : 'coming';
+        $state = (string) $data['state'];
 
         $category = HomeExamCategory::query()->create([
             'name' => $data['name'],
@@ -68,9 +66,7 @@ class HomeExamCategoryController extends Controller
     {
         $data = $this->validateCategory($request);
         $linkedExamId = filled($data['taxonomy_exam_id'] ?? null) ? (int) $data['taxonomy_exam_id'] : null;
-        $state = $linkedExamId
-            ? ($data['state'] === 'current' ? 'current' : 'active')
-            : 'coming';
+        $state = (string) $data['state'];
 
         $homeExamCategory->update([
             'name' => $data['name'],

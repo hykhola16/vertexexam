@@ -1369,16 +1369,18 @@ class StudentDashboardService
                 $linkedExam = $category->exam;
                 $linkedExamId = $linkedExam?->id ? (int) $linkedExam->id : null;
                 $hasLinkedExam = $linkedExamId !== null;
-                $isCurrent = $hasLinkedExam && $currentExamId !== null && $linkedExamId === (int) $currentExamId;
-                $tone = $isCurrent ? 'current' : ($hasLinkedExam ? 'active' : 'coming');
-                $status = $isCurrent
-                    ? 'Active'
-                    : ($hasLinkedExam ? 'Change Now' : 'Coming Soon');
-                $subtitleFallback = $hasLinkedExam
-                    ? ($isCurrent
-                        ? 'Your current preparation track'
-                        : 'Linked exam available in your profile')
-                    : 'Category coming soon';
+                $state = (string) ($category->state ?: 'coming');
+                $isCurrent = $state === 'current';
+                $isActive = in_array($state, ['current', 'active'], true);
+                $tone = $state;
+                $status = $state === 'current'
+                    ? 'Current Exam'
+                    : ($state === 'active' ? 'Active Exam' : 'Coming Soon');
+                $subtitleFallback = $state === 'current'
+                    ? 'Your current preparation track'
+                    : ($state === 'active'
+                        ? 'Available exam category'
+                        : 'Category coming soon');
                 $title = trim((string) $category->name);
                 $subtitle = trim((string) ($category->subtitle ?: ''));
 
@@ -1391,14 +1393,14 @@ class StudentDashboardService
                     'description' => '',
                     'status' => $status,
                     'tone' => $tone,
-                    'active' => $hasLinkedExam,
+                    'active' => $isActive,
                     'is_current' => $isCurrent,
                     'exam_id' => $linkedExamId,
                     'exam_name' => $linkedExam?->name,
                     'exam_slug' => $linkedExam?->slug,
-                    'cta_label' => $hasLinkedExam && ! $isCurrent ? 'Change Now' : null,
-                    'action_type' => $hasLinkedExam && ! $isCurrent ? 'switch_exam' : 'none',
-                    'payload' => $hasLinkedExam && ! $isCurrent ? [
+                    'cta_label' => $hasLinkedExam && $state === 'active' ? 'Change Now' : null,
+                    'action_type' => $hasLinkedExam && $state === 'active' ? 'switch_exam' : 'none',
+                    'payload' => $hasLinkedExam && $state === 'active' ? [
                         'selected_exam_id' => $linkedExamId,
                         'selected_exam_name' => $linkedExam?->name,
                         'selected_exam_slug' => $linkedExam?->slug,
@@ -1421,7 +1423,7 @@ class StudentDashboardService
         $heroCards = $mentorPracticeService->heroRecommendations($user, 4);
         $heroMaster = $heroRecommendation['master'] ?? null;
         $heroPayload = is_array($heroRecommendation['payload'] ?? null) ? $heroRecommendation['payload'] : [];
-        $heroQuestionCount = (int) ($heroPayload['question_count'] ?? 10);
+        $heroQuestionCount = (int) ($heroPayload['question_count'] ?? 20);
         $coverageGap = $coverageGapService->getCoverageGap($user);
         $coveragePayload = $coverageGapService->buildPracticePayload($user, $coverageGap);
         $discoveryLane = $coverageGapService->getDiscoveryLane($user);
@@ -1553,7 +1555,7 @@ class StudentDashboardService
                     'trendDirection' => $trend['direction'] ?? 'flat',
                     'studyTime' => $studyTimeDisplay,
                     'recentAccuracy' => round($recentAccuracy, 1),
-                    'heroMeta' => $subjectHero['meta'] ?? '10 Questions | Weakest master topic focus',
+                    'heroMeta' => $subjectHero['meta'] ?? '20 Questions | Weakest master topic focus',
                     'hero_cards' => $subjectHeroCards,
                     'hero_progress' => $subjectHero['progress'] ?? null,
                     'hero_progress_display' => $subjectHero['progress_display'] ?? '--',
@@ -1561,7 +1563,7 @@ class StudentDashboardService
                     'hero_state' => $subjectHero['state'] ?? $subjectHero['progress_state'] ?? 'identified',
                     'discoverySystem' => $this->discoveryLaneNote($subjectDiscovery),
                     'coverageSystem' => $this->coverageGapNote($subjectCoverage),
-                    'fullMeta' => $subjectImprovement['meta'] ?? '10 Questions | Improvement mix',
+                    'fullMeta' => $subjectImprovement['meta'] ?? '20 Questions | Improvement mix',
                     'hero_payload' => $subjectHero['payload'],
                     'discovery_payload' => $this->withMasterTopicPreview($subjectDiscoveryPayload, collect($subjectDiscovery['top_categories'] ?? [])),
                     'discovery_label' => $this->compactMasterLaneLabel(collect($subjectDiscovery['today_pack'] ?? [])),
@@ -1620,7 +1622,7 @@ class StudentDashboardService
                     'eyebrow' => 'Suggested by AI',
                     'title' => 'Smart Practice Set',
                     'description' => $improvementSet['description'] ?? 'Focused practice on what matters most right now.',
-                    'meta' => $improvementSet['meta'] ?? '~12 min | 12 questions',
+                    'meta' => $improvementSet['meta'] ?? '~20 min | 20 questions',
                     'cta' => $improvementSet['cta'] ?? 'Start Practice',
                     'tone' => 'violet',
                     'payload' => $improvementSet['payload'],

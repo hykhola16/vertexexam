@@ -1301,16 +1301,16 @@ class TaxonomyStudentFlowTest extends TestCase
         Carbon::setTestNow();
     }
 
-    public function test_mentor_hero_uses_ten_weighted_questions_for_top_weak_master_topic(): void
+    public function test_mentor_hero_uses_twenty_weighted_questions_for_top_weak_master_topic(): void
     {
         [$exam, $subject, $masterA, $masterB, $categoryA1, $categoryA2, $categoryB1] = $this->buildBasicTaxonomy();
         $legacyExamId = Exam::query()->where('slug', $exam->slug)->value('id');
 
-        foreach (range(1, 7) as $index) {
+        foreach (range(1, 12) as $index) {
             $this->createTaxonomyQuestion($categoryA1, 'A1 weighted question '.$index, 'A', 'medium');
         }
 
-        foreach (range(1, 5) as $index) {
+        foreach (range(1, 10) as $index) {
             $this->createTaxonomyQuestion($categoryA2, 'A2 weighted question '.$index, 'A', 'medium');
         }
 
@@ -1338,14 +1338,14 @@ class TaxonomyStudentFlowTest extends TestCase
         $hero = $response->json('ui.mentor.hero');
 
         $this->assertSame($masterA->name, $hero['topic']);
-        $this->assertSame(10, (int) data_get($hero, 'payload.question_count'));
-        $this->assertCount(10, data_get($hero, 'payload.taxonomy_question_ids', []));
+        $this->assertSame(20, (int) data_get($hero, 'payload.question_count'));
+        $this->assertCount(20, data_get($hero, 'payload.taxonomy_question_ids', []));
 
         $allocations = collect(data_get($hero, 'payload.mentor.category_allocations', []));
         $a1Allocation = (int) ($allocations->firstWhere('category_topic_id', $categoryA1->id)['planned_questions'] ?? 0);
         $a2Allocation = (int) ($allocations->firstWhere('category_topic_id', $categoryA2->id)['planned_questions'] ?? 0);
 
-        $this->assertSame(10, (int) $allocations->sum('planned_questions'));
+        $this->assertSame(20, (int) $allocations->sum('planned_questions'));
         $this->assertGreaterThan($a2Allocation, $a1Allocation);
     }
 
@@ -1909,7 +1909,7 @@ class TaxonomyStudentFlowTest extends TestCase
             'primary_master_topic_id' => $masterA->id,
         ]);
 
-        $questions = collect(range(1, 12))
+        $questions = collect(range(1, 24))
             ->map(fn (int $index) => $this->createTaxonomyQuestion($categoryA1, 'Resume question '.$index, 'A', 'medium'));
 
         $user = User::factory()->create([
@@ -1970,7 +1970,7 @@ class TaxonomyStudentFlowTest extends TestCase
             'subject_id' => $subject->id,
             'topic_id' => $masterA->id,
             'mode' => 'mentor_weak_topic',
-            'question_count' => 10,
+            'question_count' => 20,
             'taxonomy_question_ids' => $questions->pluck('id')->all(),
             'taxonomy_master_topic_ids' => [$masterA->id],
             'language' => 'english',
@@ -2010,7 +2010,7 @@ class TaxonomyStudentFlowTest extends TestCase
         $this->assertSame('in_progress', $fresh->json('status'));
         $this->assertSame($subject->id, $fresh->json('subject_id'));
         $this->assertSame($masterA->id, $fresh->json('topic_id'));
-        $this->assertCount(10, $fresh->json('session_questions'));
+        $this->assertCount(20, $fresh->json('session_questions'));
         $this->assertSame(
             2,
             TaxonomyPracticeSession::query()

@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 
 class AiMockGenerationService
 {
+    protected const AI_MOCK_QUESTION_COOLDOWN_WINDOW = 50;
+
     protected const SUPPORTED_SUBJECT_BLUEPRINT = [
         'haryana-gk' => 25,
         'general-science' => 15,
@@ -86,7 +88,11 @@ class AiMockGenerationService
         }
 
         $sequence = $this->nextAiSequence($user, $selectedExam->id);
-        $input = $this->buildMockInput($selectedExam, $sequence);
+        $input = $this->buildMockInput(
+            $selectedExam,
+            $sequence,
+            $this->recentAiCooldownQuestionIds($user, $selectedExam->id)
+        );
         $mock = $this->mockBuilderService->create($input, $user->id);
 
         $builderPayload = (array) ($mock->builder_payload ?? []);
@@ -290,7 +296,7 @@ class AiMockGenerationService
             ->implode(', ');
     }
 
-    protected function buildMockInput(TaxonomyExam $exam, int $sequence): array
+    protected function buildMockInput(TaxonomyExam $exam, int $sequence, array $excludeQuestionIds = []): array
     {
         $exam->loadMissing('subjects');
         $subjectIdsBySlug = $exam->subjects
@@ -335,8 +341,34 @@ class AiMockGenerationService
             'comment' => 'AI-generated full mock using random subject-pool selection.',
             'builder_state' => json_encode([
                 'subjects' => $subjects,
+                'exclude_question_ids' => array_values(array_unique(array_map('intval', $excludeQuestionIds))),
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ];
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    protected function recentAiCooldownQuestionIds(User $user, int $examId): array
+    {
+        $recentMockIds = $this->userOwnedAiMocks($user, $examId)
+            ->take(self::AI_MOCK_QUESTION_COOLDOWN_WINDOW)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        if (empty($recentMockIds)) {
+            return [];
+        }
+
+        return \App\Models\TaxonomyMockQuestion::query()
+            ->whereIn('taxonomy_mock_id', $recentMockIds)
+            ->pluck('taxonomy_question_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
     }
 
     protected function resolveBaselineFullMockConfig(TaxonomyExam $exam): array

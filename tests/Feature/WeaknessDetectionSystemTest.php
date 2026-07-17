@@ -507,7 +507,7 @@ class WeaknessDetectionSystemTest extends TestCase
         $this->assertSame($master->id, $recommendation['payload']['topic_id']);
     }
 
-    public function test_full_improvement_set_uses_four_coverage_and_six_weak_topic_slots(): void
+    public function test_full_improvement_set_scales_to_twenty_questions_with_preserved_lane_mix(): void
     {
         [$user, $mock, $category, $subject, $master] = $this->createTaxonomyBaseFixture(['mock_type' => 'full']);
         $user->update([
@@ -522,7 +522,7 @@ class WeaknessDetectionSystemTest extends TestCase
         }
 
         $categories->values()->each(function (array $item, int $index) use ($mock, $user) {
-            foreach (range(1, 3) as $questionIndex) {
+            foreach (range(1, 5) as $questionIndex) {
                 $this->createTaxonomyQuestion($mock, $item['category'], 'medium');
             }
 
@@ -541,9 +541,11 @@ class WeaknessDetectionSystemTest extends TestCase
         $improvement = app(MentorPracticeService::class)->fullImprovementSet($user, $subject->id);
 
         $this->assertNotNull($improvement['payload']);
-        $this->assertSame(12, $improvement['payload']['question_count']);
-        $this->assertCount(12, $improvement['payload']['question_ids']);
-        $this->assertCount(4, $improvement['coverage_topics']);
+        $this->assertSame(20, $improvement['payload']['question_count']);
+        $this->assertCount(20, $improvement['payload']['question_ids']);
+        $this->assertSame(13, (int) data_get($improvement, 'payload.smart_practice.weak_question_count'));
+        $this->assertSame(7, (int) data_get($improvement, 'payload.smart_practice.coverage_question_count'));
+        $this->assertGreaterThanOrEqual(4, count($improvement['coverage_topics']));
         $this->assertCount(4, $improvement['weak_topics']);
     }
 

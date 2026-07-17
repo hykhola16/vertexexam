@@ -6,6 +6,7 @@ use App\Models\TaxonomyPracticeSession;
 use App\Models\TaxonomyPracticeSessionQuestion;
 use App\Models\TaxonomyQuestion;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
@@ -59,78 +60,47 @@ class PracticeService
                 ->when($mentorWeakTopicSubjectId > 0, fn ($query) => $query->where('taxonomy_subject_id', $mentorWeakTopicSubjectId))
                 ->exists();
 
-            if ($hasCompletedWeakTopicSession) {
-                $questionIds = collect();
+            if ($questionIds->isEmpty() || $hasCompletedWeakTopicSession) {
+                $regeneratedPayload = app(TaxonomyMentorPracticeService::class)->weakTopicPayloadForMaster(
+                    $user,
+                    $mentorWeakTopicMasterId,
+                    $mentorWeakTopicSubjectId > 0 ? $mentorWeakTopicSubjectId : null,
+                    (int) $guard['count']
+                );
+
+                $questionIds = collect($regeneratedPayload['taxonomy_question_ids'] ?? [])
+                    ->map(fn ($id) => (int) $id)
+                    ->filter()
+                    ->unique()
+                    ->values();
+
+                if ($questionIds->isEmpty()) {
+                    throw ValidationException::withMessages(['questions' => 'No questions available for the selected setup.']);
+                }
+
+                $payload['exam_id'] = $regeneratedPayload['exam_id'] ?? ($payload['exam_id'] ?? null);
+                $payload['subject_id'] = $regeneratedPayload['subject_id'] ?? ($payload['subject_id'] ?? null);
+                $payload['topic_id'] = $regeneratedPayload['topic_id'] ?? ($payload['topic_id'] ?? null);
+                $payload['taxonomy_category_topic_ids'] = $regeneratedPayload['taxonomy_category_topic_ids'] ?? ($payload['taxonomy_category_topic_ids'] ?? []);
+                $payload['taxonomy_master_topic_ids'] = $regeneratedPayload['taxonomy_master_topic_ids'] ?? ($payload['taxonomy_master_topic_ids'] ?? []);
+                $payload['mentor'] = $regeneratedPayload['mentor'] ?? ($payload['mentor'] ?? null);
             }
         }
 
-        $query = TaxonomyQuestion::query()
-            ->with('categoryTopic.masterTopic.subject')
-            ->where('is_active', true);
+        if (in_array($mode, ['mentor_full_improvement', 'mentor_trial_weak_topics'], true)) {
+            $existingSmartSession = $this->findMatchingInProgressMentorSmartSession($user, $mode, $payload);
 
-        if ($questionIds->isNotEmpty()) {
-            $query->whereIn('id', $questionIds);
-        }
-
-        if (! empty($payload['subject_id'])) {
-            $query->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', (int) $payload['subject_id']));
-        }
-
-        if (! empty($payload['topic_id'])) {
-            $query->whereHas('categoryTopic', fn ($builder) => $builder->where('taxonomy_master_topic_id', (int) $payload['topic_id']));
-        } elseif ($masterTopicIds->isNotEmpty()) {
-            $query->whereHas('categoryTopic', fn ($builder) => $builder->whereIn('taxonomy_master_topic_id', $masterTopicIds->all()));
+            if ($existingSmartSession) {
+                return $this->serializeSession($existingSmartSession->fresh());
+            }
         }
 
         $difficulty = $guard['difficulty'] ?? ($payload['difficulty'] ?? null);
-        if ($difficulty) {
-            $query->where('difficulty', $difficulty);
-        }
-
-        if ($mode === 'weak_subject') {
-            $weakSubject = collect(app(AnalyticsService::class)->subjectPerformance($user))
-                ->filter(fn (array $subject) => (int) ($subject['attempts'] ?? 0) > 0)
-                ->sortBy('accuracy')
-                ->first();
-
-            if ($weakSubject) {
-                $query->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', (int) $weakSubject['id']));
-            }
-        }
-
         $questions = $questionIds->isEmpty()
-            ? $query->inRandomOrder()->limit($guard['count'])->get()
-            : $query->get();
-
-        if (
-            $questions->isEmpty()
-            && $questionIds->isNotEmpty()
-            && ($mode === 'mentor_weak_topic')
-            && (! empty($payload['topic_id']) || $masterTopicIds->isNotEmpty())
-        ) {
-            $fallbackQuery = TaxonomyQuestion::query()
-                ->with('categoryTopic.masterTopic.subject')
-                ->where('is_active', true);
-
-            if (! empty($payload['subject_id'])) {
-                $fallbackQuery->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', (int) $payload['subject_id']));
-            }
-
-            if (! empty($payload['topic_id'])) {
-                $fallbackQuery->whereHas('categoryTopic', fn ($builder) => $builder->where('taxonomy_master_topic_id', (int) $payload['topic_id']));
-            } elseif ($masterTopicIds->isNotEmpty()) {
-                $fallbackQuery->whereHas('categoryTopic', fn ($builder) => $builder->whereIn('taxonomy_master_topic_id', $masterTopicIds->all()));
-            }
-
-            if ($difficulty) {
-                $fallbackQuery->where('difficulty', $difficulty);
-            }
-
-            $questions = $fallbackQuery
-                ->inRandomOrder()
-                ->limit($guard['count'])
+            ? $this->resolveGenericPracticeQuestions($user, $payload, $masterTopicIds, $difficulty, $guard['count'], $mode)
+            : $this->practiceQuestionQuery($user, $payload, $masterTopicIds, $difficulty, $mode)
+                ->whereIn('id', $questionIds)
                 ->get();
-        }
 
         if ($questionIds->isNotEmpty()) {
             $orderMap = array_flip($questionIds->all());
@@ -181,6 +151,30 @@ class PracticeService
         return $this->serializeSession($session->fresh());
     }
 
+    protected function findMatchingInProgressMentorSmartSession(User $user, string $mode, array $payload): ?TaxonomyPracticeSession
+    {
+        $variant = (string) data_get($payload, 'smart_practice.variant', '');
+        if ($variant === '') {
+            return null;
+        }
+
+        $subjectId = isset($payload['subject_id']) && $payload['subject_id'] !== null
+            ? (int) $payload['subject_id']
+            : null;
+
+        return TaxonomyPracticeSession::query()
+            ->where('user_id', $user->id)
+            ->where('mode', $mode)
+            ->where('status', 'in_progress')
+            ->when($subjectId, fn ($query) => $query->where('taxonomy_subject_id', $subjectId))
+            ->latest('started_at')
+            ->latest('id')
+            ->get()
+            ->first(function (TaxonomyPracticeSession $session) use ($variant) {
+                return (string) data_get($session->meta, 'smart_practice.variant', '') === $variant;
+            });
+    }
+
     public function answer(TaxonomyPracticeSession $session, array $payload): array
     {
         $sessionQuestion = $session->sessionQuestions()->whereKey($payload['session_question_id'])->firstOrFail();
@@ -209,7 +203,13 @@ class PracticeService
 
     public function complete(TaxonomyPracticeSession $session): array
     {
-        $session = $this->recalculate($session->fresh('sessionQuestions.question.categoryTopic.masterTopic.subject'));
+        $session = $session->fresh('sessionQuestions.question.categoryTopic.masterTopic.subject');
+
+        if ((string) $session->status === 'completed') {
+            return $this->serializeSession($session);
+        }
+
+        $session = $this->recalculate($session);
         $session->update([
             'status' => 'completed',
             'completed_at' => now(),
@@ -298,5 +298,147 @@ class PracticeService
                 })
                 ->all(),
         ]);
+    }
+
+    protected function resolveGenericPracticeQuestions(
+        User $user,
+        array $payload,
+        Collection $masterTopicIds,
+        ?string $difficulty,
+        int $limit,
+        string $mode
+    ): Collection {
+        $questionIds = $this->genericPracticeQuestionIds($user, $payload, $masterTopicIds, $difficulty, $limit, $mode);
+        if (empty($questionIds)) {
+            return collect();
+        }
+
+        $orderMap = array_flip($questionIds);
+
+        return TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject')
+            ->whereIn('id', $questionIds)
+            ->get()
+            ->sortBy(fn (TaxonomyQuestion $question) => $orderMap[$question->id] ?? PHP_INT_MAX)
+            ->values();
+    }
+
+    protected function genericPracticeQuestionIds(
+        User $user,
+        array $payload,
+        Collection $masterTopicIds,
+        ?string $difficulty,
+        int $limit,
+        string $mode
+    ): array {
+        $weakSubjectId = $this->resolvedWeakSubjectId($user, $mode);
+        $categoryTopicIds = collect($payload['taxonomy_category_topic_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values();
+
+        return DB::table('taxonomy_questions as tq')
+            ->leftJoinSub(
+                DB::table('taxonomy_mock_attempt_answers as tmaa')
+                    ->join('taxonomy_mock_attempts as tma', 'tma.id', '=', 'tmaa.taxonomy_mock_attempt_id')
+                    ->selectRaw('tmaa.taxonomy_question_id, COUNT(tmaa.id) as seen_count, MAX(tma.submitted_at) as last_seen_at')
+                    ->where('tma.user_id', $user->id)
+                    ->where('tma.status', 'submitted')
+                    ->whereNotNull('tma.submitted_at')
+                    ->groupBy('tmaa.taxonomy_question_id'),
+                'mock_seen',
+                'mock_seen.taxonomy_question_id',
+                '=',
+                'tq.id'
+            )
+            ->leftJoinSub(
+                DB::table('taxonomy_practice_session_questions as tpsq')
+                    ->join('taxonomy_practice_sessions as tps', 'tps.id', '=', 'tpsq.taxonomy_practice_session_id')
+                    ->selectRaw('tpsq.taxonomy_question_id, COUNT(tpsq.id) as seen_count, MAX(tps.completed_at) as last_seen_at')
+                    ->where('tps.user_id', $user->id)
+                    ->where('tps.status', 'completed')
+                    ->whereNotNull('tps.completed_at')
+                    ->groupBy('tpsq.taxonomy_question_id'),
+                'practice_seen',
+                'practice_seen.taxonomy_question_id',
+                '=',
+                'tq.id'
+            )
+            ->join('taxonomy_category_topics as tct', 'tct.id', '=', 'tq.taxonomy_category_topic_id')
+            ->join('taxonomy_master_topics as tmt', 'tmt.id', '=', 'tct.taxonomy_master_topic_id')
+            ->where('tq.is_active', true)
+            ->when(! empty($payload['subject_id']), fn ($query) => $query->where('tmt.taxonomy_subject_id', (int) $payload['subject_id']))
+            ->when(! empty($payload['topic_id']), fn ($query) => $query->where('tct.taxonomy_master_topic_id', (int) $payload['topic_id']))
+            ->when(empty($payload['topic_id']) && $masterTopicIds->isNotEmpty(), fn ($query) => $query->whereIn('tct.taxonomy_master_topic_id', $masterTopicIds->all()))
+            ->when($categoryTopicIds->isNotEmpty(), fn ($query) => $query->whereIn('tq.taxonomy_category_topic_id', $categoryTopicIds->all()))
+            ->when($difficulty, fn ($query) => $query->where('tq.difficulty', $difficulty))
+            ->when($weakSubjectId > 0, fn ($query) => $query->where('tmt.taxonomy_subject_id', $weakSubjectId))
+            ->select([
+                'tq.id',
+                DB::raw('COALESCE(mock_seen.seen_count, 0) + COALESCE(practice_seen.seen_count, 0) as total_seen_count'),
+                DB::raw("CASE
+                    WHEN mock_seen.last_seen_at IS NULL AND practice_seen.last_seen_at IS NULL THEN NULL
+                    WHEN COALESCE(mock_seen.last_seen_at, '1970-01-01 00:00:00') >= COALESCE(practice_seen.last_seen_at, '1970-01-01 00:00:00')
+                        THEN mock_seen.last_seen_at
+                    ELSE practice_seen.last_seen_at
+                END as last_seen_at"),
+            ])
+            ->orderBy('total_seen_count')
+            ->orderByRaw("CASE WHEN mock_seen.last_seen_at IS NULL AND practice_seen.last_seen_at IS NULL THEN 0 ELSE 1 END")
+            ->orderBy('last_seen_at')
+            ->orderBy('tq.id')
+            ->limit(max(1, $limit))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+    }
+
+    protected function practiceQuestionQuery(
+        User $user,
+        array $payload,
+        Collection $masterTopicIds,
+        ?string $difficulty,
+        string $mode
+    ) {
+        $query = TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject')
+            ->where('is_active', true);
+
+        if (! empty($payload['subject_id'])) {
+            $query->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', (int) $payload['subject_id']));
+        }
+
+        if (! empty($payload['topic_id'])) {
+            $query->whereHas('categoryTopic', fn ($builder) => $builder->where('taxonomy_master_topic_id', (int) $payload['topic_id']));
+        } elseif ($masterTopicIds->isNotEmpty()) {
+            $query->whereHas('categoryTopic', fn ($builder) => $builder->whereIn('taxonomy_master_topic_id', $masterTopicIds->all()));
+        }
+
+        if ($difficulty) {
+            $query->where('difficulty', $difficulty);
+        }
+
+        $weakSubjectId = $this->resolvedWeakSubjectId($user, $mode);
+        if ($weakSubjectId > 0) {
+            $query->whereHas('categoryTopic.masterTopic', fn ($builder) => $builder->where('taxonomy_subject_id', $weakSubjectId));
+        }
+
+        return $query;
+    }
+
+    protected function resolvedWeakSubjectId(User $user, string $mode): int
+    {
+        if ($mode !== 'weak_subject') {
+            return 0;
+        }
+
+        $weakSubject = collect(app(AnalyticsService::class)->subjectPerformance($user))
+            ->filter(fn (array $subject) => (int) ($subject['attempts'] ?? 0) > 0)
+            ->sortBy('accuracy')
+            ->first();
+
+        return (int) ($weakSubject['id'] ?? 0);
     }
 }

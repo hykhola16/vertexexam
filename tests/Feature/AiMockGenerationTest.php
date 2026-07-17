@@ -140,6 +140,12 @@ class AiMockGenerationTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('mock.title', 'HSSC GROUP D AI Mock 02');
 
+        $secondAiMock = TaxonomyMock::query()->where('name', 'HSSC GROUP D AI Mock 02')->firstOrFail();
+        $firstQuestionIds = $this->mockQuestionIds($firstAiMock);
+        $secondQuestionIds = $this->mockQuestionIds($secondAiMock);
+
+        $this->assertSame([], array_values(array_intersect($firstQuestionIds, $secondQuestionIds)));
+
         $titles = $this->actingAs($user)
             ->getJson('/student-api/bootstrap')
             ->assertOk()
@@ -149,6 +155,49 @@ class AiMockGenerationTest extends TestCase
         $this->assertSame('HSSC Group D Full Mock 01', data_get($titles, '1.title'));
         $this->assertSame('HSSC Group D Full Mock 02', data_get($titles, '2.title'));
         $this->assertSame('HSSC GROUP D AI Mock 01', data_get($titles, '3.title'));
+    }
+
+    public function test_ai_mock_question_cooldown_uses_only_the_latest_fifty_ai_mocks(): void
+    {
+        [$exam, $questionsBySubject] = $this->createHsscGroupDExamFixture();
+        [$allowedQuestionsBySubject, $recentQuestionsBySubject] = $this->splitCooldownPools($questionsBySubject);
+        $baselineQuestions = collect($questionsBySubject)->flatMap(fn (array $items) => array_slice($items, 0, 1))->all();
+
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $exam->id,
+            'premium_ends_at' => now()->addMonth(),
+        ]);
+
+        $oldestQuestions = collect($allowedQuestionsBySubject)->flatten()->all();
+        $recentQuestions = collect($recentQuestionsBySubject)->flatten()->all();
+
+        $this->createOwnedAiMock($exam, $user, 1, $oldestQuestions, now()->subDays(55));
+
+        foreach (range(2, 51) as $sequence) {
+            $this->createOwnedAiMock($exam, $user, $sequence, $recentQuestions, now()->subDays(52 - $sequence));
+        }
+
+        $response = $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertCreated()
+            ->assertJsonPath('mock.title', 'HSSC GROUP D AI Mock 52');
+
+        $generatedMock = TaxonomyMock::query()->where('name', 'HSSC GROUP D AI Mock 52')->firstOrFail();
+        $generatedQuestionIds = $this->mockQuestionIds($generatedMock);
+
+        $this->assertEqualsCanonicalizing(
+            collect($oldestQuestions)->pluck('id')->map(fn ($id) => (int) $id)->all(),
+            $generatedQuestionIds
+        );
+        $this->assertSame([], array_values(array_intersect(
+            $generatedQuestionIds,
+            collect($recentQuestions)->pluck('id')->map(fn ($id) => (int) $id)->all()
+        )));
     }
 
     public function test_free_user_sees_locked_ai_mock_upgrade_card_for_supported_exam(): void
@@ -171,7 +220,7 @@ class AiMockGenerationTest extends TestCase
             ->assertJsonPath('ui.mock_center.ai_mock.action_type', 'upgrade');
     }
 
-    protected function createHsscGroupDExamFixture(): array
+    protected function createHsscGroupDExamFixture(?array $blueprint = null): array
     {
         $exam = TaxonomyExam::query()->create([
             'name' => 'HSSC GROUP D',
@@ -179,14 +228,14 @@ class AiMockGenerationTest extends TestCase
             'is_active' => true,
         ]);
 
-        $blueprint = [
-            'haryana-gk' => ['Haryana GK', ['easy' => 6, 'medium' => 15, 'hard' => 10]],
-            'general-science' => ['General Science', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
-            'mathematics' => ['Mathematics', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
-            'logical-reasoning' => ['Logical Reasoning', ['easy' => 3, 'medium' => 7, 'hard' => 5]],
-            'hindi' => ['Hindi', ['easy' => 3, 'medium' => 7, 'hard' => 5]],
-            'english' => ['English', ['easy' => 3, 'medium' => 7, 'hard' => 5]],
-            'general-awareness' => ['General Awareness', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+        $blueprint = $blueprint ?: [
+            'haryana-gk' => ['Haryana GK', ['easy' => 10, 'medium' => 26, 'hard' => 14]],
+            'general-science' => ['General Science', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
+            'mathematics' => ['Mathematics', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
+            'logical-reasoning' => ['Logical Reasoning', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'hindi' => ['Hindi', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'english' => ['English', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'general-awareness' => ['General Awareness', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
         ];
 
         $questionsBySubject = [];
@@ -232,6 +281,36 @@ class AiMockGenerationTest extends TestCase
         return [$exam, $questionsBySubject];
     }
 
+    protected function splitCooldownPools(array $questionsBySubject): array
+    {
+        $difficultyTargets = [
+            'haryana-gk' => ['easy' => 5, 'medium' => 13, 'hard' => 7],
+            'general-science' => ['easy' => 3, 'medium' => 8, 'hard' => 4],
+            'mathematics' => ['easy' => 3, 'medium' => 8, 'hard' => 4],
+            'logical-reasoning' => ['easy' => 2, 'medium' => 5, 'hard' => 3],
+            'hindi' => ['easy' => 2, 'medium' => 5, 'hard' => 3],
+            'english' => ['easy' => 2, 'medium' => 5, 'hard' => 3],
+            'general-awareness' => ['easy' => 3, 'medium' => 8, 'hard' => 4],
+        ];
+
+        $allowed = [];
+        $recent = [];
+
+        foreach ($difficultyTargets as $slug => $targets) {
+            $grouped = collect($questionsBySubject[$slug] ?? [])->groupBy(fn (TaxonomyQuestion $question) => (string) $question->difficulty);
+            $allowed[$slug] = [];
+            $recent[$slug] = [];
+
+            foreach ($targets as $difficulty => $count) {
+                $pool = collect($grouped->get($difficulty, []))->values();
+                $allowed[$slug] = array_merge($allowed[$slug], $pool->take($count)->all());
+                $recent[$slug] = array_merge($recent[$slug], $pool->slice($count, $count)->take($count)->all());
+            }
+        }
+
+        return [$allowed, $recent];
+    }
+
     protected function createBaselineFullMock(TaxonomyExam $exam, string $name, array $questions): TaxonomyMock
     {
         $mock = TaxonomyMock::query()->create([
@@ -270,6 +349,74 @@ class AiMockGenerationTest extends TestCase
         }
 
         return $mock;
+    }
+
+    protected function createOwnedAiMock(TaxonomyExam $exam, User $user, int $sequence, array $questions, $submittedAt): TaxonomyMock
+    {
+        $name = sprintf('%s AI Mock %02d', $exam->name, $sequence);
+        $mock = TaxonomyMock::query()->create([
+            'taxonomy_exam_id' => $exam->id,
+            'created_by' => $user->id,
+            'name' => $name,
+            'slug' => Str::slug($name).'-'.Str::lower(Str::random(6)),
+            'mock_type' => 'full',
+            'total_questions' => count($questions),
+            'duration_minutes' => 105,
+            'order_mode' => 'random',
+            'comment' => 'Historical AI mock.',
+            'builder_payload' => [
+                'mock_type' => 'full',
+                'is_ai_generated' => true,
+                'ai_owner_user_id' => $user->id,
+                'ai_mock_sequence' => $sequence,
+                'subjects' => [],
+            ],
+            'summary_payload' => [
+                'is_ai_generated' => true,
+                'ai_owner_user_id' => $user->id,
+                'ai_mock_sequence' => $sequence,
+            ],
+            'is_active' => true,
+        ]);
+
+        foreach (array_values($questions) as $index => $question) {
+            TaxonomyMockQuestion::query()->create([
+                'taxonomy_mock_id' => $mock->id,
+                'taxonomy_question_id' => $question->id,
+                'position' => $index + 1,
+                'selection_meta' => [],
+            ]);
+        }
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $mock->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 40,
+            'accuracy' => 60,
+            'correct_count' => 40,
+            'wrong_count' => 10,
+            'skipped_count' => max(0, count($questions) - 50),
+            'time_spent_seconds' => 2400,
+            'started_at' => $submittedAt->copy()->subMinutes(40),
+            'submitted_at' => $submittedAt,
+        ]);
+
+        return $mock;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    protected function mockQuestionIds(TaxonomyMock $mock): array
+    {
+        return TaxonomyMockQuestion::query()
+            ->where('taxonomy_mock_id', $mock->id)
+            ->orderBy('position')
+            ->pluck('taxonomy_question_id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
     }
 
     protected function createTaxonomyQuestion(

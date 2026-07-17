@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\TaxonomyMockAttempt;
+use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyPracticeSession;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomySubject;
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 
 class TaxonomyMentorPracticeService
 {
-    protected const HERO_QUESTION_TARGET = 10;
+    protected const HERO_QUESTION_TARGET = 20;
 
     protected const RECOVERY_RETURN_DAYS = 7;
 
@@ -37,23 +38,31 @@ class TaxonomyMentorPracticeService
 
     protected const MAX_ALTERNATE_ROTATIONS = 2;
 
-    protected const SMART_PREMIUM_TOTAL = 12;
+    protected const SMART_PREMIUM_TOTAL = 20;
 
-    protected const SMART_WEAK_ONLY_TOTAL = 10;
+    protected const SMART_WEAK_ONLY_TOTAL = 20;
 
-    protected const KEEP_SHARP_TOTAL = 12;
+    protected const KEEP_SHARP_TOTAL = 20;
 
-    protected const SMART_PREMIUM_WEAK_TARGET = 8;
+    protected const SMART_PREMIUM_WEAK_TARGET = 13;
 
-    protected const SMART_PREMIUM_COVERAGE_TARGET = 4;
+    protected const SMART_PREMIUM_COVERAGE_TARGET = 7;
 
-    protected const KEEP_SHARP_COVERAGE_TARGET = 8;
+    protected const KEEP_SHARP_COVERAGE_TARGET = 13;
 
-    protected const KEEP_SHARP_DISCOVERY_TARGET = 4;
+    protected const KEEP_SHARP_DISCOVERY_TARGET = 7;
 
-    protected const SMART_DISCOVERY_FALLBACK_LIMIT = 2;
+    protected const SMART_PREMIUM_COVERAGE_PER_TOPIC_CAP = 3;
+
+    protected const KEEP_SHARP_COVERAGE_PER_TOPIC_CAP = 5;
+
+    protected const DISCOVERY_PER_TOPIC_CAP = 2;
+
+    protected const SMART_DISCOVERY_FALLBACK_LIMIT = 3;
 
     protected const SMART_HERO_MIN_QUESTIONS = 5;
+
+    protected const RECENT_REPEAT_COOLDOWN_DAYS = 15;
 
     protected array $weakMasterRowsCache = [];
 
@@ -62,6 +71,8 @@ class TaxonomyMentorPracticeService
     protected array $latestTrustedValidationAtCache = [];
 
     protected array $currentInProgressSessionCache = [];
+
+    protected array $recentCompletedPracticeQuestionIdsCache = [];
 
     protected array $qualifiedSessionsCache = [];
 
@@ -229,7 +240,7 @@ class TaxonomyMentorPracticeService
                 self::SMART_WEAK_ONLY_TOTAL,
                 3,
                 'Focused recovery on your current weak areas.',
-                '~10 min | 10 questions',
+                '~20 min | 20 questions',
             );
         }
 
@@ -243,7 +254,7 @@ class TaxonomyMentorPracticeService
                 self::SMART_WEAK_ONLY_TOTAL,
                 2,
                 "We're still learning your weak areas.",
-                '~10 min | 10 questions',
+                '~20 min | 20 questions',
             );
         }
 
@@ -255,7 +266,7 @@ class TaxonomyMentorPracticeService
         return $this->smartPracticeSet($user, $subjectId, true);
     }
 
-    public function trialWeakTopicSet(User $user, int $limit = 10, ?int $subjectId = null): array
+    public function trialWeakTopicSet(User $user, int $limit = 20, ?int $subjectId = null): array
     {
         return $this->buildWeakOnlySmartSet(
             $user,
@@ -268,6 +279,78 @@ class TaxonomyMentorPracticeService
             'Focused recovery on your current weak areas.',
             sprintf('~%d min | %d questions', max(1, $limit), max(1, $limit)),
         );
+    }
+
+    public function weakTopicPayloadForMaster(User $user, int $masterTopicId, ?int $subjectId = null, ?int $limit = null): ?array
+    {
+        $limit = max(1, (int) ($limit ?? self::HERO_QUESTION_TARGET));
+        $row = $this->weakMasterRows($user, $subjectId)
+            ->firstWhere('taxonomy_master_topic_id', $masterTopicId);
+
+        if (! $row) {
+            $row = TaxonomyUserMasterTopicWeakness::query()
+                ->with(['masterTopic.subject', 'subject'])
+                ->where('user_id', $user->id)
+                ->where('taxonomy_master_topic_id', $masterTopicId)
+                ->when($subjectId, fn ($query) => $query->where('taxonomy_subject_id', $subjectId))
+                ->where('weakness_index', '>', 0)
+                ->first();
+        }
+
+        if (! $row) {
+            $fallbackQuestionIds = $this->questionIdsForMasterWithPracticeCooldown($user, $masterTopicId, $limit);
+            if (empty($fallbackQuestionIds)) {
+                return null;
+            }
+
+            $masterTopic = TaxonomyMasterTopic::query()
+                ->with('subject')
+                ->find($masterTopicId);
+
+            if (! $masterTopic) {
+                return null;
+            }
+
+            $resolvedSubjectId = $subjectId ?: (int) $masterTopic->taxonomy_subject_id;
+
+            return [
+                'exam_id' => $this->resolveExamId($user, $resolvedSubjectId),
+                'subject_id' => $resolvedSubjectId,
+                'topic_id' => $masterTopicId,
+                'mode' => 'mentor_weak_topic',
+                'question_count' => count($fallbackQuestionIds),
+                'difficulty' => null,
+                'timed' => false,
+                'language' => $user->preferred_language ?: 'english',
+                'explanation_mode' => 'smart',
+                'taxonomy_question_ids' => $fallbackQuestionIds,
+                'taxonomy_category_topic_ids' => [],
+                'taxonomy_master_topic_ids' => [$masterTopicId],
+                'mentor' => [
+                    'kind' => 'weakest_master_topic',
+                    'state' => 'identified',
+                    'master_topic_id' => $masterTopicId,
+                    'master_topic_name' => $masterTopic->name,
+                    'subject_name' => $masterTopic->subject?->name,
+                    'category_allocations' => [],
+                    'recovery' => [
+                        'attempted_at' => null,
+                        'alternate_master_ids' => [],
+                        'answered_count' => 0,
+                        'question_count' => 0,
+                        'accuracy' => 0,
+                    ],
+                ],
+            ];
+        }
+
+        return $this->buildMasterRecommendation(
+            $user,
+            $row,
+            $subjectId,
+            $limit,
+            'identified'
+        )['payload'] ?? null;
     }
 
     public function buildPracticeImpact(TaxonomyPracticeSession $session): ?array
@@ -428,7 +511,7 @@ class TaxonomyMentorPracticeService
             self::SMART_PREMIUM_COVERAGE_TARGET,
             $subjectId,
             $selectedQuestionIds,
-            2
+            self::SMART_PREMIUM_COVERAGE_PER_TOPIC_CAP
         );
         $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $coverageLane['question_ids']));
         $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $coverageLane['category_ids']));
@@ -474,7 +557,7 @@ class TaxonomyMentorPracticeService
             'smart_improvement',
             'normal',
             'Focused mix of weak and stale topics.',
-            '~12 min | 12 questions',
+            '~20 min | 20 questions',
             'Start Practice',
             array_slice($selectedQuestionIds, 0, self::SMART_PREMIUM_TOTAL),
             $selectedCategoryIds,
@@ -539,7 +622,7 @@ class TaxonomyMentorPracticeService
             self::KEEP_SHARP_COVERAGE_TARGET,
             $subjectId,
             $selectedQuestionIds,
-            3
+            self::KEEP_SHARP_COVERAGE_PER_TOPIC_CAP
         );
         $selectedQuestionIds = array_values(array_merge($selectedQuestionIds, $coverageLane['question_ids']));
         $selectedCategoryIds = array_values(array_merge($selectedCategoryIds, $coverageLane['category_ids']));
@@ -562,7 +645,7 @@ class TaxonomyMentorPracticeService
             'keep_sharp',
             'normal',
             'Practice to stay sharp across recent topics.',
-            '~12 min | 12 questions',
+            '~20 min | 20 questions',
             'Start Practice',
             array_slice($selectedQuestionIds, 0, self::KEEP_SHARP_TOTAL),
             $selectedCategoryIds,
@@ -590,7 +673,7 @@ class TaxonomyMentorPracticeService
         array $coverageLane,
         array $discoveryLane
     ): array {
-        $questionIds = array_values(array_slice(array_map('intval', $questionIds), 0, max(0, count($questionIds))));
+        $questionIds = array_values(array_unique(array_map('intval', $questionIds)));
         $categoryIds = array_values(array_unique(array_map('intval', $categoryIds)));
         $masterIds = array_values(array_unique(array_map('intval', $masterIds)));
         $weakTopicIds = array_values(array_unique(array_map(
@@ -653,7 +736,7 @@ class TaxonomyMentorPracticeService
                 'timed' => false,
                 'language' => $user->preferred_language ?: 'english',
                 'explanation_mode' => 'smart',
-                'taxonomy_question_ids' => $questionIds,
+                'taxonomy_question_ids' => array_values(array_unique($questionIds)),
                 'taxonomy_category_topic_ids' => $categoryIds,
                 'taxonomy_master_topic_ids' => $masterIds,
                 'mentor' => [
@@ -671,6 +754,49 @@ class TaxonomyMentorPracticeService
     }
 
     protected function buildWeakLane(
+        User $user,
+        Collection $masters,
+        int $targetQuestions,
+        int $heroTopicId,
+        array $excludeQuestionIds = [],
+        bool $enforceHeroFloor = true
+    ): array {
+        $masterTopicIds = $masters
+            ->pluck('taxonomy_master_topic_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $recentPracticeQuestionIds = $this->recentCompletedPracticeQuestionIds($user, $masterTopicIds);
+
+        $primary = $this->buildWeakLaneAttempt(
+            $user,
+            $masters,
+            $targetQuestions,
+            $heroTopicId,
+            array_values(array_unique(array_merge($excludeQuestionIds, $recentPracticeQuestionIds))),
+            $enforceHeroFloor
+        );
+
+        if ($primary['question_count'] >= $targetQuestions || empty($recentPracticeQuestionIds)) {
+            return $primary;
+        }
+
+        $fallback = $this->buildWeakLaneAttempt(
+            $user,
+            $masters,
+            $targetQuestions,
+            $heroTopicId,
+            $excludeQuestionIds,
+            $enforceHeroFloor
+        );
+
+        return $this->mergeWeakLaneResults($user, $primary, $fallback, $targetQuestions);
+    }
+
+    protected function buildWeakLaneAttempt(
         User $user,
         Collection $masters,
         int $targetQuestions,
@@ -790,10 +916,59 @@ class TaxonomyMentorPracticeService
         ?int $subjectId,
         array $excludeQuestionIds = []
     ): array {
-        return $this->buildCategoryLane($user, $discoveryTopics, $targetQuestions, $subjectId, $excludeQuestionIds, 1);
+        return $this->buildCategoryLane(
+            $user,
+            $discoveryTopics,
+            $targetQuestions,
+            $subjectId,
+            $excludeQuestionIds,
+            self::DISCOVERY_PER_TOPIC_CAP
+        );
     }
 
     protected function buildCategoryLane(
+        User $user,
+        Collection $topics,
+        int $targetQuestions,
+        ?int $subjectId,
+        array $excludeQuestionIds,
+        int $perTopicCap
+    ): array {
+        $categoryIds = $topics
+            ->map(fn (array $topic) => (int) ($topic['category_id'] ?? 0))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $recentPracticeQuestionIds = $this->recentCompletedPracticeQuestionIds($user, [], $categoryIds, $subjectId);
+
+        $primary = $this->buildCategoryLaneAttempt(
+            $user,
+            $topics,
+            $targetQuestions,
+            $subjectId,
+            array_values(array_unique(array_merge($excludeQuestionIds, $recentPracticeQuestionIds))),
+            $perTopicCap
+        );
+
+        if ($primary['question_count'] >= $targetQuestions || empty($recentPracticeQuestionIds)) {
+            return $primary;
+        }
+
+        $fallback = $this->buildCategoryLaneAttempt(
+            $user,
+            $topics,
+            $targetQuestions,
+            $subjectId,
+            $excludeQuestionIds,
+            $perTopicCap
+        );
+
+        return $this->mergeCategoryLaneResults($user, $primary, $fallback, $targetQuestions);
+    }
+
+    protected function buildCategoryLaneAttempt(
         User $user,
         Collection $topics,
         int $targetQuestions,
@@ -1059,7 +1234,7 @@ class TaxonomyMentorPracticeService
         ?array $progressContext = null
     ): array {
         $anchorMaster = $anchorMaster ?: $row;
-        $weighted = $this->weightedQuestionPlanForMaster($user, $row->taxonomy_master_topic_id, $limit);
+        $weighted = $this->weightedQuestionPlanForMasterWithPracticeCooldown($user, $row->taxonomy_master_topic_id, $limit);
         $questionIds = $weighted['question_ids'];
         $questionCount = count($questionIds);
         $anchorName = $anchorMaster->masterTopic?->name ?: 'your top weak area';
@@ -1224,6 +1399,46 @@ class TaxonomyMentorPracticeService
         ];
     }
 
+    protected function weightedQuestionPlanForMasterWithPracticeCooldown(User $user, int $masterTopicId, int $limit, array $excludeQuestionIds = []): array
+    {
+        $recentPracticeQuestionIds = $this->recentCompletedPracticeQuestionIds($user, [$masterTopicId]);
+
+        $primary = $this->weightedQuestionPlanForMaster(
+            $user,
+            $masterTopicId,
+            $limit,
+            array_values(array_unique(array_merge($excludeQuestionIds, $recentPracticeQuestionIds)))
+        );
+
+        if (count($primary['question_ids'] ?? []) >= $limit || empty($recentPracticeQuestionIds)) {
+            return $primary;
+        }
+
+        $fallback = $this->weightedQuestionPlanForMaster($user, $masterTopicId, $limit, $excludeQuestionIds);
+
+        return $this->mergeWeightedPlans($primary, $fallback, $limit);
+    }
+
+    protected function questionIdsForMasterWithPracticeCooldown(User $user, int $masterTopicId, int $limit, array $excludeQuestionIds = []): array
+    {
+        $recentPracticeQuestionIds = $this->recentCompletedPracticeQuestionIds($user, [$masterTopicId]);
+
+        $primary = $this->questionIdsForMaster(
+            $user,
+            $masterTopicId,
+            $limit,
+            array_values(array_unique(array_merge($excludeQuestionIds, $recentPracticeQuestionIds)))
+        );
+
+        if (count($primary) >= $limit || empty($recentPracticeQuestionIds)) {
+            return $primary;
+        }
+
+        $fallback = $this->questionIdsForMaster($user, $masterTopicId, $limit, $excludeQuestionIds);
+
+        return $this->mergeOrderedQuestionIds($primary, $fallback, $limit);
+    }
+
     protected function questionIdsForMaster(User $user, int $masterTopicId, int $limit, array $excludeQuestionIds = []): array
     {
         return $this->questionPoolForMaster($user, $masterTopicId, $excludeQuestionIds)
@@ -1250,8 +1465,10 @@ class TaxonomyMentorPracticeService
             ->leftJoinSub(
                 DB::table('taxonomy_mock_attempt_answers as tmaa')
                     ->join('taxonomy_mock_attempts as tma', 'tma.id', '=', 'tmaa.taxonomy_mock_attempt_id')
-                    ->selectRaw('tmaa.taxonomy_question_id, COUNT(tmaa.id) as seen_count')
+                    ->selectRaw('tmaa.taxonomy_question_id, COUNT(tmaa.id) as seen_count, MAX(tma.submitted_at) as last_seen_at')
                     ->where('tma.user_id', $user->id)
+                    ->where('tma.status', 'submitted')
+                    ->whereNotNull('tma.submitted_at')
                     ->groupBy('tmaa.taxonomy_question_id'),
                 'seen',
                 'seen.taxonomy_question_id',
@@ -1261,8 +1478,10 @@ class TaxonomyMentorPracticeService
             ->leftJoinSub(
                 DB::table('taxonomy_practice_session_questions as tpsq')
                     ->join('taxonomy_practice_sessions as tps', 'tps.id', '=', 'tpsq.taxonomy_practice_session_id')
-                    ->selectRaw('tpsq.taxonomy_question_id, COUNT(tpsq.id) as practice_seen_count')
+                    ->selectRaw('tpsq.taxonomy_question_id, COUNT(tpsq.id) as practice_seen_count, MAX(tps.completed_at) as last_seen_at')
                     ->where('tps.user_id', $user->id)
+                    ->where('tps.status', 'completed')
+                    ->whereNotNull('tps.completed_at')
                     ->groupBy('tpsq.taxonomy_question_id'),
                 'practice_seen',
                 'practice_seen.taxonomy_question_id',
@@ -1272,11 +1491,269 @@ class TaxonomyMentorPracticeService
             ->where('tct.taxonomy_master_topic_id', $masterTopicId)
             ->when(! empty($excludeQuestionIds), fn ($query) => $query->whereNotIn('tq.id', array_values(array_map('intval', $excludeQuestionIds))))
             ->where('tq.is_active', true)
-            ->selectRaw('tq.id, tq.taxonomy_category_topic_id, COALESCE(seen.seen_count, 0) + COALESCE(practice_seen.practice_seen_count, 0) as seen_count')
+            ->selectRaw("tq.id, tq.taxonomy_category_topic_id, COALESCE(seen.seen_count, 0) + COALESCE(practice_seen.practice_seen_count, 0) as seen_count, CASE
+                WHEN seen.last_seen_at IS NULL AND practice_seen.last_seen_at IS NULL THEN NULL
+                WHEN COALESCE(seen.last_seen_at, '1970-01-01 00:00:00') >= COALESCE(practice_seen.last_seen_at, '1970-01-01 00:00:00')
+                    THEN seen.last_seen_at
+                ELSE practice_seen.last_seen_at
+            END as last_seen_at")
+            ->orderByRaw("CASE WHEN seen.last_seen_at IS NULL AND practice_seen.last_seen_at IS NULL THEN 0 ELSE 1 END")
             ->orderByRaw('COALESCE(seen.seen_count, 0) + COALESCE(practice_seen.practice_seen_count, 0)')
+            ->orderBy('last_seen_at')
             ->orderBy('tq.id')
             ->get()
             ->values();
+    }
+
+    protected function recentCompletedPracticeQuestionIds(
+        User $user,
+        array $masterTopicIds = [],
+        array $categoryTopicIds = [],
+        ?int $subjectId = null
+    ): array {
+        $masterTopicIds = array_values(array_unique(array_map('intval', array_filter($masterTopicIds))));
+        $categoryTopicIds = array_values(array_unique(array_map('intval', array_filter($categoryTopicIds))));
+        $cacheKey = implode('|', [
+            $user->id,
+            $subjectId ?: 'all',
+            empty($masterTopicIds) ? 'masters:none' : 'masters:'.implode(',', $masterTopicIds),
+            empty($categoryTopicIds) ? 'categories:none' : 'categories:'.implode(',', $categoryTopicIds),
+        ]);
+
+        if (array_key_exists($cacheKey, $this->recentCompletedPracticeQuestionIdsCache)) {
+            return $this->recentCompletedPracticeQuestionIdsCache[$cacheKey];
+        }
+
+        $cutoff = now()->subDays(self::RECENT_REPEAT_COOLDOWN_DAYS);
+
+        return $this->recentCompletedPracticeQuestionIdsCache[$cacheKey] = DB::table('taxonomy_practice_session_questions as tpsq')
+            ->join('taxonomy_practice_sessions as tps', 'tps.id', '=', 'tpsq.taxonomy_practice_session_id')
+            ->join('taxonomy_questions as tq', 'tq.id', '=', 'tpsq.taxonomy_question_id')
+            ->join('taxonomy_category_topics as tct', 'tct.id', '=', 'tq.taxonomy_category_topic_id')
+            ->join('taxonomy_master_topics as tmt', 'tmt.id', '=', 'tct.taxonomy_master_topic_id')
+            ->where('tps.user_id', $user->id)
+            ->where('tps.status', 'completed')
+            ->whereNotNull('tps.completed_at')
+            ->where('tps.completed_at', '>=', $cutoff)
+            ->when($subjectId, fn ($query) => $query->where('tmt.taxonomy_subject_id', $subjectId))
+            ->when(! empty($masterTopicIds), fn ($query) => $query->whereIn('tct.taxonomy_master_topic_id', $masterTopicIds))
+            ->when(! empty($categoryTopicIds), fn ($query) => $query->whereIn('tq.taxonomy_category_topic_id', $categoryTopicIds))
+            ->distinct()
+            ->pluck('tpsq.taxonomy_question_id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+    }
+
+    protected function mergeWeightedPlans(array $primary, array $fallback, int $limit): array
+    {
+        $questionIds = $this->mergeOrderedQuestionIds(
+            $primary['question_ids'] ?? [],
+            $fallback['question_ids'] ?? [],
+            $limit
+        );
+
+        if (empty($questionIds)) {
+            return [
+                'question_ids' => [],
+                'allocations' => [],
+            ];
+        }
+
+        $metadata = collect(array_merge($primary['allocations'] ?? [], $fallback['allocations'] ?? []))
+            ->filter(fn (array $allocation) => (int) ($allocation['category_topic_id'] ?? 0) > 0)
+            ->keyBy(fn (array $allocation) => (int) $allocation['category_topic_id']);
+        $questionCategoryIds = TaxonomyQuestion::query()
+            ->whereIn('id', $questionIds)
+            ->pluck('taxonomy_category_topic_id', 'id')
+            ->mapWithKeys(fn ($categoryId, $questionId) => [(int) $questionId => (int) $categoryId])
+            ->all();
+
+        $allocations = [];
+        foreach ($questionIds as $questionId) {
+            $categoryId = (int) ($questionCategoryIds[$questionId] ?? 0);
+            if ($categoryId <= 0) {
+                continue;
+            }
+
+            if (! isset($allocations[$categoryId])) {
+                $seed = (array) ($metadata->get($categoryId) ?? []);
+                $allocations[$categoryId] = [
+                    'category_topic_id' => $categoryId,
+                    'category_name' => $seed['category_name'] ?? 'Category',
+                    'planned_questions' => 0,
+                    'final_rank' => round((float) ($seed['final_rank'] ?? 0), 2),
+                    'global_weakness' => round((float) ($seed['global_weakness'] ?? 0), 2),
+                ];
+            }
+
+            $allocations[$categoryId]['planned_questions']++;
+        }
+
+        return [
+            'question_ids' => $questionIds,
+            'allocations' => array_values($allocations),
+        ];
+    }
+
+    protected function mergeWeakLaneResults(User $user, array $primary, array $fallback, int $targetQuestions): array
+    {
+        $questionIds = $this->mergeOrderedQuestionIds($primary['question_ids'] ?? [], $fallback['question_ids'] ?? [], $targetQuestions);
+
+        return $this->rebuildWeakLaneResult($user, $questionIds, $primary, $fallback, $targetQuestions);
+    }
+
+    protected function rebuildWeakLaneResult(User $user, array $questionIds, array $primary, array $fallback, int $targetQuestions): array
+    {
+        if (empty($questionIds)) {
+            return [
+                'topics' => [],
+                'question_ids' => [],
+                'category_ids' => [],
+                'master_ids' => [],
+                'question_count' => 0,
+                'distinct_topic_count' => 0,
+            ];
+        }
+
+        $questions = TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject')
+            ->whereIn('id', $questionIds)
+            ->get()
+            ->keyBy('id');
+        $topicSeeds = collect(array_merge($primary['topics'] ?? [], $fallback['topics'] ?? []))
+            ->filter(fn (array $topic) => (int) ($topic['master_topic_id'] ?? 0) > 0)
+            ->keyBy(fn (array $topic) => (int) $topic['master_topic_id']);
+        $topics = [];
+        $categoryIds = [];
+        $masterIds = [];
+
+        foreach ($questionIds as $questionId) {
+            /** @var TaxonomyQuestion|null $question */
+            $question = $questions->get($questionId);
+            if (! $question) {
+                continue;
+            }
+
+            $categoryId = (int) $question->taxonomy_category_topic_id;
+            $masterId = (int) ($question->categoryTopic?->taxonomy_master_topic_id ?? 0);
+            if ($categoryId > 0) {
+                $categoryIds[] = $categoryId;
+            }
+            if ($masterId > 0) {
+                $masterIds[] = $masterId;
+            }
+
+            if ($masterId <= 0) {
+                continue;
+            }
+
+            if (! isset($topics[$masterId])) {
+                $seed = (array) ($topicSeeds->get($masterId) ?? []);
+                $topics[$masterId] = [
+                    'master_topic_id' => $masterId,
+                    'master_topic_name' => $seed['master_topic_name'] ?? $question->categoryTopic?->masterTopic?->name,
+                    'subject_name' => $seed['subject_name'] ?? $question->categoryTopic?->masterTopic?->subject?->name,
+                    'final_score' => round((float) ($seed['final_score'] ?? 0), 2),
+                    'question_count' => 0,
+                ];
+            }
+
+            $topics[$masterId]['question_count']++;
+        }
+
+        return [
+            'topics' => array_values($topics),
+            'question_ids' => array_values(array_slice($questionIds, 0, $targetQuestions)),
+            'category_ids' => array_values(array_unique($categoryIds)),
+            'master_ids' => array_values(array_unique($masterIds)),
+            'question_count' => min($targetQuestions, count($questionIds)),
+            'distinct_topic_count' => count($topics),
+        ];
+    }
+
+    protected function mergeCategoryLaneResults(User $user, array $primary, array $fallback, int $targetQuestions): array
+    {
+        $questionIds = $this->mergeOrderedQuestionIds($primary['question_ids'] ?? [], $fallback['question_ids'] ?? [], $targetQuestions);
+
+        if (empty($questionIds)) {
+            return [
+                'topics' => [],
+                'question_ids' => [],
+                'category_ids' => [],
+                'master_ids' => [],
+                'question_count' => 0,
+                'distinct_topic_count' => 0,
+            ];
+        }
+
+        $questions = TaxonomyQuestion::query()
+            ->with('categoryTopic.masterTopic.subject')
+            ->whereIn('id', $questionIds)
+            ->get()
+            ->keyBy('id');
+        $topicSeeds = collect(array_merge($primary['topics'] ?? [], $fallback['topics'] ?? []))
+            ->filter(fn (array $topic) => (int) ($topic['category_id'] ?? 0) > 0)
+            ->keyBy(fn (array $topic) => (int) $topic['category_id']);
+        $topics = [];
+        $categoryIds = [];
+        $masterIds = [];
+
+        foreach ($questionIds as $questionId) {
+            /** @var TaxonomyQuestion|null $question */
+            $question = $questions->get($questionId);
+            if (! $question) {
+                continue;
+            }
+
+            $categoryId = (int) $question->taxonomy_category_topic_id;
+            $masterId = (int) ($question->categoryTopic?->taxonomy_master_topic_id ?? 0);
+            if ($categoryId > 0) {
+                $categoryIds[] = $categoryId;
+            }
+            if ($masterId > 0) {
+                $masterIds[] = $masterId;
+            }
+
+            if ($categoryId <= 0) {
+                continue;
+            }
+
+            if (! isset($topics[$categoryId])) {
+                $seed = (array) ($topicSeeds->get($categoryId) ?? []);
+                $topics[$categoryId] = [
+                    'category_id' => $categoryId,
+                    'category_name' => $seed['category_name'] ?? $question->categoryTopic?->name ?? 'Category',
+                    'master_topic_id' => $seed['master_topic_id'] ?? $masterId,
+                    'master_topic_name' => $seed['master_topic_name'] ?? $question->categoryTopic?->masterTopic?->name,
+                    'subject_name' => $seed['subject_name'] ?? $question->categoryTopic?->masterTopic?->subject?->name,
+                    'final_score' => round((float) ($seed['final_score'] ?? 0), 4),
+                    'question_count' => 0,
+                ];
+            }
+
+            $topics[$categoryId]['question_count']++;
+        }
+
+        return [
+            'topics' => array_values($topics),
+            'question_ids' => array_values(array_slice($questionIds, 0, $targetQuestions)),
+            'category_ids' => array_values(array_unique($categoryIds)),
+            'master_ids' => array_values(array_unique(array_filter($masterIds))),
+            'question_count' => min($targetQuestions, count($questionIds)),
+            'distinct_topic_count' => count($topics),
+        ];
+    }
+
+    protected function mergeOrderedQuestionIds(array $primaryIds, array $fallbackIds, int $limit): array
+    {
+        return collect(array_merge($primaryIds, $fallbackIds))
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->take(max(0, $limit))
+            ->values()
+            ->all();
     }
 
     protected function allocateQuestionSlots(Collection $categories, int $target): array
