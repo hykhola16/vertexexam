@@ -200,6 +200,155 @@ class AiMockGenerationTest extends TestCase
         )));
     }
 
+    public function test_premium_user_can_generate_subject_ai_mock_with_same_subject_cooldown(): void
+    {
+        [$exam] = $this->createHsscGroupDExamFixture([
+            'mathematics' => ['Mathematics', ['easy' => 12, 'medium' => 30, 'hard' => 18]],
+        ]);
+
+        $subject = TaxonomySubject::query()
+            ->where('taxonomy_exam_id', $exam->id)
+            ->where('slug', 'mathematics')
+            ->firstOrFail();
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $exam->id,
+            'premium_ends_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'subject',
+                'subject_id' => $subject->id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('status', 'created');
+
+        $firstMock = TaxonomyMock::query()->where('mock_type', 'subject')->latest('id')->firstOrFail();
+        $this->assertSame(30, $firstMock->total_questions);
+        $this->assertSame(30, $firstMock->duration_minutes);
+        $this->assertSame('subject', data_get($firstMock->builder_payload, 'ai_generation_mode'));
+        $this->assertSame($subject->id, (int) data_get($firstMock->builder_payload, 'ai_subject_id'));
+
+        $rows = DB::table('taxonomy_mock_questions')
+            ->join('taxonomy_questions', 'taxonomy_questions.id', '=', 'taxonomy_mock_questions.taxonomy_question_id')
+            ->where('taxonomy_mock_questions.taxonomy_mock_id', $firstMock->id)
+            ->select(['taxonomy_questions.difficulty'])
+            ->get();
+
+        $this->assertCount(30, $rows);
+        $this->assertSame(6, $rows->where('difficulty', 'easy')->count());
+        $this->assertSame(15, $rows->where('difficulty', 'medium')->count());
+        $this->assertSame(9, $rows->where('difficulty', 'hard')->count());
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $firstMock->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 18,
+            'accuracy' => 60,
+            'correct_count' => 18,
+            'wrong_count' => 6,
+            'skipped_count' => 6,
+            'time_spent_seconds' => 1700,
+            'started_at' => now()->subDays(4)->subMinutes(30),
+            'submitted_at' => now()->subDays(4),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'subject',
+                'subject_id' => $subject->id,
+            ])
+            ->assertCreated();
+
+        $secondMock = TaxonomyMock::query()->where('mock_type', 'subject')->latest('id')->firstOrFail();
+        $this->assertSame([], array_values(array_intersect(
+            $this->mockQuestionIds($firstMock),
+            $this->mockQuestionIds($secondMock)
+        )));
+    }
+
+    public function test_premium_user_can_generate_topic_ai_mock_with_same_topic_cooldown(): void
+    {
+        [$exam] = $this->createHsscGroupDExamFixture([
+            'english' => ['English', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+        ]);
+
+        $subject = TaxonomySubject::query()
+            ->where('taxonomy_exam_id', $exam->id)
+            ->where('slug', 'english')
+            ->firstOrFail();
+        $masterTopic = TaxonomyMasterTopic::query()
+            ->where('taxonomy_subject_id', $subject->id)
+            ->firstOrFail();
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $exam->id,
+            'premium_ends_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'topic',
+                'subject_id' => $subject->id,
+                'master_topic_id' => $masterTopic->id,
+            ])
+            ->assertCreated();
+
+        $firstMock = TaxonomyMock::query()->where('mock_type', 'topic')->latest('id')->firstOrFail();
+        $this->assertSame(10, $firstMock->total_questions);
+        $this->assertSame(10, $firstMock->duration_minutes);
+        $this->assertSame('topic', data_get($firstMock->builder_payload, 'ai_generation_mode'));
+        $this->assertSame($subject->id, (int) data_get($firstMock->builder_payload, 'ai_subject_id'));
+        $this->assertSame($masterTopic->id, (int) data_get($firstMock->builder_payload, 'ai_master_topic_id'));
+
+        $rows = DB::table('taxonomy_mock_questions')
+            ->join('taxonomy_questions', 'taxonomy_questions.id', '=', 'taxonomy_mock_questions.taxonomy_question_id')
+            ->where('taxonomy_mock_questions.taxonomy_mock_id', $firstMock->id)
+            ->select(['taxonomy_questions.difficulty'])
+            ->get();
+
+        $this->assertCount(10, $rows);
+        $this->assertSame(2, $rows->where('difficulty', 'easy')->count());
+        $this->assertSame(5, $rows->where('difficulty', 'medium')->count());
+        $this->assertSame(3, $rows->where('difficulty', 'hard')->count());
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $firstMock->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 7,
+            'accuracy' => 70,
+            'correct_count' => 7,
+            'wrong_count' => 2,
+            'skipped_count' => 1,
+            'time_spent_seconds' => 620,
+            'started_at' => now()->subDays(3)->subMinutes(12),
+            'submitted_at' => now()->subDays(3),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'topic',
+                'subject_id' => $subject->id,
+                'master_topic_id' => $masterTopic->id,
+            ])
+            ->assertCreated();
+
+        $secondMock = TaxonomyMock::query()->where('mock_type', 'topic')->latest('id')->firstOrFail();
+        $this->assertSame([], array_values(array_intersect(
+            $this->mockQuestionIds($firstMock),
+            $this->mockQuestionIds($secondMock)
+        )));
+    }
+
     public function test_free_user_sees_locked_ai_mock_upgrade_card_for_supported_exam(): void
     {
         [$exam] = $this->createHsscGroupDExamFixture();

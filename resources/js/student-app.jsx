@@ -2106,8 +2106,8 @@ function AppScaffold(props) {
                                     action_type: 'mock',
                                 });
                             }}
-                            onGenerateAiMock={() => onAction(async () => {
-                                const response = await generateAiMock();
+                            onGenerateAiMock={(payload = {}) => onAction(async () => {
+                                const response = await generateAiMock(payload);
                                 await refreshBootstrap(true);
                                 setNotice(response?.message || 'AI mock generated successfully.');
                             })}
@@ -5240,9 +5240,12 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
     const freeMockExperience = freeModeExperience?.mock || {};
     const fullMocks = useMemo(() => sortMocksByDisplaySequence(mockUi.full_mocks || []), [mockUi.full_mocks]);
     const aiMockCard = mockUi.ai_mock || null;
+    const aiSubjectCard = mockUi.ai_subject_mock || null;
+    const aiTopicCard = mockUi.ai_topic_mock || null;
     const previousAttempts = mockUi.previous_attempts || [];
     const subjectGroups = mockUi.subject_groups || {};
     const topicGroups = mockUi.topic_groups || {};
+    const catalogSubjects = mockUi.catalog_subjects || bootstrap.catalog?.subjects || [];
     const pyqMocks = useMemo(() => sortMocksByDisplaySequence(mockUi.pyq_mocks || []), [mockUi.pyq_mocks]);
     const branding = bootstrap.platform?.branding || null;
     const logoUrl = branding?.app_logo_url || branding?.website_logo_url || null;
@@ -5747,6 +5750,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                     ) : (
                         <MockPageContent
                             mockView={mockView}
+                            busy={busy}
                             searchTerm={searchTerm}
                             subjectFilter={subjectFilter}
                             setSubjectFilter={setSubjectFilter}
@@ -5755,8 +5759,13 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                             fullMocks={fullMocks}
                             subjectGroups={subjectGroups}
                             topicGroups={topicGroups}
+                            catalogSubjects={catalogSubjects}
                             pyqMocks={pyqMocks}
+                            aiSubjectCard={aiSubjectCard}
+                            aiTopicCard={aiTopicCard}
                             onStart={handleMockItemAction}
+                            onGenerateAiMock={onGenerateAiMock}
+                            onOpenUpgrade={onOpenUpgrade}
                         />
                     )
                 )}
@@ -6210,11 +6219,83 @@ function FullMockAttemptCard({ attempt, onOpenItem }) {
     );
 }
 
-function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter, topicFilter, setTopicFilter, fullMocks, subjectGroups, topicGroups, pyqMocks, onStart }) {
+function MockPageContent({
+    mockView,
+    busy,
+    searchTerm,
+    subjectFilter,
+    setSubjectFilter,
+    topicFilter,
+    setTopicFilter,
+    fullMocks,
+    subjectGroups,
+    topicGroups,
+    catalogSubjects,
+    pyqMocks,
+    aiSubjectCard,
+    aiTopicCard,
+    onStart,
+    onGenerateAiMock,
+    onOpenUpgrade,
+}) {
     const query = searchTerm.trim().toLowerCase();
     const filterItems = (items) => items.filter((item) => !query || item.title.toLowerCase().includes(query));
     const subjectTabs = ['All', ...Object.keys(subjectGroups)];
     const topicTabs = ['All', ...Object.keys(topicGroups)];
+    const availableSubjects = Array.isArray(catalogSubjects) ? catalogSubjects.filter((item) => Number(item?.id) > 0) : [];
+    const subjectOptions = availableSubjects.map((subject) => ({
+        id: Number(subject.id),
+        name: String(subject.name || 'Subject'),
+    }));
+    const topicSubjectOptions = availableSubjects
+        .map((subject) => ({
+            id: Number(subject.id),
+            name: String(subject.name || 'Subject'),
+            topics: Array.isArray(subject.topics) ? subject.topics.filter((topic) => Number(topic?.id) > 0) : [],
+        }))
+        .filter((subject) => subject.topics.length > 0);
+    const [selectedAiSubjectId, setSelectedAiSubjectId] = useState(() => subjectOptions[0]?.id ? String(subjectOptions[0].id) : '');
+    const [selectedAiTopicSubjectId, setSelectedAiTopicSubjectId] = useState(() => topicSubjectOptions[0]?.id ? String(topicSubjectOptions[0].id) : '');
+
+    useEffect(() => {
+        if (!subjectOptions.length) {
+            setSelectedAiSubjectId('');
+            return;
+        }
+
+        const exists = subjectOptions.some((subject) => String(subject.id) === String(selectedAiSubjectId));
+        if (!exists) {
+            setSelectedAiSubjectId(String(subjectOptions[0].id));
+        }
+    }, [subjectOptions, selectedAiSubjectId]);
+
+    useEffect(() => {
+        if (!topicSubjectOptions.length) {
+            setSelectedAiTopicSubjectId('');
+            return;
+        }
+
+        const exists = topicSubjectOptions.some((subject) => String(subject.id) === String(selectedAiTopicSubjectId));
+        if (!exists) {
+            setSelectedAiTopicSubjectId(String(topicSubjectOptions[0].id));
+        }
+    }, [topicSubjectOptions, selectedAiTopicSubjectId]);
+
+    const selectedTopicSubject = topicSubjectOptions.find((subject) => String(subject.id) === String(selectedAiTopicSubjectId)) || null;
+    const topicOptions = selectedTopicSubject?.topics || [];
+    const [selectedAiTopicId, setSelectedAiTopicId] = useState(() => topicOptions[0]?.id ? String(topicOptions[0].id) : '');
+
+    useEffect(() => {
+        if (!topicOptions.length) {
+            setSelectedAiTopicId('');
+            return;
+        }
+
+        const exists = topicOptions.some((topic) => String(topic.id) === String(selectedAiTopicId));
+        if (!exists) {
+            setSelectedAiTopicId(String(topicOptions[0].id));
+        }
+    }, [topicOptions, selectedAiTopicId]);
 
     if (mockView === 'full') {
         return (
@@ -6230,27 +6311,82 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
 
     if (mockView === 'subject') {
         return (
-            <MockGroupedContent
-                tabs={subjectTabs}
-                groups={subjectGroups}
-                selected={subjectFilter}
-                onSelect={setSubjectFilter}
-                query={query}
-                onStart={onStart}
-            />
+            <div className="space-y-4 px-4">
+                <ScopedAiGeneratorPanel
+                    card={aiSubjectCard}
+                    busy={busy}
+                    titleFallback="Generate Subject AI Mock"
+                    descriptionFallback="Choose one subject and generate a fresh 30-question AI subject mock."
+                    iconLabel="AI Subject"
+                    selectionLabel="Choose Subject"
+                    selections={[{
+                        value: selectedAiSubjectId,
+                        onChange: setSelectedAiSubjectId,
+                        options: subjectOptions.map((subject) => ({ value: String(subject.id), label: subject.name })),
+                        placeholder: 'Select Subject',
+                    }]}
+                    metaLine="30 Questions | 30 Minutes | 15-day cooldown"
+                    disabled={!aiSubjectCard?.locked && (!aiSubjectCard?.can_generate || !selectedAiSubjectId)}
+                    onGenerate={() => onGenerateAiMock?.({
+                        mode: 'subject',
+                        subject_id: Number(selectedAiSubjectId),
+                    })}
+                    onOpenUpgrade={onOpenUpgrade}
+                />
+                <MockGroupedContent
+                    tabs={subjectTabs}
+                    groups={subjectGroups}
+                    selected={subjectFilter}
+                    onSelect={setSubjectFilter}
+                    query={query}
+                    onStart={onStart}
+                />
+            </div>
         );
     }
 
     if (mockView === 'topic') {
         return (
-            <MockGroupedContent
-                tabs={topicTabs}
-                groups={topicGroups}
-                selected={topicFilter}
-                onSelect={setTopicFilter}
-                query={query}
-                onStart={onStart}
-            />
+            <div className="space-y-4 px-4">
+                <ScopedAiGeneratorPanel
+                    card={aiTopicCard}
+                    busy={busy}
+                    titleFallback="Generate Topic AI Mock"
+                    descriptionFallback="Choose one subject and one topic to generate a focused 10-question AI topic mock."
+                    iconLabel="AI Topic"
+                    selectionLabel="Choose Topic"
+                    selections={[
+                        {
+                            value: selectedAiTopicSubjectId,
+                            onChange: setSelectedAiTopicSubjectId,
+                            options: topicSubjectOptions.map((subject) => ({ value: String(subject.id), label: subject.name })),
+                            placeholder: 'Select Subject',
+                        },
+                        {
+                            value: selectedAiTopicId,
+                            onChange: setSelectedAiTopicId,
+                            options: topicOptions.map((topic) => ({ value: String(topic.id), label: String(topic.name || 'Topic') })),
+                            placeholder: 'Select Topic',
+                        },
+                    ]}
+                    metaLine="10 Questions | 10 Minutes | 15-day cooldown"
+                    disabled={!aiTopicCard?.locked && (!aiTopicCard?.can_generate || !selectedAiTopicSubjectId || !selectedAiTopicId)}
+                    onGenerate={() => onGenerateAiMock?.({
+                        mode: 'topic',
+                        subject_id: Number(selectedAiTopicSubjectId),
+                        master_topic_id: Number(selectedAiTopicId),
+                    })}
+                    onOpenUpgrade={onOpenUpgrade}
+                />
+                <MockGroupedContent
+                    tabs={topicTabs}
+                    groups={topicGroups}
+                    selected={topicFilter}
+                    onSelect={setTopicFilter}
+                    query={query}
+                    onStart={onStart}
+                />
+            </div>
         );
     }
 
@@ -6260,6 +6396,96 @@ function MockPageContent({ mockView, searchTerm, subjectFilter, setSubjectFilter
                 {filterItems(pyqMocks).map((item) => (
                     <MockActionCard key={item.title} item={item} onStart={onStart} />
                 ))}
+            </div>
+        </div>
+    );
+}
+
+function ScopedAiGeneratorPanel({
+    card,
+    busy,
+    titleFallback,
+    descriptionFallback,
+    iconLabel,
+    selections,
+    metaLine,
+    disabled,
+    onGenerate,
+    onOpenUpgrade,
+}) {
+    if (!card?.visible) {
+        return null;
+    }
+
+    return (
+        <div
+            className="rounded-[24px] border p-5"
+            style={{ borderColor: 'var(--border-strong)', background: 'var(--panel-strong)', boxShadow: 'var(--shadow)' }}
+        >
+            <div className="flex flex-col gap-4">
+                <div className="min-w-0">
+                    <div
+                        className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em]"
+                        style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {iconLabel}
+                    </div>
+                    <h4 className="mt-3 text-[20px] font-black" style={{ color: 'var(--text-strong)' }}>{card.title || titleFallback}</h4>
+                    <p className="mt-2 text-[14px] leading-6" style={{ color: 'var(--text-soft)' }}>
+                        {card.description || descriptionFallback}
+                    </p>
+                    <p className="mt-2 text-[13px] font-semibold" style={{ color: 'var(--text-soft)' }}>{metaLine}</p>
+                    {card.disabled_reason ? (
+                        <p className="mt-2 text-[13px] font-semibold" style={{ color: 'var(--info)' }}>{card.disabled_reason}</p>
+                    ) : null}
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                    {selections.map((selection, index) => (
+                        <label key={`selection-${index}`} className="flex flex-col gap-2">
+                            <span className="text-[12px] font-bold uppercase tracking-[0.16em]" style={{ color: 'var(--text-soft)' }}>
+                                {selection.placeholder}
+                            </span>
+                            <select
+                                value={selection.value}
+                                onChange={(event) => selection.onChange(event.target.value)}
+                                className="rounded-2xl border px-4 py-3 text-[14px] font-semibold outline-none"
+                                style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
+                            >
+                                {!selection.options.length ? <option value="">{selection.placeholder}</option> : null}
+                                {selection.options.map((option) => (
+                                    <option key={option.value} value={option.value}>{option.label}</option>
+                                ))}
+                            </select>
+                        </label>
+                    ))}
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                    <button
+                        type="button"
+                        disabled={busy || (!card.locked && disabled)}
+                        onClick={() => {
+                            if (card.locked) {
+                                onOpenUpgrade?.(card.upgrade_notice);
+                                return;
+                            }
+
+                            onGenerate?.();
+                        }}
+                        className={clsx(
+                            'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black transition duration-150 active:scale-[0.98]',
+                            !card.locked && disabled && 'cursor-not-allowed'
+                        )}
+                        style={{
+                            background: card.locked || !disabled ? 'var(--info)' : 'var(--border-strong)',
+                            color: card.locked || !disabled ? '#ffffff' : 'var(--text-soft)',
+                        }}
+                    >
+                        {card.cta_label || 'Generate with AI'}
+                    </button>
+                </div>
             </div>
         </div>
     );

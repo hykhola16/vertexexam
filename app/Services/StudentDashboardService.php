@@ -283,7 +283,7 @@ class StudentDashboardService
                     ),
                 ],
                 'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $user, $diagnosticState),
-                'mock_center' => $this->buildMockCenterUi($user, $selectedExam, $mockLibrary, $mockCenterAttemptHistory),
+                'mock_center' => $this->buildMockCenterUi($user, $selectedExam, $catalogSubjects, $mockLibrary, $mockCenterAttemptHistory),
                 'trial_experience' => $this->buildTrialExperienceUi($user, $diagnosticState),
                 'free_mode_experience' => $freeModeExperience,
             ],
@@ -1362,54 +1362,120 @@ class StudentDashboardService
     protected function buildExamCategories(User $user, Collection $categories): array
     {
         $currentExamId = $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id);
-
-        return $categories
+        $cards = $categories
             ->values()
-            ->map(function (HomeExamCategory $category) use ($currentExamId) {
+            ->map(function (HomeExamCategory $category, int $index) {
                 $linkedExam = $category->exam;
                 $linkedExamId = $linkedExam?->id ? (int) $linkedExam->id : null;
                 $hasLinkedExam = $linkedExamId !== null;
                 $state = (string) ($category->state ?: 'coming');
-                $isCurrent = $state === 'current';
-                $isActive = in_array($state, ['current', 'active'], true);
-                $tone = $state;
-                $status = $state === 'current'
-                    ? 'Current Exam'
-                    : ($state === 'active' ? 'Active Exam' : 'Coming Soon');
-                $subtitleFallback = $state === 'current'
-                    ? 'Your current preparation track'
-                    : ($state === 'active'
-                        ? 'Available exam category'
-                        : 'Category coming soon');
                 $title = trim((string) $category->name);
                 $subtitle = trim((string) ($category->subtitle ?: ''));
 
                 return [
+                    '_index' => $index,
+                    '_state' => $state,
                     'id' => $category->id,
                     'title' => $title !== '' ? $title : 'Exam Category',
-                    'subtitle' => $subtitle !== ''
-                        ? $subtitle
-                        : $subtitleFallback,
+                    'subtitle' => $subtitle,
                     'description' => '',
-                    'status' => $status,
-                    'tone' => $tone,
-                    'active' => $isActive,
-                    'is_current' => $isCurrent,
+                    'status' => 'Coming Soon',
+                    'tone' => 'coming',
+                    'active' => false,
+                    'is_current' => false,
                     'exam_id' => $linkedExamId,
                     'exam_name' => $linkedExam?->name,
                     'exam_slug' => $linkedExam?->slug,
-                    'cta_label' => $hasLinkedExam && $state === 'active' ? 'Change Now' : null,
-                    'action_type' => $hasLinkedExam && $state === 'active' ? 'switch_exam' : 'none',
-                    'payload' => $hasLinkedExam && $state === 'active' ? [
-                        'selected_exam_id' => $linkedExamId,
-                        'selected_exam_name' => $linkedExam?->name,
-                        'selected_exam_slug' => $linkedExam?->slug,
-                    ] : null,
+                    'cta_label' => null,
+                    'action_type' => 'none',
+                    'payload' => null,
                     'subject_count' => 0,
                     'question_count' => 0,
                     'logo_url' => $this->assetUrl($category->logoUrl()),
                     'logo_svg' => $category->logoSvgMarkup(),
                 ];
+            })
+            ->values();
+
+        $hasSelectedLinkedCategory = $currentExamId !== null && $cards->contains(function (array $card) use ($currentExamId) {
+            return (int) ($card['exam_id'] ?? 0) === $currentExamId && ($card['_state'] ?? 'coming') !== 'coming';
+        });
+
+        return $cards
+            ->map(function (array $card) use ($currentExamId, $hasSelectedLinkedCategory) {
+                $state = (string) ($card['_state'] ?? 'coming');
+                $hasLinkedExam = $card['exam_id'] !== null;
+                $isSelectedExamCard = $currentExamId !== null
+                    && $hasLinkedExam
+                    && (int) $card['exam_id'] === $currentExamId
+                    && $state !== 'coming';
+
+                if ($isSelectedExamCard) {
+                    $tone = 'current';
+                    $status = 'Current Exam';
+                    $isCurrent = true;
+                    $isActive = true;
+                } elseif ($state === 'coming') {
+                    $tone = 'coming';
+                    $status = 'Coming Soon';
+                    $isCurrent = false;
+                    $isActive = false;
+                } elseif ($hasSelectedLinkedCategory) {
+                    $tone = 'active';
+                    $status = 'Active Exam';
+                    $isCurrent = false;
+                    $isActive = true;
+                } else {
+                    $tone = $state === 'current' ? 'current' : 'active';
+                    $status = $tone === 'current' ? 'Current Exam' : 'Active Exam';
+                    $isCurrent = $tone === 'current';
+                    $isActive = true;
+                }
+
+                $subtitleFallback = $tone === 'current'
+                    ? 'Your current preparation track'
+                    : ($tone === 'active'
+                        ? 'Available exam category'
+                        : 'Category coming soon');
+
+                $card['subtitle'] = trim((string) ($card['subtitle'] ?? '')) !== ''
+                    ? $card['subtitle']
+                    : $subtitleFallback;
+                $card['status'] = $status;
+                $card['tone'] = $tone;
+                $card['active'] = $isActive;
+                $card['is_current'] = $isCurrent;
+                $card['cta_label'] = $hasLinkedExam && $tone === 'active' ? 'Change Now' : null;
+                $card['action_type'] = $hasLinkedExam && $tone === 'active' ? 'switch_exam' : 'none';
+                $card['payload'] = $hasLinkedExam && $tone === 'active' ? [
+                    'selected_exam_id' => $card['exam_id'],
+                    'selected_exam_name' => $card['exam_name'],
+                    'selected_exam_slug' => $card['exam_slug'],
+                ] : null;
+                $card['_sort_priority'] = $isSelectedExamCard
+                    ? 0
+                    : ($tone === 'current' ? 1 : ($tone === 'active' ? 2 : 3));
+
+                return $card;
+            })
+            ->sort(function (array $left, array $right) {
+                $leftTuple = [
+                    (int) ($left['_sort_priority'] ?? 9),
+                    (int) ($left['_index'] ?? 0),
+                    (int) ($left['id'] ?? 0),
+                ];
+                $rightTuple = [
+                    (int) ($right['_sort_priority'] ?? 9),
+                    (int) ($right['_index'] ?? 0),
+                    (int) ($right['id'] ?? 0),
+                ];
+
+                return $leftTuple <=> $rightTuple;
+            })
+            ->map(function (array $card) {
+                unset($card['_index'], $card['_state'], $card['_sort_priority']);
+
+                return $card;
             })
             ->values()
             ->all();
@@ -1632,7 +1698,7 @@ class StudentDashboardService
         ];
     }
 
-    protected function buildMockCenterUi(User $user, ?TaxonomyExam $selectedExam, Collection $mockLibrary, Collection $mockAttemptHistory): array
+    protected function buildMockCenterUi(User $user, ?TaxonomyExam $selectedExam, Collection $catalogSubjects, Collection $mockLibrary, Collection $mockAttemptHistory): array
     {
         $fullMocks = $this->sortMockCenterFullItems(
             $mockLibrary->where('category', 'full')
@@ -1660,6 +1726,9 @@ class StudentDashboardService
 
         return [
             'ai_mock' => app(AiMockGenerationService::class)->buildGeneratorCard($user, $selectedExam),
+            'ai_subject_mock' => app(AiMockGenerationService::class)->buildSubjectGeneratorCard($user, $selectedExam),
+            'ai_topic_mock' => app(AiMockGenerationService::class)->buildTopicGeneratorCard($user, $selectedExam),
+            'catalog_subjects' => $catalogSubjects->values()->all(),
             'full_mocks' => $fullMocks,
             'subject_groups' => $subjectGroups,
             'topic_groups' => $topicGroups,

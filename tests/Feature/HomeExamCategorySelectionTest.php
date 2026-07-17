@@ -80,7 +80,7 @@ class HomeExamCategorySelectionTest extends TestCase
         $this->assertFalse((bool) data_get($bootstrap, 'ui.home.exam_categories.2.active'));
     }
 
-    public function test_selected_exam_context_stays_separate_from_home_exam_categories(): void
+    public function test_selected_exam_category_is_promoted_to_current_and_first_position(): void
     {
         $legacyAlpha = Exam::query()->create([
             'name' => 'Alpha Context',
@@ -96,7 +96,7 @@ class HomeExamCategorySelectionTest extends TestCase
             'status' => 'active',
         ]);
 
-        TaxonomyExam::query()->create([
+        $alpha = TaxonomyExam::query()->create([
             'name' => 'Alpha Context',
             'slug' => 'alpha-context',
             'is_active' => true,
@@ -112,12 +112,14 @@ class HomeExamCategorySelectionTest extends TestCase
             'name' => 'HSSC CET Group D',
             'subtitle' => 'Haryana Staff Selection Commission',
             'state' => 'current',
+            'taxonomy_exam_id' => $alpha->id,
         ]);
 
         HomeExamCategory::query()->create([
             'name' => 'HSSC Haryana Police',
             'subtitle' => 'Haryana Police',
             'state' => 'active',
+            'taxonomy_exam_id' => $beta->id,
         ]);
 
         $user = User::factory()->create([
@@ -134,8 +136,8 @@ class HomeExamCategorySelectionTest extends TestCase
         $this->assertSame($beta->id, data_get($bootstrap, 'catalog.exam_id'));
         $this->assertSame('Beta Context', data_get($bootstrap, 'user.selected_exam'));
         $this->assertSame([
-            'HSSC CET Group D',
             'HSSC Haryana Police',
+            'HSSC CET Group D',
         ], $categories->pluck('title')->all());
         $this->assertSame([
             'Current Exam',
@@ -143,5 +145,7 @@ class HomeExamCategorySelectionTest extends TestCase
         ], $categories->pluck('status')->all());
         $this->assertSame('none', data_get($bootstrap, 'ui.home.exam_categories.0.action_type'));
         $this->assertNull(data_get($bootstrap, 'ui.home.exam_categories.0.payload'));
+        $this->assertSame('switch_exam', data_get($bootstrap, 'ui.home.exam_categories.1.action_type'));
+        $this->assertSame($alpha->id, data_get($bootstrap, 'ui.home.exam_categories.1.payload.selected_exam_id'));
     }
 }

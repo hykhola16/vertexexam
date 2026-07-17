@@ -5683,10 +5683,13 @@ export default function App() {
     }
   }
 
-  async function generateAiMock() {
+  async function generateAiMock(payload = {}) {
     setBusy(true);
     try {
-      const data = await fetchJson('/api/student/ai-mocks/generate', { method: 'POST' });
+      const data = await fetchJson('/api/student/ai-mocks/generate', {
+        method: 'POST',
+        body: payload,
+      });
       await refreshBootstrap(tokenRef.current || token, { force: true });
       setMessage(data?.message || 'AI mock generated successfully.');
     } catch (error) {
@@ -7334,6 +7337,9 @@ function AppBody({
   const mentorUi = bootstrap?.ui?.mentor || {};
   const mockCenterUi = bootstrap?.ui?.mock_center || {};
   const aiMockCard = mockCenterUi?.ai_mock || null;
+  const aiSubjectMockCard = mockCenterUi?.ai_subject_mock || null;
+  const aiTopicMockCard = mockCenterUi?.ai_topic_mock || null;
+  const mockCatalogSubjects = Array.isArray(mockCenterUi?.catalog_subjects) ? mockCenterUi.catalog_subjects : [];
   const trialExperience = bootstrap?.ui?.trial_experience || {};
   const freeModeExperience = bootstrap?.ui?.free_mode_experience || {};
   const freeModeEnabled = Boolean(freeModeExperience?.enabled);
@@ -10499,6 +10505,9 @@ function AppBody({
                 previousAttempts={resolvedPreviousAttempts}
                 fullMocks={resolvedFullMocks}
                 aiMockCard={aiMockCard}
+                aiSubjectMockCard={aiSubjectMockCard}
+                aiTopicMockCard={aiTopicMockCard}
+                catalogSubjects={mockCatalogSubjects}
                 subjectGroups={resolvedSubjectGroups}
                 topicGroups={resolvedTopicGroups}
                 pyqMocks={resolvedPyqMocks}
@@ -16336,6 +16345,9 @@ function MockCenterContent({
   previousAttempts,
   fullMocks,
   aiMockCard,
+  aiSubjectMockCard,
+  aiTopicMockCard,
+  catalogSubjects,
   subjectGroups,
   topicGroups,
   pyqMocks,
@@ -16384,6 +16396,9 @@ function MockCenterContent({
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
         aiMockCard={aiMockCard}
+        aiSubjectMockCard={aiSubjectMockCard}
+        aiTopicMockCard={aiTopicMockCard}
+        catalogSubjects={catalogSubjects}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
@@ -16402,6 +16417,9 @@ function MockCenterContent({
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
         aiMockCard={aiMockCard}
+        aiSubjectMockCard={aiSubjectMockCard}
+        aiTopicMockCard={aiTopicMockCard}
+        catalogSubjects={catalogSubjects}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
@@ -16420,6 +16438,9 @@ function MockCenterContent({
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
         aiMockCard={aiMockCard}
+        aiSubjectMockCard={aiSubjectMockCard}
+        aiTopicMockCard={aiTopicMockCard}
+        catalogSubjects={catalogSubjects}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
@@ -16438,6 +16459,9 @@ function MockCenterContent({
         mockSearchQuery={mockSearchQuery}
         fullMocks={fullMocks}
         aiMockCard={aiMockCard}
+        aiSubjectMockCard={aiSubjectMockCard}
+        aiTopicMockCard={aiTopicMockCard}
+        catalogSubjects={catalogSubjects}
         subjectGroups={subjectGroups}
         topicGroups={topicGroups}
         pyqMocks={pyqMocks}
@@ -16857,12 +16881,145 @@ function getMockSortableDisplaySequence(item = {}) {
   return getMockDisplaySequenceNumber(item);
 }
 
+function ScopedAiChipSelectorNative({ title, options, value, onChange }) {
+  const { palette } = useThemeMode();
+
+  if (!Array.isArray(options) || options.length === 0) {
+    return null;
+  }
+
+  return (
+    <View style={{ gap: 10 }}>
+      <Text style={{ color: palette.textSoft, fontSize: 12, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 1 }}>{title}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 4 }}>
+        {options.map((option) => {
+          const active = String(value || '') === String(option.value || '');
+
+          return (
+            <Pressable
+              key={`${title}-${option.value}`}
+              style={({ pressed }) => [{
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: active ? '#7C3AED' : palette.borderStrong,
+                backgroundColor: active ? (palette.statusBar === 'dark' ? 'rgba(124,58,237,0.22)' : '#F3E8FF') : palette.panelSoft,
+              }, getButtonPressState(pressed)]}
+              onPress={() => onChange?.(String(option.value))}
+            >
+              <Text style={{ color: active ? (palette.statusBar === 'dark' ? '#E9D5FF' : '#5B21B6') : palette.textStrong, fontSize: 13, fontWeight: '700' }}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+function ScopedAiGeneratorCardNative({
+  card,
+  badgeLabel,
+  titleFallback,
+  descriptionFallback,
+  metaLine,
+  selections = [],
+  disabled = false,
+  onGenerate,
+  onOpenUpgrade,
+}) {
+  const { theme } = useThemeMode();
+
+  if (!card?.visible) {
+    return null;
+  }
+
+  return (
+    <LinearGradient
+      colors={theme === 'dark' ? ['#3B1D77', '#241046'] : ['#FAF5FF', '#F3E8FF']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={[styles.mockListGeneratorCard, styles.mockListGeneratorCardAi, { borderColor: theme === 'dark' ? 'rgba(196, 181, 253, 0.34)' : '#D8B4FE', shadowColor: '#A855F7' }]}
+    >
+      <View style={styles.mockListGeneratorTopRow}>
+        <View style={styles.mockListGeneratorBadge}>
+          <Ionicons name="sparkles-outline" size={12} color="#6D28D9" />
+          <Text style={styles.mockListGeneratorBadgeText}>{badgeLabel}</Text>
+        </View>
+      </View>
+      <Text style={[styles.mockListGeneratorTitle, { color: theme === 'dark' ? '#F5F3FF' : '#4C1D95' }]}>{card?.title || titleFallback}</Text>
+      <Text style={[styles.mockListGeneratorDescription, { color: theme === 'dark' ? '#DDD6FE' : '#6D28D9' }]}>
+        {card?.description || descriptionFallback}
+      </Text>
+      <Text style={[styles.mockListGeneratorHint, { color: theme === 'dark' ? '#C4B5FD' : '#7C3AED' }]}>{metaLine}</Text>
+      {card?.disabled_reason ? (
+        <Text style={[styles.mockListGeneratorHint, { color: theme === 'dark' ? '#C4B5FD' : '#7C3AED' }]}>{card.disabled_reason}</Text>
+      ) : null}
+
+      <View style={{ gap: 12 }}>
+        {selections.map((selection) => (
+          <ScopedAiChipSelectorNative
+            key={selection.key}
+            title={selection.title}
+            options={selection.options}
+            value={selection.value}
+            onChange={selection.onChange}
+          />
+        ))}
+      </View>
+
+      <Pressable
+        disabled={!card?.locked && disabled}
+        style={({ pressed }) => [
+          styles.mockListGeneratorButtonShell,
+          (!card?.locked && disabled) && styles.mockListGeneratorButtonDisabled,
+          getButtonPressState(pressed),
+        ]}
+        onPress={() => {
+          if (card?.locked) {
+            onOpenUpgrade?.(card?.upgrade_notice);
+            return;
+          }
+
+          onGenerate?.();
+        }}
+      >
+        <LinearGradient
+          colors={(!card?.locked && disabled) ? ['#E2E8F0', '#CBD5E1'] : ['#7C3AED', '#A855F7']}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={styles.mockListGeneratorButton}
+        >
+          <Ionicons
+            name={card?.locked ? 'lock-closed-outline' : 'sparkles-outline'}
+            size={15}
+            color={(!card?.locked && disabled) ? '#64748B' : '#FFFFFF'}
+          />
+          <Text
+            style={[
+              styles.mockListGeneratorButtonText,
+              (!card?.locked && disabled) && styles.mockListGeneratorButtonTextDisabled,
+            ]}
+          >
+            {card?.cta_label || 'Generate with AI'}
+          </Text>
+        </LinearGradient>
+      </Pressable>
+    </LinearGradient>
+  );
+}
+
 function MockListSubscreenNative({
   mockView,
   setMockView,
   mockSearchQuery,
   fullMocks,
   aiMockCard,
+  aiSubjectMockCard,
+  aiTopicMockCard,
+  catalogSubjects,
   subjectGroups,
   topicGroups,
   pyqMocks,
@@ -16875,6 +17032,22 @@ function MockListSubscreenNative({
   const [subjectLaneFilter, setSubjectLaneFilter] = useState('All');
   const [topicLaneFilter, setTopicLaneFilter] = useState('All');
   const [expandedItemIds, setExpandedItemIds] = useState([]);
+  const availableSubjects = useMemo(
+    () => (Array.isArray(catalogSubjects) ? catalogSubjects.filter((item) => Number(item?.id) > 0) : []),
+    [catalogSubjects]
+  );
+  const topicScopedSubjects = useMemo(
+    () => availableSubjects
+      .map((subject) => ({
+        id: Number(subject.id),
+        name: `${subject.name || 'Subject'}`.trim() || 'Subject',
+        topics: Array.isArray(subject.topics) ? subject.topics.filter((topic) => Number(topic?.id) > 0) : [],
+      }))
+      .filter((subject) => subject.topics.length > 0),
+    [availableSubjects]
+  );
+  const [selectedAiSubjectId, setSelectedAiSubjectId] = useState(() => (availableSubjects[0]?.id ? String(availableSubjects[0].id) : ''));
+  const [selectedAiTopicSubjectId, setSelectedAiTopicSubjectId] = useState(() => (topicScopedSubjects[0]?.id ? String(topicScopedSubjects[0].id) : ''));
 
   const itemsByType = useMemo(
     () => getMockItemsByType(fullMocks, subjectGroups, topicGroups, pyqMocks),
@@ -16896,6 +17069,49 @@ function MockListSubscreenNative({
       return current.filter((id) => visibleIds.has(id));
     });
   }, [laneItems]);
+
+  useEffect(() => {
+    if (!availableSubjects.length) {
+      setSelectedAiSubjectId('');
+      return;
+    }
+
+    const exists = availableSubjects.some((subject) => String(subject.id) === String(selectedAiSubjectId));
+    if (!exists) {
+      setSelectedAiSubjectId(String(availableSubjects[0].id));
+    }
+  }, [availableSubjects, selectedAiSubjectId]);
+
+  useEffect(() => {
+    if (!topicScopedSubjects.length) {
+      setSelectedAiTopicSubjectId('');
+      return;
+    }
+
+    const exists = topicScopedSubjects.some((subject) => String(subject.id) === String(selectedAiTopicSubjectId));
+    if (!exists) {
+      setSelectedAiTopicSubjectId(String(topicScopedSubjects[0].id));
+    }
+  }, [topicScopedSubjects, selectedAiTopicSubjectId]);
+
+  const selectedTopicSubject = useMemo(
+    () => topicScopedSubjects.find((subject) => String(subject.id) === String(selectedAiTopicSubjectId)) || null,
+    [topicScopedSubjects, selectedAiTopicSubjectId]
+  );
+  const topicOptions = selectedTopicSubject?.topics || [];
+  const [selectedAiTopicId, setSelectedAiTopicId] = useState(() => (topicOptions[0]?.id ? String(topicOptions[0].id) : ''));
+
+  useEffect(() => {
+    if (!topicOptions.length) {
+      setSelectedAiTopicId('');
+      return;
+    }
+
+    const exists = topicOptions.some((topic) => String(topic.id) === String(selectedAiTopicId));
+    if (!exists) {
+      setSelectedAiTopicId(String(topicOptions[0].id));
+    }
+  }, [topicOptions, selectedAiTopicId]);
 
   const currentItems = useMemo(() => {
     const query = `${mockSearchQuery || ''}`.trim().toLowerCase();
@@ -17111,6 +17327,71 @@ function MockListSubscreenNative({
             </LinearGradient>
           </Pressable>
         </LinearGradient>
+      ) : null}
+
+      {mockView === 'subject' ? (
+        <ScopedAiGeneratorCardNative
+          card={aiSubjectMockCard}
+          badgeLabel="AI Subject"
+          titleFallback="Generate Subject AI Mock"
+          descriptionFallback="Choose one subject and generate a fresh 30-question AI subject mock."
+          metaLine="30 Questions | 30 Minutes | 15-day cooldown"
+          selections={[{
+            key: 'subject-picker',
+            title: 'Choose Subject',
+            value: selectedAiSubjectId,
+            onChange: setSelectedAiSubjectId,
+            options: availableSubjects.map((subject) => ({
+              value: String(subject.id),
+              label: `${subject.name || 'Subject'}`.trim() || 'Subject',
+            })),
+          }]}
+          disabled={!selectedAiSubjectId || (!aiSubjectMockCard?.can_generate && !aiSubjectMockCard?.locked)}
+          onGenerate={() => onGenerateAiMock?.({
+            mode: 'subject',
+            subject_id: Number(selectedAiSubjectId),
+          })}
+          onOpenUpgrade={onOpenUpgrade}
+        />
+      ) : null}
+
+      {mockView === 'topic' ? (
+        <ScopedAiGeneratorCardNative
+          card={aiTopicMockCard}
+          badgeLabel="AI Topic"
+          titleFallback="Generate Topic AI Mock"
+          descriptionFallback="Choose one subject and one topic to generate a focused 10-question AI topic mock."
+          metaLine="10 Questions | 10 Minutes | 15-day cooldown"
+          selections={[
+            {
+              key: 'topic-subject-picker',
+              title: 'Choose Subject',
+              value: selectedAiTopicSubjectId,
+              onChange: setSelectedAiTopicSubjectId,
+              options: topicScopedSubjects.map((subject) => ({
+                value: String(subject.id),
+                label: subject.name,
+              })),
+            },
+            {
+              key: 'topic-picker',
+              title: 'Choose Topic',
+              value: selectedAiTopicId,
+              onChange: setSelectedAiTopicId,
+              options: topicOptions.map((topic) => ({
+                value: String(topic.id),
+                label: `${topic.name || 'Topic'}`.trim() || 'Topic',
+              })),
+            },
+          ]}
+          disabled={!selectedAiTopicSubjectId || !selectedAiTopicId || (!aiTopicMockCard?.can_generate && !aiTopicMockCard?.locked)}
+          onGenerate={() => onGenerateAiMock?.({
+            mode: 'topic',
+            subject_id: Number(selectedAiTopicSubjectId),
+            master_topic_id: Number(selectedAiTopicId),
+          })}
+          onOpenUpgrade={onOpenUpgrade}
+        />
       ) : null}
 
       <View style={styles.mockListItemsWrap}>

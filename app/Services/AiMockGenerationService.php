@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomySubject;
@@ -17,6 +18,11 @@ use Illuminate\Validation\ValidationException;
 class AiMockGenerationService
 {
     protected const AI_MOCK_QUESTION_COOLDOWN_WINDOW = 50;
+    protected const SCOPED_AI_COOLDOWN_DAYS = 15;
+    protected const SUBJECT_AI_QUESTION_COUNT = 30;
+    protected const SUBJECT_AI_DURATION_MINUTES = 30;
+    protected const TOPIC_AI_QUESTION_COUNT = 10;
+    protected const TOPIC_AI_DURATION_MINUTES = 10;
 
     protected const SUPPORTED_SUBJECT_BLUEPRINT = [
         'haryana-gk' => 25,
@@ -65,7 +71,85 @@ class AiMockGenerationService
         ];
     }
 
-    public function generate(User $user): TaxonomyMock
+    public function buildSubjectGeneratorCard(User $user, ?TaxonomyExam $selectedExam): ?array
+    {
+        if (! $selectedExam) {
+            return null;
+        }
+
+        $planType = $this->planService->syncUserPlan($user);
+        $premium = $planType === PlanType::PREMIUM;
+        $subjects = $selectedExam->subjects
+            ->where('is_active', true)
+            ->values();
+
+        return [
+            'visible' => true,
+            'supported' => $subjects->isNotEmpty(),
+            'locked' => ! $premium,
+            'can_generate' => $premium && $subjects->isNotEmpty(),
+            'title' => 'Generate Subject AI Mock',
+            'description' => 'Choose one subject and generate a fresh 30-question AI subject mock with 15-day same-subject cooldown.',
+            'cta_label' => ! $premium ? 'Unlock Now' : 'Generate with AI',
+            'action_type' => ! $premium ? 'upgrade' : 'generate_ai_mock',
+            'disabled_reason' => $subjects->isEmpty() ? 'No active subjects are available for this exam yet.' : null,
+            'upgrade_notice' => 'Premium access is required to generate AI mocks.',
+            'upgrade_url' => route('billing.plans'),
+            'exam_name' => $selectedExam->name,
+            'question_count' => self::SUBJECT_AI_QUESTION_COUNT,
+            'duration_minutes' => self::SUBJECT_AI_DURATION_MINUTES,
+            'cooldown_days' => self::SCOPED_AI_COOLDOWN_DAYS,
+        ];
+    }
+
+    public function buildTopicGeneratorCard(User $user, ?TaxonomyExam $selectedExam): ?array
+    {
+        if (! $selectedExam) {
+            return null;
+        }
+
+        $planType = $this->planService->syncUserPlan($user);
+        $premium = $planType === PlanType::PREMIUM;
+        $subjects = $selectedExam->subjects
+            ->where('is_active', true)
+            ->filter(fn (TaxonomySubject $subject) => $subject->masterTopics->where('is_active', true)->isNotEmpty())
+            ->values();
+
+        return [
+            'visible' => true,
+            'supported' => $subjects->isNotEmpty(),
+            'locked' => ! $premium,
+            'can_generate' => $premium && $subjects->isNotEmpty(),
+            'title' => 'Generate Topic AI Mock',
+            'description' => 'Choose one subject and one topic to generate a focused 10-question AI topic mock with 15-day same-topic cooldown.',
+            'cta_label' => ! $premium ? 'Unlock Now' : 'Generate with AI',
+            'action_type' => ! $premium ? 'upgrade' : 'generate_ai_mock',
+            'disabled_reason' => $subjects->isEmpty() ? 'No active topics are available for this exam yet.' : null,
+            'upgrade_notice' => 'Premium access is required to generate AI mocks.',
+            'upgrade_url' => route('billing.plans'),
+            'exam_name' => $selectedExam->name,
+            'question_count' => self::TOPIC_AI_QUESTION_COUNT,
+            'duration_minutes' => self::TOPIC_AI_DURATION_MINUTES,
+            'cooldown_days' => self::SCOPED_AI_COOLDOWN_DAYS,
+        ];
+    }
+
+    public function generate(User $user, array $options = []): TaxonomyMock
+    {
+        $mode = strtolower(trim((string) ($options['mode'] ?? 'full')));
+
+        return match ($mode) {
+            'subject' => $this->generateSubject($user, (int) ($options['subject_id'] ?? 0)),
+            'topic' => $this->generateTopic(
+                $user,
+                (int) ($options['subject_id'] ?? 0),
+                (int) ($options['master_topic_id'] ?? 0)
+            ),
+            default => $this->generateFull($user),
+        };
+    }
+
+    protected function generateFull(User $user): TaxonomyMock
     {
         $planType = $this->planService->syncUserPlan($user);
         if ($planType !== PlanType::PREMIUM) {
@@ -77,7 +161,7 @@ class AiMockGenerationService
         $selectedExam = $this->resolveSelectedExam($user);
         if (! $selectedExam || ! $this->supportsExam($selectedExam)) {
             throw ValidationException::withMessages([
-                'exam' => 'AI mock generation is currently available only for the active HSSC CET Group D exam.',
+            'exam' => 'AI mock generation is currently available only for the active HSSC CET Group D exam.',
             ]);
         }
 
@@ -111,6 +195,94 @@ class AiMockGenerationService
         ]);
 
         return $mock->fresh(['exam', 'creator']);
+    }
+
+    protected function generateSubject(User $user, int $subjectId): TaxonomyMock
+    {
+        $planType = $this->planService->syncUserPlan($user);
+        if ($planType !== PlanType::PREMIUM) {
+            throw ValidationException::withMessages([
+                'plan' => 'Premium access is required to generate AI mocks.',
+            ]);
+        }
+
+        $selectedExam = $this->resolveSelectedExam($user);
+        if (! $selectedExam) {
+            throw ValidationException::withMessages([
+                'exam' => 'Select an active exam before generating an AI mock.',
+            ]);
+        }
+
+        $subject = $this->resolveSubjectForExam($selectedExam, $subjectId);
+
+        if ($blockingMock = $this->findBlockingScopedAiMock($user, $selectedExam->id, 'subject', $subject->id)) {
+            throw ValidationException::withMessages([
+                'mock' => 'Complete your current AI subject mock before generating the next one for this subject.',
+            ]);
+        }
+
+        $sequence = $this->nextScopedAiSequence($user, $selectedExam->id, 'subject', $subject->id);
+        $input = $this->buildSubjectMockInput(
+            $selectedExam,
+            $subject,
+            $sequence,
+            $this->recentScopedCooldownQuestionIds($user, $selectedExam->id, 'subject', $subject->id)
+        );
+        $mock = $this->mockBuilderService->create($input, $user->id);
+
+        return $this->tagScopedAiMock($mock, [
+            'ai_mock_sequence' => $sequence,
+            'ai_mock_key' => sprintf('subject_%d', $subject->id),
+            'ai_generation_mode' => 'subject',
+            'ai_subject_id' => $subject->id,
+            'ai_subject_name' => $subject->name,
+        ]);
+    }
+
+    protected function generateTopic(User $user, int $subjectId, int $masterTopicId): TaxonomyMock
+    {
+        $planType = $this->planService->syncUserPlan($user);
+        if ($planType !== PlanType::PREMIUM) {
+            throw ValidationException::withMessages([
+                'plan' => 'Premium access is required to generate AI mocks.',
+            ]);
+        }
+
+        $selectedExam = $this->resolveSelectedExam($user);
+        if (! $selectedExam) {
+            throw ValidationException::withMessages([
+                'exam' => 'Select an active exam before generating an AI mock.',
+            ]);
+        }
+
+        $subject = $this->resolveSubjectForExam($selectedExam, $subjectId);
+        $masterTopic = $this->resolveMasterTopicForSubject($subject, $masterTopicId);
+
+        if ($blockingMock = $this->findBlockingScopedAiMock($user, $selectedExam->id, 'topic', $subject->id, $masterTopic->id)) {
+            throw ValidationException::withMessages([
+                'mock' => 'Complete your current AI topic mock before generating the next one for this topic.',
+            ]);
+        }
+
+        $sequence = $this->nextScopedAiSequence($user, $selectedExam->id, 'topic', $subject->id, $masterTopic->id);
+        $input = $this->buildTopicMockInput(
+            $selectedExam,
+            $subject,
+            $masterTopic,
+            $sequence,
+            $this->recentScopedCooldownQuestionIds($user, $selectedExam->id, 'topic', $subject->id, $masterTopic->id)
+        );
+        $mock = $this->mockBuilderService->create($input, $user->id);
+
+        return $this->tagScopedAiMock($mock, [
+            'ai_mock_sequence' => $sequence,
+            'ai_mock_key' => sprintf('topic_%d_%d', $subject->id, $masterTopic->id),
+            'ai_generation_mode' => 'topic',
+            'ai_subject_id' => $subject->id,
+            'ai_subject_name' => $subject->name,
+            'ai_master_topic_id' => $masterTopic->id,
+            'ai_master_topic_name' => $masterTopic->name,
+        ]);
     }
 
     public function canUserAccessMock(User $user, TaxonomyMock $mock): bool
@@ -346,6 +518,73 @@ class AiMockGenerationService
         ];
     }
 
+    protected function buildSubjectMockInput(TaxonomyExam $exam, TaxonomySubject $subject, int $sequence, array $excludeQuestionIds = []): array
+    {
+        $baseline = $this->resolveBaselineMockConfig($exam, 'subject');
+        $questionCount = self::SUBJECT_AI_QUESTION_COUNT;
+
+        return [
+            'taxonomy_exam_id' => $exam->id,
+            'name' => sprintf('%s %s AI Subject Mock %02d', $exam->name, $subject->name, $sequence),
+            'mock_type' => 'subject',
+            'total_questions' => $questionCount,
+            'duration_minutes' => self::SUBJECT_AI_DURATION_MINUTES,
+            'order_mode' => 'random',
+            'mark_per_question' => (float) ($baseline['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION),
+            'negative_mark_enabled' => (bool) ($baseline['negative_mark_enabled'] ?? MockExamRules::NEGATIVE_MARK_ENABLED),
+            'negative_mark' => (float) ($baseline['negative_mark'] ?? MockExamRules::NEGATIVE_MARK),
+            'unselected_penalty' => (float) ($baseline['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY),
+            'comment' => 'AI-generated subject mock using random subject-pool selection.',
+            'builder_state' => json_encode([
+                'subjects' => [[
+                    'subject_id' => $subject->id,
+                    'question_count' => $questionCount,
+                    'difficulty' => $this->difficultySplit($questionCount),
+                    'masters' => [],
+                ]],
+                'exclude_question_ids' => array_values(array_unique(array_map('intval', $excludeQuestionIds))),
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ];
+    }
+
+    protected function buildTopicMockInput(
+        TaxonomyExam $exam,
+        TaxonomySubject $subject,
+        TaxonomyMasterTopic $masterTopic,
+        int $sequence,
+        array $excludeQuestionIds = []
+    ): array {
+        $baseline = $this->resolveBaselineMockConfig($exam, 'topic');
+        $questionCount = self::TOPIC_AI_QUESTION_COUNT;
+
+        return [
+            'taxonomy_exam_id' => $exam->id,
+            'name' => sprintf('%s %s %s AI Topic Mock %02d', $exam->name, $subject->name, $masterTopic->name, $sequence),
+            'mock_type' => 'topic',
+            'total_questions' => $questionCount,
+            'duration_minutes' => self::TOPIC_AI_DURATION_MINUTES,
+            'order_mode' => 'random',
+            'mark_per_question' => (float) ($baseline['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION),
+            'negative_mark_enabled' => (bool) ($baseline['negative_mark_enabled'] ?? MockExamRules::NEGATIVE_MARK_ENABLED),
+            'negative_mark' => (float) ($baseline['negative_mark'] ?? MockExamRules::NEGATIVE_MARK),
+            'unselected_penalty' => (float) ($baseline['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY),
+            'comment' => 'AI-generated topic mock using random topic-pool selection.',
+            'builder_state' => json_encode([
+                'subjects' => [[
+                    'subject_id' => $subject->id,
+                    'question_count' => $questionCount,
+                    'difficulty' => $this->difficultySplit($questionCount),
+                    'masters' => [[
+                        'master_topic_id' => $masterTopic->id,
+                        'question_count' => $questionCount,
+                        'categories' => [],
+                    ]],
+                ]],
+                'exclude_question_ids' => array_values(array_unique(array_map('intval', $excludeQuestionIds))),
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ];
+    }
+
     /**
      * @return array<int, int>
      */
@@ -371,11 +610,56 @@ class AiMockGenerationService
             ->all();
     }
 
+    protected function recentScopedCooldownQuestionIds(
+        User $user,
+        int $examId,
+        string $mode,
+        int $subjectId,
+        ?int $masterTopicId = null
+    ): array {
+        $eligibleMocks = $this->userOwnedScopedAiMocks($user, $examId, $mode, $subjectId, $masterTopicId)
+            ->keyBy('id');
+
+        if ($eligibleMocks->isEmpty()) {
+            return [];
+        }
+
+        $recentMockIds = TaxonomyMockAttempt::query()
+            ->where('user_id', $user->id)
+            ->whereIn('taxonomy_mock_id', $eligibleMocks->keys()->all())
+            ->where('status', 'submitted')
+            ->whereNotNull('submitted_at')
+            ->where('submitted_at', '>=', now()->subDays(self::SCOPED_AI_COOLDOWN_DAYS))
+            ->orderByDesc('submitted_at')
+            ->pluck('taxonomy_mock_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($recentMockIds === []) {
+            return [];
+        }
+
+        return \App\Models\TaxonomyMockQuestion::query()
+            ->whereIn('taxonomy_mock_id', $recentMockIds)
+            ->pluck('taxonomy_question_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     protected function resolveBaselineFullMockConfig(TaxonomyExam $exam): array
+    {
+        return $this->resolveBaselineMockConfig($exam, 'full');
+    }
+
+    protected function resolveBaselineMockConfig(TaxonomyExam $exam, string $mockType): array
     {
         $fullMock = TaxonomyMock::query()
             ->where('taxonomy_exam_id', $exam->id)
-            ->where('mock_type', 'full')
+            ->where('mock_type', $mockType)
             ->where('is_active', true)
             ->latest('id')
             ->get()
@@ -413,5 +697,162 @@ class AiMockGenerationService
             'medium' => $medium,
             'hard' => $hard,
         ];
+    }
+
+    protected function resolveSubjectForExam(TaxonomyExam $exam, int $subjectId): TaxonomySubject
+    {
+        if ($subjectId <= 0) {
+            throw ValidationException::withMessages([
+                'subject_id' => 'Select a subject before generating an AI mock.',
+            ]);
+        }
+
+        $exam->loadMissing(['subjects' => fn ($query) => $query
+            ->where('is_active', true)
+            ->with(['masterTopics' => fn ($masterQuery) => $masterQuery
+                ->where('is_active', true)
+                ->with(['categoryTopics' => fn ($categoryQuery) => $categoryQuery
+                    ->where('is_active', true)
+                    ->orderBy('sort_order')
+                    ->orderBy('name')])
+                ->orderBy('sort_order')
+                ->orderBy('name')])
+            ->orderBy('name')]);
+
+        $subject = $exam->subjects->firstWhere('id', $subjectId);
+
+        if (! $subject) {
+            throw ValidationException::withMessages([
+                'subject_id' => 'Selected subject does not belong to your active exam.',
+            ]);
+        }
+
+        return $subject;
+    }
+
+    protected function resolveMasterTopicForSubject(TaxonomySubject $subject, int $masterTopicId): TaxonomyMasterTopic
+    {
+        if ($masterTopicId <= 0) {
+            throw ValidationException::withMessages([
+                'master_topic_id' => 'Select a topic before generating an AI mock.',
+            ]);
+        }
+
+        $subject->loadMissing(['masterTopics' => fn ($query) => $query
+            ->where('is_active', true)
+            ->with(['categoryTopics' => fn ($categoryQuery) => $categoryQuery
+                ->where('is_active', true)
+                ->orderBy('sort_order')
+                ->orderBy('name')])
+            ->orderBy('sort_order')
+            ->orderBy('name')]);
+
+        $masterTopic = $subject->masterTopics->firstWhere('id', $masterTopicId);
+
+        if (! $masterTopic) {
+            throw ValidationException::withMessages([
+                'master_topic_id' => 'Selected topic does not belong to the chosen subject.',
+            ]);
+        }
+
+        return $masterTopic;
+    }
+
+    protected function findBlockingScopedAiMock(
+        User $user,
+        int $examId,
+        string $mode,
+        int $subjectId,
+        ?int $masterTopicId = null
+    ): ?TaxonomyMock {
+        return $this->userOwnedScopedAiMocks($user, $examId, $mode, $subjectId, $masterTopicId)
+            ->first(function (TaxonomyMock $mock) use ($user) {
+                $hasSubmittedAttempt = TaxonomyMockAttempt::query()
+                    ->where('user_id', $user->id)
+                    ->where('taxonomy_mock_id', $mock->id)
+                    ->where('status', 'submitted')
+                    ->whereNotNull('submitted_at')
+                    ->exists();
+
+                $hasActiveAttempt = TaxonomyMockAttempt::query()
+                    ->where('user_id', $user->id)
+                    ->where('taxonomy_mock_id', $mock->id)
+                    ->whereIn('status', ['in_progress', 'paused'])
+                    ->exists();
+
+                return ! $hasSubmittedAttempt || $hasActiveAttempt;
+            });
+    }
+
+    protected function nextScopedAiSequence(
+        User $user,
+        int $examId,
+        string $mode,
+        int $subjectId,
+        ?int $masterTopicId = null
+    ): int {
+        return $this->userOwnedScopedAiMocks($user, $examId, $mode, $subjectId, $masterTopicId)->count() + 1;
+    }
+
+    protected function userOwnedScopedAiMocks(
+        User $user,
+        int $examId,
+        string $mode,
+        int $subjectId,
+        ?int $masterTopicId = null
+    ): Collection {
+        return TaxonomyMock::query()
+            ->where('taxonomy_exam_id', $examId)
+            ->where('created_by', $user->id)
+            ->where('is_active', true)
+            ->where('mock_type', $mode)
+            ->latest('id')
+            ->get()
+            ->filter(fn (TaxonomyMock $mock) => $this->isScopedAiMock($mock, $mode, $subjectId, $masterTopicId) && $this->canUserAccessMock($user, $mock))
+            ->values();
+    }
+
+    protected function isScopedAiMock(
+        TaxonomyMock|array $mock,
+        string $mode,
+        int $subjectId,
+        ?int $masterTopicId = null
+    ): bool {
+        if (! $this->isAiGeneratedMock($mock)) {
+            return false;
+        }
+
+        $builderPayload = is_array($mock) ? (array) ($mock['builder_payload'] ?? []) : (array) ($mock->builder_payload ?? []);
+        $summaryPayload = is_array($mock) ? (array) ($mock['summary_payload'] ?? []) : (array) ($mock->summary_payload ?? []);
+        $generationMode = (string) Arr::get($summaryPayload, 'ai_generation_mode', Arr::get($builderPayload, 'ai_generation_mode'));
+        $storedSubjectId = (int) Arr::get($summaryPayload, 'ai_subject_id', Arr::get($builderPayload, 'ai_subject_id', 0));
+        $storedMasterTopicId = (int) Arr::get($summaryPayload, 'ai_master_topic_id', Arr::get($builderPayload, 'ai_master_topic_id', 0));
+
+        if ($generationMode !== $mode || $storedSubjectId !== $subjectId) {
+            return false;
+        }
+
+        if ($mode === 'topic') {
+            return $storedMasterTopicId === (int) $masterTopicId;
+        }
+
+        return true;
+    }
+
+    protected function tagScopedAiMock(TaxonomyMock $mock, array $meta): TaxonomyMock
+    {
+        $builderPayload = (array) ($mock->builder_payload ?? []);
+        $summaryPayload = (array) ($mock->summary_payload ?? []);
+        $aiMeta = array_merge([
+            'is_ai_generated' => true,
+            'ai_owner_user_id' => (int) $mock->created_by,
+        ], $meta);
+
+        $mock->update([
+            'builder_payload' => array_merge($builderPayload, $aiMeta),
+            'summary_payload' => array_merge($summaryPayload, $aiMeta),
+        ]);
+
+        return $mock->fresh(['exam', 'creator']);
     }
 }

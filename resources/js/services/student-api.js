@@ -294,8 +294,8 @@ export async function startMock(mockId) {
     return data;
 }
 
-export async function generateAiMock() {
-    const { data } = await axios.post(`${apiBase}/ai-mocks/generate`);
+export async function generateAiMock(payload = {}) {
+    const { data } = await axios.post(`${apiBase}/ai-mocks/generate`, payload);
     return data;
 }
 

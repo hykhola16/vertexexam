@@ -11,7 +11,13 @@ class AiMockController extends Controller
 {
     public function store(Request $request, AiMockGenerationService $aiMockGenerationService): JsonResponse
     {
-        $mock = $aiMockGenerationService->generate($request->user());
+        $data = $request->validate([
+            'mode' => ['nullable', 'string', 'in:full,subject,topic'],
+            'subject_id' => ['nullable', 'integer', 'exists:taxonomy_subjects,id'],
+            'master_topic_id' => ['nullable', 'integer', 'exists:taxonomy_master_topics,id'],
+        ]);
+
+        $mock = $aiMockGenerationService->generate($request->user(), $data);
 
         return response()->json([
             'status' => 'created',
