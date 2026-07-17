@@ -394,7 +394,7 @@ class AiMockGenerationService
 
     protected function findBlockingAiMock(User $user, int $examId): ?TaxonomyMock
     {
-        return $this->userOwnedAiMocks($user, $examId)
+        return $this->userOwnedFullAiMocks($user, $examId)
             ->first(function (TaxonomyMock $mock) use ($user) {
                 $hasSubmittedAttempt = TaxonomyMockAttempt::query()
                     ->where('user_id', $user->id)
@@ -415,7 +415,21 @@ class AiMockGenerationService
 
     protected function nextAiSequence(User $user, int $examId): int
     {
-        return $this->userOwnedAiMocks($user, $examId)->count() + 1;
+        return $this->userOwnedFullAiMocks($user, $examId)->count() + 1;
+    }
+
+    protected function userOwnedFullAiMocks(User $user, int $examId): Collection
+    {
+        return $this->userOwnedAiMocks($user, $examId)
+            ->filter(function (TaxonomyMock $mock) {
+                $builderPayload = (array) ($mock->builder_payload ?? []);
+                $summaryPayload = (array) ($mock->summary_payload ?? []);
+                $generationMode = (string) Arr::get($summaryPayload, 'ai_generation_mode', Arr::get($builderPayload, 'ai_generation_mode'));
+
+                return (string) $mock->mock_type === 'full'
+                    && ($generationMode === '' || $generationMode === 'random_subject_pool');
+            })
+            ->values();
     }
 
     protected function userOwnedAiMocks(User $user, int $examId): Collection
@@ -590,7 +604,7 @@ class AiMockGenerationService
      */
     protected function recentAiCooldownQuestionIds(User $user, int $examId): array
     {
-        $recentMockIds = $this->userOwnedAiMocks($user, $examId)
+        $recentMockIds = $this->userOwnedFullAiMocks($user, $examId)
             ->take(self::AI_MOCK_QUESTION_COOLDOWN_WINDOW)
             ->pluck('id')
             ->map(fn ($id) => (int) $id)

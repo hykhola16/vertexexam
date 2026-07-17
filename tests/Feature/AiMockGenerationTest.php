@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\PlanAccessRule;
 use App\Models\TaxonomyCategoryTopic;
 use App\Models\TaxonomyExam;
 use App\Models\TaxonomyMasterTopic;
@@ -19,6 +20,43 @@ use Tests\TestCase;
 class AiMockGenerationTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+
+        PlanAccessRule::query()->create([
+            'plan_type' => 'free',
+            'daily_mock_limit' => 0,
+            'weekly_mock_limit' => 1,
+            'daily_random_practice_limit' => 10,
+            'daily_subject_practice_limit' => 0,
+            'hard_only' => false,
+            'ai_enabled' => false,
+        ]);
+
+        PlanAccessRule::query()->create([
+            'plan_type' => 'trial',
+            'daily_mock_limit' => 1,
+            'weekly_mock_limit' => 7,
+            'daily_random_practice_limit' => 0,
+            'daily_subject_practice_limit' => 25,
+            'hard_only' => true,
+            'ai_enabled' => true,
+        ]);
+
+        PlanAccessRule::query()->create([
+            'plan_type' => 'premium',
+            'daily_mock_limit' => 20,
+            'weekly_mock_limit' => 100,
+            'daily_random_practice_limit' => 250,
+            'daily_subject_practice_limit' => 250,
+            'hard_only' => false,
+            'ai_enabled' => true,
+        ]);
+    }
 
     public function test_premium_hssc_group_d_user_can_generate_random_subject_pool_ai_mock(): void
     {
@@ -347,6 +385,143 @@ class AiMockGenerationTest extends TestCase
             $this->mockQuestionIds($firstMock),
             $this->mockQuestionIds($secondMock)
         )));
+    }
+
+    public function test_full_subject_and_topic_ai_generation_blockers_are_mode_separate(): void
+    {
+        [$exam] = $this->createHsscGroupDExamFixture([
+            'haryana-gk' => ['Haryana GK', ['easy' => 10, 'medium' => 26, 'hard' => 14]],
+            'general-science' => ['General Science', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
+            'mathematics' => ['Mathematics', ['easy' => 12, 'medium' => 30, 'hard' => 18]],
+            'logical-reasoning' => ['Logical Reasoning', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'hindi' => ['Hindi', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'english' => ['English', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
+            'general-awareness' => ['General Awareness', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
+        ]);
+
+        $mathSubject = TaxonomySubject::query()
+            ->where('taxonomy_exam_id', $exam->id)
+            ->where('slug', 'mathematics')
+            ->firstOrFail();
+        $englishSubject = TaxonomySubject::query()
+            ->where('taxonomy_exam_id', $exam->id)
+            ->where('slug', 'english')
+            ->firstOrFail();
+        $englishTopic = TaxonomyMasterTopic::query()
+            ->where('taxonomy_subject_id', $englishSubject->id)
+            ->firstOrFail();
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $exam->id,
+            'premium_ends_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'subject',
+                'subject_id' => $mathSubject->id,
+            ])
+            ->assertCreated();
+
+        $subjectMock = TaxonomyMock::query()
+            ->where('mock_type', 'subject')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertCreated()
+            ->assertJsonPath('mock.title', 'HSSC GROUP D AI Mock 01');
+
+        $fullMock = TaxonomyMock::query()
+            ->where('mock_type', 'full')
+            ->where('name', 'HSSC GROUP D AI Mock 01')
+            ->firstOrFail();
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'topic',
+                'subject_id' => $englishSubject->id,
+                'master_topic_id' => $englishTopic->id,
+            ])
+            ->assertCreated();
+
+        $topicMock = TaxonomyMock::query()
+            ->where('mock_type', 'topic')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'subject',
+                'subject_id' => $mathSubject->id,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('mock');
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate', [
+                'mode' => 'topic',
+                'subject_id' => $englishSubject->id,
+                'master_topic_id' => $englishTopic->id,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('mock');
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('mock');
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $subjectMock->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 18,
+            'accuracy' => 60,
+            'correct_count' => 18,
+            'wrong_count' => 6,
+            'skipped_count' => 6,
+            'time_spent_seconds' => 1700,
+            'started_at' => now()->subMinutes(35),
+            'submitted_at' => now()->subMinutes(5),
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $topicMock->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 7,
+            'accuracy' => 70,
+            'correct_count' => 7,
+            'wrong_count' => 2,
+            'skipped_count' => 1,
+            'time_spent_seconds' => 620,
+            'started_at' => now()->subMinutes(18),
+            'submitted_at' => now()->subMinutes(2),
+        ]);
+
+        TaxonomyMockAttempt::query()->create([
+            'taxonomy_mock_id' => $fullMock->id,
+            'user_id' => $user->id,
+            'status' => 'submitted',
+            'score' => 41,
+            'accuracy' => 62,
+            'correct_count' => 41,
+            'wrong_count' => 9,
+            'skipped_count' => 50,
+            'time_spent_seconds' => 2200,
+            'started_at' => now()->subMinutes(45),
+            'submitted_at' => now()->subMinute(),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertCreated()
+            ->assertJsonPath('mock.title', 'HSSC GROUP D AI Mock 02');
     }
 
     public function test_free_user_sees_locked_ai_mock_upgrade_card_for_supported_exam(): void
