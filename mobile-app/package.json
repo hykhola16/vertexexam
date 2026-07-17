@@ -1,6 +1,6 @@
 {
   "name": "mobile-app",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "main": "index.js",
   "scripts": {
     "start": "expo start --lan",
@@ -15,7 +15,7 @@
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "11.4.1",
-    "expo": "~54.0.35",
+    "expo": "~54.0.36",
     "expo-blur": "~15.0.8",
     "expo-build-properties": "~1.0.10",
     "expo-file-system": "~19.0.23",

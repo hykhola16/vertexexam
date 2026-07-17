@@ -5688,7 +5688,7 @@ export default function App() {
     try {
       const data = await fetchJson('/api/student/ai-mocks/generate', {
         method: 'POST',
-        body: payload,
+        body: JSON.stringify(payload || {}),
       });
       await refreshBootstrap(tokenRef.current || token, { force: true });
       setMessage(data?.message || 'AI mock generated successfully.');
@@ -16484,6 +16484,7 @@ function MockCenterContent({
         {previousAttempts.map((item) => {
           const trend = buildAttemptTrend(item, previousAttempts);
           const score = getAttemptScore(item);
+          const trendMeta = getMockAttemptTrendToneMeta(trend.tone);
           return (
           <Pressable key={item.id || item.title} style={({ pressed }) => [styles.previousAttemptCard, themeStyles.previousAttemptCard, getCardPressState(pressed)]} onPress={() => onStartTest(item)}>
             <View style={styles.leftSection}>
@@ -16500,7 +16501,10 @@ function MockCenterContent({
             </View>
             <View style={styles.rightSection}>
               <Text style={[styles.previousAttemptScore, themeStyles.previousAttemptScore]}>{score}%</Text>
-              <Text style={[styles.previousAttemptTrend, themeStyles.previousAttemptTrend]}>{trend.label}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Ionicons name={trendMeta.icon} size={12} color={trendMeta.tint} />
+                <Text style={[styles.previousAttemptTrend, themeStyles.previousAttemptTrend, { color: trendMeta.tint }]}>{trend.label}</Text>
+              </View>
             </View>
           </Pressable>
         )})}
@@ -17335,7 +17339,7 @@ function MockListSubscreenNative({
           badgeLabel="AI Subject"
           titleFallback="Generate Subject AI Mock"
           descriptionFallback="Choose one subject and generate a fresh 30-question AI subject mock."
-          metaLine="30 Questions | 30 Minutes | 15-day cooldown"
+          metaLine="30 Questions | 30 Minutes"
           selections={[{
             key: 'subject-picker',
             title: 'Choose Subject',
@@ -17361,7 +17365,7 @@ function MockListSubscreenNative({
           badgeLabel="AI Topic"
           titleFallback="Generate Topic AI Mock"
           descriptionFallback="Choose one subject and one topic to generate a focused 10-question AI topic mock."
-          metaLine="10 Questions | 10 Minutes | 15-day cooldown"
+          metaLine="10 Questions | 10 Minutes"
           selections={[
             {
               key: 'topic-subject-picker',

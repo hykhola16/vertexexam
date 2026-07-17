@@ -38,6 +38,7 @@ import {
     MessageSquare,
     Moon,
     MoreHorizontal,
+    Minus,
     Pencil,
     Play,
     Plus,
@@ -5580,7 +5581,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                                                     <div className="ve-mock-attempt-row__score-block">
                                                         <div className={clsx('ve-mock-attempt-row__score', `is-${attempt.statusTone}`)}>
                                                             <span>{attempt.scoreLabel}</span>
-                                                            <MockAttemptTrendIcon tone={attempt.statusTone} />
+                                                            <MockAttemptTrendIcon tone={attempt.statusTone} icon={attempt.statusIcon} />
                                                         </div>
                                                         <span className={clsx('ve-mock-attempt-row__status', `is-${attempt.statusTone}`)}>{attempt.statusLabel}</span>
                                                     </div>
@@ -5610,7 +5611,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                                                     <div className="ve-mock-attempts-table__date">{attempt.dateLabel}</div>
                                                     <div className={clsx('ve-mock-attempts-table__score', `is-${attempt.statusTone}`)}>{attempt.scoreLabel}</div>
                                                     <div className="ve-mock-attempts-table__trend">
-                                                        <MockAttemptTrendIcon tone={attempt.statusTone} />
+                                                        <MockAttemptTrendIcon tone={attempt.statusTone} icon={attempt.statusIcon} />
                                                         <span>{attempt.statusLabel}</span>
                                                     </div>
                                                     <div>
@@ -6325,7 +6326,7 @@ function MockPageContent({
                         options: subjectOptions.map((subject) => ({ value: String(subject.id), label: subject.name })),
                         placeholder: 'Select Subject',
                     }]}
-                    metaLine="30 Questions | 30 Minutes | 15-day cooldown"
+                    metaLine="30 Questions | 30 Minutes"
                     disabled={!aiSubjectCard?.locked && (!aiSubjectCard?.can_generate || !selectedAiSubjectId)}
                     onGenerate={() => onGenerateAiMock?.({
                         mode: 'subject',
@@ -6369,7 +6370,7 @@ function MockPageContent({
                             placeholder: 'Select Topic',
                         },
                     ]}
-                    metaLine="10 Questions | 10 Minutes | 15-day cooldown"
+                    metaLine="10 Questions | 10 Minutes"
                     disabled={!aiTopicCard?.locked && (!aiTopicCard?.can_generate || !selectedAiTopicSubjectId || !selectedAiTopicId)}
                     onGenerate={() => onGenerateAiMock?.({
                         mode: 'topic',
@@ -6514,6 +6515,7 @@ function buildResolvedMockAttempts(previousAttempts) {
             scoreLabel: scorePercent === null ? '--' : `${scorePercent}%`,
             statusLabel: status.label,
             statusTone: status.tone,
+            statusIcon: status.icon,
             typeLabel,
             dateLabel,
             attemptLabel,
@@ -6863,7 +6865,23 @@ function MockAnalysisGaugeWeb({ value }) {
     );
 }
 
-function MockAttemptTrendIcon({ tone }) {
+function MockAttemptTrendIcon({ tone, icon }) {
+    if (icon === 'trending-up-outline') {
+        return <TrendingUp className="h-[14px] w-[14px]" />;
+    }
+
+    if (icon === 'trending-down-outline') {
+        return <TrendingDown className="h-[14px] w-[14px]" />;
+    }
+
+    if (icon === 'checkmark-circle-outline') {
+        return <CheckCircle2 className="h-[14px] w-[14px]" />;
+    }
+
+    if (icon === 'remove-outline') {
+        return <Minus className="h-[14px] w-[14px]" />;
+    }
+
     if (tone === 'success') {
         return <TrendingUp className="h-[14px] w-[14px]" />;
     }

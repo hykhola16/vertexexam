@@ -18,6 +18,7 @@
 /public/storage
 /storage/*.key
 /storage/pail
+/storage/meilisearch/
 /vendor
 /homestead.json
 /Homestead.yaml
@@ -62,6 +63,7 @@
 /result-screen-*.png
 /subject-standing-*.png
 /public/images/referrals/refer-and-earn-poster.generated-backup.png
+/resources/views/admin/taxonomy/partials/*.backup-*
 /vertexexam-student-web-ui.zip
 /temp-vite-inspect/
 

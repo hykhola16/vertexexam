@@ -46,7 +46,19 @@
         @endif
 
         <div class="bulk-entry-preview-stack">
-            @foreach (($previewBatch['rows'] ?? []) as $rowIndex => $row)
+            @php
+                $allPreviewRows = $previewBatch['rows'] ?? [];
+                $displayPreviewRows = array_slice($allPreviewRows, 0, 100, true);
+            @endphp
+
+            @if (count($allPreviewRows) > 100)
+                <div class="admin-alert admin-alert--warning">
+                    Showing the first 100 of {{ number_format(count($allPreviewRows)) }} preview rows.
+                    The remaining rows are still included in the import batch.
+                </div>
+            @endif
+
+            @foreach ($displayPreviewRows as $rowIndex => $row)
                 @php
                     $form = $row['form'] ?? [];
                     $status = $row['status'] ?? 'error';
