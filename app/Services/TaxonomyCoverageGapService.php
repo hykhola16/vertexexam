@@ -19,7 +19,7 @@ class TaxonomyCoverageGapService
     public function getCoverageGap(User $user, ?int $subjectId = null): array
     {
         $config = config('coverage_gap');
-        $categories = $this->categoryScope($subjectId);
+        $categories = $this->categoryScope($subjectId, $user);
         $progressRows = TaxonomyUserCategoryProgress::query()
             ->where('user_id', $user->id)
             ->whereIn('taxonomy_category_topic_id', $categories->pluck('id'))
@@ -93,7 +93,7 @@ class TaxonomyCoverageGapService
     public function getDiscoveryLane(User $user, ?int $subjectId = null): array
     {
         $config = (array) config('coverage_gap.discovery', []);
-        $categories = $this->categoryScope($subjectId);
+        $categories = $this->categoryScope($subjectId, $user);
         $progressRows = TaxonomyUserCategoryProgress::query()
             ->where('user_id', $user->id)
             ->whereIn('taxonomy_category_topic_id', $categories->pluck('id'))
@@ -527,9 +527,15 @@ class TaxonomyCoverageGapService
         return max($minQuestions, (int) ceil($effectiveBase * $idealRatio));
     }
 
-    protected function categoryScope(?int $subjectId = null): Collection
+    protected function categoryScope(?int $subjectId = null, ?User $user = null): Collection
     {
-        $cacheKey = $subjectId ?: 'all';
+        $resolvedExamId = $subjectId || ! $user
+            ? 0
+            : $this->resolveExamId($user);
+        $cacheKey = implode('|', [
+            $subjectId ?: 'all',
+            $resolvedExamId > 0 ? $resolvedExamId : 'default',
+        ]);
 
         if (array_key_exists($cacheKey, $this->categoryScopeCache)) {
             return $this->categoryScopeCache[$cacheKey];
@@ -541,6 +547,10 @@ class TaxonomyCoverageGapService
             ->where('is_active', true)
             ->whereHas('questions', fn ($query) => $query->where('is_active', true))
             ->when($subjectId, fn ($query) => $query->whereHas('masterTopic', fn ($masterQuery) => $masterQuery->where('taxonomy_subject_id', $subjectId)))
+            ->when(
+                ! $subjectId && $resolvedExamId > 0,
+                fn ($query) => $query->whereHas('masterTopic.subject', fn ($subjectQuery) => $subjectQuery->where('taxonomy_exam_id', $resolvedExamId))
+            )
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get()

@@ -1185,7 +1185,12 @@ class TaxonomyMentorPracticeService
 
     protected function weakMasterRows(User $user, ?int $subjectId = null): Collection
     {
-        $cacheKey = $user->id.'|'.($subjectId ?: 'all');
+        $resolvedExamId = $subjectId ? 0 : $this->resolveExamId($user);
+        $cacheKey = implode('|', [
+            $user->id,
+            $subjectId ?: 'all',
+            $resolvedExamId > 0 ? $resolvedExamId : 'default',
+        ]);
 
         if (array_key_exists($cacheKey, $this->weakMasterRowsCache)) {
             return $this->weakMasterRowsCache[$cacheKey];
@@ -1195,6 +1200,10 @@ class TaxonomyMentorPracticeService
             ->with(['masterTopic.subject', 'subject'])
             ->where('user_id', $user->id)
             ->when($subjectId, fn ($query) => $query->where('taxonomy_subject_id', $subjectId))
+            ->when(
+                ! $subjectId && $resolvedExamId > 0,
+                fn ($query) => $query->whereHas('masterTopic.subject', fn ($subjectQuery) => $subjectQuery->where('taxonomy_exam_id', $resolvedExamId))
+            )
             ->where('weakness_index', '>', 0)
             ->orderByDesc('weakness_index')
             ->get();

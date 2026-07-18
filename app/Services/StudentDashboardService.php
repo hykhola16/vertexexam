@@ -282,7 +282,7 @@ class StudentDashboardService
                         ->get()
                     ),
                 ],
-                'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $user, $diagnosticState),
+                'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $user, $diagnosticState, $selectedExam),
                 'mock_center' => $this->buildMockCenterUi($user, $selectedExam, $catalogSubjects, $mockLibrary, $mockCenterAttemptHistory),
                 'trial_experience' => $this->buildTrialExperienceUi($user, $diagnosticState),
                 'free_mode_experience' => $freeModeExperience,
@@ -1481,7 +1481,7 @@ class StudentDashboardService
             ->all();
     }
 
-    protected function buildMentorUi(Collection $catalogSubjects, Collection $subjectPerformance, User $user, array $diagnosticState): array
+    protected function buildMentorUi(Collection $catalogSubjects, Collection $subjectPerformance, User $user, array $diagnosticState, ?TaxonomyExam $selectedExam = null): array
     {
         $coverageGapService = app(TaxonomyCoverageGapService::class);
         $mentorPracticeService = app(TaxonomyMentorPracticeService::class);
@@ -1507,6 +1507,7 @@ class StudentDashboardService
                 ->with('mockTest')
                 ->where('user_id', $user->id)
                 ->where('status', 'submitted')
+                ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
                 ->latest('submitted_at')
                 ->latest('id')
                 ->first()

@@ -577,6 +577,7 @@ function StudentApp() {
     const brandingSeed = useMemo(() => getStudentBrandingSeed(), []);
     const [bootstrap, setBootstrap] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [aiMockGenerating, setAiMockGenerating] = useState(false);
     const [notice, setNotice] = useState('');
     const [practiceSession, setPracticeSession] = useState(null);
     const [mockAttempt, setMockAttempt] = useState(null);
@@ -584,6 +585,7 @@ function StudentApp() {
     const practiceSessionRef = useRef(null);
     const mockAttemptRef = useRef(null);
     const mockSaveQueueRef = useRef(Promise.resolve());
+    const aiMockGenerationInFlightRef = useRef(false);
     const [theme, setTheme] = useState(() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('theme');
@@ -629,6 +631,26 @@ function StudentApp() {
             setNotice(error?.response?.data?.message || error?.response?.data?.errors?.plan?.[0] || 'Something went wrong.');
         } finally {
             setBusy(false);
+        }
+    };
+
+    const handleGenerateAiMock = async (payload = {}) => {
+        if (aiMockGenerationInFlightRef.current) {
+            return;
+        }
+
+        aiMockGenerationInFlightRef.current = true;
+        setAiMockGenerating(true);
+
+        try {
+            const response = await generateAiMock(payload);
+            await refreshBootstrap(true);
+            setNotice(response?.message || 'AI mock generated successfully.');
+        } catch (error) {
+            setNotice(error?.response?.data?.message || error?.message || 'AI mock could not be generated right now.');
+        } finally {
+            aiMockGenerationInFlightRef.current = false;
+            setAiMockGenerating(false);
         }
     };
 
@@ -2084,6 +2106,7 @@ function AppScaffold(props) {
                         <MockPage
                             bootstrap={bootstrap}
                             busy={busy}
+                            aiMockGenerating={aiMockGenerating}
                             theme={theme}
                             onToggleTheme={onToggleTheme}
                             onStart={(item) => setMockIntro(item)}
@@ -2107,11 +2130,7 @@ function AppScaffold(props) {
                                     action_type: 'mock',
                                 });
                             }}
-                            onGenerateAiMock={(payload = {}) => onAction(async () => {
-                                const response = await generateAiMock(payload);
-                                await refreshBootstrap(true);
-                                setNotice(response?.message || 'AI mock generated successfully.');
-                            })}
+                            onGenerateAiMock={handleGenerateAiMock}
                             onOpenNotifications={openNotifications}
                             notificationUnreadCount={notificationUnreadCount}
                         />
@@ -5226,7 +5245,7 @@ function LegacyMockPage({ bootstrap, busy, onStart, onResumeMock, onOpenSubmitte
     );
 }
 
-function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onOpenUpgrade, onReattemptMock, onGenerateAiMock, onOpenNotifications, notificationUnreadCount = 0 }) {
+function MockPage({ bootstrap, busy, aiMockGenerating = false, theme = 'light', onToggleTheme, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onOpenUpgrade, onReattemptMock, onGenerateAiMock, onOpenNotifications, notificationUnreadCount = 0 }) {
     const location = useLocation();
     const navigate = useNavigate();
     const [searchTerm, setSearchTerm] = useState('');
@@ -5735,6 +5754,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                     mockView === 'full' ? (
                         <MockLibraryPage
                             busy={busy}
+                            aiMockGenerating={aiMockGenerating}
                             searchTerm={searchTerm}
                             items={resolvedAllMockItems}
                             attempts={resolvedMockAttempts}
@@ -5752,6 +5772,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
                         <MockPageContent
                             mockView={mockView}
                             busy={busy}
+                            aiMockGenerating={aiMockGenerating}
                             searchTerm={searchTerm}
                             subjectFilter={subjectFilter}
                             setSubjectFilter={setSubjectFilter}
@@ -5786,7 +5807,7 @@ function MockPage({ bootstrap, busy, theme = 'light', onToggleTheme, onStart, on
     );
 }
 
-function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mockTypeOptions, aiMockCard, onSelectLane, onOpenItem, onShowNotice, onReattempt, onGenerateAiMock, onOpenUpgrade }) {
+function MockLibraryPage({ busy, aiMockGenerating = false, searchTerm, items, attempts, featuredMock, mockTypeOptions, aiMockCard, onSelectLane, onOpenItem, onShowNotice, onReattempt, onGenerateAiMock, onOpenUpgrade }) {
     const [filterKey, setFilterKey] = useState('all');
     const [expandedKeys, setExpandedKeys] = useState([]);
     const query = searchTerm.trim().toLowerCase();
@@ -5938,7 +5959,7 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                                     <div className="shrink-0 lg:pt-1">
                                         <button
                                             type="button"
-                                            disabled={busy || (!aiMockCard.locked && !aiMockCard.can_generate)}
+                                            disabled={busy || aiMockGenerating || (!aiMockCard.locked && !aiMockCard.can_generate)}
                                             onClick={() => {
                                                 if (aiMockCard.locked) {
                                                     onOpenUpgrade?.(aiMockCard.upgrade_notice);
@@ -5949,15 +5970,15 @@ function MockLibraryPage({ busy, searchTerm, items, attempts, featuredMock, mock
                                             }}
                                             className={clsx(
                                                 'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black transition duration-150 active:scale-[0.98]',
-                                                !aiMockCard.locked && !aiMockCard.can_generate && 'cursor-not-allowed'
+                                                (aiMockGenerating || (!aiMockCard.locked && !aiMockCard.can_generate)) && 'cursor-not-allowed'
                                             )}
                                             style={{
-                                                background: aiMockCard.locked || aiMockCard.can_generate ? 'var(--info)' : 'var(--border-strong)',
-                                                color: aiMockCard.locked || aiMockCard.can_generate ? '#ffffff' : 'var(--text-soft)',
+                                                background: aiMockCard.locked || (aiMockCard.can_generate && !aiMockGenerating) ? 'var(--info)' : 'var(--border-strong)',
+                                                color: aiMockCard.locked || (aiMockCard.can_generate && !aiMockGenerating) ? '#ffffff' : 'var(--text-soft)',
                                             }}
                                         >
-                                            <span style={{ color: aiMockCard.locked || aiMockCard.can_generate ? '#ffffff' : 'var(--text-soft)' }}>
-                                                {aiMockCard.cta_label || 'Generate AI Mock'}
+                                            <span style={{ color: aiMockCard.locked || (aiMockCard.can_generate && !aiMockGenerating) ? '#ffffff' : 'var(--text-soft)' }}>
+                                                {aiMockGenerating ? 'Generating AI Mock...' : (aiMockCard.cta_label || 'Generate AI Mock')}
                                             </span>
                                         </button>
                                     </div>
@@ -6223,6 +6244,7 @@ function FullMockAttemptCard({ attempt, onOpenItem }) {
 function MockPageContent({
     mockView,
     busy,
+    aiMockGenerating = false,
     searchTerm,
     subjectFilter,
     setSubjectFilter,
@@ -6316,6 +6338,7 @@ function MockPageContent({
                 <ScopedAiGeneratorPanel
                     card={aiSubjectCard}
                     busy={busy}
+                    aiMockGenerating={aiMockGenerating}
                     titleFallback="Generate Subject AI Mock"
                     descriptionFallback="Choose one subject and generate a fresh 30-question AI subject mock."
                     iconLabel="AI Subject"
@@ -6352,6 +6375,7 @@ function MockPageContent({
                 <ScopedAiGeneratorPanel
                     card={aiTopicCard}
                     busy={busy}
+                    aiMockGenerating={aiMockGenerating}
                     titleFallback="Generate Topic AI Mock"
                     descriptionFallback="Choose one subject and one topic to generate a focused 10-question AI topic mock."
                     iconLabel="AI Topic"
@@ -6405,6 +6429,7 @@ function MockPageContent({
 function ScopedAiGeneratorPanel({
     card,
     busy,
+    aiMockGenerating = false,
     titleFallback,
     descriptionFallback,
     iconLabel,
@@ -6451,6 +6476,7 @@ function ScopedAiGeneratorPanel({
                             <select
                                 value={selection.value}
                                 onChange={(event) => selection.onChange(event.target.value)}
+                                disabled={aiMockGenerating}
                                 className="rounded-2xl border px-4 py-3 text-[14px] font-semibold outline-none"
                                 style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-soft)', color: 'var(--text-strong)' }}
                             >
@@ -6466,7 +6492,7 @@ function ScopedAiGeneratorPanel({
                 <div className="flex flex-wrap gap-3">
                     <button
                         type="button"
-                        disabled={busy || (!card.locked && disabled)}
+                        disabled={busy || aiMockGenerating || (!card.locked && disabled)}
                         onClick={() => {
                             if (card.locked) {
                                 onOpenUpgrade?.(card.upgrade_notice);
@@ -6477,14 +6503,14 @@ function ScopedAiGeneratorPanel({
                         }}
                         className={clsx(
                             'inline-flex h-12 items-center justify-center rounded-2xl px-5 text-[14px] font-black transition duration-150 active:scale-[0.98]',
-                            !card.locked && disabled && 'cursor-not-allowed'
+                            (aiMockGenerating || (!card.locked && disabled)) && 'cursor-not-allowed'
                         )}
                         style={{
-                            background: card.locked || !disabled ? 'var(--info)' : 'var(--border-strong)',
-                            color: card.locked || !disabled ? '#ffffff' : 'var(--text-soft)',
+                            background: card.locked || (!disabled && !aiMockGenerating) ? 'var(--info)' : 'var(--border-strong)',
+                            color: card.locked || (!disabled && !aiMockGenerating) ? '#ffffff' : 'var(--text-soft)',
                         }}
                     >
-                        {card.cta_label || 'Generate with AI'}
+                        {aiMockGenerating ? 'Generating...' : (card.cta_label || 'Generate with AI')}
                     </button>
                 </div>
             </div>

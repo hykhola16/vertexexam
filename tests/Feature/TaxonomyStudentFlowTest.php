@@ -17,6 +17,7 @@ use App\Models\TaxonomyPracticeSession;
 use App\Models\TaxonomyPracticeSessionQuestion;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomyUserCategoryGlobalWeakness;
+use App\Models\TaxonomyUserCategoryProgress;
 use App\Models\TaxonomyUserMasterTopicWeakness;
 use App\Models\TaxonomySubject;
 use App\Models\UserActivityLog;
@@ -1347,6 +1348,91 @@ class TaxonomyStudentFlowTest extends TestCase
 
         $this->assertSame(20, (int) $allocations->sum('planned_questions'));
         $this->assertGreaterThan($a2Allocation, $a1Allocation);
+    }
+
+    public function test_top_level_mentor_cards_only_use_the_selected_exam_context(): void
+    {
+        [$examA, $subjectA, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
+
+        Exam::query()->create([
+            'name' => 'Second Mentor Exam',
+            'slug' => 'second-mentor-exam',
+            'code' => 'SMEXAM2',
+            'status' => 'active',
+        ]);
+
+        $examB = TaxonomyExam::query()->create([
+            'name' => 'Second Mentor Exam',
+            'slug' => 'second-mentor-exam',
+            'is_active' => true,
+        ]);
+
+        $subjectB = TaxonomySubject::query()->create([
+            'taxonomy_exam_id' => $examB->id,
+            'name' => 'General Science',
+            'slug' => 'general-science-second-mentor',
+            'is_active' => true,
+        ]);
+
+        $masterB = TaxonomyMasterTopic::query()->create([
+            'taxonomy_subject_id' => $subjectB->id,
+            'name' => 'Biology',
+            'slug' => 'biology-second-mentor',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        $categoryB1 = TaxonomyCategoryTopic::query()->create([
+            'taxonomy_master_topic_id' => $masterB->id,
+            'name' => 'Cell Structure',
+            'slug' => 'cell-structure-second-mentor',
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        foreach (range(1, 24) as $index) {
+            $this->createTaxonomyQuestion($categoryA1, 'Exam A mentor question '.$index, 'A', 'medium');
+            $this->createTaxonomyQuestion($categoryB1, 'Exam B mentor question '.$index, 'A', 'medium');
+        }
+
+        $legacyExamIdB = Exam::query()->where('slug', $examB->slug)->value('id');
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $legacyExamIdB,
+            'preferred_language' => 'english',
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryA1, 96, 98, 20);
+        $this->createMasterWeakness($user, $masterA, 96, 1, 1, 1.0);
+        TaxonomyUserCategoryProgress::query()->create([
+            'user_id' => $user->id,
+            'taxonomy_category_topic_id' => $categoryA1->id,
+            'mock_questions_practiced' => 0,
+            'practice_questions_practiced' => 10,
+            'total_questions_practiced' => 10,
+            'last_practice_date' => now()->subDays(5),
+        ]);
+
+        $this->createCategoryWeakness($user, $categoryB1, 58, 60, 8);
+        $this->createMasterWeakness($user, $masterB, 61, 1, 1, 1.0);
+
+        $response = $this->actingAs($user)
+            ->getJson('/student-api/bootstrap')
+            ->assertOk();
+
+        $response->assertJsonPath('ui.mentor.hero.topic', $masterB->name);
+        $response->assertJsonPath('ui.mentor.hero.payload.topic_id', $masterB->id);
+        $response->assertJsonPath('ui.mentor.mini_cards.1.payload', null);
+        $response->assertJsonPath('ui.mentor.mini_cards.1.cta', 'No Gaps Yet');
+
+        $discoveryPayload = $response->json('ui.mentor.mini_cards.0.payload');
+
+        $this->assertIsArray($discoveryPayload);
+        $this->assertSame([$masterB->id], array_values(array_unique(array_map('intval', $discoveryPayload['taxonomy_master_topic_ids'] ?? []))));
+        $this->assertSame([$categoryB1->id], array_values(array_unique(array_map('intval', $discoveryPayload['taxonomy_category_topic_ids'] ?? []))));
     }
 
     public function test_mentor_hero_rotates_to_next_weak_topic_after_qualified_top_weak_recovery(): void

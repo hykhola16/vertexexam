@@ -2548,6 +2548,7 @@ export default function App() {
   const [profileExamSwitchTarget, setProfileExamSwitchTarget] = useState(null);
   const bootstrapRef = useRef(null);
   const [busy, setBusy] = useState(false);
+  const [aiMockGenerating, setAiMockGenerating] = useState(false);
   const [message, setMessage] = useState('');
   const [loginAlert, setLoginAlert] = useState(null);
   const [practiceSession, setPracticeSession] = useState(null);
@@ -2573,6 +2574,7 @@ export default function App() {
   const practiceOpenInFlightRef = useRef(false);
   const mockShellRequestRef = useRef(0);
   const mockLaunchInFlightRef = useRef(false);
+  const aiMockGenerationInFlightRef = useRef(false);
   const submittedAttemptOpenInFlightRef = useRef('');
   const mockSaveQueueRef = useRef(Promise.resolve());
   const [theme, setTheme] = useState('light');
@@ -5684,6 +5686,12 @@ export default function App() {
   }
 
   async function generateAiMock(payload = {}) {
+    if (aiMockGenerationInFlightRef.current) {
+      return;
+    }
+
+    aiMockGenerationInFlightRef.current = true;
+    setAiMockGenerating(true);
     setBusy(true);
     try {
       const data = await fetchJson('/api/student/ai-mocks/generate', {
@@ -5695,6 +5703,8 @@ export default function App() {
     } catch (error) {
       setMessage(error.message || 'AI mock could not be generated right now.');
     } finally {
+      aiMockGenerationInFlightRef.current = false;
+      setAiMockGenerating(false);
       setBusy(false);
     }
   }
@@ -6813,6 +6823,7 @@ export default function App() {
     finishPractice,
     startMock,
     generateAiMock,
+    aiMockGenerating,
     resumeMockAttempt,
     openSubmittedMockAttempt,
     retryMockAttemptOpen,
@@ -7025,6 +7036,7 @@ function AppBody({
   finishPractice,
   startMock,
   generateAiMock,
+  aiMockGenerating,
   resumeMockAttempt,
   openSubmittedMockAttempt,
   retryMockAttemptOpen,
@@ -10513,6 +10525,7 @@ function AppBody({
                 pyqMocks={resolvedPyqMocks}
                 onStartTest={handleMockItemAction}
                 onGenerateAiMock={generateAiMock}
+                aiMockGenerating={aiMockGenerating}
                 onOpenUpgrade={openUpgrade}
                 onAiAnalysis={() => setToastMessage('Test attempt will be available soon')}
               />
@@ -16353,6 +16366,7 @@ function MockCenterContent({
   pyqMocks,
   onStartTest,
   onGenerateAiMock,
+  aiMockGenerating = false,
   onOpenUpgrade,
   onAiAnalysis,
 }) {
@@ -16404,6 +16418,7 @@ function MockCenterContent({
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
         onGenerateAiMock={onGenerateAiMock}
+        aiMockGenerating={aiMockGenerating}
         onOpenUpgrade={onOpenUpgrade}
       />
     );
@@ -16425,6 +16440,7 @@ function MockCenterContent({
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
         onGenerateAiMock={onGenerateAiMock}
+        aiMockGenerating={aiMockGenerating}
         onOpenUpgrade={onOpenUpgrade}
       />
     );
@@ -16446,6 +16462,7 @@ function MockCenterContent({
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
         onGenerateAiMock={onGenerateAiMock}
+        aiMockGenerating={aiMockGenerating}
         onOpenUpgrade={onOpenUpgrade}
       />
     );
@@ -16467,6 +16484,7 @@ function MockCenterContent({
         pyqMocks={pyqMocks}
         onPressItem={onStartTest}
         onGenerateAiMock={onGenerateAiMock}
+        aiMockGenerating={aiMockGenerating}
         onOpenUpgrade={onOpenUpgrade}
       />
     );
@@ -16885,7 +16903,7 @@ function getMockSortableDisplaySequence(item = {}) {
   return getMockDisplaySequenceNumber(item);
 }
 
-function ScopedAiChipSelectorNative({ title, options, value, onChange }) {
+function ScopedAiChipSelectorNative({ title, options, value, onChange, disabled = false }) {
   const { palette } = useThemeMode();
 
   if (!Array.isArray(options) || options.length === 0) {
@@ -16902,6 +16920,7 @@ function ScopedAiChipSelectorNative({ title, options, value, onChange }) {
           return (
             <Pressable
               key={`${title}-${option.value}`}
+              disabled={disabled}
               style={({ pressed }) => [{
                 paddingHorizontal: 14,
                 paddingVertical: 10,
@@ -16931,6 +16950,7 @@ function ScopedAiGeneratorCardNative({
   metaLine,
   selections = [],
   disabled = false,
+  aiMockGenerating = false,
   onGenerate,
   onOpenUpgrade,
 }) {
@@ -16970,15 +16990,16 @@ function ScopedAiGeneratorCardNative({
             options={selection.options}
             value={selection.value}
             onChange={selection.onChange}
+            disabled={aiMockGenerating}
           />
         ))}
       </View>
 
       <Pressable
-        disabled={!card?.locked && disabled}
+        disabled={aiMockGenerating || (!card?.locked && disabled)}
         style={({ pressed }) => [
           styles.mockListGeneratorButtonShell,
-          (!card?.locked && disabled) && styles.mockListGeneratorButtonDisabled,
+          (aiMockGenerating || (!card?.locked && disabled)) && styles.mockListGeneratorButtonDisabled,
           getButtonPressState(pressed),
         ]}
         onPress={() => {
@@ -16991,7 +17012,7 @@ function ScopedAiGeneratorCardNative({
         }}
       >
         <LinearGradient
-          colors={(!card?.locked && disabled) ? ['#E2E8F0', '#CBD5E1'] : ['#7C3AED', '#A855F7']}
+          colors={(aiMockGenerating || (!card?.locked && disabled)) ? ['#E2E8F0', '#CBD5E1'] : ['#7C3AED', '#A855F7']}
           start={{ x: 0, y: 0.5 }}
           end={{ x: 1, y: 0.5 }}
           style={styles.mockListGeneratorButton}
@@ -16999,15 +17020,15 @@ function ScopedAiGeneratorCardNative({
           <Ionicons
             name={card?.locked ? 'lock-closed-outline' : 'sparkles-outline'}
             size={15}
-            color={(!card?.locked && disabled) ? '#64748B' : '#FFFFFF'}
+            color={(aiMockGenerating || (!card?.locked && disabled)) ? '#64748B' : '#FFFFFF'}
           />
           <Text
             style={[
               styles.mockListGeneratorButtonText,
-              (!card?.locked && disabled) && styles.mockListGeneratorButtonTextDisabled,
+              (aiMockGenerating || (!card?.locked && disabled)) && styles.mockListGeneratorButtonTextDisabled,
             ]}
           >
-            {card?.cta_label || 'Generate with AI'}
+            {aiMockGenerating ? 'Generating...' : (card?.cta_label || 'Generate with AI')}
           </Text>
         </LinearGradient>
       </Pressable>
@@ -17029,6 +17050,7 @@ function MockListSubscreenNative({
   pyqMocks,
   onPressItem,
   onGenerateAiMock,
+  aiMockGenerating = false,
   onOpenUpgrade,
 }) {
   const { palette, theme } = useThemeMode();
@@ -17294,10 +17316,10 @@ function MockListSubscreenNative({
             <Text style={[styles.mockListGeneratorHint, { color: theme === 'dark' ? '#C4B5FD' : '#7C3AED' }]}>{aiMockCard.disabled_reason}</Text>
           ) : null}
           <Pressable
-            disabled={!aiMockCard?.locked && !aiMockCard?.can_generate}
+            disabled={aiMockGenerating || (!aiMockCard?.locked && !aiMockCard?.can_generate)}
             style={({ pressed }) => [
               styles.mockListGeneratorButtonShell,
-              (!aiMockCard?.locked && !aiMockCard?.can_generate) && styles.mockListGeneratorButtonDisabled,
+              (aiMockGenerating || (!aiMockCard?.locked && !aiMockCard?.can_generate)) && styles.mockListGeneratorButtonDisabled,
               getButtonPressState(pressed),
             ]}
             onPress={() => {
@@ -17310,7 +17332,7 @@ function MockListSubscreenNative({
             }}
           >
             <LinearGradient
-              colors={(!aiMockCard?.locked && !aiMockCard?.can_generate) ? ['#E2E8F0', '#CBD5E1'] : ['#7C3AED', '#A855F7']}
+              colors={(aiMockGenerating || (!aiMockCard?.locked && !aiMockCard?.can_generate)) ? ['#E2E8F0', '#CBD5E1'] : ['#7C3AED', '#A855F7']}
               start={{ x: 0, y: 0.5 }}
               end={{ x: 1, y: 0.5 }}
               style={styles.mockListGeneratorButton}
@@ -17318,15 +17340,15 @@ function MockListSubscreenNative({
               <Ionicons
                 name={aiMockCard?.locked ? 'lock-closed-outline' : 'sparkles-outline'}
                 size={15}
-                color={(!aiMockCard?.locked && !aiMockCard?.can_generate) ? '#64748B' : '#FFFFFF'}
+                color={(aiMockGenerating || (!aiMockCard?.locked && !aiMockCard?.can_generate)) ? '#64748B' : '#FFFFFF'}
               />
               <Text
                 style={[
                   styles.mockListGeneratorButtonText,
-                  (!aiMockCard?.locked && !aiMockCard?.can_generate) && styles.mockListGeneratorButtonTextDisabled,
+                  (aiMockGenerating || (!aiMockCard?.locked && !aiMockCard?.can_generate)) && styles.mockListGeneratorButtonTextDisabled,
                 ]}
               >
-                {aiMockCard?.cta_label || 'Generate AI Mock'}
+                {aiMockGenerating ? 'Generating AI Mock...' : (aiMockCard?.cta_label || 'Generate AI Mock')}
               </Text>
             </LinearGradient>
           </Pressable>
@@ -17351,6 +17373,7 @@ function MockListSubscreenNative({
             })),
           }]}
           disabled={!selectedAiSubjectId || (!aiSubjectMockCard?.can_generate && !aiSubjectMockCard?.locked)}
+          aiMockGenerating={aiMockGenerating}
           onGenerate={() => onGenerateAiMock?.({
             mode: 'subject',
             subject_id: Number(selectedAiSubjectId),
@@ -17389,6 +17412,7 @@ function MockListSubscreenNative({
             },
           ]}
           disabled={!selectedAiTopicSubjectId || !selectedAiTopicId || (!aiTopicMockCard?.can_generate && !aiTopicMockCard?.locked)}
+          aiMockGenerating={aiMockGenerating}
           onGenerate={() => onGenerateAiMock?.({
             mode: 'topic',
             subject_id: Number(selectedAiTopicSubjectId),
