@@ -577,7 +577,7 @@ function StudentApp() {
     const brandingSeed = useMemo(() => getStudentBrandingSeed(), []);
     const [bootstrap, setBootstrap] = useState(null);
     const [busy, setBusy] = useState(false);
-    const [aiMockGenerating, setAiMockGenerating] = useState(false);
+    const [isAiMockGenerating, setIsAiMockGenerating] = useState(false);
     const [notice, setNotice] = useState('');
     const [practiceSession, setPracticeSession] = useState(null);
     const [mockAttempt, setMockAttempt] = useState(null);
@@ -640,7 +640,7 @@ function StudentApp() {
         }
 
         aiMockGenerationInFlightRef.current = true;
-        setAiMockGenerating(true);
+        setIsAiMockGenerating(true);
 
         try {
             const response = await generateAiMock(payload);
@@ -650,7 +650,7 @@ function StudentApp() {
             setNotice(error?.response?.data?.message || error?.message || 'AI mock could not be generated right now.');
         } finally {
             aiMockGenerationInFlightRef.current = false;
-            setAiMockGenerating(false);
+            setIsAiMockGenerating(false);
         }
     };
 
@@ -2106,7 +2106,7 @@ function AppScaffold(props) {
                         <MockPage
                             bootstrap={bootstrap}
                             busy={busy}
-                            aiMockGenerating={aiMockGenerating}
+                            aiMockGenerating={isAiMockGenerating}
                             theme={theme}
                             onToggleTheme={onToggleTheme}
                             onStart={(item) => setMockIntro(item)}
