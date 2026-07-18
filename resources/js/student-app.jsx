@@ -573,7 +573,197 @@ function StudentBootstrapLoader({ branding = defaultStudentBranding }) {
     );
 }
 
+function StudentAppRoutes({
+    bootstrap,
+    busy,
+    aiMockGenerating = false,
+    theme = 'light',
+    onToggleTheme,
+    onCoachAction,
+    onMockCardAction,
+    onAction,
+    onSetPracticeSession,
+    onSetMockAttempt,
+    onSetMockSubmittedView,
+    onOpenMockIntro,
+    onSetMockIntroError,
+    onShowNotice,
+    onOpenUpgrade,
+    onOpenVini,
+    onOpenNotifications,
+    notificationUnreadCount = 0,
+    onOpenSubmittedAttempt,
+    onGenerateAiMock,
+    onResumeMockAttempt,
+    onReattemptMock,
+    startPracticeRequest,
+    startMockRequest,
+    loadSessionRequest,
+    community,
+    onRefreshBootstrap,
+    onUpdateProfile,
+    onVerifyProfileUpdate,
+    onResendProfileUpdateOtp,
+    onUpdateStudentPassword,
+    onRequestAccountDeletion,
+    onWithdrawAccountDeletionRequest,
+    onLogoutStudent,
+}) {
+    const navigate = useNavigate();
+
+    return (
+        <Routes>
+            <Route path="/" element={
+                <HomePage
+                    bootstrap={bootstrap}
+                    navigate={navigate}
+                    onCoachAction={onCoachAction}
+                    onMockCardAction={onMockCardAction}
+                    onStartPractice={(payload) => onAction(async () => onSetPracticeSession(await startPracticeRequest(payload)))}
+                    onStartMockId={(mockId) => onAction(async () => {
+                        onSetMockSubmittedView('result');
+                        onSetMockAttempt(await startMockRequest(mockId));
+                    })}
+                    theme={theme}
+                    onToggleTheme={onToggleTheme}
+                    onShowNotice={onShowNotice}
+                    onOpenVini={onOpenVini}
+                    onOpenNotifications={onOpenNotifications}
+                    notificationUnreadCount={notificationUnreadCount}
+                />
+            } />
+            <Route path="/practice" element={
+                <PracticePage
+                    bootstrap={bootstrap}
+                    busy={busy}
+                    theme={theme}
+                    onToggleTheme={onToggleTheme}
+                    onStart={(payload) => onAction(async () => onSetPracticeSession(await startPracticeRequest(payload)))}
+                    onStartDiagnostic={() => {
+                        const diagnosticItem = bootstrap?.ui?.trial_experience?.diagnostic_card || null;
+
+                        if (diagnosticItem) {
+                            onMockCardAction(diagnosticItem);
+                            return;
+                        }
+
+                        navigate('/mock?view=full');
+                    }}
+                    onOpenUpgrade={(notice) => onOpenUpgrade(notice)}
+                    onOpenVini={onOpenVini}
+                    onResume={() => bootstrap.ongoing_session && onAction(async () => onSetPracticeSession(await loadSessionRequest(bootstrap.ongoing_session.id)))}
+                    onOpenNotifications={onOpenNotifications}
+                    notificationUnreadCount={notificationUnreadCount}
+                />
+            } />
+            <Route path="/mock" element={
+                <MockPage
+                    bootstrap={bootstrap}
+                    busy={busy}
+                    aiMockGenerating={aiMockGenerating}
+                    theme={theme}
+                    onToggleTheme={onToggleTheme}
+                    onStart={(item) => onOpenMockIntro(item)}
+                    onResumeMock={(attemptId) => onResumeMockAttempt(attemptId)}
+                    onOpenSubmittedAttempt={onOpenSubmittedAttempt}
+                    onStartPractice={(payload) => onAction(async () => onSetPracticeSession(await startPracticeRequest(payload)))}
+                    onOpenUpgrade={(notice) => onOpenUpgrade(notice)}
+                    onReattemptMock={(item) => {
+                        if (!item?.payload?.mock_id) {
+                            return;
+                        }
+                        if (item?.can_reattempt === false) {
+                            onShowNotice('This mock already has 2 submitted attempts. Review Attempt 1 and Attempt 2 from the result screen.');
+                            return;
+                        }
+                        onSetMockSubmittedView('result');
+                        onSetMockAttempt(null);
+                        onSetMockIntroError('');
+                        onOpenMockIntro({
+                            ...item,
+                            action_type: 'mock',
+                        });
+                    }}
+                    onGenerateAiMock={onGenerateAiMock}
+                    onOpenNotifications={onOpenNotifications}
+                    notificationUnreadCount={notificationUnreadCount}
+                />
+            } />
+            <Route path="/revision" element={
+                <RevisionPage
+                    bootstrap={bootstrap}
+                    busy={busy}
+                    onStartRevision={(questionIds) => onAction(async () => onSetPracticeSession(await startPracticeRequest({
+                        exam_id: bootstrap.catalog.exam_id,
+                        mode: 'revision',
+                        question_ids: questionIds,
+                        question_count: questionIds.length,
+                    })))}
+                />
+            } />
+            <Route path="/community" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => onOpenUpgrade(notice)} onOpenNotifications={onOpenNotifications} notificationUnreadCount={notificationUnreadCount} />} />
+            <Route path="/progress" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => onOpenUpgrade(notice)} onOpenNotifications={onOpenNotifications} notificationUnreadCount={notificationUnreadCount} />} />
+            <Route path="/profile" element={
+                <ProfilePage
+                    bootstrap={bootstrap}
+                    busy={busy}
+                    theme={theme}
+                    onToggleTheme={onToggleTheme}
+                    onOpenUpgrade={(notice) => onOpenUpgrade(notice)}
+                    onSave={async (payload, options = {}) => {
+                        const response = await onUpdateProfile(payload, {
+                            onUploadProgress: options.onProgress,
+                        });
+
+                        if (response?.status === 'saved') {
+                            const refreshed = await onRefreshBootstrap(true);
+                            return {
+                                ...response,
+                                bootstrap: refreshed,
+                            };
+                        }
+
+                        return response;
+                    }}
+                    onVerifyProfileUpdate={async (payload) => {
+                        await onVerifyProfileUpdate(payload);
+                        const refreshed = await onRefreshBootstrap(true);
+                        return {
+                            message: 'Profile updated successfully.',
+                            bootstrap: refreshed,
+                        };
+                    }}
+                    onResendProfileUpdateOtp={async (payload) => {
+                        return onResendProfileUpdateOtp(payload);
+                    }}
+                    onChangePassword={async (payload) => {
+                        await onUpdateStudentPassword(payload);
+                    }}
+                    onRequestAccountDeletion={async (payload) => {
+                        const response = await onRequestAccountDeletion(payload);
+                        await onRefreshBootstrap(true);
+                        return response;
+                    }}
+                    onWithdrawAccountDeletion={async () => {
+                        const response = await onWithdrawAccountDeletionRequest();
+                        await onRefreshBootstrap(true);
+                        return response;
+                    }}
+                    onLogout={async () => {
+                        await onLogoutStudent();
+                        window.location.href = '/';
+                    }}
+                    onOpenNotifications={onOpenNotifications}
+                    notificationUnreadCount={notificationUnreadCount}
+                />
+            } />
+        </Routes>
+    );
+}
+
 function StudentApp() {
+    "use no memo";
+
     const brandingSeed = useMemo(() => getStudentBrandingSeed(), []);
     const [bootstrap, setBootstrap] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -782,6 +972,7 @@ function StudentApp() {
             <AppScaffold
                 bootstrap={bootstrap}
                 busy={busy}
+                aiMockGenerating={isAiMockGenerating}
                 notice={notice}
                 setNotice={setNotice}
                 practiceSession={practiceSession}
@@ -795,6 +986,7 @@ function StudentApp() {
                 onOpenSubmittedAttempt={openSubmittedMockAttempt}
                 onRefresh={refreshBootstrap}
                 onAction={handleAction}
+                onGenerateAiMock={handleGenerateAiMock}
                 theme={theme}
                 onToggleTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
             />
@@ -1546,7 +1738,27 @@ function getActionErrorMessage(error, fallback = 'Something went wrong.') {
 function AppScaffold(props) {
     const location = useLocation();
     const navigate = useNavigate();
-    const { bootstrap, busy, notice, setNotice, practiceSession, setPracticeSession, onPracticeAnswer, mockAttempt, setMockAttempt, mockSubmittedView, setMockSubmittedView, onMockAnswer, onOpenSubmittedAttempt, onAction, onRefresh, theme, onToggleTheme } = props;
+    const {
+        bootstrap,
+        busy,
+        notice,
+        setNotice,
+        practiceSession,
+        setPracticeSession,
+        onPracticeAnswer,
+        mockAttempt,
+        setMockAttempt,
+        mockSubmittedView,
+        setMockSubmittedView,
+        onMockAnswer,
+        onOpenSubmittedAttempt,
+        onAction,
+        onRefresh,
+        theme,
+        onToggleTheme,
+        aiMockGenerating = false,
+        onGenerateAiMock,
+    } = props;
     const community = useCommunityStore(setNotice);
     const [mockIntro, setMockIntro] = useState(null);
     const [mockIntroBusy, setMockIntroBusy] = useState(false);
@@ -2040,6 +2252,42 @@ function AppScaffold(props) {
         }
     }, [isViniEnabled, viniOpen]);
 
+    const studentAppRoutesProps = {
+        bootstrap,
+        busy,
+        aiMockGenerating,
+        theme,
+        onToggleTheme,
+        onCoachAction: runCoachAction,
+        onMockCardAction: runMockCardAction,
+        onAction,
+        onSetPracticeSession: setPracticeSession,
+        onSetMockAttempt: setMockAttempt,
+        onSetMockSubmittedView: setMockSubmittedView,
+        onOpenMockIntro: setMockIntro,
+        onSetMockIntroError: setMockIntroError,
+        onShowNotice: setNotice,
+        onOpenUpgrade: openUpgradePortal,
+        onOpenVini: isViniEnabled ? () => setViniOpen(true) : undefined,
+        onOpenNotifications: openNotifications,
+        notificationUnreadCount,
+        onOpenSubmittedAttempt,
+        onGenerateAiMock,
+        onResumeMockAttempt: (attemptId) => onAction(async () => setMockAttempt(await resumeMock(attemptId))),
+        startPracticeRequest: startPractice,
+        startMockRequest: startMock,
+        loadSessionRequest: loadSession,
+        community,
+        onRefreshBootstrap: onRefresh,
+        onUpdateProfile: updateProfile,
+        onVerifyProfileUpdate: verifyProfileUpdate,
+        onResendProfileUpdateOtp: resendProfileUpdateOtp,
+        onUpdateStudentPassword: updateStudentPassword,
+        onRequestAccountDeletion: requestAccountDeletion,
+        onWithdrawAccountDeletionRequest: withdrawAccountDeletionRequest,
+        onLogoutStudent: logoutStudent,
+    };
+
     return (
         <div className="student-shell" data-theme-mode={theme}>
             <div className="student-layout-offset w-full">
@@ -2058,152 +2306,7 @@ function AppScaffold(props) {
                     </div>
                 )}
 
-                <Routes>
-                    <Route path="/" element={
-                        <HomePage
-                            bootstrap={bootstrap}
-                            navigate={navigate}
-                            onCoachAction={runCoachAction}
-                            onMockCardAction={runMockCardAction}
-                            onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
-                            onStartMockId={(mockId) => onAction(async () => {
-                                setMockSubmittedView('result');
-                                setMockAttempt(await startMock(mockId));
-                            })}
-                            theme={theme}
-                            onToggleTheme={onToggleTheme}
-                            onShowNotice={setNotice}
-                            onOpenVini={isViniEnabled ? () => setViniOpen(true) : undefined}
-                            onOpenNotifications={openNotifications}
-                            notificationUnreadCount={notificationUnreadCount}
-                        />
-                    } />
-                    <Route path="/practice" element={
-                        <PracticePage
-                            bootstrap={bootstrap}
-                            busy={busy}
-                            theme={theme}
-                            onToggleTheme={onToggleTheme}
-                            onStart={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
-                            onStartDiagnostic={() => {
-                                const diagnosticItem = bootstrap?.ui?.trial_experience?.diagnostic_card || null;
-
-                                if (diagnosticItem) {
-                                    runMockCardAction(diagnosticItem);
-                                    return;
-                                }
-
-                                navigate('/mock?view=full');
-                            }}
-                            onOpenUpgrade={(notice) => openUpgradePortal(notice)}
-                            onOpenVini={isViniEnabled ? () => setViniOpen(true) : undefined}
-                            onResume={() => bootstrap.ongoing_session && onAction(async () => setPracticeSession(await loadSession(bootstrap.ongoing_session.id)))}
-                            onOpenNotifications={openNotifications}
-                            notificationUnreadCount={notificationUnreadCount}
-                        />
-                    } />
-                    <Route path="/mock" element={
-                        <MockPage
-                            bootstrap={bootstrap}
-                            busy={busy}
-                            aiMockGenerating={isAiMockGenerating}
-                            theme={theme}
-                            onToggleTheme={onToggleTheme}
-                            onStart={(item) => setMockIntro(item)}
-                            onResumeMock={(attemptId) => onAction(async () => setMockAttempt(await resumeMock(attemptId)))}
-                            onOpenSubmittedAttempt={onOpenSubmittedAttempt}
-                            onStartPractice={(payload) => onAction(async () => setPracticeSession(await startPractice(payload)))}
-                            onOpenUpgrade={(notice) => openUpgradePortal(notice)}
-                            onReattemptMock={(item) => {
-                                if (!item?.payload?.mock_id) {
-                                    return;
-                                }
-                                if (item?.can_reattempt === false) {
-                                    setNotice('This mock already has 2 submitted attempts. Review Attempt 1 and Attempt 2 from the result screen.');
-                                    return;
-                                }
-                                setMockSubmittedView('result');
-                                setMockAttempt(null);
-                                setMockIntroError('');
-                                setMockIntro({
-                                    ...item,
-                                    action_type: 'mock',
-                                });
-                            }}
-                            onGenerateAiMock={handleGenerateAiMock}
-                            onOpenNotifications={openNotifications}
-                            notificationUnreadCount={notificationUnreadCount}
-                        />
-                    } />
-                    <Route path="/revision" element={
-                        <RevisionPage
-                            bootstrap={bootstrap}
-                            busy={busy}
-                            onStartRevision={(questionIds) => onAction(async () => setPracticeSession(await startPractice({
-                                exam_id: bootstrap.catalog.exam_id,
-                                mode: 'revision',
-                                question_ids: questionIds,
-                                question_count: questionIds.length,
-                            })))}
-                        />
-                    } />
-                    <Route path="/community" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} onOpenNotifications={openNotifications} notificationUnreadCount={notificationUnreadCount} />} />
-                    <Route path="/progress" element={<CommunityPage community={community} bootstrap={bootstrap} theme={theme} onToggleTheme={onToggleTheme} onOpenUpgrade={(notice) => openUpgradePortal(notice)} onOpenNotifications={openNotifications} notificationUnreadCount={notificationUnreadCount} />} />
-                    <Route path="/profile" element={
-                        <ProfilePage
-                            bootstrap={bootstrap}
-                            busy={busy}
-                            theme={theme}
-                            onToggleTheme={onToggleTheme}
-                            onOpenUpgrade={(notice) => openUpgradePortal(notice)}
-                            onSave={async (payload, options = {}) => {
-                                const response = await updateProfile(payload, {
-                                    onUploadProgress: options.onProgress,
-                                });
-
-                                if (response?.status === 'saved') {
-                                    const refreshed = await refreshBootstrap(true);
-                                    return {
-                                        ...response,
-                                        bootstrap: refreshed,
-                                    };
-                                }
-
-                                return response;
-                            }}
-                            onVerifyProfileUpdate={async (payload) => {
-                                await verifyProfileUpdate(payload);
-                                const refreshed = await refreshBootstrap(true);
-                                return {
-                                    message: 'Profile updated successfully.',
-                                    bootstrap: refreshed,
-                                };
-                            }}
-                            onResendProfileUpdateOtp={async (payload) => {
-                                return resendProfileUpdateOtp(payload);
-                            }}
-                            onChangePassword={async (payload) => {
-                                await updateStudentPassword(payload);
-                            }}
-                            onRequestAccountDeletion={async (payload) => {
-                                const response = await requestAccountDeletion(payload);
-                                await refreshBootstrap(true);
-                                return response;
-                            }}
-                            onWithdrawAccountDeletion={async () => {
-                                const response = await withdrawAccountDeletionRequest();
-                                await refreshBootstrap(true);
-                                return response;
-                            }}
-                            onLogout={async () => {
-                                await logoutStudent();
-                                window.location.href = '/';
-                            }}
-                            onOpenNotifications={openNotifications}
-                            notificationUnreadCount={notificationUnreadCount}
-                        />
-                    } />
-                </Routes>
+                <StudentAppRoutes {...studentAppRoutesProps} />
             </div>
             </div>
 
@@ -2304,7 +2407,7 @@ function AppScaffold(props) {
                     onReportQuestion={async (payload) => {
                         const response = await reportMockQuestion(mockAttempt.id, payload);
                         setNotice(response?.message || 'Thanks. Your report has been submitted for review.');
-                        await refreshBootstrap(true);
+                        await onRefresh(true);
                         return response;
                     }}
                     onRegisterViolation={() => onAction(async () => setMockAttempt(await registerMockViolation(mockAttempt.id)))}
@@ -2334,7 +2437,7 @@ function AppScaffold(props) {
                             setMockSubmittedView('result');
                             setMockAttempt(await startMock(mockIntro.payload.mock_id));
                             setMockIntro(null);
-                            await refreshBootstrap();
+                            await onRefresh();
                         } catch (error) {
                             setMockIntroError(getActionErrorMessage(error, 'Unable to start this test.'));
                         } finally {
