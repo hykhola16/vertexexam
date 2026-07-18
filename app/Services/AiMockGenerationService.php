@@ -12,7 +12,6 @@ use App\Support\Mocks\MockExamRules;
 use App\Support\PlanType;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AiMockGenerationService
@@ -24,16 +23,6 @@ class AiMockGenerationService
     protected const TOPIC_AI_QUESTION_COUNT = 10;
     protected const TOPIC_AI_DURATION_MINUTES = 10;
 
-    protected const SUPPORTED_SUBJECT_BLUEPRINT = [
-        'haryana-gk' => 25,
-        'general-science' => 15,
-        'mathematics' => 15,
-        'logical-reasoning' => 10,
-        'hindi' => 10,
-        'english' => 10,
-        'general-awareness' => 15,
-    ];
-
     public function __construct(
         protected ExamCatalogBridgeService $examCatalogBridge,
         protected PlanService $planService,
@@ -43,7 +32,7 @@ class AiMockGenerationService
 
     public function buildGeneratorCard(User $user, ?TaxonomyExam $selectedExam): ?array
     {
-        if (! $selectedExam || ! $this->supportsExam($selectedExam)) {
+        if (! $selectedExam || ! $this->resolveFullAiBlueprintConfig($selectedExam)) {
             return null;
         }
 
@@ -57,7 +46,7 @@ class AiMockGenerationService
             'locked' => ! $premium,
             'can_generate' => $premium && ! $blockingMock,
             'title' => 'Generate AI Mock',
-            'description' => 'Create a fresh full-length HSSC CET Group D mock with random subject-pool questions using the live exam blueprint.',
+            'description' => 'Create a fresh full-length AI mock using the active exam blueprint.',
             'cta_label' => ! $premium
                 ? 'Unlock Now'
                 : ($blockingMock ? 'Complete Current AI Mock' : 'Generate AI Mock'),
@@ -159,9 +148,16 @@ class AiMockGenerationService
         }
 
         $selectedExam = $this->resolveSelectedExam($user);
-        if (! $selectedExam || ! $this->supportsExam($selectedExam)) {
+        if (! $selectedExam) {
             throw ValidationException::withMessages([
-            'exam' => 'AI mock generation is currently available only for the active HSSC CET Group D exam.',
+                'exam' => 'Select an active exam before generating an AI mock.',
+            ]);
+        }
+
+        $blueprint = $this->resolveFullAiBlueprintConfig($selectedExam);
+        if (! $blueprint) {
+            throw ValidationException::withMessages([
+                'exam' => 'Full AI mock is not configured for your active exam yet.',
             ]);
         }
 
@@ -175,6 +171,7 @@ class AiMockGenerationService
         $input = $this->buildMockInput(
             $selectedExam,
             $sequence,
+            $blueprint,
             $this->recentAiCooldownQuestionIds($user, $selectedExam->id)
         );
         $mock = $this->mockBuilderService->create($input, $user->id);
@@ -185,7 +182,7 @@ class AiMockGenerationService
             'is_ai_generated' => true,
             'ai_owner_user_id' => (int) $user->id,
             'ai_mock_sequence' => $sequence,
-            'ai_mock_key' => 'hssc_cet_group_d',
+            'ai_mock_key' => sprintf('full_exam_%d', $selectedExam->id),
             'ai_generation_mode' => 'random_subject_pool',
         ];
 
@@ -351,31 +348,6 @@ class AiMockGenerationService
         return is_numeric($sequence) ? max(1, (int) $sequence) : null;
     }
 
-    protected function supportsExam(TaxonomyExam $exam): bool
-    {
-        $exam->loadMissing('subjects');
-
-        $normalizedExam = Str::lower(trim($exam->name.' '.$exam->slug));
-        if (! Str::contains($normalizedExam, ['hssc', 'group d', 'cet'])) {
-            return false;
-        }
-
-        $subjectSlugs = $exam->subjects
-            ->where('is_active', true)
-            ->pluck('slug')
-            ->map(fn ($slug) => Str::lower(trim((string) $slug)))
-            ->values()
-            ->all();
-
-        foreach (array_keys(self::SUPPORTED_SUBJECT_BLUEPRINT) as $requiredSlug) {
-            if (! in_array($requiredSlug, $subjectSlugs, true)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     protected function resolveSelectedExam(User $user): ?TaxonomyExam
     {
         $resolvedExamId = $user->selected_exam_id
@@ -482,53 +454,130 @@ class AiMockGenerationService
             ->implode(', ');
     }
 
-    protected function buildMockInput(TaxonomyExam $exam, int $sequence, array $excludeQuestionIds = []): array
+    protected function buildMockInput(
+        TaxonomyExam $exam,
+        int $sequence,
+        array $blueprint,
+        array $excludeQuestionIds = []
+    ): array
     {
-        $exam->loadMissing('subjects');
-        $subjectIdsBySlug = $exam->subjects
-            ->where('is_active', true)
-            ->keyBy(fn (TaxonomySubject $subject) => Str::lower((string) $subject->slug));
-
-        $subjects = [];
-        $totalQuestions = 0;
-
-        foreach (self::SUPPORTED_SUBJECT_BLUEPRINT as $slug => $questionCount) {
-            /** @var TaxonomySubject|null $subject */
-            $subject = $subjectIdsBySlug->get($slug);
-
-            if (! $subject) {
-                throw ValidationException::withMessages([
-                    'exam' => "Required subject pool is missing for {$slug}.",
-                ]);
-            }
-
-            $subjects[] = [
-                'subject_id' => $subject->id,
-                'question_count' => $questionCount,
-                'difficulty' => $this->difficultySplit($questionCount),
-                'masters' => [],
-            ];
-            $totalQuestions += $questionCount;
-        }
-
-        $baseline = $this->resolveBaselineFullMockConfig($exam);
+        $subjects = array_values((array) ($blueprint['subjects'] ?? []));
+        $totalQuestions = max(1, (int) ($blueprint['total_questions'] ?? array_sum(array_map(
+            fn (array $subject) => (int) ($subject['question_count'] ?? 0),
+            $subjects
+        ))));
 
         return [
             'taxonomy_exam_id' => $exam->id,
             'name' => sprintf('%s AI Mock %02d', $exam->name, $sequence),
             'mock_type' => 'full',
             'total_questions' => $totalQuestions,
-            'duration_minutes' => (int) ($baseline['duration_minutes'] ?? 105),
+            'duration_minutes' => (int) ($blueprint['duration_minutes'] ?? 105),
             'order_mode' => 'random',
-            'mark_per_question' => (float) ($baseline['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION),
-            'negative_mark_enabled' => (bool) ($baseline['negative_mark_enabled'] ?? MockExamRules::NEGATIVE_MARK_ENABLED),
-            'negative_mark' => (float) ($baseline['negative_mark'] ?? MockExamRules::NEGATIVE_MARK),
-            'unselected_penalty' => (float) ($baseline['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY),
+            'mark_per_question' => (float) ($blueprint['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION),
+            'negative_mark_enabled' => (bool) ($blueprint['negative_mark_enabled'] ?? MockExamRules::NEGATIVE_MARK_ENABLED),
+            'negative_mark' => (float) ($blueprint['negative_mark'] ?? MockExamRules::NEGATIVE_MARK),
+            'unselected_penalty' => (float) ($blueprint['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY),
             'comment' => 'AI-generated full mock using random subject-pool selection.',
             'builder_state' => json_encode([
                 'subjects' => $subjects,
                 'exclude_question_ids' => array_values(array_unique(array_map('intval', $excludeQuestionIds))),
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ];
+    }
+
+    protected function resolveFullAiBlueprintConfig(TaxonomyExam $exam): ?array
+    {
+        $sourceMock = $this->resolveFullAiBlueprintSourceMock($exam);
+        if (! $sourceMock) {
+            return null;
+        }
+
+        $subjects = $this->normalizeFullAiBlueprintSubjects($exam, (array) data_get($sourceMock->builder_payload, 'subjects', []));
+        if ($subjects === []) {
+            return null;
+        }
+
+        $meta = $sourceMock->meta;
+
+        return [
+            'source_mock_id' => $sourceMock->id,
+            'total_questions' => array_sum(array_map(
+                fn (array $subject) => (int) ($subject['question_count'] ?? 0),
+                $subjects
+            )),
+            'duration_minutes' => (int) ($sourceMock->duration_minutes ?: 105),
+            'mark_per_question' => (float) ($meta['mark_per_question'] ?? MockExamRules::MARK_PER_QUESTION),
+            'negative_mark_enabled' => (bool) ($meta['negative_mark_enabled'] ?? MockExamRules::NEGATIVE_MARK_ENABLED),
+            'negative_mark' => (float) ($meta['negative_mark'] ?? MockExamRules::NEGATIVE_MARK),
+            'unselected_penalty' => (float) ($meta['unselected_penalty'] ?? MockExamRules::UNSELECTED_PENALTY),
+            'subjects' => $subjects,
+        ];
+    }
+
+    protected function resolveFullAiBlueprintSourceMock(TaxonomyExam $exam): ?TaxonomyMock
+    {
+        return TaxonomyMock::query()
+            ->where('taxonomy_exam_id', $exam->id)
+            ->where('mock_type', 'full')
+            ->where('is_active', true)
+            ->latest('id')
+            ->get()
+            ->first(function (TaxonomyMock $mock) use ($exam) {
+                return ! $this->isAiGeneratedMock($mock)
+                    && $this->normalizeFullAiBlueprintSubjects($exam, (array) data_get($mock->builder_payload, 'subjects', [])) !== [];
+            });
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $subjects
+     * @return array<int, array{subject_id:int, question_count:int, difficulty:array{easy:int,medium:int,hard:int}, masters:array<int, mixed>}>
+     */
+    protected function normalizeFullAiBlueprintSubjects(TaxonomyExam $exam, array $subjects): array
+    {
+        $exam->loadMissing('subjects');
+        $activeSubjects = $exam->subjects
+            ->where('is_active', true)
+            ->keyBy(fn (TaxonomySubject $subject) => (int) $subject->id);
+
+        return collect($subjects)
+            ->map(fn ($row) => is_array($row) ? $row : [])
+            ->map(function (array $row) use ($activeSubjects) {
+                $subjectId = (int) ($row['subject_id'] ?? 0);
+                $questionCount = (int) ($row['question_count'] ?? 0);
+
+                if ($subjectId <= 0 || $questionCount <= 0 || ! $activeSubjects->has($subjectId)) {
+                    return null;
+                }
+
+                return [
+                    'subject_id' => $subjectId,
+                    'question_count' => $questionCount,
+                    'difficulty' => $this->normalizeConfiguredDifficultyTargets($row, $questionCount),
+                    // Full AI keeps the existing subject-pool random behavior instead of inheriting manual master locks.
+                    'masters' => [],
+                ];
+            })
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    protected function normalizeConfiguredDifficultyTargets(array $subjectConfig, int $questionCount): array
+    {
+        $difficultyTargets = (array) ($subjectConfig['difficulty_targets'] ?? $subjectConfig['difficulty'] ?? []);
+        $easy = max(0, (int) ($difficultyTargets['easy'] ?? 0));
+        $medium = max(0, (int) ($difficultyTargets['medium'] ?? 0));
+        $hard = max(0, (int) ($difficultyTargets['hard'] ?? 0));
+
+        if (($easy + $medium + $hard) !== $questionCount) {
+            return $this->difficultySplit($questionCount);
+        }
+
+        return [
+            'easy' => $easy,
+            'medium' => $medium,
+            'hard' => $hard,
         ];
     }
 

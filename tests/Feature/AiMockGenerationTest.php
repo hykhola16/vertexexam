@@ -62,9 +62,10 @@ class AiMockGenerationTest extends TestCase
     {
         [$exam, $questionsBySubject] = $this->createHsscGroupDExamFixture();
         $baselineQuestions = collect($questionsBySubject)->flatMap(fn (array $items) => array_slice($items, 0, 1))->all();
+        $baselineBlueprint = $this->defaultHsscFullAiBlueprint($exam);
 
-        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions);
-        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 02', $baselineQuestions);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions, $baselineBlueprint);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 02', $baselineQuestions, $baselineBlueprint);
 
         $user = User::factory()->create([
             'role' => 'student',
@@ -139,9 +140,10 @@ class AiMockGenerationTest extends TestCase
     {
         [$exam, $questionsBySubject] = $this->createHsscGroupDExamFixture();
         $baselineQuestions = collect($questionsBySubject)->flatMap(fn (array $items) => array_slice($items, 0, 1))->all();
+        $baselineBlueprint = $this->defaultHsscFullAiBlueprint($exam);
 
-        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions);
-        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 02', $baselineQuestions);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions, $baselineBlueprint);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 02', $baselineQuestions, $baselineBlueprint);
 
         $user = User::factory()->create([
             'role' => 'student',
@@ -200,8 +202,9 @@ class AiMockGenerationTest extends TestCase
         [$exam, $questionsBySubject] = $this->createHsscGroupDExamFixture();
         [$allowedQuestionsBySubject, $recentQuestionsBySubject] = $this->splitCooldownPools($questionsBySubject);
         $baselineQuestions = collect($questionsBySubject)->flatMap(fn (array $items) => array_slice($items, 0, 1))->all();
+        $baselineBlueprint = $this->defaultHsscFullAiBlueprint($exam);
 
-        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', $baselineQuestions, $baselineBlueprint);
 
         $user = User::factory()->create([
             'role' => 'student',
@@ -398,6 +401,7 @@ class AiMockGenerationTest extends TestCase
             'english' => ['English', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
             'general-awareness' => ['General Awareness', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
         ]);
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', [], $this->defaultHsscFullAiBlueprint($exam));
 
         $mathSubject = TaxonomySubject::query()
             ->where('taxonomy_exam_id', $exam->id)
@@ -524,9 +528,76 @@ class AiMockGenerationTest extends TestCase
             ->assertJsonPath('mock.title', 'HSSC GROUP D AI Mock 02');
     }
 
+    public function test_full_ai_mock_uses_configured_full_mock_blueprint_for_non_hssc_exam(): void
+    {
+        [$exam, $questionsBySubject] = $this->createExamFixture('Railway NTPC', 'railway-ntpc', [
+            'reasoning' => ['Reasoning', ['easy' => 16, 'medium' => 40, 'hard' => 24]],
+            'mathematics' => ['Mathematics', ['easy' => 12, 'medium' => 30, 'hard' => 18]],
+            'general-awareness' => ['General Awareness', ['easy' => 12, 'medium' => 30, 'hard' => 18]],
+        ]);
+
+        $baselineQuestions = collect($questionsBySubject)->flatMap(fn (array $items) => array_slice($items, 0, 1))->all();
+        $baselineBlueprint = $this->buildFullAiBlueprintSubjects($exam, [
+            'reasoning' => ['question_count' => 40, 'difficulty_targets' => ['easy' => 8, 'medium' => 20, 'hard' => 12]],
+            'mathematics' => ['question_count' => 30, 'difficulty_targets' => ['easy' => 6, 'medium' => 15, 'hard' => 9]],
+            'general-awareness' => ['question_count' => 30, 'difficulty_targets' => ['easy' => 6, 'medium' => 15, 'hard' => 9]],
+        ]);
+
+        $this->createBaselineFullMock($exam, 'Railway NTPC Full Mock 01', $baselineQuestions, $baselineBlueprint);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+            'selected_exam_id' => $exam->id,
+            'premium_ends_at' => now()->addMonth(),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/student-api/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('ui.mock_center.ai_mock.can_generate', true)
+            ->assertJsonPath('ui.mock_center.ai_mock.locked', false);
+
+        $this->actingAs($user)
+            ->postJson('/student-api/ai-mocks/generate')
+            ->assertCreated()
+            ->assertJsonPath('mock.title', 'Railway NTPC AI Mock 01');
+
+        $mock = TaxonomyMock::query()->where('name', 'Railway NTPC AI Mock 01')->firstOrFail();
+
+        $rows = DB::table('taxonomy_mock_questions')
+            ->join('taxonomy_questions', 'taxonomy_questions.id', '=', 'taxonomy_mock_questions.taxonomy_question_id')
+            ->join('taxonomy_category_topics', 'taxonomy_category_topics.id', '=', 'taxonomy_questions.taxonomy_category_topic_id')
+            ->join('taxonomy_master_topics', 'taxonomy_master_topics.id', '=', 'taxonomy_category_topics.taxonomy_master_topic_id')
+            ->join('taxonomy_subjects', 'taxonomy_subjects.id', '=', 'taxonomy_master_topics.taxonomy_subject_id')
+            ->where('taxonomy_mock_questions.taxonomy_mock_id', $mock->id)
+            ->select([
+                'taxonomy_subjects.slug as subject_slug',
+                'taxonomy_questions.difficulty',
+            ])
+            ->get();
+
+        $this->assertCount(100, $rows);
+        $counts = $rows
+            ->groupBy('subject_slug')
+            ->map(fn ($group) => [
+                'total' => $group->count(),
+                'easy' => $group->where('difficulty', 'easy')->count(),
+                'medium' => $group->where('difficulty', 'medium')->count(),
+                'hard' => $group->where('difficulty', 'hard')->count(),
+            ])
+            ->all();
+
+        $this->assertSame(['total' => 40, 'easy' => 8, 'medium' => 20, 'hard' => 12], $counts['reasoning']);
+        $this->assertSame(['total' => 30, 'easy' => 6, 'medium' => 15, 'hard' => 9], $counts['mathematics']);
+        $this->assertSame(['total' => 30, 'easy' => 6, 'medium' => 15, 'hard' => 9], $counts['general-awareness']);
+    }
+
     public function test_free_user_sees_locked_ai_mock_upgrade_card_for_supported_exam(): void
     {
         [$exam] = $this->createHsscGroupDExamFixture();
+        $this->createBaselineFullMock($exam, 'HSSC Group D Full Mock 01', [], $this->defaultHsscFullAiBlueprint($exam));
 
         $user = User::factory()->create([
             'role' => 'student',
@@ -546,12 +617,6 @@ class AiMockGenerationTest extends TestCase
 
     protected function createHsscGroupDExamFixture(?array $blueprint = null): array
     {
-        $exam = TaxonomyExam::query()->create([
-            'name' => 'HSSC GROUP D',
-            'slug' => 'hssc-group-d-'.Str::lower(Str::random(6)),
-            'is_active' => true,
-        ]);
-
         $blueprint = $blueprint ?: [
             'haryana-gk' => ['Haryana GK', ['easy' => 10, 'medium' => 26, 'hard' => 14]],
             'general-science' => ['General Science', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
@@ -561,6 +626,17 @@ class AiMockGenerationTest extends TestCase
             'english' => ['English', ['easy' => 4, 'medium' => 10, 'hard' => 6]],
             'general-awareness' => ['General Awareness', ['easy' => 6, 'medium' => 16, 'hard' => 8]],
         ];
+
+        return $this->createExamFixture('HSSC GROUP D', 'hssc-group-d', $blueprint);
+    }
+
+    protected function createExamFixture(string $name, string $slugPrefix, array $blueprint): array
+    {
+        $exam = TaxonomyExam::query()->create([
+            'name' => $name,
+            'slug' => $slugPrefix.'-'.Str::lower(Str::random(6)),
+            'is_active' => true,
+        ]);
 
         $questionsBySubject = [];
 
@@ -605,6 +681,51 @@ class AiMockGenerationTest extends TestCase
         return [$exam, $questionsBySubject];
     }
 
+    protected function defaultHsscFullAiBlueprint(TaxonomyExam $exam): array
+    {
+        return $this->buildFullAiBlueprintSubjects($exam, [
+            'haryana-gk' => ['question_count' => 25, 'difficulty_targets' => ['easy' => 5, 'medium' => 13, 'hard' => 7]],
+            'general-science' => ['question_count' => 15, 'difficulty_targets' => ['easy' => 3, 'medium' => 8, 'hard' => 4]],
+            'mathematics' => ['question_count' => 15, 'difficulty_targets' => ['easy' => 3, 'medium' => 8, 'hard' => 4]],
+            'logical-reasoning' => ['question_count' => 10, 'difficulty_targets' => ['easy' => 2, 'medium' => 5, 'hard' => 3]],
+            'hindi' => ['question_count' => 10, 'difficulty_targets' => ['easy' => 2, 'medium' => 5, 'hard' => 3]],
+            'english' => ['question_count' => 10, 'difficulty_targets' => ['easy' => 2, 'medium' => 5, 'hard' => 3]],
+            'general-awareness' => ['question_count' => 15, 'difficulty_targets' => ['easy' => 3, 'medium' => 8, 'hard' => 4]],
+        ]);
+    }
+
+    protected function buildFullAiBlueprintSubjects(TaxonomyExam $exam, array $blueprint): array
+    {
+        $subjects = TaxonomySubject::query()
+            ->where('taxonomy_exam_id', $exam->id)
+            ->whereIn('slug', array_keys($blueprint))
+            ->get()
+            ->keyBy('slug');
+
+        return collect($blueprint)
+            ->map(function (array $config, string $slug) use ($subjects) {
+                $subject = $subjects->get($slug);
+                if (! $subject) {
+                    throw new \RuntimeException("Missing subject for slug [{$slug}] in test blueprint.");
+                }
+
+                return [
+                    'subject_id' => $subject->id,
+                    'subject_name' => $subject->name,
+                    'question_count' => (int) ($config['question_count'] ?? 0),
+                    'difficulty_targets' => [
+                        'easy' => (int) data_get($config, 'difficulty_targets.easy', 0),
+                        'medium' => (int) data_get($config, 'difficulty_targets.medium', 0),
+                        'hard' => (int) data_get($config, 'difficulty_targets.hard', 0),
+                    ],
+                    'masters' => [],
+                    'segments' => [],
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
     protected function splitCooldownPools(array $questionsBySubject): array
     {
         $difficultyTargets = [
@@ -635,14 +756,18 @@ class AiMockGenerationTest extends TestCase
         return [$allowed, $recent];
     }
 
-    protected function createBaselineFullMock(TaxonomyExam $exam, string $name, array $questions): TaxonomyMock
+    protected function createBaselineFullMock(TaxonomyExam $exam, string $name, array $questions, ?array $subjects = null): TaxonomyMock
     {
+        $subjects = $subjects ?? [];
+        $configuredQuestionCount = collect($subjects)->sum(fn (array $subject) => (int) ($subject['question_count'] ?? 0));
+        $totalQuestions = $configuredQuestionCount > 0 ? $configuredQuestionCount : count($questions);
+
         $mock = TaxonomyMock::query()->create([
             'taxonomy_exam_id' => $exam->id,
             'name' => $name,
             'slug' => Str::slug($name).'-'.Str::lower(Str::random(6)),
             'mock_type' => 'full',
-            'total_questions' => count($questions),
+            'total_questions' => $totalQuestions,
             'duration_minutes' => 105,
             'order_mode' => 'random',
             'comment' => 'Baseline mock.',
@@ -652,9 +777,10 @@ class AiMockGenerationTest extends TestCase
                 'negative_mark_enabled' => false,
                 'negative_mark' => 0,
                 'unselected_penalty' => 0,
-                'subjects' => [],
+                'subjects' => $subjects,
             ],
             'summary_payload' => [
+                'question_count' => $totalQuestions,
                 'mark_per_question' => 1,
                 'negative_mark_enabled' => false,
                 'negative_mark' => 0,
