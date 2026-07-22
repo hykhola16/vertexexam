@@ -343,7 +343,7 @@ Schedule::command(\App\Console\Commands\CheckSystemHealthCommand::class)->everyM
 Schedule::command(ProcessAccountDeletionRequestsCommand::class)->hourly();
 Schedule::command(ExpirePartnerReferralsCommand::class)->dailyAt('01:30');
 Schedule::command(SyncPartnerPlayBillingRefundsCommand::class)->dailyAt('02:15');
-Schedule::command(CreateFullSystemBackupCommand::class, ['--scheduled' => true, '--label' => 'Daily automated backup'])->dailyAt('02:00');
+Schedule::command('backups:create-full-system --scheduled --label="Daily automated backup"')->dailyAt('02:00');
 Schedule::command(DispatchScheduledJobNotificationCampaignsCommand::class)->everyFiveMinutes();
 Schedule::command(RetryJobNotificationDeliveriesCommand::class)->everyTenMinutes();
 Schedule::command(ReconcileJobNotificationCampaignsCommand::class)->everyFiveMinutes();
