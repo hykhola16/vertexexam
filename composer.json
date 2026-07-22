@@ -7,6 +7,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "aws/aws-sdk-php": "^3.322.9",
         "barryvdh/laravel-dompdf": "^3.1",
         "google/apiclient": "*",
         "laravel/framework": "^12.0",
@@ -14,6 +15,7 @@
         "laravel/sanctum": "^4.3",
         "laravel/scout": "^11.1",
         "laravel/tinker": "^2.10.1",
+        "league/flysystem-aws-s3-v3": "^3.25.1",
         "meilisearch/meilisearch-php": "^1.16",
         "minishlink/web-push": "9.0",
         "pusher/pusher-php-server": "^7.2"

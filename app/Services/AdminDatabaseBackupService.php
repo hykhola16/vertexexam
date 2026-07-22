@@ -51,6 +51,8 @@ class AdminDatabaseBackupService
             '--quick',
             '--routines',
             '--triggers',
+            '--set-gtid-purged=OFF',
+            '--no-tablespaces',
             '--default-character-set=utf8mb4',
             (string) data_get($connection, 'database'),
         ]);
