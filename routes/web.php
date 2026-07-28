@@ -325,6 +325,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/students/{user}/notes', [StudentController::class, 'storeNote'])->name('students.notes.store');
     Route::post('/students/{user}/impersonate', [StudentController::class, 'impersonate'])->name('students.impersonate');
     Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+    Route::post('/orders/{paymentOrder}/alternative-billing/retry', [OrderController::class, 'retryAlternativeBillingReport'])->name('orders.alternative-billing.retry');
     Route::get('/account-deletions', [AccountDeletionRequestController::class, 'index'])->name('account-deletions.index');
 
     Route::get('/mail', [AdminMailController::class, 'index'])->name('mail.index');

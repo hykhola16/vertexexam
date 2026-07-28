@@ -285,6 +285,10 @@ class StudentPlanHistoryService
             return 'refunded';
         }
 
+        if ($rawStatus === 'partially_refunded') {
+            return 'refunded';
+        }
+
         if (in_array($rawStatus, ['reversed', 'chargeback'], true)) {
             return 'reversed';
         }

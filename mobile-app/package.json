@@ -1,6 +1,6 @@
 {
   "name": "mobile-app",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "main": "index.js",
   "scripts": {
     "start": "expo start --lan",
@@ -15,6 +15,7 @@
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "11.4.1",
+    "cashfree-pg-api-contract": "^2.1.1",
     "expo": "~54.0.36",
     "expo-blur": "~15.0.8",
     "expo-build-properties": "~1.0.10",
@@ -32,6 +33,7 @@
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",
+    "react-native-cashfree-pg-sdk": "^2.4.0",
     "react-native-gesture-handler": "~2.28.0",
     "react-native-keyboard-controller": "1.18.5",
     "react-native-onesignal": "^5.4.5",

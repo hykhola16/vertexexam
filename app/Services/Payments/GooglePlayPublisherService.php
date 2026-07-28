@@ -2,17 +2,12 @@
 
 namespace App\Services\Payments;
 
-require_once dirname(__DIR__, 3).'/vendor/google/apiclient/src/aliases.php';
-require_once dirname(__DIR__, 3).'/vendor/google/apiclient/src/Client.php';
-require_once dirname(__DIR__, 3).'/vendor/google/apiclient/src/Service.php';
-require_once dirname(__DIR__, 3).'/vendor/google/apiclient/src/Model.php';
-require_once dirname(__DIR__, 3).'/vendor/google/apiclient/src/Collection.php';
-require_once dirname(__DIR__, 3).'/vendor/google/apiclient-services/autoload.php';
-
 use Google\Client;
 use Google\Service\AndroidPublisher;
+use Google\Service\AndroidPublisher\ExternalTransaction;
 use Google\Service\AndroidPublisher\ProductPurchase;
 use Google\Service\AndroidPublisher\ProductPurchasesAcknowledgeRequest;
+use Google\Service\AndroidPublisher\RefundExternalTransactionRequest;
 use Google\Service\AndroidPublisher\SubscriptionPurchaseV2;
 use Google\Service\AndroidPublisher\SubscriptionPurchasesAcknowledgeRequest;
 use Illuminate\Support\Facades\File;
@@ -60,6 +55,36 @@ class GooglePlayPublisherService
     public function consumeProduct(string $packageName, string $productId, string $purchaseToken): void
     {
         $this->publisher()->purchases_products->consume($packageName, $productId, $purchaseToken);
+    }
+
+    public function createExternalTransaction(
+        string $packageName,
+        string $externalTransactionId,
+        ExternalTransaction $transaction,
+    ): ExternalTransaction {
+        return $this->publisher()->externaltransactions->createexternaltransaction(
+            sprintf('applications/%s', $packageName),
+            $transaction,
+            ['externalTransactionId' => $externalTransactionId]
+        );
+    }
+
+    public function getExternalTransaction(string $packageName, string $externalTransactionId): ExternalTransaction
+    {
+        return $this->publisher()->externaltransactions->getexternaltransaction(
+            sprintf('applications/%s/externalTransactions/%s', $packageName, $externalTransactionId)
+        );
+    }
+
+    public function refundExternalTransaction(
+        string $packageName,
+        string $externalTransactionId,
+        RefundExternalTransactionRequest $request,
+    ): ExternalTransaction {
+        return $this->publisher()->externaltransactions->refundexternaltransaction(
+            sprintf('applications/%s/externalTransactions/%s', $packageName, $externalTransactionId),
+            $request
+        );
     }
 
     protected function publisher(): AndroidPublisher

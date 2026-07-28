@@ -10,6 +10,7 @@ use App\Models\Subscription;
 use App\Services\ExamCatalogBridgeService;
 use App\Services\PartnerClawbackService;
 use App\Services\PartnerCommissionService;
+use App\Services\PlanService;
 use App\Services\ReferralRewardService;
 use App\Services\PlatformSettingsService;
 use App\Support\PlanType;
@@ -30,6 +31,7 @@ class UpgradePurchaseService
         protected PartnerClawbackService $partnerClawbackService,
         protected PartnerCommissionService $partnerCommissionService,
         protected PlatformSettingsService $platformSettingsService,
+        protected PlanService $planService,
     ) {
     }
 
@@ -48,7 +50,7 @@ class UpgradePurchaseService
             'pricing_plan_id' => $plan->id,
             'purchase_type' => 'subscription',
             'gateway' => 'cashfree',
-            'order_id' => 'VTXCF_'.$user->id.'_'.Str::upper(Str::random(12)),
+            'order_id' => $this->generateOrderId($context['checkout_context'] ?? 'website'),
             'status' => 'created',
             'currency' => 'INR',
             'amount' => $effectiveAmount,
@@ -64,7 +66,7 @@ class UpgradePurchaseService
             'ai_coin_pack_id' => $pack->id,
             'purchase_type' => 'coins',
             'gateway' => 'cashfree',
-            'order_id' => 'VTXCF_'.$user->id.'_'.Str::upper(Str::random(12)),
+            'order_id' => $this->generateOrderId($context['checkout_context'] ?? 'website'),
             'status' => 'created',
             'currency' => 'INR',
             'amount' => (float) $pack->price,
@@ -153,7 +155,15 @@ class UpgradePurchaseService
 
     public function activateSuccessfulOrder(PaymentOrder $paymentOrder, array $paymentMeta): PaymentOrder
     {
-        return DB::transaction(function () use ($paymentOrder, $paymentMeta) {
+        return $this->activateSuccessfulOrderWithHook($paymentOrder, $paymentMeta);
+    }
+
+    public function activateSuccessfulOrderWithHook(
+        PaymentOrder $paymentOrder,
+        array $paymentMeta,
+        ?callable $hook = null,
+    ): PaymentOrder {
+        return DB::transaction(function () use ($paymentOrder, $paymentMeta, $hook) {
             $lockedOrder = PaymentOrder::query()
                 ->with(['user', 'pricingPlan', 'aiCoinPack'])
                 ->lockForUpdate()
@@ -181,12 +191,17 @@ class UpgradePurchaseService
                 }
             }
 
+            if ($hook) {
+                $hook($lockedOrder, $alreadyPaid);
+            }
+
             return $lockedOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']);
         });
     }
 
     public function markStatus(PaymentOrder $paymentOrder, string $status): PaymentOrder
     {
+        $paymentOrder = $paymentOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']) ?: $paymentOrder;
         $wasPaid = $paymentOrder->status === 'paid';
 
         $paymentOrder->forceFill([
@@ -195,6 +210,8 @@ class UpgradePurchaseService
 
         $transactionStatus = match ($status) {
             'paid' => 'success',
+            'refunded' => 'refunded',
+            'partially_refunded' => 'partially_refunded',
             'payment_failed', 'cancelled', 'user_dropped', 'expired' => 'failed',
             default => 'pending',
         };
@@ -212,10 +229,72 @@ class UpgradePurchaseService
         return $paymentOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']);
     }
 
+    public function refundOrder(PaymentOrder $paymentOrder, array $refundMeta): PaymentOrder
+    {
+        return DB::transaction(function () use ($paymentOrder, $refundMeta) {
+            $lockedOrder = PaymentOrder::query()
+                ->with(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction'])
+                ->lockForUpdate()
+                ->findOrFail($paymentOrder->id);
+
+            $fullRefund = (bool) ($refundMeta['full_refund'] ?? false);
+            $refundStatus = $fullRefund ? 'refunded' : 'partially_refunded';
+            $refundTime = $refundMeta['refund_time'] ?? now();
+
+            if ($lockedOrder->status === $refundStatus) {
+                return $lockedOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']);
+            }
+
+            $lockedOrder->forceFill([
+                'status' => $refundStatus,
+                'payment_message' => $fullRefund ? 'Refunded via Cashfree' : 'Partially refunded via Cashfree',
+            ])->save();
+
+            $this->syncTransactionRecord($lockedOrder, $refundStatus, [
+                'refund_amount' => $refundMeta['refund_amount'] ?? null,
+                'refund_reference' => $refundMeta['refund_reference'] ?? null,
+                'cashfree_refund_id' => $refundMeta['cashfree_refund_id'] ?? null,
+                'refund_time' => $refundTime instanceof Carbon ? $refundTime->toIso8601String() : (string) $refundTime,
+            ]);
+
+            if ($fullRefund) {
+                if ($lockedOrder->purchase_type === 'subscription') {
+                    $this->revokeSubscriptionAccess($lockedOrder, $refundTime instanceof Carbon ? $refundTime : Carbon::parse((string) $refundTime));
+                    $this->coinWalletService->reverseOrderCredits(
+                        $lockedOrder->user,
+                        $lockedOrder,
+                        ['subscription_bonus'],
+                        'Subscription refund reversal.'
+                    );
+                } elseif ($lockedOrder->purchase_type === 'coins') {
+                    $this->coinWalletService->reverseOrderCredits(
+                        $lockedOrder->user,
+                        $lockedOrder,
+                        ['coin_purchase'],
+                        'Coin purchase refund reversal.'
+                    );
+                }
+
+                $this->partnerClawbackService->reverseWebsiteOrder(
+                    $lockedOrder,
+                    'cashfree_refund',
+                    [
+                        'refund_amount' => $refundMeta['refund_amount'] ?? null,
+                        'refund_reference' => $refundMeta['refund_reference'] ?? null,
+                        'cashfree_refund_id' => $refundMeta['cashfree_refund_id'] ?? null,
+                    ]
+                );
+            }
+
+            return $lockedOrder->fresh(['user', 'pricingPlan', 'aiCoinPack', 'paymentTransaction']);
+        });
+    }
+
     protected function createPendingOrder(int $userId, array $attributes): PaymentOrder
     {
         $paymentOrder = PaymentOrder::query()->create(array_merge([
             'user_id' => $userId,
+            'public_id' => $this->generatePublicId(),
         ], $attributes));
 
         $this->syncTransactionRecord($paymentOrder, 'created');
@@ -259,12 +338,13 @@ class UpgradePurchaseService
             'ends_at' => $endsAt,
             'amount_paid' => (int) round((float) ($paymentMeta['paid_amount'] ?? $paymentOrder->amount)),
             'meta' => [
-                'source' => 'cashfree',
+                'source' => $this->subscriptionSourceForOrder($paymentOrder),
                 'purchase_type' => 'subscription',
                 'payment_order_id' => $paymentOrder->id,
                 'order_id' => $paymentOrder->order_id,
                 'cf_order_id' => $paymentOrder->cf_order_id,
                 'cf_payment_id' => $paymentMeta['payment_reference'] ?? null,
+                'alternative_billing_intent_id' => $paymentOrder->alternative_billing_intent_id,
             ],
         ]);
 
@@ -311,6 +391,10 @@ class UpgradePurchaseService
     {
         $meta = array_filter(array_merge(
             (array) ($paymentOrder->meta ?? []),
+            [
+                'checkout_entry' => $paymentOrder->checkout_context,
+                'alternative_billing_intent_id' => $paymentOrder->alternative_billing_intent_id,
+            ],
             $extraMeta
         ), fn ($value) => $value !== null && $value !== '');
 
@@ -330,6 +414,28 @@ class UpgradePurchaseService
                 'meta' => $meta,
             ]
         );
+    }
+
+    protected function generateOrderId(?string $checkoutContext = null): string
+    {
+        $normalized = strtolower(trim((string) $checkoutContext));
+        $prefix = str_contains($normalized, 'android') ? 'VTXAPP_' : 'VTXWEB_';
+
+        return $prefix.Str::upper(Str::random(18));
+    }
+
+    protected function generatePublicId(): string
+    {
+        return 'PAY-'.Str::upper(Str::random(10));
+    }
+
+    protected function subscriptionSourceForOrder(PaymentOrder $paymentOrder): string
+    {
+        if ($paymentOrder->alternative_billing_intent_id || $paymentOrder->checkout_context === 'android_user_choice') {
+            return 'cashfree_user_choice';
+        }
+
+        return 'cashfree';
     }
 
     protected function resolveExamIds($user, PricingPlan $plan): array
@@ -370,5 +476,40 @@ class UpgradePurchaseService
                 $plan->name
             )
         );
+    }
+
+    protected function revokeSubscriptionAccess(PaymentOrder $paymentOrder, Carbon $refundTime): void
+    {
+        $user = $paymentOrder->user;
+
+        if (! $user) {
+            return;
+        }
+
+        Subscription::query()
+            ->where('meta->payment_order_id', $paymentOrder->id)
+            ->lockForUpdate()
+            ->get()
+            ->each(function (Subscription $subscription) use ($refundTime): void {
+                $subscription->forceFill([
+                    'status' => 'refunded',
+                    'ends_at' => $refundTime,
+                    'meta' => array_merge((array) ($subscription->meta ?? []), [
+                        'refund_processed_at' => $refundTime->toIso8601String(),
+                    ]),
+                ])->save();
+            });
+
+        $latestPremiumEndsAt = Subscription::query()
+            ->where('user_id', $user->id)
+            ->whereNotIn('status', ['refunded', 'reversed', 'expired', 'cancelled'])
+            ->whereNotNull('ends_at')
+            ->max('ends_at');
+
+        $user->forceFill([
+            'premium_ends_at' => $latestPremiumEndsAt ? Carbon::parse((string) $latestPremiumEndsAt) : null,
+        ])->save();
+
+        $this->planService->syncUserPlan($user->fresh());
     }
 }

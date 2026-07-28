@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Subscription;
 use App\Services\Auth\StudentSingleSessionService;
+use App\Services\Payments\CashfreeService;
 use App\Services\Payments\GooglePlayBillingService;
 use App\Services\AccountDeletionService;
 use App\Services\Payments\CoinWalletService;
@@ -30,6 +31,20 @@ class StudentApiController extends Controller
         $payload['platform']['realtime'] = array_merge(
             is_array($payload['platform']['realtime'] ?? null) ? $payload['platform']['realtime'] : [],
             ['vini' => $this->resolveViniRealtimeConfig($request)]
+        );
+        $cashfreeConfigured = app(CashfreeService::class)->configured();
+        $alternativeBillingEnabled = (bool) config('alternative_billing.enabled') && $cashfreeConfigured;
+        $payload['platform']['billing'] = array_merge(
+            is_array($payload['platform']['billing'] ?? null) ? $payload['platform']['billing'] : [],
+            [
+                'alternative_billing' => [
+                    'enabled' => $alternativeBillingEnabled,
+                    'google_play_user_choice_enabled' => $alternativeBillingEnabled,
+                    'program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
+                    'countries' => array_values((array) config('alternative_billing.countries', ['IN'])),
+                    'package_name' => (string) config('google_play.package_name', 'in.vertexexam.app'),
+                ],
+            ]
         );
         $payload['auth'] = array_merge(
             is_array($payload['auth'] ?? null) ? $payload['auth'] : [],

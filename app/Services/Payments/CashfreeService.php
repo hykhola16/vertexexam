@@ -29,7 +29,13 @@ class CashfreeService
         return $this->isLive() ? 'production' : 'sandbox';
     }
 
-    public function createOrder(PaymentOrder $paymentOrder, User $user, string $returnUrl, string $notifyUrl): array
+    public function createOrder(
+        PaymentOrder $paymentOrder,
+        User $user,
+        ?string $returnUrl = null,
+        ?string $notifyUrl = null,
+        array $options = [],
+    ): array
     {
         if (! $this->configured()) {
             throw new RuntimeException('Cashfree is not fully configured yet.');
@@ -50,21 +56,29 @@ class CashfreeService
                 'customer_email' => $user->email,
                 'customer_phone' => $phone,
             ],
-            'order_meta' => [
-                'return_url' => $returnUrl,
-                'notify_url' => $notifyUrl,
-            ],
             'order_note' => Str::limit($paymentOrder->purchaseSubjectName().' purchase', 180, ''),
-            'order_tags' => [
+            'order_tags' => array_filter(array_merge([
                 'user_id' => (string) $user->id,
                 'purchase_type' => (string) $paymentOrder->purchase_type,
                 'pricing_plan_id' => (string) $paymentOrder->pricing_plan_id,
                 'ai_coin_pack_id' => (string) $paymentOrder->ai_coin_pack_id,
-            ],
+            ], (array) ($options['tags'] ?? [])), fn ($value) => $value !== null && $value !== ''),
             'order_expiry_time' => now()->addMinutes(30)->toIso8601String(),
         ];
 
-        $response = Http::withHeaders($this->headers($paymentOrder->order_id))
+        $orderMeta = array_filter([
+            'return_url' => $returnUrl,
+            'notify_url' => $notifyUrl,
+        ], fn ($value) => filled($value));
+
+        if ($orderMeta !== []) {
+            $payload['order_meta'] = $orderMeta;
+        }
+
+        $response = Http::withHeaders($this->headers(
+            $paymentOrder->order_id,
+            $options['idempotency_key'] ?? null,
+        ))
             ->post($this->baseUrl().'/orders', $payload);
 
         if ($response->failed()) {
@@ -90,6 +104,48 @@ class CashfreeService
         return $response->json();
     }
 
+    public function fetchPaymentsForOrder(string $orderId): array
+    {
+        if (! $this->configured()) {
+            throw new RuntimeException('Cashfree is not fully configured yet.');
+        }
+
+        $response = Http::withHeaders($this->headers($orderId.'-payments'))
+            ->get($this->baseUrl().'/orders/'.$orderId.'/payments');
+
+        if ($response->failed()) {
+            throw new RuntimeException('Cashfree fetch payments failed: '.$response->body());
+        }
+
+        $payload = $response->json();
+
+        return is_array($payload) ? $payload : [];
+    }
+
+    public function resolveSuccessfulPayment(string $orderId, string $cfPaymentId): ?array
+    {
+        $payments = collect($this->fetchPaymentsForOrder($orderId))
+            ->filter(fn ($payment) => is_array($payment))
+            ->keyBy(fn ($payment) => (string) ($payment['cf_payment_id'] ?? ''));
+
+        $payment = $payments->get($cfPaymentId);
+        if (! is_array($payment)) {
+            return null;
+        }
+
+        $status = strtoupper(trim((string) ($payment['payment_status'] ?? '')));
+        if ($status !== 'SUCCESS') {
+            return null;
+        }
+
+        $isCaptured = $payment['is_captured'] ?? null;
+        if ($isCaptured !== null && ! (bool) $isCaptured) {
+            return null;
+        }
+
+        return $payment;
+    }
+
     public function verifyWebhookSignature(string $rawBody, ?string $timestamp, ?string $signature): bool
     {
         $secret = (string) (config('services.cashfree.webhook_secret') ?: config('services.cashfree.secret_key'));
@@ -102,14 +158,25 @@ class CashfreeService
         return hash_equals($computed, $signature);
     }
 
-    protected function headers(string $requestId): array
+    protected function headers(string $requestId, ?string $idempotencyKey = null): array
     {
-        return [
+        $headers = [
             'x-api-version' => self::API_VERSION,
             'x-client-id' => (string) config('services.cashfree.app_id'),
             'x-client-secret' => (string) config('services.cashfree.secret_key'),
             'x-request-id' => $requestId,
         ];
+
+        $resolvedApiVersion = trim((string) config('services.cashfree.api_version', self::API_VERSION));
+        if ($resolvedApiVersion !== '') {
+            $headers['x-api-version'] = $resolvedApiVersion;
+        }
+
+        if (filled($idempotencyKey)) {
+            $headers['x-idempotency-key'] = (string) $idempotencyKey;
+        }
+
+        return $headers;
     }
 
     protected function baseUrl(): string

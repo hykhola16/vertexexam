@@ -3,11 +3,16 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\PaymentOrder;
+use App\Services\Payments\AlternativeBillingService;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class OrderController extends Controller
 {
@@ -51,6 +56,34 @@ class OrderController extends Controller
         ]);
     }
 
+    public function retryAlternativeBillingReport(
+        PaymentOrder $paymentOrder,
+        AlternativeBillingService $alternativeBillingService,
+    ): RedirectResponse {
+        try {
+            $queued = $alternativeBillingService->dispatchReportsForOrder($paymentOrder);
+
+            return back()->with([
+                'status' => $queued === 1
+                    ? 'Google Play external transaction report requeued for this order.'
+                    : sprintf('%d Google Play external transaction reports requeued for this order.', $queued),
+                'status_type' => 'success',
+            ]);
+        } catch (ValidationException $exception) {
+            return back()->with([
+                'status' => collect($exception->errors())->flatten()->first() ?: 'Alternative billing report could not be requeued.',
+                'status_type' => 'warning',
+            ]);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return back()->with([
+                'status' => 'Alternative billing report requeue failed. Check logs and queue workers, then retry.',
+                'status_type' => 'error',
+            ]);
+        }
+    }
+
     protected function ordersBaseQuery(): Builder
     {
         $websiteOrders = $this->websiteOrdersQuery();
@@ -92,21 +125,34 @@ class OrderController extends Controller
     protected function websiteOrdersQuery(): Builder
     {
         $hasPaymentTransactions = Schema::hasTable('payment_transactions');
+        $hasAlternativeBillingIntents = Schema::hasTable('alternative_billing_intents');
+        $hasExternalReports = Schema::hasTable('external_transaction_reports');
         $statusExpression = "
             CASE
                 WHEN LOWER(COALESCE(transactions.status, orders.status)) IN ('paid', 'success', 'succeeded', 'completed') THEN 'completed'
-                WHEN LOWER(COALESCE(transactions.status, orders.status)) IN ('failed', 'failure', 'payment_failed', 'cancelled', 'canceled', 'refunded', 'expired') THEN 'failed'
+                WHEN LOWER(COALESCE(transactions.status, orders.status)) IN ('refunded', 'partially_refunded') THEN 'refunded'
+                WHEN LOWER(COALESCE(transactions.status, orders.status)) IN ('failed', 'failure', 'payment_failed', 'cancelled', 'canceled', 'expired') THEN 'failed'
                 ELSE 'pending'
             END
         ";
+        $googleReportStatusExpression = $hasExternalReports
+            ? 'create_reports.status'
+            : ($hasAlternativeBillingIntents ? 'alternative_intents.status' : 'NULL');
+        $externalTransactionIdExpression = $hasAlternativeBillingIntents
+            ? 'alternative_intents.external_transaction_id'
+            : 'NULL';
+        $googleReportedAtExpression = $hasExternalReports
+            ? 'create_reports.reported_at'
+            : 'NULL';
 
         $query = DB::table('payment_orders as orders')
             ->leftJoin('users', 'users.id', '=', 'orders.user_id')
             ->leftJoin('pricing_plans', 'pricing_plans.id', '=', 'orders.pricing_plan_id')
             ->leftJoin('ai_coin_packs', 'ai_coin_packs.id', '=', 'orders.ai_coin_pack_id')
             ->selectRaw('orders.id as id')
-            ->selectRaw("'website' as source")
-            ->selectRaw("'Cashfree / Web' as source_label")
+            ->selectRaw('orders.id as payment_order_id')
+            ->selectRaw("CASE WHEN orders.checkout_context = 'android_user_choice' THEN 'android' ELSE 'website' END as source")
+            ->selectRaw("CASE WHEN orders.checkout_context = 'android_user_choice' THEN 'Cashfree / Android User Choice' ELSE 'Cashfree / Web' END as source_label")
             ->selectRaw("CASE WHEN orders.purchase_type = 'subscription' THEN 'subscription' ELSE 'coins' END as order_type")
             ->selectRaw("'cashfree' as gateway")
             ->selectRaw('orders.user_id as user_id')
@@ -128,12 +174,54 @@ class OrderController extends Controller
             ->selectRaw('NULL as consumed_at')
             ->selectRaw('NULL as expires_at')
             ->selectRaw('NULL as coins_added')
-            ->selectRaw('orders.payment_message as status_note');
+            ->selectRaw("
+                CASE
+                    WHEN orders.checkout_context = 'android_user_choice' THEN 'Google report: ' || COALESCE({$googleReportStatusExpression}, 'pending')
+                    ELSE orders.payment_message
+                END as status_note
+            ")
+            ->selectRaw("{$externalTransactionIdExpression} as external_transaction_id")
+            ->selectRaw("{$googleReportStatusExpression} as google_report_status")
+            ->selectRaw("{$googleReportedAtExpression} as google_reported_at")
+            ->selectRaw($hasAlternativeBillingIntents ? 'alternative_intents.public_id as alternative_billing_public_id' : 'NULL as alternative_billing_public_id')
+            ->selectRaw($hasAlternativeBillingIntents ? 'alternative_intents.authorized_at as google_report_authorized_at' : 'NULL as google_report_authorized_at')
+            ->selectRaw($hasExternalReports ? 'create_reports.last_attempt_at as google_report_last_attempt_at' : 'NULL as google_report_last_attempt_at')
+            ->selectRaw($hasExternalReports ? 'create_reports.next_retry_at as google_report_next_retry_at' : 'NULL as google_report_next_retry_at')
+            ->selectRaw($hasExternalReports ? 'refund_reports.status as refund_report_status' : 'NULL as refund_report_status')
+            ->selectRaw($hasExternalReports ? 'refund_reports.reported_at as refund_reported_at' : 'NULL as refund_reported_at')
+            ->selectRaw($hasExternalReports ? 'refund_reports.last_attempt_at as refund_report_last_attempt_at' : 'NULL as refund_report_last_attempt_at')
+            ->selectRaw($hasExternalReports ? 'refund_reports.next_retry_at as refund_report_next_retry_at' : 'NULL as refund_report_next_retry_at');
 
         if ($hasPaymentTransactions) {
             $query->leftJoin('payment_transactions as transactions', 'transactions.payment_order_id', '=', 'orders.id');
         } else {
             $query->selectRaw('NULL as transaction_join_guard');
+        }
+
+        if ($hasAlternativeBillingIntents) {
+            $query->leftJoin('alternative_billing_intents as alternative_intents', 'alternative_intents.id', '=', 'orders.alternative_billing_intent_id');
+        }
+
+        if ($hasExternalReports) {
+            $createReports = DB::table('external_transaction_reports')
+                ->selectRaw('MAX(id) as id, payment_order_id')
+                ->where('type', 'create')
+                ->groupBy('payment_order_id');
+
+            $refundReports = DB::table('external_transaction_reports')
+                ->selectRaw('MAX(id) as id, payment_order_id')
+                ->whereIn('type', ['full_refund', 'partial_refund'])
+                ->groupBy('payment_order_id');
+
+            $query
+                ->leftJoinSub($createReports, 'latest_create_reports', function ($join) {
+                    $join->on('latest_create_reports.payment_order_id', '=', 'orders.id');
+                })
+                ->leftJoin('external_transaction_reports as create_reports', 'create_reports.id', '=', 'latest_create_reports.id')
+                ->leftJoinSub($refundReports, 'latest_refund_reports', function ($join) {
+                    $join->on('latest_refund_reports.payment_order_id', '=', 'orders.id');
+                })
+                ->leftJoin('external_transaction_reports as refund_reports', 'refund_reports.id', '=', 'latest_refund_reports.id');
         }
 
         return $query;
@@ -182,6 +270,7 @@ class OrderController extends Controller
             ->leftJoin('users', 'users.id', '=', 'purchases.user_id')
             ->leftJoin('pricing_plans', 'pricing_plans.id', '=', 'purchases.pricing_plan_id')
             ->selectRaw('purchases.id as id')
+            ->selectRaw('NULL as payment_order_id')
             ->selectRaw("'android' as source")
             ->selectRaw("'Google Play / Android' as source_label")
             ->selectRaw("CASE WHEN purchases.purchase_type = 'subscription' THEN 'subscription' ELSE 'coins' END as order_type")
@@ -216,7 +305,18 @@ class OrderController extends Controller
                             ELSE 'Awaiting client finalize'
                         END
                 END as status_note
-            ");
+            ")
+            ->selectRaw('NULL as external_transaction_id')
+            ->selectRaw('NULL as google_report_status')
+            ->selectRaw('NULL as google_reported_at')
+            ->selectRaw('NULL as alternative_billing_public_id')
+            ->selectRaw('NULL as google_report_authorized_at')
+            ->selectRaw('NULL as google_report_last_attempt_at')
+            ->selectRaw('NULL as google_report_next_retry_at')
+            ->selectRaw('NULL as refund_report_status')
+            ->selectRaw('NULL as refund_reported_at')
+            ->selectRaw('NULL as refund_report_last_attempt_at')
+            ->selectRaw('NULL as refund_report_next_retry_at');
 
         if ($hasAiCoinTransactions) {
             $query->leftJoin('ai_coin_transactions', 'ai_coin_transactions.purchase_transaction_id', '=', 'purchases.id');
@@ -239,6 +339,7 @@ class OrderController extends Controller
         return DB::table('users')
             ->whereRaw('1 = 0')
             ->selectRaw('0 as id')
+            ->selectRaw('NULL as payment_order_id')
             ->selectRaw("'{$source}' as source")
             ->selectRaw("'' as source_label")
             ->selectRaw("'' as order_type")
@@ -262,6 +363,17 @@ class OrderController extends Controller
             ->selectRaw('NULL as consumed_at')
             ->selectRaw('NULL as expires_at')
             ->selectRaw('NULL as coins_added')
-            ->selectRaw("'' as status_note");
+            ->selectRaw("'' as status_note")
+            ->selectRaw('NULL as external_transaction_id')
+            ->selectRaw('NULL as google_report_status')
+            ->selectRaw('NULL as google_reported_at')
+            ->selectRaw('NULL as alternative_billing_public_id')
+            ->selectRaw('NULL as google_report_authorized_at')
+            ->selectRaw('NULL as google_report_last_attempt_at')
+            ->selectRaw('NULL as google_report_next_retry_at')
+            ->selectRaw('NULL as refund_report_status')
+            ->selectRaw('NULL as refund_reported_at')
+            ->selectRaw('NULL as refund_report_last_attempt_at')
+            ->selectRaw('NULL as refund_report_next_retry_at');
     }
 }

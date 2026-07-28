@@ -10,6 +10,7 @@ use App\Console\Commands\ExpirePartnerReferralsCommand;
 use App\Console\Commands\AggregateJobNotificationAnalyticsCommand;
 use App\Console\Commands\CreateFullSystemBackupCommand;
 use App\Console\Commands\ProcessAccountDeletionRequestsCommand;
+use App\Console\Commands\ReconcileAlternativeBillingReportsCommand;
 use App\Console\Commands\ReconcileJobNotificationCampaignsCommand;
 use App\Console\Commands\RefillViniCreditsCommand;
 use App\Console\Commands\RetryJobNotificationDeliveriesCommand;
@@ -346,6 +347,7 @@ Schedule::command(SyncPartnerPlayBillingRefundsCommand::class)->dailyAt('02:15')
 Schedule::command('backups:create-full-system --scheduled --label="Daily automated backup"')->dailyAt('02:00');
 Schedule::command(DispatchScheduledJobNotificationCampaignsCommand::class)->everyFiveMinutes();
 Schedule::command(RetryJobNotificationDeliveriesCommand::class)->everyTenMinutes();
+Schedule::command(ReconcileAlternativeBillingReportsCommand::class)->everyTenMinutes();
 Schedule::command(ReconcileJobNotificationCampaignsCommand::class)->everyFiveMinutes();
 Schedule::command(AggregateJobNotificationAnalyticsCommand::class)->hourly();
 Schedule::command(EvaluateJobNotificationHealthCommand::class)->everyFiveMinutes();

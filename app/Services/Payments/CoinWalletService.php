@@ -202,6 +202,51 @@ class CoinWalletService
         );
     }
 
+    public function reverseOrderCredits(User $user, PaymentOrder $paymentOrder, array $types, string $description): int
+    {
+        return DB::transaction(function () use ($user, $paymentOrder, $types, $description) {
+            $credits = WalletTransaction::query()
+                ->where('user_id', $user->id)
+                ->where('reference_type', PaymentOrder::class)
+                ->where('reference_id', $paymentOrder->id)
+                ->whereIn('type', $types)
+                ->where('direction', 'credit')
+                ->get();
+
+            $reversed = 0;
+
+            foreach ($credits as $credit) {
+                $alreadyReversed = WalletTransaction::query()
+                    ->where('reference_type', WalletTransaction::class)
+                    ->where('reference_id', $credit->id)
+                    ->where('direction', 'debit')
+                    ->exists();
+
+                if ($alreadyReversed) {
+                    continue;
+                }
+
+                WalletTransaction::query()->create([
+                    'user_id' => $user->id,
+                    'type' => 'refund_reversal',
+                    'coins' => (int) $credit->coins,
+                    'direction' => 'debit',
+                    'reference_type' => WalletTransaction::class,
+                    'reference_id' => $credit->id,
+                    'description' => $description,
+                ]);
+
+                $reversed++;
+            }
+
+            if ($reversed > 0) {
+                $this->syncBalanceSnapshot($user);
+            }
+
+            return $reversed;
+        });
+    }
+
     protected function ledgerBalanceForUserId(int $userId): int
     {
         return (int) WalletTransaction::query()

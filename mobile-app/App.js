@@ -76,11 +76,28 @@ import {
   GOOGLE_PLAY_SUBSCRIPTION_IDS,
   resolveGooglePlayProduct,
 } from './src/config/googlePlay';
+import {
+  ALTERNATIVE_BILLING_PENDING_KEY,
+  buildAlternativeBillingIntentPayload,
+  createAlternativeBillingPendingOrder,
+  isAlternativeBillingEnabled,
+  isAlternativeBillingSuccessResult,
+  isAlternativeBillingTerminalResult,
+  mergePendingAlternativeBillingOrders,
+  normalizeAlternativeBillingProductId,
+  resolveAlternativeBillingStatusMessage,
+} from './src/billing/alternativeBilling';
+import {
+  isCashfreeCheckoutSupported,
+  registerCashfreePaymentCallback,
+  startCashfreeWebCheckout,
+} from './src/billing/cashfreeCheckout';
 import { disconnectViniRealtime, subscribeToStudentSessionUpdates, subscribeToViniRealtime } from './viniRealtime';
 
 const SUPPORT_EMAIL = 'support@vertexexam.in';
 const APP_KEEP_AWAKE_TAG = 'VertexExamAppActive';
 const GOOGLE_PLAY_UNAVAILABLE_MESSAGE = 'Google Play Billing needs an Android dev or production build. Expo Go does not include the ExpoIap native module.';
+const ALTERNATIVE_BILLING_UNAVAILABLE_MESSAGE = 'Cashfree alternative billing is not available in this app build. Please continue with Google Play or update the app.';
 const resolvedAsyncStorage = AsyncStorage?.default || AsyncStorage;
 const resolvedSecureStore = SecureStore?.default || SecureStore;
 const AUTH_TOKEN_STORAGE_KEY = 'vertexexam.auth.token';
@@ -163,14 +180,19 @@ const expoIapNativeModule = (() => {
 
 let ResolvedErrorCode = { UserCancelled: 'user-cancelled' };
 let resolvedUseIAP = null;
+let resolvedUserChoiceBillingListenerAndroid = null;
 
 if (expoIapNativeModule) {
   try {
     const expoIap = require('expo-iap');
     ResolvedErrorCode = expoIap?.ErrorCode || ResolvedErrorCode;
     resolvedUseIAP = typeof expoIap?.useIAP === 'function' ? expoIap.useIAP : null;
+    resolvedUserChoiceBillingListenerAndroid = typeof expoIap?.userChoiceBillingListenerAndroid === 'function'
+      ? expoIap.userChoiceBillingListenerAndroid
+      : null;
   } catch {
     resolvedUseIAP = null;
+    resolvedUserChoiceBillingListenerAndroid = null;
   }
 }
 
@@ -7263,8 +7285,10 @@ function AppBody({
   const practiceStripContentWidthRef = useRef(0);
   const practiceAiTypingTimerRef = useRef(null);
   const pendingGooglePlayQueueRef = useRef([]);
+  const pendingAlternativeBillingOrdersRef = useRef([]);
   const processingGooglePlayTokensRef = useRef(new Set());
   const googlePlayBootstrapSyncRef = useRef(false);
+  const alternativeBillingProgramStateRef = useRef(false);
   const billingProcessingProductIdRef = useRef('');
   const [billingModalVisible, setBillingModalVisible] = useState(false);
   const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
@@ -7274,6 +7298,13 @@ function AppBody({
   const [planHistoryLoading, setPlanHistoryLoading] = useState(false);
   const [planHistoryError, setPlanHistoryError] = useState('');
   const [planHistoryItems, setPlanHistoryItems] = useState([]);
+  const alternativeBillingPlatform = bootstrap?.platform?.billing?.alternative_billing || {};
+  const alternativeBillingCheckoutSupported = Platform.OS === 'android' && isCashfreeCheckoutSupported();
+  const alternativeBillingClientEnabled = Platform.OS === 'android'
+    && expoIapNativeModule
+    && alternativeBillingCheckoutSupported
+    && Boolean(resolvedUserChoiceBillingListenerAndroid)
+    && isAlternativeBillingEnabled(alternativeBillingPlatform);
 
   useEffect(() => {
     tokenRef.current = token;
@@ -7326,6 +7357,9 @@ function AppBody({
     onError(error) {
       setMessage(resolveGooglePlayUserFacingMessage(error));
     },
+    ...(alternativeBillingClientEnabled ? {
+      enableBillingProgramAndroid: 'user-choice-billing',
+    } : {}),
   });
   const user = bootstrap?.user || {};
   const overview = bootstrap?.overview || {};
@@ -7930,6 +7964,240 @@ function AppBody({
     return nextQueue;
   }
 
+  async function loadPendingAlternativeBillingOrders() {
+    try {
+      const raw = await resolvedAsyncStorage.getItem(ALTERNATIVE_BILLING_PENDING_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function persistPendingAlternativeBillingOrders(orders = []) {
+    pendingAlternativeBillingOrdersRef.current = Array.isArray(orders) ? orders : [];
+
+    try {
+      if (!pendingAlternativeBillingOrdersRef.current.length) {
+        await resolvedAsyncStorage.removeItem(ALTERNATIVE_BILLING_PENDING_KEY);
+        return;
+      }
+
+      await resolvedAsyncStorage.setItem(
+        ALTERNATIVE_BILLING_PENDING_KEY,
+        JSON.stringify(pendingAlternativeBillingOrdersRef.current),
+      );
+    } catch {
+    }
+  }
+
+  async function enqueuePendingAlternativeBillingOrders(entries = []) {
+    const merged = mergePendingAlternativeBillingOrders(
+      pendingAlternativeBillingOrdersRef.current,
+      entries,
+    );
+    await persistPendingAlternativeBillingOrders(merged);
+    return merged;
+  }
+
+  async function removePendingAlternativeBillingOrder(publicIdOrOrderId) {
+    const normalized = `${publicIdOrOrderId || ''}`.trim();
+    if (!normalized) {
+      return pendingAlternativeBillingOrdersRef.current;
+    }
+
+    const nextQueue = pendingAlternativeBillingOrdersRef.current.filter((item) => (
+      `${item?.public_id || ''}`.trim() !== normalized
+      && `${item?.order_id || ''}`.trim() !== normalized
+    ));
+
+    await persistPendingAlternativeBillingOrders(nextQueue);
+    return nextQueue;
+  }
+
+  function findPendingAlternativeBillingOrder(publicIdOrOrderId) {
+    const normalized = `${publicIdOrOrderId || ''}`.trim();
+    if (!normalized) {
+      return null;
+    }
+
+    return pendingAlternativeBillingOrdersRef.current.find((item) => (
+      `${item?.public_id || ''}`.trim() === normalized
+      || `${item?.order_id || ''}`.trim() === normalized
+    )) || null;
+  }
+
+  async function syncAlternativeBillingOrderStatus(publicId, options = {}) {
+    const normalizedPublicId = `${publicId || ''}`.trim();
+    if (!normalizedPublicId || !tokenRef.current) {
+      return null;
+    }
+
+    const response = await fetchJson(
+      `/api/mobile/alternative-billing/orders/${encodeURIComponent(normalizedPublicId)}/status`,
+      {
+        timeoutMs: options.timeoutMs || 20000,
+      },
+      tokenRef.current,
+    );
+
+    const result = response?.result || {};
+    const fallbackEntry = findPendingAlternativeBillingOrder(normalizedPublicId);
+    const nextEntry = createAlternativeBillingPendingOrder(result, fallbackEntry || { public_id: normalizedPublicId });
+    const success = isAlternativeBillingSuccessResult(result);
+    const terminal = isAlternativeBillingTerminalResult(result);
+
+    if (terminal || success) {
+      await removePendingAlternativeBillingOrder(normalizedPublicId);
+    } else {
+      await enqueuePendingAlternativeBillingOrders([nextEntry]);
+    }
+
+    if (!options.silent) {
+      setToastMessage(resolveAlternativeBillingStatusMessage(result));
+    }
+
+    if (success) {
+      await refreshBootstrap(tokenRef.current, { force: true }).catch(() => null);
+    }
+
+    return result;
+  }
+
+  async function processPendingAlternativeBillingOrders(options = {}) {
+    if (!tokenRef.current || !pendingAlternativeBillingOrdersRef.current.length) {
+      return false;
+    }
+
+    let refreshed = false;
+
+    for (const entry of pendingAlternativeBillingOrdersRef.current) {
+      const publicId = `${entry?.public_id || ''}`.trim();
+      if (!publicId) {
+        continue;
+      }
+
+      try {
+        const result = await syncAlternativeBillingOrderStatus(publicId, {
+          silent: options.silent !== false,
+        });
+
+        if (isAlternativeBillingSuccessResult(result)) {
+          refreshed = true;
+        }
+      } catch (error) {
+        if (!options.silent) {
+          setToastMessage(error?.message || 'Cashfree payment status could not be refreshed.');
+        }
+      }
+    }
+
+    return refreshed;
+  }
+
+  async function launchAlternativeBillingCheckout(result, fallback = {}) {
+    const nextEntry = createAlternativeBillingPendingOrder(result, fallback);
+    await enqueuePendingAlternativeBillingOrders([nextEntry]);
+
+    await startCashfreeWebCheckout({
+      paymentSessionId: nextEntry.payment_session_id,
+      orderId: nextEntry.order_id,
+      checkoutMode: nextEntry.checkout_mode,
+    });
+
+    return nextEntry;
+  }
+
+  async function startAlternativeBillingFlow(details = {}) {
+    const fallbackProductId = billingProcessingProductIdRef.current;
+    const productId = normalizeAlternativeBillingProductId(details, fallbackProductId);
+    const productMeta = resolveGooglePlayProduct(productId);
+
+    setBillingProcessingProductId('');
+    billingProcessingProductIdRef.current = '';
+
+    if (!tokenRef.current || !productMeta) {
+      setToastMessage('Alternative billing could not be started. Please try again.');
+      return;
+    }
+
+    if (!alternativeBillingClientEnabled) {
+      setToastMessage(
+        alternativeBillingCheckoutSupported
+          ? 'Cashfree alternative billing is currently unavailable for this account. Please continue with Google Play.'
+          : ALTERNATIVE_BILLING_UNAVAILABLE_MESSAGE,
+      );
+      return;
+    }
+
+    const targetSubscription = googlePlaySubscriptions.find(
+      (item) => getGooglePlayCatalogProductId(item) === productId,
+    ) || null;
+    const pricingEntry = getGooglePlayPricingEntryForProduct(billingPricingPlans, productMeta);
+    const selectedOffer = findMatchingGooglePlaySubscriptionOffer(targetSubscription, pricingEntry);
+    const payload = buildAlternativeBillingIntentPayload({
+      productId,
+      packageName: `${alternativeBillingPlatform?.package_name || GOOGLE_PLAY_PACKAGE_NAME}`.trim() || GOOGLE_PLAY_PACKAGE_NAME,
+      externalTransactionToken: details?.externalTransactionToken,
+      basePlanId: getGooglePlayOfferBasePlanId(selectedOffer) || null,
+      offerId: getGooglePlayOfferId(selectedOffer) || null,
+    });
+
+    setBillingSyncing(true);
+
+    try {
+      const response = await fetchJson('/api/mobile/alternative-billing/intents', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        timeoutMs: 30000,
+      }, tokenRef.current);
+
+      await launchAlternativeBillingCheckout(response?.result || {}, {
+        product_id: productId,
+      });
+      setToastMessage('Complete your payment securely in Cashfree. Premium activates after backend verification.');
+    } catch (error) {
+      setToastMessage(error?.message || 'Cashfree checkout could not be started.');
+    } finally {
+      setBillingSyncing(false);
+    }
+  }
+
+  async function handleCashfreeCheckoutVerification(orderId) {
+    const pendingOrder = findPendingAlternativeBillingOrder(orderId);
+
+    if (!pendingOrder?.public_id) {
+      return;
+    }
+
+    try {
+      await syncAlternativeBillingOrderStatus(pendingOrder.public_id, {
+        silent: false,
+      });
+    } catch (error) {
+      setToastMessage(error?.message || 'Cashfree payment status could not be confirmed yet.');
+    }
+  }
+
+  async function handleCashfreeCheckoutError(error, orderId) {
+    const pendingOrder = findPendingAlternativeBillingOrder(orderId);
+
+    if (pendingOrder?.public_id) {
+      syncAlternativeBillingOrderStatus(pendingOrder.public_id, {
+        silent: false,
+      }).catch(() => null);
+      return;
+    }
+
+    const rawMessage = `${error?.message || ''}`.trim().toLowerCase();
+    if (rawMessage.includes('cancel')) {
+      setToastMessage('Cashfree checkout was cancelled.');
+      return;
+    }
+
+    setToastMessage('Cashfree checkout closed. Payment status will refresh automatically if the transaction completes.');
+  }
+
   async function reportGooglePlayFinalize(entry, productMeta, options = {}) {
     if (!entry?.purchase_token || !productMeta) {
       return null;
@@ -8184,7 +8452,13 @@ function AppBody({
       if (pendingEntries.length) {
         const queue = await enqueuePendingGooglePlayPurchases(pendingEntries);
         await processPendingGooglePlayQueue(queue);
-      } else if (token) {
+      }
+
+      const recoveredAlternativeBilling = await processPendingAlternativeBillingOrders({
+        silent: options.silent !== false,
+      });
+
+      if ((!pendingEntries.length || recoveredAlternativeBilling) && token) {
         await refreshBootstrap(token, { force: true }).catch(() => {});
       }
     } catch (error) {
@@ -8248,8 +8522,41 @@ function AppBody({
   }, []);
 
   useEffect(() => {
+    let active = true;
+
+    async function hydrateAlternativeBillingQueue() {
+      const storedQueue = await loadPendingAlternativeBillingOrders();
+      if (!active) {
+        return;
+      }
+
+      pendingAlternativeBillingOrdersRef.current = storedQueue;
+    }
+
+    hydrateAlternativeBillingQueue();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     googlePlayBootstrapSyncRef.current = false;
   }, [token]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !expoIapNativeModule) {
+      return;
+    }
+
+    const requestedProgramState = alternativeBillingClientEnabled;
+    if (alternativeBillingProgramStateRef.current === requestedProgramState) {
+      return;
+    }
+
+    alternativeBillingProgramStateRef.current = requestedProgramState;
+    reconnectGooglePlay().catch(() => false);
+  }, [alternativeBillingClientEnabled, reconnectGooglePlay]);
 
   useEffect(() => {
     if (!billingConnected) {
@@ -8277,6 +8584,7 @@ function AppBody({
       includeSuspendedAndroid: true,
     }).catch(() => {});
     processPendingGooglePlayQueue().catch(() => {});
+    processPendingAlternativeBillingOrders({ silent: true }).catch(() => {});
   }, [billingConnected, fetchGooglePlayProducts, getGooglePlayAvailablePurchases, token, refreshBootstrap]);
 
   useEffect(() => {
@@ -8296,6 +8604,52 @@ function AppBody({
       .then((queue) => processPendingGooglePlayQueue(queue))
       .catch(() => {});
   }, [googlePlayAvailablePurchases, token]);
+
+  useEffect(() => {
+    if (!alternativeBillingClientEnabled || !resolvedUserChoiceBillingListenerAndroid) {
+      return undefined;
+    }
+
+    const userChoiceSubscription = resolvedUserChoiceBillingListenerAndroid((details) => {
+      startAlternativeBillingFlow(details).catch((error) => {
+        setToastMessage(error?.message || 'Cashfree checkout could not be started.');
+      });
+    });
+    const removeCashfreeCallback = registerCashfreePaymentCallback({
+      onVerify(orderId) {
+        handleCashfreeCheckoutVerification(orderId).catch(() => null);
+      },
+      onError(error, orderId) {
+        handleCashfreeCheckoutError(error, orderId).catch(() => null);
+      },
+    });
+
+    return () => {
+      userChoiceSubscription?.remove?.();
+      removeCashfreeCallback?.();
+    };
+  }, [alternativeBillingClientEnabled, token, billingPricingPlans, googlePlaySubscriptions]);
+
+  useEffect(() => {
+    if (!token) {
+      return undefined;
+    }
+
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const wasBackgrounded = appStateRef.current !== 'active' && nextState === 'active';
+      appStateRef.current = nextState;
+
+      if (!wasBackgrounded) {
+        return;
+      }
+
+      processPendingAlternativeBillingOrders({ silent: true }).catch(() => null);
+    });
+
+    return () => {
+      subscription.remove?.();
+    };
+  }, [token]);
 
   async function openNotifications() {
     if (!notificationFeatureEnabled) {
@@ -11555,7 +11909,7 @@ function GooglePlayBillingModal({
             <View style={styles.billingInfoCard}>
               <Ionicons name="shield-checkmark" size={18} color="#2563EB" />
               <Text style={styles.billingInfoText}>
-                Payments are handled securely by Google Play. AI coin packs are no longer sold separately, and premium access updates after successful verification.
+                Payments are handled securely by Google Play and, for eligible India users, Cashfree through Google&apos;s official choice flow. Premium access updates only after backend verification.
               </Text>
             </View>
 

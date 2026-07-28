@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AiMockController;
+use App\Http\Controllers\Api\AlternativeBillingController;
 use App\Http\Controllers\Api\AppNotificationController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\GooglePlayBillingController;
@@ -43,6 +44,8 @@ Route::middleware(['auth:sanctum', 'single.student.session'])->group(function ()
     Route::post('/mobile/google-play/verify', [GooglePlayBillingController::class, 'verify'])->middleware('throttle:12,1');
     Route::post('/mobile/google-play/finalize', [GooglePlayBillingController::class, 'finalize'])->middleware('throttle:20,1');
     Route::post('/mobile/google-play/sync', [GooglePlayBillingController::class, 'sync'])->middleware('throttle:12,1');
+    Route::post('/mobile/alternative-billing/intents', [AlternativeBillingController::class, 'store'])->middleware('throttle:8,1');
+    Route::get('/mobile/alternative-billing/orders/{publicId}/status', [AlternativeBillingController::class, 'status'])->middleware('throttle:20,1');
     Route::post('/play-billing/verify', [GooglePlayBillingController::class, 'verify'])->middleware('throttle:12,1');
     Route::post('/play-billing/finalize', [GooglePlayBillingController::class, 'finalize'])->middleware('throttle:20,1');
     Route::post('/play-billing/sync', [GooglePlayBillingController::class, 'sync'])->middleware('throttle:12,1');

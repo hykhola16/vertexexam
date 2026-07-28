@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\PaymentOrder;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
+use App\Services\Payments\AlternativeBillingService;
 use App\Services\Payments\CashfreeService;
 use App\Services\Payments\CoinWalletService;
 use App\Services\Payments\UpgradeCatalogService;
@@ -225,7 +226,12 @@ class BillingController extends Controller
         ]);
     }
 
-    public function cashfreeWebhook(Request $request, CashfreeService $cashfreeService, UpgradePurchaseService $purchaseService): JsonResponse
+    public function cashfreeWebhook(
+        Request $request,
+        CashfreeService $cashfreeService,
+        UpgradePurchaseService $purchaseService,
+        AlternativeBillingService $alternativeBillingService,
+    ): JsonResponse
     {
         $rawBody = $request->getContent();
         $timestamp = $request->header('x-webhook-timestamp');
@@ -236,10 +242,20 @@ class BillingController extends Controller
         }
 
         $payload = $request->json()->all();
-        $orderId = (string) data_get($payload, 'data.order.order_id', '');
+        $orderId = $alternativeBillingService->resolveWebhookOrderId($payload);
 
         $paymentOrder = PaymentOrder::query()->where('order_id', $orderId)->first();
         if (! $paymentOrder) {
+            return response()->json(['status' => 'ignored'], 202);
+        }
+
+        if ($alternativeBillingService->isAlternativeBillingOrder($paymentOrder)) {
+            $alternativeBillingService->handleWebhookPayload($paymentOrder, $payload);
+
+            return response()->json(['status' => 'ok']);
+        }
+
+        if (! filled(data_get($payload, 'data.payment.cf_payment_id'))) {
             return response()->json(['status' => 'ignored'], 202);
         }
 

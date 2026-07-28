@@ -12,9 +12,11 @@ class PaymentOrder extends Model
     use HasFactory;
 
     protected $fillable = [
+        'public_id',
         'user_id',
         'pricing_plan_id',
         'ai_coin_pack_id',
+        'alternative_billing_intent_id',
         'gateway',
         'order_id',
         'cf_order_id',
@@ -57,6 +59,11 @@ class PaymentOrder extends Model
     public function pricingPlan(): BelongsTo
     {
         return $this->belongsTo(PricingPlan::class);
+    }
+
+    public function alternativeBillingIntent(): BelongsTo
+    {
+        return $this->belongsTo(AlternativeBillingIntent::class);
     }
 
     public function aiCoinPack(): BelongsTo

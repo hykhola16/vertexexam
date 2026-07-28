@@ -2,13 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessExternalTransactionReportJob;
+use App\Models\AlternativeBillingIntent;
+use App\Models\CashfreePaymentAttempt;
+use App\Models\ExternalTransactionReport;
 use App\Models\PaymentOrder;
 use App\Models\PaymentTransaction;
 use App\Models\PlayPurchase;
 use App\Models\PricingPlan;
 use App\Models\PurchaseTransaction;
 use App\Models\User;
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -197,5 +203,112 @@ class AdminOrderWorkspaceTest extends TestCase
             ->assertOk()
             ->assertSee('Order ledger')
             ->assertSee('GPA.9090-8080-7070');
+    }
+
+    public function test_admin_can_retry_pending_alternative_billing_google_report_from_order_workspace(): void
+    {
+        Queue::fake();
+        $this->withoutMiddleware(VerifyCsrfToken::class);
+
+        $admin = User::factory()->create([
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        $student = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'state' => 'KARNATAKA',
+        ]);
+
+        $plan = PricingPlan::query()->create([
+            'name' => 'Vertex Premium Half Yearly',
+            'slug' => 'vertex-premium-half-yearly',
+            'plan_type' => 'premium',
+            'billing_cycle' => 'custom',
+            'price' => 899,
+            'discount_price' => 699,
+            'duration_days' => 180,
+            'features' => ['Premium access'],
+            'is_active' => true,
+        ]);
+
+        $order = PaymentOrder::query()->create([
+            'user_id' => $student->id,
+            'pricing_plan_id' => $plan->id,
+            'gateway' => 'cashfree',
+            'order_id' => 'AB-ORDER-301',
+            'cf_order_id' => 'CF-AB-301',
+            'purchase_type' => 'subscription',
+            'checkout_context' => 'android_user_choice',
+            'status' => 'paid',
+            'currency' => 'INR',
+            'amount' => 699,
+            'paid_amount' => 699,
+            'paid_at' => now()->subMinutes(25),
+            'public_id' => 'PAY-AB301',
+        ]);
+
+        $intent = AlternativeBillingIntent::query()->create([
+            'public_id' => 'ABI-AB301',
+            'user_id' => $student->id,
+            'payment_order_id' => $order->id,
+            'package_name' => 'in.vertexexam.app',
+            'product_id' => 'premium_half_yearly',
+            'purchase_type' => 'subscription',
+            'external_transaction_token' => 'ext-token-admin-retry',
+            'external_transaction_token_hash' => hash('sha256', 'ext-token-admin-retry'),
+            'external_transaction_id' => 'vtx_ab_retry_301',
+            'program' => 'USER_CHOICE_BILLING',
+            'country_code' => 'IN',
+            'currency' => 'INR',
+            'expected_amount' => 699,
+            'expected_pre_tax_amount' => 592.37,
+            'expected_tax_amount' => 106.63,
+            'tax_rate' => 0.18,
+            'subscription_type' => 'PREPAID',
+            'status' => 'paid_unreported',
+            'authorized_at' => now()->subMinutes(24),
+        ]);
+
+        $order->forceFill([
+            'alternative_billing_intent_id' => $intent->id,
+        ])->save();
+
+        CashfreePaymentAttempt::query()->create([
+            'payment_order_id' => $order->id,
+            'alternative_billing_intent_id' => $intent->id,
+            'order_id' => $order->order_id,
+            'cf_payment_id' => 'cfpay_admin_retry_301',
+            'payment_status' => 'SUCCESS',
+            'payment_amount' => 699,
+            'payment_currency' => 'INR',
+            'payment_message' => 'Paid',
+            'is_captured' => true,
+            'payment_time' => now()->subMinutes(25),
+            'verified_at' => now()->subMinutes(24),
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.orders.index'))
+            ->assertOk()
+            ->assertSee('AB-ORDER-301')
+            ->assertSee('Retry Google Report');
+
+        $this->actingAs($admin)
+            ->post(route('admin.orders.alternative-billing.retry', $order))
+            ->assertRedirect();
+
+        $report = ExternalTransactionReport::query()
+            ->where('payment_order_id', $order->id)
+            ->where('type', 'create')
+            ->first();
+
+        $this->assertNotNull($report);
+        $this->assertSame('pending', $report->status);
+        $this->assertNotNull($report->next_retry_at);
+        $this->assertSame('report_queued', $intent->fresh()->status);
+
+        Queue::assertPushed(ProcessExternalTransactionReportJob::class, 1);
     }
 }

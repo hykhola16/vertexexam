@@ -99,6 +99,40 @@ class UpgradePurchaseServiceTest extends TestCase
         $this->assertInstanceOf(Subscription::class, Subscription::query()->first());
     }
 
+    public function test_order_ids_are_generated_with_different_prefixes_for_web_and_android_checkout(): void
+    {
+        $user = User::factory()->create([
+            'status' => 'active',
+            'plan_type' => PlanType::FREE,
+        ]);
+
+        $plan = PricingPlan::query()->create([
+            'name' => 'Premium Half Yearly Prefix Test',
+            'slug' => 'premium-half-yearly-prefix-test',
+            'plan_type' => 'premium',
+            'billing_cycle' => 'custom',
+            'price' => 699,
+            'discount_price' => 699,
+            'duration_days' => 180,
+            'features' => ['AI Mentor'],
+            'is_active' => true,
+        ]);
+
+        $service = app(UpgradePurchaseService::class);
+
+        $webOrder = $service->createOrderForPlan($user, $plan, [
+            'checkout_context' => 'website',
+        ]);
+
+        $appOrder = $service->createOrderForPlan($user, $plan, [
+            'checkout_context' => 'android_user_choice',
+        ]);
+
+        $this->assertStringStartsWith('VTXWEB_', $webOrder->order_id);
+        $this->assertStringStartsWith('VTXAPP_', $appOrder->order_id);
+        $this->assertNotSame($webOrder->order_id, $appOrder->order_id);
+    }
+
     public function test_premium_subscription_activation_does_not_grant_monthly_refill_immediately(): void
     {
         $user = User::factory()->create([
