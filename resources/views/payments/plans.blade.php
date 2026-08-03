@@ -5,25 +5,6 @@
         $planMeta = $isPremium
             ? 'Valid till '.optional($currentUser->premium_ends_at)->format('d M Y')
             : 'Upgrade anytime';
-        $monthlyAiCredits = 50;
-        $premiumCards = [
-            [
-                'slug' => 'premium-half-yearly-pack',
-                'title' => 'Half Yearly',
-                'period' => '/6 months',
-                'badge' => 'Popular Choice',
-                'cta' => 'Continue Half Yearly',
-                'theme' => 'violet',
-            ],
-            [
-                'slug' => 'premium-1-year-pack',
-                'title' => 'Yearly',
-                'period' => '/year',
-                'badge' => 'Best Value',
-                'cta' => 'Continue Yearly',
-                'theme' => 'orange',
-            ],
-        ];
     @endphp
 
     <section class="billing-upgrade-shell">
@@ -99,14 +80,9 @@
                         </h3>
                         <p class="billing-status-card__subtitle billing-status-card__subtitle--wide">
                             @if (($partnerPricingState['source'] ?? '') === 'partner_referral')
-                                Your account is linked to an approved partner referral.
                                 @if (!empty($partnerPricingState['expires_at']) && ($partnerPricingState['state'] ?? '') === 'trial_window')
                                     Eligibility window valid till {{ $partnerPricingState['expires_at'] }}.
-                                @else
-                                    Lifetime referral attribution is active on this account.
                                 @endif
-                            @else
-                                Your student referral pricing is active on premium plans.
                             @endif
                         </p>
                     </div>
@@ -138,73 +114,61 @@
                 </div>
 
                 <div class="billing-plan-grid">
-                    @foreach ($premiumCards as $card)
+                    @foreach ($premiumPlanCards as $card)
                         @php
-                            $plan = $premiumPlans->get($card['slug']);
-                            $isSelected = $selectedPlanId === (int) optional($plan)->id;
-                            $isRecommended = $card['slug'] === 'premium-1-year-pack';
+                            $isSelected = $selectedPlanId === (int) $card['id'];
+                            $isRecommended = !empty($card['is_featured']);
+                            $pricing = (array) ($card['pricing'] ?? []);
+                            $displayAmount = number_format((float) ($pricing['display_amount'] ?? 0), 0);
+                            $baseAmount = (float) ($pricing['base_amount'] ?? 0);
+                            $featureLines = collect($card['feature_lines'] ?? [])
+                                ->filter(fn ($feature) => filled($feature))
+                                ->take(3)
+                                ->values();
                         @endphp
-                        @if ($plan)
-                            @php
-                                $featureLines = collect($plan->features ?? [])
-                                    ->filter(fn ($feature) => filled($feature))
-                                    ->take(3)
-                                    ->values();
-                                $pricing = (array) ($plan->partner_pricing ?? []);
-                                $displayAmount = number_format((float) ($pricing['final_amount'] ?? ($plan->discount_price ?? $plan->price)), 0);
-                                $baseAmount = (float) ($pricing['base_amount'] ?? ($plan->price ?? 0));
-                                $standardAmount = (float) ($pricing['standard_amount'] ?? ($plan->discount_price ?? $plan->price));
-                                $referralAmount = (float) ($pricing['referral_amount'] ?? $standardAmount);
-                            @endphp
-                            <article class="billing-plan-card {{ $isRecommended || $isSelected ? 'is-featured' : '' }}">
-                                <div class="billing-plan-card__top">
-                                    <div>
-                                        <h3 class="billing-plan-card__title">{{ $card['title'] }}</h3>
-                                        <div class="billing-plan-card__price-row">
-                                            <span class="billing-plan-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $displayAmount }}</span>
-                                            <span class="billing-plan-card__period">{{ $card['period'] }}</span>
-                                        </div>
-                                        <p class="billing-plan-features__line" style="margin-top:8px;">MRP &#8377;{{ number_format($baseAmount, 0) }} - {{ $pricing['label'] ?? 'Special price applied' }}</p>
+                        <article class="billing-plan-card {{ $isRecommended || $isSelected ? 'is-featured' : '' }}">
+                            <div class="billing-plan-card__top">
+                                <div>
+                                    <h3 class="billing-plan-card__title">{{ $card['title'] }}</h3>
+                                    <div class="billing-plan-card__price-row">
+                                        <span class="billing-plan-card__price"><span class="billing-plan-card__currency">&#8377;</span>{{ $displayAmount }}</span>
+                                        <span class="billing-plan-card__period">{{ $card['period_label'] }}</span>
                                     </div>
-                                    @if ($card['badge'])
-                                        <span class="billing-card-badge {{ $card['badge'] === 'Best Value' ? 'is-violet' : 'is-mint' }}">
-                                            {{ $card['badge'] }}
-                                        </span>
-                                    @endif
+                                    <p class="billing-plan-features__line" style="margin-top:8px;">{{ $card['duration_label'] }} • MRP &#8377;{{ number_format($baseAmount, 0) }}</p>
                                 </div>
+                                @if (!empty($card['badge']))
+                                    <span class="billing-card-badge {{ $card['badge'] === 'Best Value' ? 'is-violet' : 'is-mint' }}">
+                                        {{ $card['badge'] }}
+                                    </span>
+                                @endif
+                            </div>
 
-                                <div class="billing-plan-features">
-                                    <p class="billing-plan-features__line">No referral price: &#8377;{{ number_format($standardAmount, 0) }}</p>
-                                    <p class="billing-plan-features__line">Any referral price: &#8377;{{ number_format($referralAmount, 0) }}</p>
-                                    @forelse ($featureLines as $featureLine)
-                                        <p class="billing-plan-features__line">{{ $featureLine }}</p>
-                                    @empty
-                                        <p class="billing-plan-features__line">Premium access included</p>
-                                        <p class="billing-plan-features__line">{{ $monthlyAiCredits }} AI coins every month</p>
-                                    @endforelse
-                                </div>
+                            <div class="billing-plan-features">
+                                @forelse ($featureLines as $featureLine)
+                                    <p class="billing-plan-features__line">{{ $featureLine }}</p>
+                                @empty
+                                    <p class="billing-plan-features__line">Premium access included</p>
+                                    <p class="billing-plan-features__line">{{ $card['monthly_ai_credits'] ?? $monthlyAiCredits }} AI coins every month</p>
+                                @endforelse
+                            </div>
 
-                                <form method="POST" action="{{ route('billing.cashfree.create') }}" class="js-checkout-form billing-plan-card__form" data-loading-text="Opening checkout...">
-                                    @csrf
-                                    <input type="hidden" name="pricing_plan_id" value="{{ $plan->id }}">
-                                    <button
-                                        class="billing-gradient-button billing-gradient-button--{{ $card['theme'] }}"
-                                        style="{{ $card['theme'] === 'orange' ? 'background-image:linear-gradient(135deg,#F97316 0%,#7C3AED 100%);box-shadow:0 14px 28px rgba(249,115,22,.26);' : 'background-image:linear-gradient(135deg,#7C3AED 0%,#2563EB 100%);box-shadow:0 14px 28px rgba(99,102,241,.24);' }}"
-                                        @disabled(! $cashfreeEnabled)
-                                    >
-                                        <span class="js-button-text">{{ $card['cta'] }}</span>
-                                    </button>
-                                </form>
-                            </article>
-                        @endif
+                            <form method="POST" action="{{ route('billing.cashfree.create') }}" class="js-checkout-form billing-plan-card__form" data-loading-text="Opening checkout...">
+                                @csrf
+                                <input type="hidden" name="pricing_plan_id" value="{{ $card['id'] }}">
+                                <button
+                                    class="billing-gradient-button billing-gradient-button--{{ $card['theme'] }}"
+                                    style="{{ $card['theme'] === 'orange' ? 'background-image:linear-gradient(135deg,#F97316 0%,#7C3AED 100%);box-shadow:0 14px 28px rgba(249,115,22,.26);' : 'background-image:linear-gradient(135deg,#7C3AED 0%,#2563EB 100%);box-shadow:0 14px 28px rgba(99,102,241,.24);' }}"
+                                    @disabled(! $cashfreeEnabled)
+                                >
+                                    <span class="js-button-text">{{ $card['cta'] }}</span>
+                                </button>
+                            </form>
+                        </article>
                     @endforeach
                 </div>
             </div>
         @endif
 
-        <div class="billing-payment-note">
-            Payments are processed securely on the website. AI coin packs are no longer sold separately, and premium access now includes {{ $monthlyAiCredits }} monthly AI coins.
-        </div>
     </section>
 
     @once

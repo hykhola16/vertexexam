@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -106,11 +107,15 @@ class AdminBackupService
         try {
             $dump = $this->databaseBackupService->createCompressedDump($workspace.DIRECTORY_SEPARATOR.'database-work');
             $package = $this->packageService->buildPackage($backup, $dump, (array) $backup->metadata);
-            $remote = $this->storageService->uploadToRemoteDisk($package['package_path'], $backup->storage_disk);
+            [$remote, $remoteUploadWarning] = $this->attemptRemoteUpload($backup, $package['package_path']);
 
             $metadata = array_merge((array) $backup->metadata, (array) $package['metadata'], [
                 'remote_upload' => $remote,
             ]);
+
+            if ($remoteUploadWarning !== null) {
+                $metadata['remote_upload_warning'] = $remoteUploadWarning;
+            }
 
             $backup->forceFill([
                 'status' => $remote ? AdminBackup::STATUS_UPLOADED : AdminBackup::STATUS_COMPLETED,
@@ -310,5 +315,29 @@ class AdminBackupService
         }
 
         return substr($database, 0, 2).str_repeat('*', max(1, $length - 4)).substr($database, -2);
+    }
+
+    private function attemptRemoteUpload(AdminBackup $backup, string $packagePath): array
+    {
+        try {
+            return [$this->storageService->uploadToRemoteDisk($packagePath, $backup->storage_disk), null];
+        } catch (\Throwable $exception) {
+            Log::warning('Backup remote upload failed. Continuing with local backup package only.', [
+                'backup_id' => $backup->id,
+                'backup_public_id' => $backup->public_id,
+                'storage_disk' => $backup->storage_disk,
+                'exception' => $exception,
+            ]);
+
+            return [
+                null,
+                [
+                    'status' => 'failed',
+                    'disk' => $backup->storage_disk,
+                    'message' => $exception->getMessage(),
+                    'failed_at' => now()->toIso8601String(),
+                ],
+            ];
+        }
     }
 }

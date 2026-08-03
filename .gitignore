@@ -65,6 +65,7 @@
 /public/images/referrals/refer-and-earn-poster.generated-backup.png
 /resources/views/admin/taxonomy/partials/*.backup-*
 /vertexexam-student-web-ui.zip
+/backups/*.zip
 /temp-vite-inspect/
 
 credentials.json

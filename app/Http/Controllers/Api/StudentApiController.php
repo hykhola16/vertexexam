@@ -39,8 +39,10 @@ class StudentApiController extends Controller
             [
                 'alternative_billing' => [
                     'enabled' => $alternativeBillingEnabled,
+                    'server_configured' => $alternativeBillingEnabled,
                     'google_play_user_choice_enabled' => $alternativeBillingEnabled,
                     'program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
+                    'requested_program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
                     'countries' => array_values((array) config('alternative_billing.countries', ['IN'])),
                     'package_name' => (string) config('google_play.package_name', 'in.vertexexam.app'),
                 ],

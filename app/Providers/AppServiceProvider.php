@@ -133,7 +133,8 @@ class AppServiceProvider extends ServiceProvider
             }
 
             if ($user->vini_credits === null) {
-                $user->vini_credits = (int) config('vini.credits.default_free', 0);
+                // Trial and free accounts should not start with AI coins.
+                $user->vini_credits = 0;
             }
         });
 

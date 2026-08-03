@@ -11,6 +11,7 @@ use App\Services\Payments\CoinWalletService;
 use App\Services\Payments\UpgradeCatalogService;
 use App\Services\Payments\UpgradePurchaseService;
 use App\Services\PartnerPricingService;
+use App\Services\PlatformSettingsService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -26,23 +27,60 @@ class BillingController extends Controller
         UpgradeCatalogService $catalogService,
         CoinWalletService $coinWalletService,
         PartnerPricingService $partnerPricingService,
+        PlatformSettingsService $platformSettings,
     ): View
     {
         $user = $request->user();
         $partnerPricingState = $partnerPricingService->pricingStateForUser($user);
-        $plans = $catalogService->subscriptionPlans()->map(
-            fn (PricingPlan $plan) => $plan->setAttribute('partner_pricing', $partnerPricingService->websitePriceForPlan($plan, $partnerPricingState))
-        );
+        $plans = $catalogService->subscriptionPlans();
+        $featuredPlanSlug = $catalogService->featuredPlanSlug($plans);
+        $monthlyAiCredits = (int) $platformSettings->get('vini.premium_monthly_credits', 50);
+        $premiumPlanCards = $plans->values()->map(function (PricingPlan $plan, int $index) use (
+            $partnerPricingService,
+            $partnerPricingState,
+            $catalogService,
+            $featuredPlanSlug,
+            $monthlyAiCredits
+        ) {
+            $pricing = $partnerPricingService->websitePriceForPlan($plan, $partnerPricingState);
+            $isFeatured = $plan->slug === $featuredPlanSlug;
+            $featureLines = collect($plan->features ?? [])
+                ->filter(fn ($feature) => filled($feature))
+                ->values()
+                ->all();
+
+            return [
+                'id' => $plan->id,
+                'slug' => $plan->slug,
+                'title' => $plan->name,
+                'duration_label' => $plan->durationLabel(),
+                'period_label' => $catalogService->periodLabel($plan),
+                'badge' => $isFeatured ? 'Best Value' : ($index === 0 ? 'Popular Choice' : null),
+                'cta' => 'Continue '.$plan->billingCycleLabel(),
+                'theme' => $isFeatured ? 'orange' : 'violet',
+                'is_featured' => $isFeatured,
+                'feature_lines' => $featureLines,
+                'monthly_ai_credits' => $monthlyAiCredits,
+                'pricing' => [
+                    'display_amount' => (float) ($pricing['final_amount'] ?? ($plan->discount_price ?? $plan->price)),
+                    'base_amount' => (float) ($pricing['base_amount'] ?? ($plan->price ?? 0)),
+                    'standard_amount' => (float) ($pricing['standard_amount'] ?? ($plan->discount_price ?? $plan->price)),
+                    'referral_amount' => (float) ($pricing['referral_amount'] ?? ($plan->discount_price ?? $plan->price)),
+                    'label' => $pricing['label'] ?? 'Special price applied',
+                ],
+            ];
+        });
         $androidSafeMode = $this->isAndroidSafeMode($request);
 
         return view('payments.plans', [
-            'premiumPlans' => $plans,
+            'premiumPlanCards' => $premiumPlanCards,
             'selectedPlanId' => (int) $request->integer('plan'),
             'cashfreeEnabled' => app(CashfreeService::class)->configured(),
             'currentUser' => $user->loadMissing('aiCoinBalance'),
             'coinBalance' => $coinWalletService->balanceFor($user),
             'androidSafeMode' => $androidSafeMode,
             'partnerPricingState' => $partnerPricingState,
+            'monthlyAiCredits' => $monthlyAiCredits,
         ]);
     }
 

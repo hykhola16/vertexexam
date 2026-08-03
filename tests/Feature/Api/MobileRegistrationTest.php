@@ -7,6 +7,7 @@ use App\Models\Partner;
 use App\Models\RegistrationVerification;
 use App\Models\TaxonomyExam;
 use App\Models\User;
+use App\Services\Payments\CoinWalletService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
@@ -45,6 +46,7 @@ class MobileRegistrationTest extends TestCase
     public function test_mobile_registration_can_be_verified_and_returns_a_token(): void
     {
         Mail::fake();
+        config()->set('vini.credits.default_free', 25);
         $exam = $this->createExam();
 
         $startResponse = $this->postJson('/api/mobile/register', [
@@ -75,7 +77,10 @@ class MobileRegistrationTest extends TestCase
         $this->assertDatabaseHas('users', [
             'email' => 'mobile@example.com',
             'phone_country_code' => '+91',
+            'vini_credits' => 0,
         ]);
+        $user = User::query()->where('email', 'mobile@example.com')->firstOrFail();
+        $this->assertSame(0, app(CoinWalletService::class)->balanceFor($user));
         $this->assertDatabaseHas('personal_access_tokens', [
             'tokenable_type' => 'App\\Models\\User',
         ]);
@@ -129,6 +134,55 @@ class MobileRegistrationTest extends TestCase
         $this->assertDatabaseHas('partner_referred_users', [
             'partner_id' => $partner->id,
             'referral_code' => $partner->referral_code,
+        ]);
+    }
+
+    public function test_blank_mobile_referral_code_falls_back_to_vertex33(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+        $partner = Partner::query()->create([
+            'partner_uid' => 'VEX-PART-100005',
+            'name' => 'Vertex Mobile Default Partner',
+            'email' => 'vertex33-mobile@example.com',
+            'phone_country_code' => '+91',
+            'phone' => '9000000005',
+            'normalized_phone' => '919000000005',
+            'password' => 'Password@123',
+            'referral_code' => 'VERTEX33',
+            'status' => 'approved',
+        ]);
+
+        $startResponse = $this->postJson('/api/mobile/register', [
+            'name' => 'Mobile Fallback User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543221',
+            'email' => 'mobile-fallback@example.com',
+            'referral_code' => '',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => true,
+        ]);
+
+        $startResponse->assertStatus(202)
+            ->assertJsonPath('verification.registration.referral_code', 'VERTEX33');
+
+        $verificationToken = $startResponse->json('verification.verification_token');
+        $verification = RegistrationVerification::query()->where('public_token', $verificationToken)->firstOrFail();
+        $verification->forceFill([
+            'otp_hash' => Hash::make('654321'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        $this->postJson('/api/mobile/register/verify', [
+            'verification_token' => $verificationToken,
+            'otp' => '654321',
+        ])->assertStatus(201)
+            ->assertJsonPath('status', 'verified');
+
+        $this->assertDatabaseHas('partner_referred_users', [
+            'partner_id' => $partner->id,
+            'referral_code' => 'VERTEX33',
         ]);
     }
 

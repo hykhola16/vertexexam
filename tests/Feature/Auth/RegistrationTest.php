@@ -7,6 +7,7 @@ use App\Models\Partner;
 use App\Models\RegistrationVerification;
 use App\Models\TaxonomyExam;
 use App\Models\User;
+use App\Services\Payments\CoinWalletService;
 use App\Services\PartnerPricingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -64,6 +65,7 @@ class RegistrationTest extends TestCase
     public function test_verified_otp_creates_user_and_authenticates_them(): void
     {
         Mail::fake();
+        config()->set('vini.credits.default_free', 25);
         $exam = $this->createExam();
 
         $this->post('/register', [
@@ -93,7 +95,10 @@ class RegistrationTest extends TestCase
             'phone' => '9876543210',
             'phone_country_code' => '+91',
             'selected_exam_id' => $exam->id,
+            'vini_credits' => 0,
         ]);
+        $user = User::query()->where('email', 'test@example.com')->firstOrFail();
+        $this->assertSame(0, app(CoinWalletService::class)->balanceFor($user));
         $this->assertSame('verified', $verification->fresh()->status);
     }
 
@@ -141,6 +146,51 @@ class RegistrationTest extends TestCase
         $this->assertDatabaseHas('partner_referred_users', [
             'partner_id' => $partner->id,
             'referral_code' => $partner->referral_code,
+        ]);
+    }
+
+    public function test_blank_web_referral_code_falls_back_to_vertex33(): void
+    {
+        Mail::fake();
+        $exam = $this->createExam();
+        $partner = Partner::query()->create([
+            'partner_uid' => 'VEX-PART-100004',
+            'name' => 'Vertex Default Partner',
+            'email' => 'vertex33-partner@example.com',
+            'phone_country_code' => '+91',
+            'phone' => '9000000004',
+            'normalized_phone' => '919000000004',
+            'password' => 'Password@123',
+            'referral_code' => 'VERTEX33',
+            'status' => 'approved',
+        ]);
+
+        $this->post('/register', [
+            'name' => 'Fallback User',
+            'selected_exam_id' => $exam->id,
+            'phone' => '9876543220',
+            'email' => 'fallback@example.com',
+            'referral_code' => '',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => '1',
+        ]);
+
+        $verification = RegistrationVerification::query()->latest('id')->firstOrFail();
+        $this->assertSame('VERTEX33', $verification->referral_code);
+
+        $verification->forceFill([
+            'otp_hash' => Hash::make('123456'),
+            'otp_expires_at' => now()->addMinutes(10),
+        ])->save();
+
+        $this->post(route('register.verify', $verification->public_token), [
+            'otp' => '123456',
+        ])->assertRedirect(route('dashboard', absolute: false));
+
+        $this->assertDatabaseHas('partner_referred_users', [
+            'partner_id' => $partner->id,
+            'referral_code' => 'VERTEX33',
         ]);
     }
 

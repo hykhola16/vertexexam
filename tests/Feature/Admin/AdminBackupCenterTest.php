@@ -5,10 +5,16 @@ namespace Tests\Feature\Admin;
 use App\Jobs\CreateFullSystemBackupJob;
 use App\Models\AdminBackup;
 use App\Models\User;
+use App\Services\AdminBackupPackageService;
+use App\Services\AdminBackupService;
+use App\Services\AdminBackupStorageService;
+use App\Services\AdminBackupValidationService;
+use App\Services\AdminDatabaseBackupService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
+use Mockery;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -133,6 +139,78 @@ class AdminBackupCenterTest extends TestCase
         $backup->refresh();
 
         $this->assertNotEmpty(data_get($backup->metadata, 'dry_run_report.status'));
+    }
+
+    public function test_immediate_backup_falls_back_to_local_package_when_remote_upload_fails(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+        ]);
+
+        $workspace = storage_path('framework/testing/admin-backup-immediate-'.uniqid());
+        File::ensureDirectoryExists($workspace);
+        $packagePath = $this->makeBackupPackage();
+        $packageFilename = basename($packagePath);
+
+        $databaseBackup = Mockery::mock(AdminDatabaseBackupService::class);
+        $databaseBackup->shouldReceive('createCompressedDump')
+            ->once()
+            ->andReturn([
+                'path' => $workspace.DIRECTORY_SEPARATOR.'database.sql.gz',
+                'filename' => 'database.sql.gz',
+            ]);
+
+        $packageService = Mockery::mock(AdminBackupPackageService::class);
+        $packageService->shouldReceive('buildPackage')
+            ->once()
+            ->andReturn([
+                'package_path' => $packagePath,
+                'package_filename' => $packageFilename,
+                'package_size_bytes' => File::size($packagePath),
+                'package_checksum_sha256' => hash_file('sha256', $packagePath),
+                'manifest' => ['manifest_version' => '1.0.0'],
+                'metadata' => ['package_source' => 'test'],
+            ]);
+
+        $storageService = Mockery::mock(AdminBackupStorageService::class);
+        $storageService->shouldReceive('packagesRoot')
+            ->once()
+            ->andReturn($workspace);
+        $storageService->shouldReceive('uploadToRemoteDisk')
+            ->once()
+            ->andThrow(new \RuntimeException('Class "League\Flysystem\AwsS3V3\PortableVisibilityConverter" not found'));
+        $storageService->shouldReceive('relativeLocalPath')
+            ->once()
+            ->with($packagePath)
+            ->andReturn('backups/packages/'.$packageFilename);
+
+        $validationService = Mockery::mock(AdminBackupValidationService::class);
+        $validationService->shouldReceive('validatePackage')
+            ->once()
+            ->andReturn([
+                'status' => 'Compatible',
+            ]);
+
+        $this->app->instance(AdminDatabaseBackupService::class, $databaseBackup);
+        $this->app->instance(AdminBackupPackageService::class, $packageService);
+        $this->app->instance(AdminBackupStorageService::class, $storageService);
+        $this->app->instance(AdminBackupValidationService::class, $validationService);
+
+        $service = $this->app->make(AdminBackupService::class);
+
+        $backup = $service->runImmediateFullSystemBackup($admin, [
+            'label' => 'Immediate backup remote fallback test',
+            'storage_disk' => 's3',
+        ]);
+
+        $backup->refresh();
+
+        $this->assertSame('validated', $backup->status);
+        $this->assertSame('backups/packages/'.$packageFilename, $backup->storage_path);
+        $this->assertNull($backup->failure_message);
+        $this->assertSame('failed', data_get($backup->metadata, 'remote_upload_warning.status'));
+        $this->assertSame('s3', data_get($backup->metadata, 'remote_upload_warning.disk'));
+        $this->assertStringContainsString('PortableVisibilityConverter', (string) data_get($backup->metadata, 'remote_upload_warning.message'));
     }
 
     private function makeBackupPackage(): string

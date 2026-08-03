@@ -6,6 +6,7 @@ use App\Models\AlternativeBillingIntent;
 use App\Models\CashfreePaymentAttempt;
 use App\Models\ExternalTransactionReport;
 use App\Models\PaymentOrder;
+use App\Support\IndiaAdministrativeArea;
 use Carbon\Carbon;
 use Google\Service\AndroidPublisher\ExternalSubscription;
 use Google\Service\AndroidPublisher\ExternalTransaction;
@@ -300,10 +301,10 @@ class GooglePlayExternalTransactionsService
 
     protected function makeUserTaxAddress(PaymentOrder $paymentOrder): ExternalTransactionAddress
     {
-        $administrativeArea = strtoupper(trim((string) $paymentOrder->user?->state));
+        $administrativeArea = IndiaAdministrativeArea::normalize($paymentOrder->user?->state);
 
-        if ($administrativeArea === '') {
-            throw new RuntimeException('Student state is required for India alternative billing tax reporting.');
+        if ($administrativeArea === null) {
+            throw new RuntimeException('Student state is required in canonical Indian format for alternative billing tax reporting.');
         }
 
         $address = new ExternalTransactionAddress();
@@ -345,7 +346,7 @@ class GooglePlayExternalTransactionsService
             ],
             'user_tax_address' => [
                 'region_code' => 'IN',
-                'administrative_area' => strtoupper(trim((string) $paymentOrder->user?->state)),
+                'administrative_area' => IndiaAdministrativeArea::normalize($paymentOrder->user?->state),
             ],
         ];
     }

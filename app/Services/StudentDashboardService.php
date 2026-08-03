@@ -17,6 +17,7 @@ use App\Support\Mocks\MockExamRules;
 use App\Support\Mocks\MockSubmitLock;
 use App\Services\Payments\CoinWalletService;
 use App\Services\Payments\GooglePlayBillingService;
+use App\Services\Payments\UpgradeCatalogService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -149,18 +150,30 @@ class StudentDashboardService
         $unreadNotificationCount = $user->notificationsFeed()->where('is_read', false)->count();
         $partnerPricingService = app(PartnerPricingService::class);
         $pricingState = $partnerPricingService->pricingStateForUser($user);
-        $plans = PricingPlan::query()
-            ->where('is_active', true)
-            ->whereIn('slug', ['premium-half-yearly-pack', 'premium-1-year-pack'])
-            ->orderByRaw("CASE slug WHEN 'premium-half-yearly-pack' THEN 0 WHEN 'premium-1-year-pack' THEN 1 ELSE 2 END")
-            ->get()
-            ->map(function ($planItem) use ($partnerPricingService, $pricingState, $platformSettings) {
+        $upgradeCatalog = app(UpgradeCatalogService::class);
+        $catalogPlans = $upgradeCatalog->subscriptionPlans();
+        $featuredPlanSlug = $upgradeCatalog->featuredPlanSlug($catalogPlans);
+        $mobileProductMap = $upgradeCatalog->googlePlayProductsByPlanSlug();
+        $monthlyAiCredits = (int) $platformSettings->get('vini.premium_monthly_credits', 50);
+        $plans = $catalogPlans
+            ->values()
+            ->map(function (PricingPlan $planItem, int $index) use (
+                $partnerPricingService,
+                $pricingState,
+                $upgradeCatalog,
+                $mobileProductMap,
+                $featuredPlanSlug,
+                $monthlyAiCredits
+            ) {
                 $pricing = $partnerPricingService->websitePriceForPlan($planItem, $pricingState);
+                $mobileProduct = $mobileProductMap[$planItem->slug] ?? null;
+                $isFeatured = $planItem->slug === $featuredPlanSlug;
 
                 return [
                     'id' => $planItem->id,
                     'slug' => $planItem->slug,
                     'name' => $planItem->name,
+                    'display_title' => $planItem->name,
                     'price' => $planItem->price,
                     'discount_price' => $planItem->discount_price,
                     'mrp_price' => $pricing['base_amount'] ?? $planItem->price,
@@ -173,8 +186,14 @@ class StudentDashboardService
                     'billing_cycle_label' => $planItem->billingCycleLabel(),
                     'duration_days' => $planItem->duration_days,
                     'duration_label' => $planItem->durationLabel(),
+                    'period_label' => $upgradeCatalog->periodLabel($planItem),
                     'features' => $planItem->features ?? [],
-                    'monthly_ai_credits' => (int) $platformSettings->get('vini.premium_monthly_credits', 50),
+                    'monthly_ai_credits' => $monthlyAiCredits,
+                    'badge_label' => $isFeatured ? 'Best Value' : ($index === 0 ? 'Popular Choice' : null),
+                    'highlight_theme' => $isFeatured ? 'orange' : 'violet',
+                    'is_featured' => $isFeatured,
+                    'google_play_product_id' => $mobileProduct['product_id'] ?? null,
+                    'mobile_purchase_supported' => $mobileProduct !== null,
                     'website_upgrade_url' => route('billing.plans'),
                 ];
             })

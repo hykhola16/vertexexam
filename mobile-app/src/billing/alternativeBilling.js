@@ -136,9 +136,12 @@ function resolveAlternativeBillingStatusMessage(result = {}) {
 }
 
 function isAlternativeBillingEnabled(platformBilling = {}) {
+  const serverConfigured = platformBilling?.server_configured ?? platformBilling?.enabled;
+  const requestedProgram = `${platformBilling?.requested_program || platformBilling?.program || ''}`.trim();
+
   return Boolean(
-    platformBilling?.enabled
-    && platformBilling?.google_play_user_choice_enabled !== false
+    serverConfigured
+    && requestedProgram
     && `${platformBilling?.package_name || ''}`.trim()
   );
 }

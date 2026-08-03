@@ -67,6 +67,19 @@ class AlternativeBillingTest extends TestCase
         ])->assertUnauthorized();
     }
 
+    public function test_student_bootstrap_exposes_server_configured_alternative_billing_flags(): void
+    {
+        $user = $this->makeStudent();
+        Sanctum::actingAs($user);
+
+        $this->getJson('/api/student/bootstrap')
+            ->assertOk()
+            ->assertJsonPath('platform.billing.alternative_billing.server_configured', true)
+            ->assertJsonPath('platform.billing.alternative_billing.enabled', true)
+            ->assertJsonPath('platform.billing.alternative_billing.requested_program', 'USER_CHOICE_BILLING')
+            ->assertJsonPath('platform.billing.alternative_billing.package_name', 'in.vertexexam.app');
+    }
+
     public function test_alternative_billing_intent_creates_cashfree_order_and_encrypts_token(): void
     {
         Http::fake([
@@ -248,6 +261,44 @@ class AlternativeBillingTest extends TestCase
         $this->assertSame(1, ExternalTransactionReport::query()->where('payment_order_id', $order->id)->where('type', 'create')->count());
     }
 
+    public function test_cashfree_webhook_rejects_stale_signed_requests(): void
+    {
+        $user = $this->makeStudent();
+        $order = PaymentOrder::query()->create([
+            'user_id' => $user->id,
+            'pricing_plan_id' => PricingPlan::query()->firstOrFail()->id,
+            'gateway' => 'cashfree',
+            'order_id' => 'VTXAPP_STALE_WEBHOOK_001',
+            'purchase_type' => 'subscription',
+            'checkout_context' => 'android_user_choice',
+            'status' => 'checkout_ready',
+            'currency' => 'INR',
+            'amount' => 699,
+            'expires_at' => now()->addMinutes(30),
+            'public_id' => 'PAY-STALE001',
+        ]);
+
+        $payload = [
+            'data' => [
+                'order' => ['order_id' => $order->order_id],
+                'payment' => [
+                    'order_id' => $order->order_id,
+                    'cf_payment_id' => 'cfpay_stale_1006',
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 699,
+                    'payment_currency' => 'INR',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                    'is_captured' => true,
+                ],
+            ],
+        ];
+
+        $this->postJson('/payments/cashfree/webhook', $payload, $this->cashfreeWebhookHeaders($payload, now()->subMinutes(10)->timestamp))
+            ->assertStatus(400)
+            ->assertJsonPath('status', 'invalid_signature');
+    }
+
     public function test_failed_attempt_does_not_block_later_success_and_google_report_can_be_marked_reported(): void
     {
         Http::fake([
@@ -342,6 +393,160 @@ class AlternativeBillingTest extends TestCase
         $this->assertSame(2, CashfreePaymentAttempt::query()->where('payment_order_id', $order->id)->count());
     }
 
+    public function test_google_report_normalizes_indian_state_before_reporting(): void
+    {
+        Http::fake([
+            'https://sandbox.cashfree.com/pg/orders' => Http::response([
+                'cf_order_id' => 'cf_order_1004b',
+                'payment_session_id' => 'payment_session_1004b',
+            ], 200),
+            'https://sandbox.cashfree.com/pg/orders/*/payments' => Http::response([
+                [
+                    'cf_payment_id' => 'cfpay_success_1004b',
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 699,
+                    'payment_currency' => 'INR',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                    'is_captured' => true,
+                ],
+            ], 200),
+        ]);
+
+        Queue::fake();
+
+        $user = $this->makeStudent();
+        $user->forceFill(['state' => 'UP'])->save();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/alternative-billing/intents', [
+            'product_id' => 'premium_half_yearly',
+            'package_name' => 'in.vertexexam.app',
+            'external_transaction_token' => 'ext-token-success-2b',
+        ])->assertOk();
+
+        $order = PaymentOrder::query()->firstOrFail();
+        $successPayload = [
+            'data' => [
+                'order' => ['order_id' => $order->order_id],
+                'payment' => [
+                    'order_id' => $order->order_id,
+                    'cf_payment_id' => 'cfpay_success_1004b',
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 699,
+                    'payment_currency' => 'INR',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                    'is_captured' => true,
+                ],
+            ],
+        ];
+
+        $this->postJson('/payments/cashfree/webhook', $successPayload, $this->cashfreeWebhookHeaders($successPayload))
+            ->assertOk();
+
+        $report = ExternalTransactionReport::query()
+            ->where('payment_order_id', $order->id)
+            ->where('type', 'create')
+            ->firstOrFail();
+
+        $capturedAdministrativeArea = null;
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('createExternalTransaction')
+            ->once()
+            ->withArgs(function (string $packageName, string $externalTransactionId, ExternalTransaction $request) use (&$capturedAdministrativeArea): bool {
+                $capturedAdministrativeArea = $request->getUserTaxAddress()?->getAdministrativeArea();
+
+                return $packageName === 'in.vertexexam.app'
+                    && $externalTransactionId !== '';
+            })
+            ->andReturn(new ExternalTransaction());
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        app(GooglePlayExternalTransactionsService::class)->processReport($report);
+
+        $report->refresh();
+
+        $this->assertSame('UTTAR PRADESH', $capturedAdministrativeArea);
+        $this->assertSame('reported', $report->status);
+    }
+
+    public function test_dispatch_due_reports_recovers_stale_processing_reports_before_requeueing(): void
+    {
+        Http::fake([
+            'https://sandbox.cashfree.com/pg/orders' => Http::response([
+                'cf_order_id' => 'cf_order_1004c',
+                'payment_session_id' => 'payment_session_1004c',
+            ], 200),
+            'https://sandbox.cashfree.com/pg/orders/*/payments' => Http::response([
+                [
+                    'cf_payment_id' => 'cfpay_success_1004c',
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 699,
+                    'payment_currency' => 'INR',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                    'is_captured' => true,
+                ],
+            ], 200),
+        ]);
+
+        Queue::fake();
+
+        $user = $this->makeStudent();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/alternative-billing/intents', [
+            'product_id' => 'premium_half_yearly',
+            'package_name' => 'in.vertexexam.app',
+            'external_transaction_token' => 'ext-token-success-2c',
+        ])->assertOk();
+
+        $order = PaymentOrder::query()->firstOrFail();
+        $successPayload = [
+            'data' => [
+                'order' => ['order_id' => $order->order_id],
+                'payment' => [
+                    'order_id' => $order->order_id,
+                    'cf_payment_id' => 'cfpay_success_1004c',
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 699,
+                    'payment_currency' => 'INR',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                    'is_captured' => true,
+                ],
+            ],
+        ];
+
+        $this->postJson('/payments/cashfree/webhook', $successPayload, $this->cashfreeWebhookHeaders($successPayload))
+            ->assertOk();
+
+        $report = ExternalTransactionReport::query()
+            ->where('payment_order_id', $order->id)
+            ->where('type', 'create')
+            ->firstOrFail();
+
+        $report->forceFill([
+            'status' => 'processing',
+            'updated_at' => now()->subMinutes(45),
+        ])->save();
+
+        Queue::fake();
+
+        $processed = app(\App\Services\Payments\AlternativeBillingService::class)->dispatchDueReports();
+
+        $report->refresh();
+        $intent = $order->alternativeBillingIntent->fresh();
+
+        $this->assertSame(1, $processed);
+        $this->assertSame('pending', $report->status);
+        $this->assertSame('stale_processing_recovered', $report->error_code);
+        $this->assertNotNull($report->next_retry_at);
+        $this->assertSame('report_queued', $intent?->status);
+        Queue::assertPushed(ProcessExternalTransactionReportJob::class, 1);
+    }
+
     public function test_order_status_endpoint_is_scoped_to_the_authenticated_student(): void
     {
         Http::fake([
@@ -372,6 +577,14 @@ class AlternativeBillingTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_external_transaction_report_job_uses_unique_lock_key(): void
+    {
+        $job = new ProcessExternalTransactionReportJob(42);
+
+        $this->assertSame('external-report-42', $job->uniqueId());
+        $this->assertSame(1800, $job->uniqueFor);
+    }
+
     protected function makeStudent(): User
     {
         static $sequence = 0;
@@ -386,10 +599,10 @@ class AlternativeBillingTest extends TestCase
         ]);
     }
 
-    protected function cashfreeWebhookHeaders(array $payload): array
+    protected function cashfreeWebhookHeaders(array $payload, ?int $timestamp = null): array
     {
         $raw = json_encode($payload, JSON_UNESCAPED_SLASHES);
-        $timestamp = now()->timestamp;
+        $timestamp = $timestamp ?? now()->timestamp;
         $signature = base64_encode(hash_hmac(
             'sha256',
             $timestamp.$raw,

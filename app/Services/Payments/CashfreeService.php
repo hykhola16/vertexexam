@@ -11,6 +11,7 @@ use RuntimeException;
 class CashfreeService
 {
     protected const API_VERSION = '2023-08-01';
+    protected const WEBHOOK_TOLERANCE_SECONDS = 300;
 
     public function enabled(): bool
     {
@@ -153,7 +154,12 @@ class CashfreeService
             return false;
         }
 
-        $computed = base64_encode(hash_hmac('sha256', $timestamp.$rawBody, $secret, true));
+        $resolvedTimestamp = (int) $timestamp;
+        if ($resolvedTimestamp <= 0 || abs(now()->timestamp - $resolvedTimestamp) > self::WEBHOOK_TOLERANCE_SECONDS) {
+            return false;
+        }
+
+        $computed = base64_encode(hash_hmac('sha256', (string) $resolvedTimestamp.$rawBody, $secret, true));
 
         return hash_equals($computed, $signature);
     }

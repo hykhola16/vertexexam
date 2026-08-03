@@ -209,6 +209,7 @@ function useFallbackIAP() {
     finishTransaction: async () => null,
     getAvailablePurchases: async () => [],
     reconnect: async () => false,
+    checkAlternativeBillingAvailabilityAndroid: async () => false,
   };
 }
 
@@ -7289,22 +7290,34 @@ function AppBody({
   const processingGooglePlayTokensRef = useRef(new Set());
   const googlePlayBootstrapSyncRef = useRef(false);
   const alternativeBillingProgramStateRef = useRef(false);
+  const alternativeBillingAvailabilityProbeRef = useRef(null);
   const billingProcessingProductIdRef = useRef('');
   const [billingModalVisible, setBillingModalVisible] = useState(false);
   const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
   const [billingSyncing, setBillingSyncing] = useState(false);
   const [billingRestoreLoading, setBillingRestoreLoading] = useState(false);
+  const [alternativeBillingAvailabilityChecked, setAlternativeBillingAvailabilityChecked] = useState(false);
+  const [alternativeBillingRuntimeAvailable, setAlternativeBillingRuntimeAvailable] = useState(false);
   const [planHistoryVisible, setPlanHistoryVisible] = useState(false);
   const [planHistoryLoading, setPlanHistoryLoading] = useState(false);
   const [planHistoryError, setPlanHistoryError] = useState('');
   const [planHistoryItems, setPlanHistoryItems] = useState([]);
   const alternativeBillingPlatform = bootstrap?.platform?.billing?.alternative_billing || {};
   const alternativeBillingCheckoutSupported = Platform.OS === 'android' && isCashfreeCheckoutSupported();
-  const alternativeBillingClientEnabled = Platform.OS === 'android'
+  const alternativeBillingServerConfigured = isAlternativeBillingEnabled(alternativeBillingPlatform);
+  const alternativeBillingCountries = Array.isArray(alternativeBillingPlatform?.countries)
+    ? alternativeBillingPlatform.countries.map((value) => `${value || ''}`.trim().toUpperCase()).filter(Boolean)
+    : [];
+  const alternativeBillingCountryEligible = alternativeBillingCountries.length === 0
+    || alternativeBillingCountries.includes('IN');
+  const alternativeBillingProfileStateReady = `${bootstrap?.user?.state || ''}`.trim().length > 0;
+  const alternativeBillingProgramRequested = Platform.OS === 'android'
     && expoIapNativeModule
     && alternativeBillingCheckoutSupported
     && Boolean(resolvedUserChoiceBillingListenerAndroid)
-    && isAlternativeBillingEnabled(alternativeBillingPlatform);
+    && alternativeBillingServerConfigured
+    && alternativeBillingCountryEligible
+    && alternativeBillingProfileStateReady;
 
   useEffect(() => {
     tokenRef.current = token;
@@ -7347,6 +7360,7 @@ function AppBody({
     finishTransaction: finishGooglePlayTransaction,
     getAvailablePurchases: getGooglePlayAvailablePurchases,
     reconnect: reconnectGooglePlay,
+    checkAlternativeBillingAvailabilityAndroid,
   } = useSafeIAP({
     onPurchaseSuccess(purchase) {
       handleGooglePlayPurchaseSuccess(purchase);
@@ -7357,10 +7371,14 @@ function AppBody({
     onError(error) {
       setMessage(resolveGooglePlayUserFacingMessage(error));
     },
-    ...(alternativeBillingClientEnabled ? {
+    ...(alternativeBillingProgramRequested ? {
       enableBillingProgramAndroid: 'user-choice-billing',
     } : {}),
   });
+  const alternativeBillingClientEnabled = alternativeBillingProgramRequested
+    && typeof checkAlternativeBillingAvailabilityAndroid === 'function'
+    && alternativeBillingAvailabilityChecked
+    && alternativeBillingRuntimeAvailable;
   const user = bootstrap?.user || {};
   const overview = bootstrap?.overview || {};
   const readiness = bootstrap?.readiness || {};
@@ -7370,6 +7388,95 @@ function AppBody({
   const coachSummary = resolveCoachSummary(bootstrap, 'Target your weak area with guided mentor practice.');
   const coachWhySummary = resolveCoachWhySummary(bootstrap);
   const coachWeeklyReview = resolveCoachWeeklyReview(bootstrap);
+
+  function resolveAlternativeBillingUnavailableMessage(runtimeUnavailable = alternativeBillingAvailabilityChecked && !alternativeBillingRuntimeAvailable) {
+    if (!alternativeBillingCheckoutSupported) {
+      return ALTERNATIVE_BILLING_UNAVAILABLE_MESSAGE;
+    }
+
+    if (!alternativeBillingServerConfigured) {
+      return 'Cashfree alternative billing is not configured for this account right now. Please continue with Google Play.';
+    }
+
+    if (!alternativeBillingCountryEligible) {
+      return 'Cashfree alternative billing is currently available only for India. Please continue with Google Play.';
+    }
+
+    if (!alternativeBillingProfileStateReady) {
+      return 'Profile me state save karna required hai before Cashfree alternative billing can be offered.';
+    }
+
+    if (runtimeUnavailable) {
+      return 'Cashfree option is not available for this Google Play account or device right now. Google Play billing will continue.';
+    }
+
+    return 'Cashfree payment options could not be confirmed right now. Please continue with Google Play.';
+  }
+
+  async function probeAlternativeBillingAvailability(options = {}) {
+    const { reconnectIfNeeded = false, silent = true } = options;
+
+    if (!alternativeBillingProgramRequested) {
+      setAlternativeBillingAvailabilityChecked(false);
+      setAlternativeBillingRuntimeAvailable(false);
+      return false;
+    }
+
+    if (typeof checkAlternativeBillingAvailabilityAndroid !== 'function') {
+      setAlternativeBillingAvailabilityChecked(true);
+      setAlternativeBillingRuntimeAvailable(false);
+      return false;
+    }
+
+    let ready = billingConnected;
+    if (!ready && reconnectIfNeeded) {
+      ready = await reconnectGooglePlay().catch(() => false);
+    }
+
+    if (!ready) {
+      setAlternativeBillingAvailabilityChecked(false);
+      setAlternativeBillingRuntimeAvailable(false);
+      if (!silent) {
+        setToastMessage(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+      }
+      return false;
+    }
+
+    if (alternativeBillingAvailabilityProbeRef.current) {
+      return alternativeBillingAvailabilityProbeRef.current;
+    }
+
+    const task = (async () => {
+      try {
+        const available = await checkAlternativeBillingAvailabilityAndroid();
+        const resolved = Boolean(available);
+
+        setAlternativeBillingAvailabilityChecked(true);
+        setAlternativeBillingRuntimeAvailable(resolved);
+
+        if (!resolved && !silent) {
+          setToastMessage(resolveAlternativeBillingUnavailableMessage(true));
+        }
+
+        return resolved;
+      } catch {
+        setAlternativeBillingAvailabilityChecked(true);
+        setAlternativeBillingRuntimeAvailable(false);
+
+        if (!silent) {
+          setToastMessage(resolveAlternativeBillingUnavailableMessage(true));
+        }
+
+        return false;
+      } finally {
+        alternativeBillingAvailabilityProbeRef.current = null;
+      }
+    })();
+
+    alternativeBillingAvailabilityProbeRef.current = task;
+
+    return task;
+  }
   const coachActionType = resolveCoachActionType(bootstrap, recommendation.action_type || 'mixed_practice');
   const coachPrimaryLabel = resolveCoachPrimaryLabel(bootstrap, 'Improve Now');
   const referral = bootstrap?.referral || {};
@@ -7394,8 +7501,6 @@ function AppBody({
   const freeMockExperience = freeModeExperience?.mock || {};
   const freeHomeBanner = freeModeExperience?.home_banner || null;
   const billingPricingPlans = Array.isArray(bootstrap?.pricing) ? bootstrap.pricing : [];
-  const halfYearlyPlayProduct = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.premium_half_yearly.id) || null;
-  const yearlyPlayProduct = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === GOOGLE_PLAY_PRODUCTS.premium_yearly.id) || null;
   const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
     ? homeUi.banners
     : (freeModeEnabled && freeHomeBanner ? [freeHomeBanner] : homeBannerData);
@@ -8121,11 +8226,9 @@ function AppBody({
       return;
     }
 
-    if (!alternativeBillingClientEnabled) {
+    if (!alternativeBillingProgramRequested) {
       setToastMessage(
-        alternativeBillingCheckoutSupported
-          ? 'Cashfree alternative billing is currently unavailable for this account. Please continue with Google Play.'
-          : ALTERNATIVE_BILLING_UNAVAILABLE_MESSAGE,
+        resolveAlternativeBillingUnavailableMessage(),
       );
       return;
     }
@@ -8341,7 +8444,7 @@ function AppBody({
     setToastMessage(resolveGooglePlayUserFacingMessage(error));
   }
 
-  async function requestGooglePlayProductPurchase(productId) {
+  async function requestBillingChoicePurchase(productId) {
     const productMeta = resolveGooglePlayProduct(productId);
 
     if (!productMeta) {
@@ -8371,6 +8474,13 @@ function AppBody({
     billingProcessingProductIdRef.current = productId;
 
     try {
+      if (alternativeBillingProgramRequested) {
+        await probeAlternativeBillingAvailability({
+          reconnectIfNeeded: false,
+          silent: false,
+        });
+      }
+
       if (productMeta.type === 'subs') {
         const targetSubscription = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === productId) || null;
         const pricingEntry = getGooglePlayPricingEntryForProduct(billingPricingPlans, productMeta);
@@ -8549,14 +8659,46 @@ function AppBody({
       return;
     }
 
-    const requestedProgramState = alternativeBillingClientEnabled;
+    const requestedProgramState = alternativeBillingProgramRequested;
     if (alternativeBillingProgramStateRef.current === requestedProgramState) {
       return;
     }
 
     alternativeBillingProgramStateRef.current = requestedProgramState;
     reconnectGooglePlay().catch(() => false);
-  }, [alternativeBillingClientEnabled, reconnectGooglePlay]);
+  }, [alternativeBillingProgramRequested, reconnectGooglePlay]);
+
+  useEffect(() => {
+    let active = true;
+
+    if (!alternativeBillingProgramRequested) {
+      setAlternativeBillingAvailabilityChecked(false);
+      setAlternativeBillingRuntimeAvailable(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    if (!billingConnected) {
+      setAlternativeBillingAvailabilityChecked(false);
+      setAlternativeBillingRuntimeAvailable(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    probeAlternativeBillingAvailability({ silent: true }).then((available) => {
+      if (!active || available) {
+        return;
+      }
+
+      setAlternativeBillingRuntimeAvailable(false);
+    }).catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [alternativeBillingProgramRequested, billingConnected, checkAlternativeBillingAvailabilityAndroid]);
 
   useEffect(() => {
     if (!billingConnected) {
@@ -8606,7 +8748,7 @@ function AppBody({
   }, [googlePlayAvailablePurchases, token]);
 
   useEffect(() => {
-    if (!alternativeBillingClientEnabled || !resolvedUserChoiceBillingListenerAndroid) {
+    if (!alternativeBillingProgramRequested || !resolvedUserChoiceBillingListenerAndroid) {
       return undefined;
     }
 
@@ -8628,7 +8770,7 @@ function AppBody({
       userChoiceSubscription?.remove?.();
       removeCashfreeCallback?.();
     };
-  }, [alternativeBillingClientEnabled, token, billingPricingPlans, googlePlaySubscriptions]);
+  }, [alternativeBillingProgramRequested, token, billingPricingPlans, googlePlaySubscriptions]);
 
   useEffect(() => {
     if (!token) {
@@ -11590,15 +11732,15 @@ function AppBody({
       <GooglePlayBillingModal
         visible={billingModalVisible}
         pricingPlans={billingPricingPlans}
-        halfYearlyProduct={halfYearlyPlayProduct}
-        yearlyProduct={yearlyPlayProduct}
+        subscriptionProducts={googlePlaySubscriptions}
         premiumEndsAt={bootstrap?.user?.premium_ends_at}
+        alternativeBillingEnabled={alternativeBillingClientEnabled}
         busy={busy || billingSyncing}
         restoreLoading={billingRestoreLoading}
         processingProductId={billingProcessingProductId}
         connected={billingConnected}
         onClose={() => setBillingModalVisible(false)}
-        onBuy={requestGooglePlayProductPurchase}
+        onBuy={requestBillingChoicePurchase}
         onRestore={restoreGooglePlayPurchases}
       />
 
@@ -11664,9 +11806,9 @@ function AppBody({
 function GooglePlayBillingModal({
   visible,
   pricingPlans,
-  halfYearlyProduct,
-  yearlyProduct,
+  subscriptionProducts,
   premiumEndsAt,
+  alternativeBillingEnabled = false,
   busy,
   restoreLoading,
   processingProductId,
@@ -11679,64 +11821,61 @@ function GooglePlayBillingModal({
   const { width } = useWindowDimensions();
   const isTabletPlanLayout = width >= 600;
   const stackedPlanLayout = !isTabletPlanLayout;
-  const halfYearlyPricing = Array.isArray(pricingPlans)
-    ? pricingPlans.find((item) => `${item?.slug || ''}` === 'premium-half-yearly-pack') || null
-    : null;
-  const yearlyPricing = Array.isArray(pricingPlans)
-    ? pricingPlans.find((item) => `${item?.slug || ''}` === 'premium-1-year-pack') || null
-    : null;
-  const planCards = [
-    {
-      key: 'half_yearly',
-      productId: GOOGLE_PLAY_PRODUCTS.premium_half_yearly.id,
-      title: 'Half Yearly',
-      subtitle: '6 months premium access',
-      badge: 'LIMITED TIME',
-      ribbon: 'LAUNCH OFFER',
-      product: halfYearlyProduct,
-      pricing: halfYearlyPricing,
-      fallbackPrice: '₹699',
-      period: '/6 months',
-      gradient: ['#A855F7', '#4F46E5'],
-      borderColor: '#7C3AED',
-      badgeBackground: '#F5F3FF',
-      badgeBorder: '#C4B5FD',
-      badgeColor: '#5B21B6',
-      ribbonBackground: ['#7C3AED', '#8B5CF6'],
+  const productsById = new Map(
+    (Array.isArray(subscriptionProducts) ? subscriptionProducts : [])
+      .map((item) => [getGooglePlayCatalogProductId(item), item]),
+  );
+  const planCards = (Array.isArray(pricingPlans) ? pricingPlans : []).map((plan, index) => {
+    const productId = `${plan?.google_play_product_id || ''}`.trim();
+    const isFeatured = Boolean(plan?.is_featured);
+    const monthlyAiCredits = Number(plan?.monthly_ai_credits || 0);
+    const configuredFeatures = Array.isArray(plan?.features)
+      ? plan.features.filter((feature) => `${feature || ''}`.trim())
+      : [];
+    const featureChips = configuredFeatures.length
+      ? configuredFeatures.slice(0, 4)
+      : ['AI Mentor', 'Mock Analysis', 'Smart Practice', 'Weak Topic Recovery'];
+
+    if (
+      monthlyAiCredits > 0
+      && !featureChips.some((feature) => `${feature}`.toLowerCase().includes('coin'))
+    ) {
+      featureChips.push(`${monthlyAiCredits} AI coins every month`);
+    }
+
+    const fallbackAmount = normalizeRupeeAmount(plan?.current_price)
+      || normalizeRupeeAmount(plan?.standard_price)
+      || normalizeRupeeAmount(plan?.discount_price)
+      || normalizeRupeeAmount(plan?.price)
+      || 0;
+    const useOrangeTheme = isFeatured || (index % 2 === 1);
+
+    return {
+      key: `${plan?.slug || productId || index}`,
+      productId,
+      title: `${plan?.display_title || plan?.name || plan?.billing_cycle_label || 'Premium Plan'}`.trim(),
+      subtitle: `${plan?.duration_label || 'Premium access'}`.trim(),
+      badge: `${plan?.badge_label || (isFeatured ? 'Best Value' : 'Premium')}`.trim().toUpperCase(),
+      ribbon: isFeatured ? 'BEST VALUE' : 'LIVE PLAN',
+      product: productsById.get(productId) || null,
+      pricing: plan,
+      fallbackPrice: formatRupeeAmount(fallbackAmount, '₹0'),
+      period: `${plan?.period_label || '/plan'}`.trim() || '/plan',
+      gradient: useOrangeTheme ? ['#FB923C', '#A855F7'] : ['#A855F7', '#4F46E5'],
+      borderColor: useOrangeTheme ? '#F97316' : '#7C3AED',
+      badgeBackground: useOrangeTheme ? '#FFF7ED' : '#F5F3FF',
+      badgeBorder: useOrangeTheme ? '#FDBA74' : '#C4B5FD',
+      badgeColor: useOrangeTheme ? '#EA580C' : '#5B21B6',
+      ribbonBackground: useOrangeTheme ? ['#FB923C', '#F97316'] : ['#7C3AED', '#8B5CF6'],
       saveBackground: '#FEF3C7',
       saveColor: '#F97316',
-      footnote: 'Limited-time premium offer with monthly AI coin refill.',
-    },
-    {
-      key: 'yearly',
-      productId: GOOGLE_PLAY_PRODUCTS.premium_yearly.id,
-      title: 'Yearly',
-      subtitle: '12 months premium access',
-      badge: 'MOST POPULAR',
-      ribbon: 'BEST VALUE',
-      product: yearlyProduct,
-      pricing: yearlyPricing,
-      fallbackPrice: '₹1249',
-      period: '/year',
-      gradient: ['#FB923C', '#A855F7'],
-      borderColor: '#F97316',
-      badgeBackground: '#FFF7ED',
-      badgeBorder: '#FDBA74',
-      badgeColor: '#EA580C',
-      ribbonBackground: ['#FB923C', '#F97316'],
-      saveBackground: '#FEF3C7',
-      saveColor: '#F97316',
-      footnote: 'Longest premium validity with monthly AI coin refill.',
-    },
-  ];
+      footnote: monthlyAiCredits > 0
+        ? `Includes ${monthlyAiCredits} monthly AI coins after secure server verification.`
+        : 'Premium access activates only after secure server verification.',
+      featureChips,
+    };
+  });
   const premiumActive = isGooglePlayPremiumActive(premiumEndsAt);
-  const featureChips = [
-    'AI Mentor',
-    'Mock Analysis',
-    'Smart Practice',
-    'Weak Topic Recovery',
-    '50 AI coins every month',
-  ];
   const disableRestore = restoreLoading || busy || !connected;
 
   return (
@@ -11768,46 +11907,40 @@ function GooglePlayBillingModal({
             </View>
 
             <View style={styles.billingSection}>
-              {planCards.map((card) => {
-                const pricingSource = `${card.pricing?.pricing_source || card.pricing?.source || ''}`.trim();
-                const hasReferral = pricingSource === 'student_referral' || pricingSource === 'partner_referral';
+              {planCards.length === 0 ? (
+                <View style={styles.billingInfoCard}>
+                  <Ionicons name="information-circle-outline" size={18} color="#2563EB" />
+                  <Text style={styles.billingInfoText}>
+                    No premium plans are available right now. Ask support to verify the active pricing catalog.
+                  </Text>
+                </View>
+              ) : planCards.map((card) => {
                 const mrpAmount = normalizeRupeeAmount(card.pricing?.mrp_price);
                 const standardAmount = normalizeRupeeAmount(card.pricing?.standard_price);
-                const referralAmount = normalizeRupeeAmount(card.pricing?.referral_price);
                 const activeAmount = normalizeRupeeAmount(card.pricing?.current_price)
                   || standardAmount
                   || normalizeRupeeAmount(card.product?.price)
                   || normalizeRupeeAmount(card.fallbackPrice);
                 const currentPrice = formatRupeeAmount(activeAmount, formatGooglePlayDisplayPrice(card.product, card.fallbackPrice));
                 const mrpLabel = formatRupeeAmount(mrpAmount, '');
-                const referralPriceLabel = formatRupeeAmount(referralAmount, '');
                 const saveAmount = Number.isFinite(mrpAmount) && Number.isFinite(activeAmount)
                   ? Math.max(0, Math.round(mrpAmount - activeAmount))
-                  : 0;
-                const referralSaveAmount = Number.isFinite(mrpAmount) && Number.isFinite(referralAmount)
-                  ? Math.max(0, Math.round(mrpAmount - referralAmount))
-                  : 0;
-                const discountPercent = Number.isFinite(mrpAmount) && mrpAmount > 0 && Number.isFinite(activeAmount)
-                  ? Math.max(0, Math.round(((mrpAmount - activeAmount) / mrpAmount) * 100))
-                  : 0;
-                const referralDiscountPercent = Number.isFinite(mrpAmount) && mrpAmount > 0 && Number.isFinite(referralAmount)
-                  ? Math.max(0, Math.round(((mrpAmount - referralAmount) / mrpAmount) * 100))
                   : 0;
                 const cardProcessing = processingProductId === card.productId;
                 const availableSubscriptionOffers = getGooglePlaySubscriptionOffers(card.product);
                 const selectedSubscriptionOffer = findMatchingGooglePlaySubscriptionOffer(card.product, card.pricing);
                 const requiresMatchingOffer = availableSubscriptionOffers.length > 1;
                 const supportsDisplayedPrice = !requiresMatchingOffer || Boolean(getGooglePlayOfferToken(selectedSubscriptionOffer));
-                const disablePurchase = busy || cardProcessing || !connected || premiumActive || !supportsDisplayedPrice;
-                const ribbonSaveAmount = hasReferral ? referralSaveAmount : saveAmount;
-                const referralSourceLabel = hasReferral ? getReferralSourceLabel(pricingSource) : null;
+                const disablePurchase = busy || cardProcessing || !connected || premiumActive || !supportsDisplayedPrice || !card.productId;
                 const ctaLabel = cardProcessing
-                  ? 'Opening Google Play...'
+                  ? 'Opening Payment Options...'
                   : premiumActive
                     ? 'Premium Active'
+                    : !card.productId
+                      ? 'Available On Website'
                     : !supportsDisplayedPrice
-                      ? 'Use Website For This Price'
-                      : `Continue ${card.title}`;
+                      ? 'Price Currently Unavailable'
+                      : 'Choose Payment Method';
 
                 return (
                   <View key={card.key} style={[styles.billingPremiumCard, { marginBottom: 18, borderColor: card.borderColor, shadowColor: card.borderColor }]}>
@@ -11817,7 +11950,7 @@ function GooglePlayBillingModal({
                       </LinearGradient>
                       <View style={[styles.billingOfferRibbonSecondary, { backgroundColor: card.saveBackground }]}>
                         <Text style={[styles.billingOfferRibbonSecondaryText, { color: card.saveColor }]}>
-                          {`SAVE ${formatRupeeAmount(ribbonSaveAmount, '')}`}
+                          {`SAVE ${formatRupeeAmount(saveAmount, '')}`}
                         </Text>
                       </View>
                     </View>
@@ -11839,28 +11972,10 @@ function GooglePlayBillingModal({
                           <Text style={styles.billingPremiumPrice}>{currentPrice}</Text>
                           <Text style={styles.billingPremiumPeriod}>{card.period}</Text>
                         </View>
-
-                        <View style={styles.billingOfferReferralStrip}>
-                          <View style={styles.billingOfferReferralIconWrap}>
-                            <Ionicons name={hasReferral ? 'pricetag' : 'pricetag-outline'} size={15} color={card.borderColor} />
-                          </View>
-                          <View style={styles.billingOfferReferralCopy}>
-                            <Text style={[styles.billingOfferReferralTitle, { color: hasReferral ? card.borderColor : '#0F172A' }]}>
-                              {hasReferral
-                                ? `Referral offer unlocked: ${currentPrice}`
-                                : `With referral code: ${referralPriceLabel || currentPrice}`}
-                            </Text>
-                            <Text style={styles.billingOfferReferralMeta}>
-                              {hasReferral
-                                ? `${referralSourceLabel} • Save up to ${discountPercent}%`
-                                : `Use a referral code to unlock best price • Save up to ${referralDiscountPercent || discountPercent}%`}
-                            </Text>
-                          </View>
-                        </View>
                       </View>
 
                       <View style={[styles.billingOfferFeaturePane, stackedPlanLayout && styles.billingOfferPaneStacked]}>
-                        {featureChips.map((feature) => (
+                        {card.featureChips.map((feature) => (
                           <View key={`${card.key}-${feature}`} style={styles.billingFeatureChip}>
                             <Ionicons name="checkmark-circle" size={16} color="#16A34A" />
                             <Text style={styles.billingFeatureChipText}>{feature}</Text>
@@ -11891,12 +12006,37 @@ function GooglePlayBillingModal({
                       </LinearGradient>
                     </Pressable>
 
+                    <View style={styles.billingPaymentMethodsRow}>
+                      <Ionicons
+                        name={alternativeBillingEnabled ? 'card-outline' : 'shield-checkmark-outline'}
+                        size={15}
+                        color="#64748B"
+                      />
+                      <Text style={styles.billingPaymentMethodsText}>
+                        {!card.productId
+                          ? 'This plan is currently available on website billing'
+                          : alternativeBillingEnabled
+                          ? 'UPI • Cards • EMI available via Cashfree'
+                          : 'Secure payment through Google Play'}
+                      </Text>
+                    </View>
+
+                    {alternativeBillingEnabled && card.productId ? (
+                      <Text style={styles.billingPaymentRailText}>
+                        Google Play billing also available
+                      </Text>
+                    ) : null}
+
                     <View style={styles.billingOfferFootnoteRow}>
                       <Ionicons name="shield-checkmark-outline" size={15} color="#64748B" />
                       <Text style={styles.billingPremiumFootnote}>{card.footnote}</Text>
                     </View>
 
-                    {!supportsDisplayedPrice ? (
+                    {!card.productId ? (
+                      <Text style={styles.billingOfferNoticeText}>
+                        This active admin plan does not have a Google Play product mapping yet, so purchase is available on the website only.
+                      </Text>
+                    ) : !supportsDisplayedPrice ? (
                       <Text style={styles.billingOfferNoticeText}>
                         Displayed plan price is shown here. Complete this purchase on the website until the matching Google Play offer is configured.
                       </Text>
@@ -11909,7 +12049,9 @@ function GooglePlayBillingModal({
             <View style={styles.billingInfoCard}>
               <Ionicons name="shield-checkmark" size={18} color="#2563EB" />
               <Text style={styles.billingInfoText}>
-                Payments are handled securely by Google Play and, for eligible India users, Cashfree through Google&apos;s official choice flow. Premium access updates only after backend verification.
+                {alternativeBillingEnabled
+                  ? 'Choose Google Play or Cashfree from Google&apos;s official payment choice flow. Cashfree supports UPI, cards and eligible EMI options. Premium access activates only after secure server verification.'
+                  : 'Payments are handled securely by Google Play. Premium access activates only after secure server verification.'}
               </Text>
             </View>
 
@@ -30912,6 +31054,27 @@ const styles = StyleSheet.create({
   },
   billingPremiumFootnote: {
     fontSize: 11,
+    lineHeight: 15,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  billingPaymentMethodsRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  billingPaymentMethodsText: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: '#475569',
+    textAlign: 'center',
+    fontWeight: '700',
+  },
+  billingPaymentRailText: {
+    marginTop: 6,
+    fontSize: 10.5,
     lineHeight: 15,
     color: '#64748B',
     textAlign: 'center',

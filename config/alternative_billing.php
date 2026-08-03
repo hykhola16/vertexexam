@@ -21,5 +21,6 @@ return [
         'connection' => env('ALTERNATIVE_BILLING_QUEUE_CONNECTION', env('QUEUE_CONNECTION', 'database')),
         'name' => env('ALTERNATIVE_BILLING_QUEUE', 'default'),
     ],
+    'processing_timeout_minutes' => max(5, (int) env('ALTERNATIVE_BILLING_PROCESSING_TIMEOUT_MINUTES', 20)),
     'retry_backoff_minutes' => [5, 15, 60, 180, 360],
 ];

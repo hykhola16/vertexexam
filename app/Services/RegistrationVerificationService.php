@@ -17,6 +17,7 @@ use Illuminate\Validation\ValidationException;
 
 class RegistrationVerificationService
 {
+    protected const DEFAULT_REFERRAL_CODE = 'VERTEX33';
     protected const OTP_LENGTH = 6;
     protected const OTP_EXPIRY_MINUTES = 10;
     protected const RESEND_COOLDOWN_SECONDS = 30;
@@ -440,16 +441,31 @@ class RegistrationVerificationService
         $code = $this->normalizeReferralCode($value);
 
         if ($code === null) {
-            return [
-                'code' => null,
-                'kind' => null,
-            ];
+            return $this->resolveBlankReferralInput();
         }
 
+        return $this->resolveExistingReferralCode($code);
+    }
+
+    protected function resolveBlankReferralInput(): array
+    {
+        // Keep blank referral submissions aligned across web and mobile when the house code exists.
+        return $this->resolveExistingReferralCode(self::DEFAULT_REFERRAL_CODE, [
+            'code' => null,
+            'kind' => null,
+        ]);
+    }
+
+    protected function resolveExistingReferralCode(string $code, ?array $fallback = null): array
+    {
         $studentExists = User::query()->where('referral_code', $code)->exists();
         $partnerExists = $this->registrationEligiblePartnerExists($code);
 
         if (! $studentExists && ! $partnerExists) {
+            if ($fallback !== null) {
+                return $fallback;
+            }
+
             throw ValidationException::withMessages([
                 'referral_code' => 'This referral code is invalid.',
             ]);

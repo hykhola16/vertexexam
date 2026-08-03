@@ -10,6 +10,7 @@ use App\Models\PaymentOrder;
 use App\Models\PricingPlan;
 use App\Models\User;
 use App\Services\PartnerPricingService;
+use App\Support\IndiaAdministrativeArea;
 use Carbon\Carbon;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -279,6 +280,7 @@ class AlternativeBillingService
 
     public function dispatchDueReports(int $chunk = 100): int
     {
+        $this->recoverStaleProcessingReports();
         $processed = 0;
 
         ExternalTransactionReport::query()
@@ -730,11 +732,69 @@ class AlternativeBillingService
             ]);
         }
 
-        if (strtoupper(trim((string) $user->state)) === '') {
+        if (trim((string) $user->state) === '') {
             throw ValidationException::withMessages([
                 'profile.state' => 'State is required in your profile before using alternative billing in India.',
             ]);
         }
+
+        if (! IndiaAdministrativeArea::isValid($user->state)) {
+            throw ValidationException::withMessages([
+                'profile.state' => 'Select a valid Indian state or union territory in your profile before using alternative billing.',
+            ]);
+        }
+    }
+
+    protected function recoverStaleProcessingReports(): int
+    {
+        $recovered = 0;
+        $cutoff = now()->subMinutes((int) config('alternative_billing.processing_timeout_minutes', 20));
+
+        ExternalTransactionReport::query()
+            ->where('status', 'processing')
+            ->where('updated_at', '<=', $cutoff)
+            ->orderBy('id')
+            ->chunkById(100, function ($reports) use (&$recovered): void {
+                foreach ($reports as $report) {
+                    $wasRecovered = DB::transaction(function () use ($report): bool {
+                        $lockedReport = ExternalTransactionReport::query()
+                            ->with('alternativeBillingIntent')
+                            ->lockForUpdate()
+                            ->find($report->id);
+
+                        if (! $lockedReport || $lockedReport->status !== 'processing') {
+                            return false;
+                        }
+
+                        $lockedReport->forceFill([
+                            'status' => 'pending',
+                            'next_retry_at' => now(),
+                            'error_code' => 'stale_processing_recovered',
+                            'error_message' => 'Recovered by reconciliation after a worker interruption.',
+                            'failed_at' => null,
+                        ])->save();
+
+                        $intentStatus = $lockedReport->type === 'create'
+                            ? 'report_queued'
+                            : 'refund_report_pending';
+
+                        $lockedReport->alternativeBillingIntent?->forceFill([
+                            'status' => $intentStatus,
+                            'next_retry_at' => now(),
+                            'last_error_code' => 'stale_processing_recovered',
+                            'last_error_message' => 'Recovered by reconciliation after a worker interruption.',
+                        ])->save();
+
+                        return true;
+                    });
+
+                    if ($wasRecovered) {
+                        $recovered++;
+                    }
+                }
+            });
+
+        return $recovered;
     }
 
     protected function productConfig(string $productId): array
