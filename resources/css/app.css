@@ -17399,7 +17399,7 @@
     background: transparent;
 }
 
-:root[data-theme='dark'] .ve-home-hero-card,
+:root[data-theme='dark'] .ve-home-hero-card:not(.ve-home-hero-card--image-only),
 :root[data-theme='dark'] .ve-home-stat-card,
 :root[data-theme='dark'] .ve-home-mock-card,
 :root[data-theme='dark'] .ve-home-category-card,
@@ -17456,6 +17456,7 @@
 }
 
 :root[data-theme='dark'] .ve-home-hero-card--image-only {
+    background-color: transparent !important;
     border-color: var(--border) !important;
     box-shadow: 0 14px 32px rgba(2, 6, 23, 0.34);
 }

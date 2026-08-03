@@ -14,6 +14,7 @@ use App\Services\PartnerAgreementTemplateService;
 use App\Services\PartnerClawbackService;
 use App\Services\PartnerPayoutService;
 use App\Services\PlatformSettingsService;
+use App\Services\StudentDashboardCacheService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -173,6 +174,7 @@ class PartnerAdminController extends Controller
         Request $request,
         PlatformSettingsService $platformSettings,
         PartnerAgreementService $partnerAgreementService,
+        StudentDashboardCacheService $dashboardCache,
     ): RedirectResponse
     {
         $currentSettings = $platformSettings->section('partner');
@@ -203,6 +205,7 @@ class PartnerAdminController extends Controller
         }
 
         $platformSettings->save('partner', $data);
+        $dashboardCache->flushPricing();
 
         if ((int) ($currentSettings['current_agreement_version'] ?? 1) !== (int) $data['current_agreement_version']) {
             $partnerAgreementService->syncAllPartnersToCurrentVersion((int) $data['current_agreement_version']);

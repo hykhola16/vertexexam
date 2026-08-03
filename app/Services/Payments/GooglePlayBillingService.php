@@ -54,7 +54,7 @@ class GooglePlayBillingService
     {
         return [
             'package_name' => $this->publisherService->packageName(),
-            'products' => config('google_play.products', []),
+            'products' => $this->resolvedConfiguredProducts(),
         ];
     }
 
@@ -1280,7 +1280,7 @@ class GooglePlayBillingService
 
     protected function productConfig(string $productId): ?array
     {
-        $products = (array) config('google_play.products', []);
+        $products = $this->resolvedConfiguredProducts();
 
         if (isset($products[$productId])) {
             return $products[$productId];
@@ -1296,6 +1296,71 @@ class GooglePlayBillingService
 
                 return $config;
             }
+        }
+
+        return null;
+    }
+
+    protected function resolvedConfiguredProducts(): array
+    {
+        return collect((array) config('google_play.products', []))
+            ->map(fn (array $config, string $productId) => $this->hydrateResolvedProductConfig($productId, $config))
+            ->all();
+    }
+
+    protected function hydrateResolvedProductConfig(string $productId, array $config): array
+    {
+        $resolvedConfig = $config;
+        $resolvedConfig['canonical_product_id'] = $productId;
+
+        $resolvedPrice = $this->resolveConfiguredProductPrice($resolvedConfig);
+        if ($resolvedPrice !== null) {
+            $resolvedConfig['price'] = $resolvedPrice;
+        }
+
+        return $resolvedConfig;
+    }
+
+    protected function resolveConfiguredProductPrice(array $config): ?int
+    {
+        $type = strtolower(trim((string) ($config['type'] ?? '')));
+
+        if ($type === 'subscription') {
+            $planSlug = trim((string) ($config['pricing_plan_slug'] ?? ''));
+
+            if ($planSlug === '') {
+                return null;
+            }
+
+            $plan = PricingPlan::query()
+                ->where('slug', $planSlug)
+                ->where('is_active', true)
+                ->first(['discount_price', 'price']);
+
+            if (! $plan) {
+                return null;
+            }
+
+            return (int) round((float) ($plan->discount_price ?? $plan->price ?? 0));
+        }
+
+        if ($type === 'consumable') {
+            $coinPackSlug = trim((string) ($config['coin_pack_slug'] ?? ''));
+
+            if ($coinPackSlug === '') {
+                return null;
+            }
+
+            $coinPack = AiCoinPack::query()
+                ->where('slug', $coinPackSlug)
+                ->where('is_active', true)
+                ->first(['price']);
+
+            if (! $coinPack) {
+                return null;
+            }
+
+            return (int) round((float) ($coinPack->price ?? 0));
         }
 
         return null;

@@ -73,7 +73,11 @@ class PartnerPricingService
 
         $planPricing = $this->partnerReferralPricingConfig($plan, $settings);
         if ($planPricing) {
-            $referralAmount = (float) $planPricing['referral'];
+            $referralAmount = $this->normalizedReferralAmount(
+                (float) $planPricing['referral'],
+                $catalogSaleAmount,
+                $catalogMrpAmount
+            );
 
             if (($pricingState['source'] ?? 'default_discount') === 'partner_referral') {
                 $finalAmount = $referralAmount;
@@ -127,5 +131,20 @@ class PartnerPricingService
             'expires_at' => null,
             'partner_referred_user_id' => null,
         ];
+    }
+
+    protected function normalizedReferralAmount(float $candidateAmount, float $catalogSaleAmount, float $catalogMrpAmount): float
+    {
+        $fallbackAmount = $catalogSaleAmount > 0 ? $catalogSaleAmount : $catalogMrpAmount;
+
+        if ($candidateAmount <= 0) {
+            return max(0, $fallbackAmount);
+        }
+
+        if ($fallbackAmount <= 0) {
+            return max(0, $candidateAmount);
+        }
+
+        return min($candidateAmount, $fallbackAmount);
     }
 }

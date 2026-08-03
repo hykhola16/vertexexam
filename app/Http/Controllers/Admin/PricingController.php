@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\PricingPlan;
 use App\Services\ExamCatalogBridgeService;
+use App\Services\PartnerPricingCatalogSyncService;
+use App\Services\StudentDashboardCacheService;
 use App\Services\Payments\UpgradeCatalogService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -52,23 +54,40 @@ class PricingController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(
+        Request $request,
+        StudentDashboardCacheService $dashboardCache,
+        PartnerPricingCatalogSyncService $partnerPricingCatalogSync,
+    ): RedirectResponse
     {
         PricingPlan::create($this->validatedPayload($request));
+        $partnerPricingCatalogSync->syncActiveCatalog();
+        $dashboardCache->flushPricing();
 
         return back()->with('status', 'Pricing plan saved.');
     }
 
-    public function update(Request $request, PricingPlan $pricingPlan): RedirectResponse
+    public function update(
+        Request $request,
+        PricingPlan $pricingPlan,
+        StudentDashboardCacheService $dashboardCache,
+        PartnerPricingCatalogSyncService $partnerPricingCatalogSync,
+    ): RedirectResponse
     {
         $pricingPlan->update($this->validatedPayload($request, $pricingPlan));
+        $partnerPricingCatalogSync->syncActiveCatalog();
+        $dashboardCache->flushPricing();
 
         return redirect()
             ->route('admin.pricing.index')
             ->with('status', 'Pricing plan updated.');
     }
 
-    public function destroy(PricingPlan $pricingPlan): RedirectResponse
+    public function destroy(
+        PricingPlan $pricingPlan,
+        StudentDashboardCacheService $dashboardCache,
+        PartnerPricingCatalogSyncService $partnerPricingCatalogSync,
+    ): RedirectResponse
     {
         $hasHistory = $pricingPlan->subscriptions()->exists()
             || $pricingPlan->paymentOrders()->exists()
@@ -81,6 +100,8 @@ class PricingController extends Controller
         }
 
         $pricingPlan->delete();
+        $partnerPricingCatalogSync->syncActiveCatalog();
+        $dashboardCache->flushPricing();
 
         return back()->with('status', 'Pricing plan deleted.');
     }

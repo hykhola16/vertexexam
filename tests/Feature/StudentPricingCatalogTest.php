@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\PricingPlan;
 use App\Models\User;
+use App\Services\PartnerPricingCatalogSyncService;
 use App\Services\PlatformSettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -183,5 +184,160 @@ class StudentPricingCatalogTest extends TestCase
             'current_price' => 299,
             'pricing_source' => 'student_referral',
         ]);
+    }
+
+    public function test_referral_pricing_never_exceeds_active_catalog_sale_price(): void
+    {
+        $referralUser = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'referred_by_code' => 'VERTEX33',
+        ]);
+
+        PricingPlan::query()->updateOrCreate(
+            ['slug' => 'premium-half-yearly-pack'],
+            [
+                'name' => 'Half Yearly Pro',
+                'plan_type' => 'premium',
+                'billing_cycle' => 'custom',
+                'price' => 899,
+                'discount_price' => 399,
+                'duration_days' => 180,
+                'features' => ['Half yearly premium'],
+                'is_active' => true,
+            ]
+        );
+
+        app(PlatformSettingsService::class)->save('partner', array_merge(
+            app(PlatformSettingsService::class)->section('partner'),
+            [
+                'half_yearly_referral_price' => 599,
+                'yearly_referral_price' => 999,
+            ]
+        ));
+
+        Sanctum::actingAs($referralUser);
+
+        $response = $this->getJson('/api/student/bootstrap');
+
+        $response->assertOk();
+        $response->assertJsonFragment([
+            'slug' => 'premium-half-yearly-pack',
+            'standard_price' => 399,
+            'referral_price' => 399,
+            'current_price' => 399,
+            'pricing_source' => 'student_referral',
+        ]);
+    }
+
+    public function test_google_play_catalog_uses_live_active_plan_pricing_instead_of_static_config_values(): void
+    {
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+        ]);
+
+        PricingPlan::query()->updateOrCreate(
+            ['slug' => 'premium-30-day-pack'],
+            [
+                'name' => 'Monthly Dynamic',
+                'plan_type' => 'premium',
+                'billing_cycle' => 'monthly',
+                'price' => 149,
+                'discount_price' => 89,
+                'duration_days' => 30,
+                'features' => ['Monthly premium'],
+                'is_active' => true,
+            ]
+        );
+
+        PricingPlan::query()->updateOrCreate(
+            ['slug' => 'premium-half-yearly-pack'],
+            [
+                'name' => 'Half Yearly Dynamic',
+                'plan_type' => 'premium',
+                'billing_cycle' => 'custom',
+                'price' => 899,
+                'discount_price' => 349,
+                'duration_days' => 180,
+                'features' => ['Half yearly premium'],
+                'is_active' => true,
+            ]
+        );
+
+        PricingPlan::query()->updateOrCreate(
+            ['slug' => 'premium-1-year-pack'],
+            [
+                'name' => 'Yearly Dynamic',
+                'plan_type' => 'premium',
+                'billing_cycle' => 'yearly',
+                'price' => 1499,
+                'discount_price' => 549,
+                'duration_days' => 365,
+                'features' => ['Yearly premium'],
+                'is_active' => true,
+            ]
+        );
+
+        Sanctum::actingAs($user);
+
+        $response = $this->getJson('/api/mobile/google-play/catalog');
+
+        $response->assertOk();
+        $response->assertJsonPath('products.premium_monthly_129.price', 89);
+        $response->assertJsonPath('products.premium_half_yearly.price', 349);
+        $response->assertJsonPath('products.premium_yearly.price', 549);
+    }
+
+    public function test_partner_shadow_pricing_settings_sync_to_active_admin_catalog(): void
+    {
+        PricingPlan::query()->updateOrCreate(
+            ['slug' => 'premium-half-yearly-pack'],
+            [
+                'name' => 'Half Yearly Dynamic',
+                'plan_type' => 'premium',
+                'billing_cycle' => 'custom',
+                'price' => 899,
+                'discount_price' => 399,
+                'duration_days' => 180,
+                'features' => ['Half yearly premium'],
+                'is_active' => true,
+            ]
+        );
+
+        PricingPlan::query()->updateOrCreate(
+            ['slug' => 'premium-1-year-pack'],
+            [
+                'name' => 'Yearly Dynamic',
+                'plan_type' => 'premium',
+                'billing_cycle' => 'yearly',
+                'price' => 1499,
+                'discount_price' => 599,
+                'duration_days' => 365,
+                'features' => ['Yearly premium'],
+                'is_active' => true,
+            ]
+        );
+
+        app(PlatformSettingsService::class)->save('partner', array_merge(
+            app(PlatformSettingsService::class)->section('partner'),
+            [
+                'half_yearly_mrp' => 899,
+                'yearly_mrp' => 1499,
+                'half_yearly_standard_price' => 699,
+                'yearly_standard_price' => 1249,
+                'half_yearly_referral_price' => 599,
+                'yearly_referral_price' => 999,
+            ]
+        ));
+
+        $synced = app(PartnerPricingCatalogSyncService::class)->syncActiveCatalog();
+
+        $this->assertSame(899, (int) $synced['half_yearly_mrp']);
+        $this->assertSame(1499, (int) $synced['yearly_mrp']);
+        $this->assertSame(399, (int) $synced['half_yearly_standard_price']);
+        $this->assertSame(599, (int) $synced['yearly_standard_price']);
+        $this->assertSame(399, (int) $synced['half_yearly_referral_price']);
+        $this->assertSame(599, (int) $synced['yearly_referral_price']);
     }
 }
