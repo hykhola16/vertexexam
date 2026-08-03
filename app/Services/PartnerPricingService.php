@@ -61,21 +61,19 @@ class PartnerPricingService
 
     public function websitePriceForPlan(PricingPlan $plan, array $pricingState): array
     {
-        $baseAmount = (float) ($plan->discount_price ?? $plan->price ?? 0);
+        $catalogMrpAmount = (float) ($plan->price ?? 0);
+        $catalogSaleAmount = (float) ($plan->discount_price ?? $plan->price ?? 0);
         $settings = $this->platformSettings->section('partner');
         $rule = 'catalog_price';
-        $label = 'Featured plan price';
-        $referenceAmount = $baseAmount;
-        $standardAmount = $baseAmount;
-        $referralAmount = $baseAmount;
-        $finalAmount = $baseAmount;
+        $label = 'Catalog premium price';
+        $referenceAmount = $catalogMrpAmount;
+        $standardAmount = $catalogSaleAmount;
+        $referralAmount = $catalogSaleAmount;
+        $finalAmount = $catalogSaleAmount;
 
-        $planPricing = $this->planPricingConfig($plan, $settings);
+        $planPricing = $this->partnerReferralPricingConfig($plan, $settings);
         if ($planPricing) {
-            $referenceAmount = (float) $planPricing['mrp'];
-            $standardAmount = (float) $planPricing['standard'];
             $referralAmount = (float) $planPricing['referral'];
-            $finalAmount = $standardAmount;
 
             if (($pricingState['source'] ?? 'default_discount') === 'partner_referral') {
                 $finalAmount = $referralAmount;
@@ -85,15 +83,12 @@ class PartnerPricingService
                 $finalAmount = $referralAmount;
                 $rule = 'student_referral';
                 $label = 'Student referral price';
-            } else {
-                $rule = 'standard_price';
-                $label = 'Standard premium price';
             }
         }
 
         return [
             'base_amount' => round($referenceAmount, 2),
-            'catalog_amount' => round($baseAmount, 2),
+            'catalog_amount' => round($catalogSaleAmount, 2),
             'standard_amount' => round($standardAmount, 2),
             'referral_amount' => round($referralAmount, 2),
             'final_amount' => round($finalAmount, 2),
@@ -107,18 +102,14 @@ class PartnerPricingService
         ];
     }
 
-    protected function planPricingConfig(PricingPlan $plan, array $settings): ?array
+    protected function partnerReferralPricingConfig(PricingPlan $plan, array $settings): ?array
     {
         return match ($plan->slug) {
             'premium-half-yearly-pack' => [
-                'mrp' => (float) ($settings['half_yearly_mrp'] ?? 899),
-                'standard' => (float) ($settings['half_yearly_standard_price'] ?? 699),
-                'referral' => (float) ($settings['half_yearly_referral_price'] ?? 599),
+                'referral' => (float) ($settings['half_yearly_referral_price'] ?? ($plan->discount_price ?? $plan->price ?? 0)),
             ],
             'premium-1-year-pack' => [
-                'mrp' => (float) ($settings['yearly_mrp'] ?? 1499),
-                'standard' => (float) ($settings['yearly_standard_price'] ?? 1249),
-                'referral' => (float) ($settings['yearly_referral_price'] ?? 999),
+                'referral' => (float) ($settings['yearly_referral_price'] ?? ($plan->discount_price ?? $plan->price ?? 0)),
             ],
             default => null,
         };

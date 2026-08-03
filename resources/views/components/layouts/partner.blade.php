@@ -10,14 +10,14 @@
         @endif
         @include('partials.theme-script')
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/public-shell.js'])
     </head>
     <body class="partner-shell">
         <div class="partner-shell__frame">
             <header class="partner-shell__header">
                 <a href="{{ route('partner.landing') }}" class="partner-shell__brand">
                     @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="partner-shell__brand-mark">
+                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="partner-shell__brand-mark" width="48" height="48" decoding="async">
                     @else
                         <span class="partner-shell__brand-mark">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</span>
                     @endif

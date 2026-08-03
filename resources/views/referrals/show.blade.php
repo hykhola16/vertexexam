@@ -27,18 +27,18 @@
             <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
         @endif
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/public-shell.js'])
     </head>
     <body class="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(109,40,217,0.22),_transparent_30%),linear-gradient(180deg,#0f172a_0%,#111827_100%)] text-slate-50">
         <main class="mx-auto flex min-h-screen w-full max-w-6xl flex-col justify-center gap-8 px-4 py-8 lg:flex-row lg:items-center lg:px-8">
             <section class="w-full max-w-xl rounded-[32px] border border-white/10 bg-white/5 p-5 shadow-[0_30px_90px_rgba(15,23,42,0.45)] backdrop-blur-xl lg:p-6">
-                <img src="{{ $posterUrl }}" alt="Refer and earn poster" class="w-full rounded-[24px] border border-white/10 object-cover shadow-2xl">
+                <img src="{{ $posterUrl }}" alt="Refer and earn poster" class="w-full rounded-[24px] border border-white/10 object-cover shadow-2xl" width="1024" height="1536" decoding="async">
             </section>
 
             <section class="w-full max-w-xl rounded-[32px] border border-white/10 bg-white/6 p-6 shadow-[0_30px_90px_rgba(15,23,42,0.45)] backdrop-blur-xl lg:p-8">
                 <div class="flex items-center gap-3">
                     @if ($logoUrl)
-                        <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-12 w-12 rounded-2xl bg-white object-contain p-1">
+                        <img src="{{ $logoUrl }}" alt="{{ $brandName }} logo" class="h-12 w-12 rounded-2xl bg-white object-contain p-1" width="48" height="48" decoding="async">
                     @else
                         <span class="grid h-12 w-12 place-items-center rounded-2xl bg-white/10 text-lg font-black text-white">{{ strtoupper(substr($brandName, 0, 1)) }}</span>
                     @endif

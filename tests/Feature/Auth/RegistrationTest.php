@@ -2,16 +2,17 @@
 
 namespace Tests\Feature\Auth;
 
-use App\Mail\RegistrationOtpMail;
+use App\Jobs\DeliverRegistrationOtp;
 use App\Models\Partner;
 use App\Models\RegistrationVerification;
 use App\Models\TaxonomyExam;
 use App\Models\User;
-use App\Services\Payments\CoinWalletService;
 use App\Services\PartnerPricingService;
+use App\Services\Payments\CoinWalletService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class RegistrationTest extends TestCase
@@ -34,6 +35,7 @@ class RegistrationTest extends TestCase
     public function test_registration_starts_otp_flow_and_falls_back_to_email_when_whatsapp_fails(): void
     {
         Mail::fake();
+        Queue::fake();
         $exam = $this->createExam();
 
         $response = $this->post('/register', [
@@ -49,22 +51,23 @@ class RegistrationTest extends TestCase
         $verification = RegistrationVerification::query()->latest('id')->first();
 
         $response->assertRedirect(route('register.verify', $verification->public_token));
-        $response->assertSessionHas('status', 'OTP sent to your email.');
+        $response->assertSessionHas('status', 'OTP delivery started. WhatsApp is checked first, then email fallback is used if needed.');
 
-        $this->assertSame('email', $verification->delivery_channel);
-        $this->assertSame('test@example.com', $verification->delivery_destination);
+        $this->assertSame('queued', $verification->delivery_status);
+        $this->assertNull($verification->delivery_channel);
+        $this->assertNull($verification->delivery_destination);
         $this->assertSame('+91', $verification->phone_country_code);
-        $this->assertNotNull($verification->otp_hash);
-        $this->assertNotNull($verification->otp_expires_at);
+        $this->assertNull($verification->otp_hash);
+        $this->assertNull($verification->otp_expires_at);
 
-        Mail::assertSent(RegistrationOtpMail::class, function (RegistrationOtpMail $mail) {
-            return $mail->hasTo('test@example.com');
-        });
+        Mail::assertNothingSent();
+        Queue::assertPushed(DeliverRegistrationOtp::class, 1);
     }
 
     public function test_verified_otp_creates_user_and_authenticates_them(): void
     {
         Mail::fake();
+        Queue::fake();
         config()->set('vini.credits.default_free', 25);
         $exam = $this->createExam();
 
@@ -80,6 +83,7 @@ class RegistrationTest extends TestCase
 
         $verification = RegistrationVerification::query()->latest('id')->first();
         $verification->forceFill([
+            'delivery_status' => 'sent_email',
             'otp_hash' => Hash::make('123456'),
             'otp_expires_at' => now()->addMinutes(10),
         ])->save();
@@ -105,6 +109,7 @@ class RegistrationTest extends TestCase
     public function test_partner_referral_code_can_be_entered_during_web_registration(): void
     {
         Mail::fake();
+        Queue::fake();
         $exam = $this->createExam();
         $partner = Partner::query()->create([
             'partner_uid' => 'VEX-PART-100001',
@@ -131,6 +136,7 @@ class RegistrationTest extends TestCase
 
         $verification = RegistrationVerification::query()->latest('id')->firstOrFail();
         $verification->forceFill([
+            'delivery_status' => 'sent_email',
             'otp_hash' => Hash::make('123456'),
             'otp_expires_at' => now()->addMinutes(10),
         ])->save();
@@ -152,6 +158,7 @@ class RegistrationTest extends TestCase
     public function test_blank_web_referral_code_falls_back_to_vertex33(): void
     {
         Mail::fake();
+        Queue::fake();
         $exam = $this->createExam();
         $partner = Partner::query()->create([
             'partner_uid' => 'VEX-PART-100004',
@@ -180,6 +187,7 @@ class RegistrationTest extends TestCase
         $this->assertSame('VERTEX33', $verification->referral_code);
 
         $verification->forceFill([
+            'delivery_status' => 'sent_email',
             'otp_hash' => Hash::make('123456'),
             'otp_expires_at' => now()->addMinutes(10),
         ])->save();
@@ -197,6 +205,7 @@ class RegistrationTest extends TestCase
     public function test_pending_partner_referral_code_is_accepted_but_pricing_stays_inactive_until_approval(): void
     {
         Mail::fake();
+        Queue::fake();
         $exam = $this->createExam();
         $partner = Partner::query()->create([
             'partner_uid' => 'VEX-PART-100003',
@@ -223,6 +232,7 @@ class RegistrationTest extends TestCase
 
         $verification = RegistrationVerification::query()->latest('id')->firstOrFail();
         $verification->forceFill([
+            'delivery_status' => 'sent_email',
             'otp_hash' => Hash::make('123456'),
             'otp_expires_at' => now()->addMinutes(10),
         ])->save();
@@ -248,6 +258,7 @@ class RegistrationTest extends TestCase
     public function test_resend_is_blocked_until_cooldown_ends(): void
     {
         Mail::fake();
+        Queue::fake();
         $exam = $this->createExam();
 
         $this->post('/register', [

@@ -13,7 +13,7 @@
                 <div class="billing-upgrade-header__group">
                     @if (data_get($platformBranding ?? [], 'website_logo_url'))
                         <span class="billing-upgrade-header__logo">
-                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="billing-upgrade-header__logo-image">
+                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="billing-upgrade-header__logo-image" width="56" height="56" decoding="async">
                         </span>
                     @else
                         <span class="billing-upgrade-header__logo billing-upgrade-header__logo--fallback">
@@ -89,12 +89,6 @@
                 </div>
             </div>
         @endif
-
-        @unless ($cashfreeEnabled)
-            <div class="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-[12px] font-semibold text-rose-700">
-                Cashfree abhi fully configured nahi hai. Admin ko payment settings complete karni hongi.
-            </div>
-        @endunless
 
         @if (!empty($androidSafeMode))
             <div class="billing-status-card">

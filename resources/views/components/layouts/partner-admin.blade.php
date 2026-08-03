@@ -10,7 +10,7 @@
         @endif
         @include('partials.theme-script')
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/partner-admin.js'])
         @php
             $partnerAdminNav = [
                 ['label' => 'Dashboard', 'route' => 'partner.admin.dashboard'],
@@ -29,7 +29,7 @@
             <aside class="partner-admin-shell__sidebar">
                 <div class="partner-admin-shell__brand">
                     @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="partner-admin-shell__mark">
+                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="partner-admin-shell__mark" width="40" height="40" decoding="async">
                     @else
                         <span class="partner-admin-shell__mark">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</span>
                     @endif

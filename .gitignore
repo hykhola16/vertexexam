@@ -13,6 +13,8 @@
 /.zed
 /auth.json
 /node_modules
+/\.npm-cache
+/mobile-app/.npm-cache
 /public/build
 /public/hot
 /public/storage

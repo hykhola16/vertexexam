@@ -8,7 +8,21 @@ Do not auto-apply these values blindly on a live server. Verify secrets, domains
 APP_ENV=production
 APP_DEBUG=false
 APP_URL=https://vertexexam.in
+DB_CONNECTION=mysql
+# pgsql is also acceptable when production uses PostgreSQL
+CACHE_STORE=redis
+SESSION_DRIVER=redis
+QUEUE_CONNECTION=redis
+REDIS_CLIENT=phpredis
 ```
+
+Infrastructure requirements:
+
+- HTTPS enabled end-to-end
+- PHP OPcache enabled
+- Persistent queue workers running
+- Scheduler running continuously
+- Reverb service running if realtime features are enabled
 
 ## Website / API URLs
 
@@ -41,24 +55,28 @@ If multiple first-party domains/subdomains are in use, verify cookie domain/stat
 - Use HTTPS for payment return/webhook URLs where supported
 - Disable Android cleartext traffic for production builds
 
-## Cache / Optimize Commands
+## Validation
 
 Run after final `.env` and config verification:
 
 ```bash
-php artisan config:clear
-php artisan cache:clear
-php artisan route:clear
-php artisan view:clear
-php artisan config:cache
-php artisan route:cache
-php artisan view:cache
+php artisan ops:validate-production --smoke
 ```
 
-Optional:
+This command does not reveal secrets. It validates:
 
-```bash
-composer dump-autoload -o
-```
+- runtime expectations
+- queue lane expectations
+- monitoring hooks
+- deployment artifacts
+- smoke-route registration
 
-Run that only when the target machine has enough RAM and the deploy window allows it.
+## Deploy / Worker Docs
+
+- Deploy runbook: [docs/production/deploy-runbook.md](C:/xampp/htdocs/vertexexamai/docs/production/deploy-runbook.md:1)
+- Worker topology: [docs/production/worker-topology.md](C:/xampp/htdocs/vertexexamai/docs/production/worker-topology.md:1)
+- Trusted proxy and security headers: [docs/security/trusted-proxy-runbook.md](C:/xampp/htdocs/vertexexamai/docs/security/trusted-proxy-runbook.md:1)
+
+## Shared Hosting Warning
+
+A once-per-minute cron is not enough for queued OTP delivery. Use persistent workers or a managed worker service.

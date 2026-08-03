@@ -63,7 +63,7 @@ class RegisteredUserController extends Controller
             ? RegistrationVerification::query()->where('public_token', $data['verification_token'])->first()
             : null;
 
-        $payload = $registrationVerificationService->start([
+        $payload = $registrationVerificationService->startQueued([
             'name' => $data['name'],
             'email' => $data['email'],
             'country_code' => $data['country_code'] ?? '+91',
@@ -71,19 +71,20 @@ class RegisteredUserController extends Controller
             'selected_exam_id' => $data['selected_exam_id'],
             'referral_code' => $data['referral_code'] ?? null,
             'password' => $data['password'],
-        ], $verification);
+        ], $verification, trim((string) $request->header('X-Request-ID')));
 
         return redirect()
             ->route('register.verify', ['token' => $payload['verification_token']])
-            ->with('status', 'OTP sent to your '.($payload['channel'] === 'whatsapp' ? 'WhatsApp number' : 'email').'.');
+            ->with('status', 'OTP delivery started. WhatsApp is checked first, then email fallback is used if needed.');
     }
 
     public function verifyScreen(string $token, RegistrationVerificationService $registrationVerificationService): View
     {
         return view('auth.register-verify', [
-            'verificationPayload' => $registrationVerificationService->payload(
+            'verificationPayload' => $registrationVerificationService->deliveryStatusPayload(
                 $registrationVerificationService->fromToken($token)
             ),
+            'statusEndpoint' => route('register.verify.status', $token),
         ]);
     }
 
@@ -112,10 +113,20 @@ class RegisteredUserController extends Controller
 
     public function resend(string $token, RegistrationVerificationService $registrationVerificationService): RedirectResponse
     {
-        $payload = $registrationVerificationService->resend(
+        $payload = $registrationVerificationService->resendQueued(
             $registrationVerificationService->fromToken($token)
         );
 
-        return back()->with('status', 'OTP resent to your '.($payload['channel'] === 'whatsapp' ? 'WhatsApp number' : 'email').'.');
+        return back()->with('status', 'OTP delivery restarted. We will try WhatsApp first and then email if needed.');
+    }
+
+    public function deliveryStatus(string $token, RegistrationVerificationService $registrationVerificationService): \Illuminate\Http\JsonResponse
+    {
+        $verification = $registrationVerificationService->fromToken($token);
+
+        return response()->json([
+            'status' => $registrationVerificationService->deliveryResponseStatus($verification),
+            'verification' => $registrationVerificationService->deliveryStatusPayload($verification),
+        ]);
     }
 }

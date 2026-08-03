@@ -15,7 +15,7 @@ return [
             'allowed_base_plan_ids' => [],
             'allowed_offer_ids' => [],
             'bonus_coins' => 0,
-            'price' => 699,
+            'price' => 399,
             'aliases' => ['premium_half_yearly_899'],
         ],
         'premium_yearly' => [
@@ -29,7 +29,7 @@ return [
             'allowed_base_plan_ids' => [],
             'allowed_offer_ids' => [],
             'bonus_coins' => 0,
-            'price' => 1249,
+            'price' => 599,
             'aliases' => ['premium_yearly_1499'],
         ],
         'premium_monthly_129' => [
@@ -41,9 +41,8 @@ return [
             'duration_days' => 30,
             'external_subscription_type' => 'RECURRING',
             'bonus_coins' => 0,
-            'price' => 129,
+            'price' => 99,
             'aliases' => ['premium_monthly'],
-            'deprecated' => true,
         ],
         'ai_coins_30_29' => [
             'type' => 'consumable',

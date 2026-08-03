@@ -248,6 +248,11 @@ class User extends Authenticatable
         return $this->hasMany(ReadinessSnapshot::class);
     }
 
+    public function studentDashboardSnapshots(): HasMany
+    {
+        return $this->hasMany(StudentDashboardSnapshot::class);
+    }
+
     public function recommendationSnapshots(): HasMany
     {
         return $this->hasMany(RecommendationSnapshot::class);

@@ -133,7 +133,7 @@ class AdminDatabaseBackupService
     private function detectMysqldumpPath(): ?string
     {
         $candidates = [
-            env('MYSQLDUMP_BINARY'),
+            config('backup.mysqldump_binary'),
             'C:\\xampp\\mysql\\bin\\mysqldump.exe',
             'C:\\Program Files\\MySQL\\MySQL Server 8.0\\bin\\mysqldump.exe',
             '/usr/bin/mysqldump',
@@ -152,7 +152,7 @@ class AdminDatabaseBackupService
     private function detectMysqlClientPath(): ?string
     {
         $candidates = [
-            env('MYSQL_BINARY'),
+            config('backup.mysql_binary'),
             'C:\\xampp\\mysql\\bin\\mysql.exe',
             'C:\\Program Files\\MySQL\\MySQL Server 8.0\\bin\\mysql.exe',
             '/usr/bin/mysql',

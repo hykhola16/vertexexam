@@ -14,14 +14,12 @@
                 <span>Approved Partners</span>
                 <strong>{{ number_format($approvedPartnersCount) }}</strong>
             </div>
-            <div class="partner-hero__metric">
-                <span>Half Yearly Referral</span>
-                <strong>&#8377;{{ number_format((int) ($partnerSettings['half_yearly_referral_price'] ?? 599)) }}</strong>
-            </div>
-            <div class="partner-hero__metric">
-                <span>Yearly Referral</span>
-                <strong>&#8377;{{ number_format((int) ($partnerSettings['yearly_referral_price'] ?? 999)) }}</strong>
-            </div>
+            @foreach ($partnerPricingSummaries->take(2) as $pricingSummary)
+                <div class="partner-hero__metric">
+                    <span>{{ $pricingSummary['billing_cycle_label'] }} Referral</span>
+                    <strong>&#8377;{{ number_format((int) $pricingSummary['referral_amount']) }}</strong>
+                </div>
+            @endforeach
             <div class="partner-hero__metric">
                 <span>Minimum Withdrawal</span>
                 <strong>&#8377;{{ number_format((int) ($partnerSettings['minimum_withdrawal'] ?? 500)) }}</strong>
@@ -44,12 +42,11 @@
         <article class="partner-card">
             <h2>Pricing rules locked</h2>
             <ul class="partner-list">
-                <li>Half Yearly MRP: &#8377;{{ number_format((int) ($partnerSettings['half_yearly_mrp'] ?? 899)) }}</li>
-                <li>Half Yearly no referral: &#8377;{{ number_format((int) ($partnerSettings['half_yearly_standard_price'] ?? 699)) }}</li>
-                <li>Half Yearly any referral: &#8377;{{ number_format((int) ($partnerSettings['half_yearly_referral_price'] ?? 599)) }}</li>
-                <li>Yearly MRP: &#8377;{{ number_format((int) ($partnerSettings['yearly_mrp'] ?? 1499)) }}</li>
-                <li>Yearly no referral: &#8377;{{ number_format((int) ($partnerSettings['yearly_standard_price'] ?? 1249)) }}</li>
-                <li>Yearly any referral: &#8377;{{ number_format((int) ($partnerSettings['yearly_referral_price'] ?? 999)) }}</li>
+                @foreach ($partnerPricingSummaries as $pricingSummary)
+                    <li>{{ $pricingSummary['billing_cycle_label'] }} MRP: &#8377;{{ number_format((int) $pricingSummary['mrp_amount']) }}</li>
+                    <li>{{ $pricingSummary['billing_cycle_label'] }} no referral: &#8377;{{ number_format((int) $pricingSummary['standard_amount']) }}</li>
+                    <li>{{ $pricingSummary['billing_cycle_label'] }} any referral: &#8377;{{ number_format((int) $pricingSummary['referral_amount']) }}</li>
+                @endforeach
             </ul>
         </article>
     </section>

@@ -18,6 +18,7 @@ class TaxonomyMockAttempt extends Model
     protected $fillable = [
         'taxonomy_mock_id',
         'user_id',
+        'client_request_id',
         'status',
         'score',
         'accuracy',

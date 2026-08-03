@@ -10,7 +10,7 @@
         @endif
         @include('partials.theme-script')
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/public-shell.js'])
     </head>
     <body class="student-shell student-body {{ request()->routeIs('billing.plans') ? 'billing-upgrade-body' : '' }}">
         @php($isMinimalPaymentPage = request()->routeIs('billing.plans'))
@@ -20,7 +20,7 @@
                     <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                         <div class="flex items-center gap-3">
                             @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                                <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-12 w-12 rounded-2xl bg-white object-contain p-1">
+                                <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="h-12 w-12 rounded-2xl bg-white object-contain p-1" width="48" height="48" decoding="async">
                             @else
                                 <div class="brand-orb h-12 w-12 text-base font-bold">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                             @endif

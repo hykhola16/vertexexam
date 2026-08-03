@@ -13,12 +13,14 @@ class UserActivityLog extends Model
     protected $fillable = [
         'user_id',
         'action',
+        'activity_date',
         'payload',
     ];
 
     protected function casts(): array
     {
         return [
+            'activity_date' => 'date',
             'payload' => 'array',
         ];
     }

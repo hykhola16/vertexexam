@@ -74,7 +74,7 @@ class AdminBackupPackageService
             'database_name_masked' => $backup->database_name_masked,
             'migration_count' => count($migrationsManifest['migrations']),
             'created_at' => now()->toIso8601String(),
-            'required_env_keys' => config('backup.required_env_keys', []),
+            'required_env_keys' => config('backup.required_env_keys', array_keys((array) config('backup.required_keys', []))),
             'package_structure' => [
                 'database/database.sql.gz',
                 'manifests/backup-manifest.json',
@@ -164,7 +164,7 @@ class AdminBackupPackageService
     {
         return [
             'manifest_version' => config('backup.manifest_version', '1.0.0'),
-            'required_keys' => config('backup.required_env_keys', []),
+            'required_keys' => config('backup.required_keys', []),
             'php_version' => PHP_VERSION,
             'laravel_version' => app()->version(),
             'database_driver' => config('database.default'),

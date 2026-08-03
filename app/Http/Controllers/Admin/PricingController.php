@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\PricingPlan;
 use App\Services\ExamCatalogBridgeService;
+use App\Services\Payments\UpgradeCatalogService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -12,7 +13,11 @@ use Illuminate\Validation\Rule;
 
 class PricingController extends Controller
 {
-    public function index(Request $request, ExamCatalogBridgeService $examCatalogBridge): View
+    public function index(
+        Request $request,
+        ExamCatalogBridgeService $examCatalogBridge,
+        UpgradeCatalogService $upgradeCatalogService,
+    ): View
     {
         $plans = PricingPlan::query()->with('exam')->latest()->get();
         $plans->transform(function (PricingPlan $plan) use ($examCatalogBridge) {
@@ -24,16 +29,24 @@ class PricingController extends Controller
             return $plan;
         });
 
-        $featuredSlugs = ['premium-half-yearly-pack', 'premium-1-year-pack'];
         $editingPlan = null;
         if ($request->filled('edit')) {
             $editingPlan = PricingPlan::query()->find($request->integer('edit'));
         }
 
+        $activePremiumPlans = $upgradeCatalogService->subscriptionPlans()->values();
+        $inactivePremiumPlans = $plans
+            ->filter(fn (PricingPlan $plan) => $plan->plan_type === 'premium' && ! $plan->is_active)
+            ->sortBy([
+                ['duration_days', 'asc'],
+                ['id', 'asc'],
+            ])
+            ->values();
+
         return view('admin.pricing.index', [
             'plans' => $plans,
-            'featuredPlans' => $plans->filter(fn (PricingPlan $plan) => in_array($plan->slug, $featuredSlugs, true))->values(),
-            'legacyPlans' => $plans->filter(fn (PricingPlan $plan) => in_array($plan->slug, ['premium-30-day-pack', 'premium-90-day-pack'], true))->values(),
+            'activePremiumPlans' => $activePremiumPlans,
+            'inactivePremiumPlans' => $inactivePremiumPlans,
             'exams' => $examCatalogBridge->allExams(),
             'editingPlan' => $editingPlan,
         ]);

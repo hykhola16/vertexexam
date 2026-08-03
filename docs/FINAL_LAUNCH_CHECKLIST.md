@@ -18,13 +18,17 @@ APP_URL=https://vertexexam.in
 LOG_CHANNEL=stack
 LOG_LEVEL=error
 
-SESSION_DRIVER=database
+DB_CONNECTION=mysql
+# pgsql is also acceptable for a PostgreSQL production stack
+
+SESSION_DRIVER=redis
 SESSION_SECURE_COOKIE=true
 SESSION_SAME_SITE=lax
 
 FILESYSTEM_DISK=local
-QUEUE_CONNECTION=database
-CACHE_STORE=database
+QUEUE_CONNECTION=redis
+CACHE_STORE=redis
+REDIS_CLIENT=phpredis
 
 GOOGLE_PLAY_CREDENTIALS_PATH=storage/app/google-play/credentials.json
 GOOGLE_PLAY_PACKAGE_NAME=in.vertexexam.app
@@ -49,36 +53,36 @@ Verify:
 - no `127.0.0.1`
 - no `192.168.x.x`
 - no `http://` API URL in release
+- `APP_URL` is HTTPS
+- PHP OPcache is enabled
+- persistent queue workers are running
 
-## 2. Laravel Cache / Build Commands
+## 2. Deployment Order
 
-Run after final env verification:
+Use the safe order from [docs/production/deploy-runbook.md](C:/xampp/htdocs/vertexexamai/docs/production/deploy-runbook.md:1).
 
-```bash
-php artisan route:list
-php artisan config:clear
-php artisan cache:clear
-php artisan route:clear
-php artisan view:clear
-php artisan config:cache
-php artisan route:cache
-php artisan view:cache
-php artisan test
-```
-
-Frontend build:
+Core deploy commands:
 
 ```bash
+composer install --no-dev --prefer-dist --optimize-autoloader
+npm ci
 npm run build
+php artisan migrate --force
+php artisan optimize
+php artisan queue:restart
 ```
 
-Optional if server RAM allows:
+If Reverb is used:
 
 ```bash
-composer dump-autoload -o
+php artisan reverb:restart
 ```
 
-## 3. Android Release API / Config Verification
+Post-deploy validation:
+
+```bash
+php artisan ops:validate-production --smoke
+```
 
 Before EAS production build:
 
@@ -220,7 +224,7 @@ Run immediately after deploy:
 
 ### Authentication
 - website login
-- website register
+- queued mobile/web registration OTP flow
 - password reset request
 - mobile login
 
@@ -249,6 +253,13 @@ Run immediately after deploy:
 - pricing page loads
 - logs show no payment verification exceptions
 - queue workers are healthy
+- API latency logs are flowing
+- DB slow-query logs are flowing
+- alternative billing deadline alerts are quiet
+
+## 9. Shared Hosting Hard Stop
+
+If production cannot run persistent workers, queued OTP delivery is not complete. A once-per-minute cron is not sufficient for acceptable OTP UX.
 
 ## Current Test Failure Classification
 

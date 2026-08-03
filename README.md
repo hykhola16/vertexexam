@@ -1,59 +1,177 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# VertexExam
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+VertexExam is a Laravel + Vite + React + Expo codebase for student onboarding, premium billing, mock/practice exams, job alerts, analytics, and alternative billing reporting.
 
-## About Laravel
+## Architecture
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+- `app/` contains Laravel HTTP APIs, jobs, billing, monitoring, backup, and domain services.
+- `resources/js/` contains the web shell, student web app modules, service clients, and Vite entrypoints.
+- `mobile-app/` contains the Expo student app, offline answer sync engine, and Google Play / alternative billing integration.
+- `routes/` contains web, API, auth, and scheduler route definitions.
+- `tests/` contains Laravel feature/unit coverage plus non-production performance scripts.
+- `deployment/` and `docs/production/` contain production worker topology, deploy order, monitoring expectations, and rollback guidance.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Local setup
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+### Backend
 
-## Learning Laravel
+1. `composer install`
+2. `copy .env.example .env`
+3. `php artisan key:generate`
+4. Configure database, Redis, mail/WhatsApp, Cashfree, Google Play, and Reverb env vars.
+5. `php artisan migrate`
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+### Web
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+1. `npm install`
+2. `npm run dev`
 
-## Laravel Sponsors
+### Mobile
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+1. `cd mobile-app`
+2. `npm install`
+3. `npm run validate:expo`
+4. `npm start`
 
-### Premium Partners
+## Required services
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+- MySQL or PostgreSQL
+- Redis for cache, sessions, queues, and queue-backed OTP delivery
+- Persistent queue workers
+- WhatsApp OTP provider and email fallback provider
+- Cashfree
+- Google Play Billing / alternative billing reporting
+- Reverb or another supported realtime transport if live events are enabled
 
-## Contributing
+## Queue priorities
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Production priority order should keep user-critical work first:
 
-## Code of Conduct
+1. `otp`
+2. `billing`
+3. `high`
+4. `default`
+5. `analytics`
+6. `notifications`
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Additional domain-specific queues such as `notifications-web`, `notifications-mobile`, `ai-questions`, `moderation`, and `backups` should not block OTP delivery.
 
-## Security Vulnerabilities
+See [deployment/examples/supervisor/vertexexam-workers.conf](/C:/xampp/htdocs/vertexexamai/deployment/examples/supervisor/vertexexam-workers.conf) and [docs/production/worker-topology.md](/C:/xampp/htdocs/vertexexamai/docs/production/worker-topology.md).
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Scheduler, Redis, Reverb
 
-## License
+- Scheduler must run continuously through Supervisor/systemd, not ad-hoc shell execution.
+- Redis is the expected production store for cache, sessions, and queues.
+- Reverb should be deployed as a separately supervised process when realtime flows are enabled.
+- Shared hosting without persistent workers is not sufficient for the queued OTP design.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## OTP fallback state machine
+
+```text
+register v2 request
+        ↓
+registration verification row created
+        ↓
+otp queue job dispatched
+        ↓
+WhatsApp send attempt
+        ↓
+success → delivered/pending callback state
+failure/timebox → email fallback attempt
+        ↓
+final state exposed by delivery-status endpoint
+```
+
+Rules:
+
+- WhatsApp remains first.
+- Email is fallback only after WhatsApp failure or timeout path.
+- OTP values must never be logged or stored in provider payload mirrors.
+- Duplicate resend/start requests must converge on a single verification state, not conflicting rows.
+
+## Billing reconciliation
+
+- Google Play remains the controlled purchase entrypoint where required by enrolled billing policy.
+- Alternative billing intent creation, Cashfree payment completion, webhook verification, entitlement activation, and Google reporting stay decoupled through backend reconciliation.
+- Alternative billing reports must be reconciled and submitted within 24 hours of authorization.
+- Billing policy flow and product behavior are documented in backend billing services and monitored by scheduled reconciliation plus alerting.
+
+## Deployment and rollback
+
+Primary references:
+
+- [scripts/deploy-production.sh](/C:/xampp/htdocs/vertexexamai/scripts/deploy-production.sh)
+- [docs/production/deploy-runbook.md](/C:/xampp/htdocs/vertexexamai/docs/production/deploy-runbook.md)
+- [docs/PRODUCTION_ENV_CHECKLIST.md](/C:/xampp/htdocs/vertexexamai/docs/PRODUCTION_ENV_CHECKLIST.md)
+
+Expected production target:
+
+```text
+APP_ENV=production
+APP_DEBUG=false
+DB_CONNECTION=mysql or pgsql
+CACHE_STORE=redis
+SESSION_DRIVER=redis
+QUEUE_CONNECTION=redis
+REDIS_CLIENT=phpredis
+HTTPS enabled
+PHP OPcache enabled
+```
+
+Rollback must use the previous release artifact, prior dependency lockfiles, database backup/restore plan, and worker restart instructions from the deploy runbook. Do not run destructive rollback steps without a verified backup.
+
+## Backup and restore
+
+- Backup flows live in admin backup services and console commands.
+- Store archives outside the deploy artifact path.
+- Verify restore readiness before using any destructive restore action.
+- Keep backup retention, checksum validation, and restore smoke checks documented per environment.
+
+## Incident response
+
+- Check `/up`, queue lag, failed jobs, OTP delivery failure rate, alternative billing report deadline status, API p95 latency, and DB slow query logs first.
+- Use request IDs to correlate user-facing errors with backend logs.
+- Redacted runtime error reporting must stay enabled.
+- Escalate billing/reporting issues before the 24-hour reporting deadline is missed.
+
+## Quality gates
+
+### PHP
+
+- `composer validate --strict --no-check-publish`
+- `composer audit --locked --no-interaction`
+- `composer lint:php`
+- `composer format:check`
+- `composer analyse`
+- `php artisan test`
+
+### Web
+
+- `npm ci`
+- `npm run test:unit`
+- `npm run lint`
+- `npm run build`
+
+### Mobile
+
+- `cd mobile-app`
+- `npm ci`
+- `npm test`
+- `npm run lint`
+- `npm run validate:expo`
+
+### Secret scanning
+
+- GitHub Actions runs Gitleaks on pushes and pull requests.
+
+## Load and performance scripts
+
+Non-production scripts live in [tests/performance/README.md](/C:/xampp/htdocs/vertexexamai/tests/performance/README.md). They cover:
+
+- lightweight shell bootstrap timing
+- 100-question mock start timing
+- answer delta under latency
+- concurrent duplicate start behavior
+- queued OTP start plus delivery-status polling
+
+Never run these against production without explicit approval.

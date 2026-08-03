@@ -6,15 +6,17 @@ use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomyMockAttemptAnswer;
 use App\Models\TaxonomyMockQuestion;
+use App\Models\TaxonomyQuestion;
 use App\Models\User;
 use App\Support\Mocks\MockExamRules;
 use App\Support\Mocks\MockSubmitLock;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class MockService
 {
-    public function start(User $user, TaxonomyMock $mockTest): array
+    public function start(User $user, TaxonomyMock $mockTest, ?string $clientRequestId = null): array
     {
         $access = app(AiMockGenerationService::class)->mockAccess($user, $mockTest);
         if (! $access['allowed']) {
@@ -27,51 +29,65 @@ class MockService
             ]);
         }
 
-        $existing = TaxonomyMockAttempt::query()
-            ->where('user_id', $user->id)
-            ->where('taxonomy_mock_id', $mockTest->id)
-            ->whereIn('status', ['in_progress', 'paused'])
-            ->latest('id')
-            ->first();
+        return DB::transaction(function () use ($clientRequestId, $mockTest, $user): array {
+            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
-        if ($existing) {
-            return $this->load($existing);
-        }
+            if ($clientRequestId) {
+                $existingForRequest = TaxonomyMockAttempt::query()
+                    ->where('user_id', $user->id)
+                    ->where('client_request_id', $clientRequestId)
+                    ->latest('id')
+                    ->first();
 
-        $guard = app(PlanService::class)->guardMock($user, $mockTest);
-        if (! $guard['allowed']) {
-            throw ValidationException::withMessages(['plan' => $guard['message']]);
-        }
+                if ($existingForRequest) {
+                    return $this->load($existingForRequest);
+                }
+            }
 
-        $submittedAttemptsCount = TaxonomyMockAttempt::query()
-            ->where('user_id', $user->id)
-            ->where('taxonomy_mock_id', $mockTest->id)
-            ->where('status', 'submitted')
-            ->whereNotNull('submitted_at')
-            ->count();
+            $existing = TaxonomyMockAttempt::query()
+                ->where('user_id', $user->id)
+                ->where('taxonomy_mock_id', $mockTest->id)
+                ->whereIn('status', ['in_progress', 'paused'])
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
 
-        if ($submittedAttemptsCount >= 2) {
-            throw ValidationException::withMessages([
-                'attempt' => 'You can take this mock a maximum of 2 times. Review Attempt 1 and Attempt 2 from the result screen.',
+            if ($existing) {
+                return $this->load($existing);
+            }
+
+            $guard = app(PlanService::class)->guardMock($user, $mockTest);
+            if (! $guard['allowed']) {
+                throw ValidationException::withMessages(['plan' => $guard['message']]);
+            }
+
+            $submittedAttemptsCount = TaxonomyMockAttempt::query()
+                ->where('user_id', $user->id)
+                ->where('taxonomy_mock_id', $mockTest->id)
+                ->where('status', 'submitted')
+                ->whereNotNull('submitted_at')
+                ->count();
+
+            if ($submittedAttemptsCount >= 2) {
+                throw ValidationException::withMessages([
+                    'attempt' => 'You can take this mock a maximum of 2 times. Review Attempt 1 and Attempt 2 from the result screen.',
+                ]);
+            }
+
+            $startedAt = now();
+
+            $attempt = TaxonomyMockAttempt::query()->create([
+                'taxonomy_mock_id' => $mockTest->id,
+                'user_id' => $user->id,
+                'client_request_id' => $clientRequestId,
+                'status' => 'in_progress',
+                'started_at' => $startedAt,
             ]);
-        }
 
-        $attempt = TaxonomyMockAttempt::query()->create([
-            'taxonomy_mock_id' => $mockTest->id,
-            'user_id' => $user->id,
-            'status' => 'in_progress',
-            'started_at' => now(),
-        ]);
+            $this->insertAttemptAnswers($attempt, $this->resolveAttemptQuestionSequence($mockTest, $attempt), $startedAt);
 
-        foreach ($this->resolveAttemptQuestionSequence($mockTest, $attempt) as $index => $mockQuestion) {
-            TaxonomyMockAttemptAnswer::query()->create([
-                'taxonomy_mock_attempt_id' => $attempt->id,
-                'taxonomy_question_id' => $mockQuestion->taxonomy_question_id,
-                'position' => $index + 1,
-            ]);
-        }
-
-        return $this->load($attempt);
+            return $this->load($attempt->fresh());
+        });
     }
 
     /**
@@ -91,6 +107,24 @@ class MockService
                 return hash('sha256', $attempt->id.'|'.$mockQuestion->taxonomy_question_id.'|'.$mockQuestion->position);
             })
             ->values();
+    }
+
+    protected function insertAttemptAnswers(TaxonomyMockAttempt $attempt, Collection $mockQuestions, $timestamp): void
+    {
+        $rows = $mockQuestions
+            ->values()
+            ->map(fn (TaxonomyMockQuestion $mockQuestion, int $index) => [
+                'taxonomy_mock_attempt_id' => $attempt->id,
+                'taxonomy_question_id' => $mockQuestion->taxonomy_question_id,
+                'position' => $index + 1,
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
+            ])
+            ->all();
+
+        if ($rows !== []) {
+            TaxonomyMockAttemptAnswer::query()->insert($rows);
+        }
     }
 
     public function load(TaxonomyMockAttempt $attempt): array
@@ -185,6 +219,113 @@ class MockService
         app(TaxonomyRevisionService::class)->toggleBookmark($attempt->user()->firstOrFail(), $question, (bool) ($payload['bookmark'] ?? false));
 
         return $this->load($attempt->fresh());
+    }
+
+    public function answerV2(TaxonomyMockAttempt $attempt, array $payload): array
+    {
+        return DB::transaction(function () use ($attempt, $payload): array {
+            $lockedAttempt = TaxonomyMockAttempt::query()
+                ->whereKey($attempt->id)
+                ->where('user_id', $attempt->user_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $answer = $lockedAttempt->answers()
+                ->whereKey($payload['answer_id'])
+                ->lockForUpdate()
+                ->firstOrFail();
+            $question = $answer->question()->with('categoryTopic.masterTopic.subject')->firstOrFail();
+
+            if ($lockedAttempt->status === 'paused') {
+                throw ValidationException::withMessages(['attempt' => 'This mock is paused. Resume it before answering.']);
+            }
+
+            if ($lockedAttempt->status === 'submitted') {
+                return [
+                    'http_status' => 409,
+                    'data' => $this->buildMockAnswerStatusPayload(
+                        'submitted',
+                        $lockedAttempt,
+                        $answer,
+                        $question,
+                        'ATTEMPT_ALREADY_SUBMITTED',
+                        'This mock has already been submitted.'
+                    ),
+                ];
+            }
+
+            if (($answer->last_operation_id ?? null) === $payload['operation_id']) {
+                return [
+                    'http_status' => 200,
+                    'data' => $this->buildMockAnswerSavedPayload($lockedAttempt, $answer, $question),
+                ];
+            }
+
+            if ((int) $payload['expected_version'] !== (int) $answer->version) {
+                return [
+                    'http_status' => 409,
+                    'data' => $this->buildMockAnswerConflictPayload($lockedAttempt, $answer, $question),
+                ];
+            }
+
+            $viewService = app(TaxonomyQuestionViewService::class);
+            $selectedOptionId = $payload['selected_option_id'] ?? null;
+            $selectedOptionKey = $viewService->optionKeyFromId($selectedOptionId);
+            $previousSelectedKey = $answer->selected_option_key;
+            $correctOptionKey = $viewService->correctOptionKey($question);
+            $hasSelectionChange = $previousSelectedKey !== null
+                && $selectedOptionKey !== null
+                && $previousSelectedKey !== $selectedOptionKey;
+            $changedAnswerCorrected = (bool) $answer->changed_answer_corrected
+                || (
+                    $hasSelectionChange
+                    && $previousSelectedKey !== $correctOptionKey
+                    && $selectedOptionKey === $correctOptionKey
+                );
+            $hadPreviousInteraction = $answer->time_spent_seconds > 0
+                || $answer->selected_option_key !== null
+                || $answer->is_marked_for_review
+                || $answer->is_bookmarked;
+
+            $answer->fill([
+                'selected_option_key' => $selectedOptionKey,
+                'is_correct' => $selectedOptionKey !== null ? ($selectedOptionKey === $correctOptionKey) : null,
+                'is_marked_for_review' => (bool) ($payload['mark_for_review'] ?? false),
+                'is_bookmarked' => (bool) ($payload['bookmark'] ?? false),
+                'time_spent_seconds' => (int) ($payload['time_spent_seconds'] ?? 0),
+                'option_switch_count' => max(
+                    (int) ($payload['option_switch_count'] ?? $answer->option_switch_count ?? 0),
+                    (int) $answer->option_switch_count + ($hasSelectionChange ? 1 : 0)
+                ),
+                'final_answer_changed' => (bool) ($payload['final_answer_changed'] ?? false) || (bool) $answer->final_answer_changed || $hasSelectionChange,
+                'changed_answer_corrected' => $changedAnswerCorrected,
+                'was_revisited' => (bool) ($payload['was_revisited'] ?? false) || (bool) $answer->was_revisited || $hadPreviousInteraction,
+                'version' => (int) $answer->version + 1,
+                'last_operation_id' => $payload['operation_id'],
+            ]);
+            $answer->save();
+
+            $this->syncInsightTracking(
+                $lockedAttempt,
+                $answer,
+                $selectedOptionKey,
+                (bool) ($payload['mark_for_review'] ?? false),
+                $this->resolveInsightElapsedSeconds($lockedAttempt, $payload)
+            );
+
+            $user = User::query()->findOrFail($lockedAttempt->user_id);
+
+            if ($selectedOptionKey !== null && $selectedOptionKey !== MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
+                app(TaxonomyRevisionService::class)->syncFromAnswer($user, $question, $selectedOptionKey === $correctOptionKey, 'mock_error');
+            }
+
+            app(TaxonomyRevisionService::class)->toggleBookmark($user, $question, (bool) ($payload['bookmark'] ?? false));
+
+            return [
+                'http_status' => 200,
+                'data' => $this->buildMockAnswerSavedPayload($lockedAttempt, $answer, $question),
+            ];
+        });
     }
 
     public function pause(TaxonomyMockAttempt $attempt): array
@@ -300,6 +441,9 @@ class MockService
         $freshAttempt = $attempt->fresh(['mockTest', 'user']);
         $this->syncWeaknessArtifacts($freshAttempt, $compiled['analysis']);
         $this->syncPublishedResultStandings($freshAttempt);
+        if ($freshAttempt->user) {
+            app(StudentDashboardSnapshotService::class)->scheduleRebuild($freshAttempt->user);
+        }
 
         return $this->load($attempt->fresh());
     }
@@ -435,6 +579,82 @@ class MockService
         $tracking['last_synced_at'] = now()->toIso8601String();
 
         $attempt->forceFill(['insight_tracking' => $tracking])->saveQuietly();
+    }
+
+    protected function buildMockAnswerSavedPayload(
+        TaxonomyMockAttempt $attempt,
+        TaxonomyMockAttemptAnswer $answer,
+        TaxonomyQuestion $question
+    ): array {
+        return [
+            'status' => 'saved',
+            'attempt' => $this->mockAttemptDelta($attempt),
+            'answer' => $this->mockAnswerDelta($answer, $question),
+        ];
+    }
+
+    protected function buildMockAnswerConflictPayload(
+        TaxonomyMockAttempt $attempt,
+        TaxonomyMockAttemptAnswer $answer,
+        TaxonomyQuestion $question
+    ): array {
+        return [
+            'status' => 'conflict',
+            'code' => 'ANSWER_VERSION_CONFLICT',
+            'message' => 'A newer answer state is already saved on the server.',
+            'attempt' => $this->mockAttemptDelta($attempt),
+            'answer' => $this->mockAnswerDelta($answer, $question),
+            'current_version' => (int) $answer->version,
+        ];
+    }
+
+    protected function buildMockAnswerStatusPayload(
+        string $status,
+        TaxonomyMockAttempt $attempt,
+        TaxonomyMockAttemptAnswer $answer,
+        TaxonomyQuestion $question,
+        string $code,
+        string $message
+    ): array {
+        return [
+            'status' => $status,
+            'code' => $code,
+            'message' => $message,
+            'attempt' => $this->mockAttemptDelta($attempt),
+            'answer' => $this->mockAnswerDelta($answer, $question),
+            'current_version' => (int) $answer->version,
+        ];
+    }
+
+    protected function mockAttemptDelta(TaxonomyMockAttempt $attempt): array
+    {
+        return [
+            'id' => (int) $attempt->id,
+            'status' => (string) $attempt->status,
+            'elapsed_seconds' => (int) $attempt->elapsed_seconds,
+            'time_remaining_seconds' => (int) $attempt->time_remaining_seconds,
+        ];
+    }
+
+    protected function mockAnswerDelta(TaxonomyMockAttemptAnswer $answer, TaxonomyQuestion $question): array
+    {
+        $viewService = app(TaxonomyQuestionViewService::class);
+
+        return [
+            'id' => (int) $answer->id,
+            'selected_option_id' => $answer->selected_option_key
+                ? $viewService->optionId($question, $answer->selected_option_key)
+                : null,
+            'is_marked_for_review' => (bool) $answer->is_marked_for_review,
+            'is_bookmarked' => (bool) $answer->is_bookmarked,
+            'time_spent_seconds' => (int) $answer->time_spent_seconds,
+            'option_switch_count' => (int) $answer->option_switch_count,
+            'final_answer_changed' => (bool) $answer->final_answer_changed,
+            'changed_answer_corrected' => (bool) $answer->changed_answer_corrected,
+            'was_revisited' => (bool) $answer->was_revisited,
+            'version' => (int) $answer->version,
+            'updated_at' => $answer->updated_at,
+        ];
     }
 
     protected function compileScore(
@@ -654,10 +874,6 @@ class MockService
                 ->all(),
         ]);
 
-        if ($includeSwitchPayloads && $attempt->status === 'submitted') {
-            $payload['attempt_switch_payloads'] = $this->buildAttemptSwitchPayloads($attempt);
-        }
-
         return $payload;
     }
 
@@ -705,27 +921,6 @@ class MockService
                 'submitted_count' => $actualSubmittedCount,
             ],
         ];
-    }
-
-    protected function buildAttemptSwitchPayloads(TaxonomyMockAttempt $attempt): array
-    {
-        $submittedAttempts = TaxonomyMockAttempt::query()
-            ->where('user_id', $attempt->user_id)
-            ->where('taxonomy_mock_id', $attempt->taxonomy_mock_id)
-            ->where('status', 'submitted')
-            ->whereNotNull('submitted_at')
-            ->orderBy('submitted_at')
-            ->orderBy('id')
-            ->get()
-            ->values();
-
-        $publishedSubmittedWindow = $submittedAttempts->values();
-
-        return $publishedSubmittedWindow
-            ->mapWithKeys(fn (TaxonomyMockAttempt $linkedAttempt) => [
-                (string) $linkedAttempt->id => $this->serializeAttempt($linkedAttempt->fresh(), false),
-            ])
-            ->all();
     }
 
     protected function buildResultPracticePayload(TaxonomyMockAttempt $attempt): ?array

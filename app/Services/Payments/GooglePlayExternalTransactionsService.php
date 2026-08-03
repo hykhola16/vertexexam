@@ -7,7 +7,6 @@ use App\Models\CashfreePaymentAttempt;
 use App\Models\ExternalTransactionReport;
 use App\Models\PaymentOrder;
 use App\Support\IndiaAdministrativeArea;
-use Carbon\Carbon;
 use Google\Service\AndroidPublisher\ExternalSubscription;
 use Google\Service\AndroidPublisher\ExternalTransaction;
 use Google\Service\AndroidPublisher\ExternalTransactionAddress;
@@ -27,8 +26,7 @@ class GooglePlayExternalTransactionsService
     public function __construct(
         protected GooglePlayPublisherService $publisherService,
         protected AlternativeBillingTaxService $taxService,
-    ) {
-    }
+    ) {}
 
     public function processReport(ExternalTransactionReport $report): ExternalTransactionReport
     {
@@ -255,16 +253,16 @@ class GooglePlayExternalTransactionsService
         PaymentOrder $paymentOrder,
         CashfreePaymentAttempt $attempt,
     ): ExternalTransaction {
-        $transaction = new ExternalTransaction();
+        $transaction = new ExternalTransaction;
         $transaction->setTransactionTime(($attempt->payment_time ?: $paymentOrder->paid_at ?: now())->toIso8601String());
         $transaction->setOriginalPreTaxAmount($this->makePrice($intent->expected_pre_tax_amount, $intent->currency));
         $transaction->setOriginalTaxAmount($this->makePrice($intent->expected_tax_amount, $intent->currency));
         $transaction->setUserTaxAddress($this->makeUserTaxAddress($paymentOrder));
 
-        $recurring = new RecurringExternalTransaction();
+        $recurring = new RecurringExternalTransaction;
         $recurring->setExternalTransactionToken((string) $intent->external_transaction_token);
 
-        $subscription = new ExternalSubscription();
+        $subscription = new ExternalSubscription;
         $subscription->setSubscriptionType($this->subscriptionTypeForIntent($intent));
         $recurring->setExternalSubscription($subscription);
 
@@ -277,11 +275,11 @@ class GooglePlayExternalTransactionsService
         ExternalTransactionReport $report,
         AlternativeBillingIntent $intent,
     ): RefundExternalTransactionRequest {
-        $request = new RefundExternalTransactionRequest();
+        $request = new RefundExternalTransactionRequest;
         $request->setRefundTime(($report->refund_time ?: now())->toIso8601String());
 
         if ($report->type === 'partial_refund') {
-            $partial = new PartialRefund();
+            $partial = new PartialRefund;
             $partial->setRefundId((string) ($report->cashfree_refund_reference ?: $report->cashfree_refund_id ?: $report->idempotency_key));
             $breakdown = $this->taxService->breakdown(
                 (float) $report->refund_amount,
@@ -293,7 +291,7 @@ class GooglePlayExternalTransactionsService
             );
             $request->setPartialRefund($partial);
         } else {
-            $request->setFullRefund(new FullRefund());
+            $request->setFullRefund(new FullRefund);
         }
 
         return $request;
@@ -307,7 +305,7 @@ class GooglePlayExternalTransactionsService
             throw new RuntimeException('Student state is required in canonical Indian format for alternative billing tax reporting.');
         }
 
-        $address = new ExternalTransactionAddress();
+        $address = new ExternalTransactionAddress;
         $address->setRegionCode('IN');
         $address->setAdministrativeArea($administrativeArea);
 
@@ -316,7 +314,7 @@ class GooglePlayExternalTransactionsService
 
     protected function makePrice(float $amount, string $currency): Price
     {
-        $price = new Price();
+        $price = new Price;
         $price->setCurrency(strtoupper(trim($currency)) ?: 'INR');
         $price->setPriceMicros($this->taxService->toPriceMicros($amount));
 

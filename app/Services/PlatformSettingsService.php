@@ -198,9 +198,15 @@ class PlatformSettingsService
             return $this->normalizeSection($section, $resolved);
         };
 
-        $resolved = $runningUnitTests
-            ? $resolver()
-            : Cache::rememberForever($this->cacheKey($section), $resolver);
+        if ($runningUnitTests) {
+            $resolved = $resolver();
+        } else {
+            try {
+                $resolved = Cache::rememberForever($this->cacheKey($section), $resolver);
+            } catch (Throwable) {
+                $resolved = $resolver();
+            }
+        }
 
         if (! $runningUnitTests) {
             $this->sectionCache ??= [];
@@ -229,7 +235,11 @@ class PlatformSettingsService
 
         $this->sectionCache = null;
         if (! app()->runningUnitTests()) {
-            Cache::forget($this->cacheKey($section));
+            try {
+                Cache::forget($this->cacheKey($section));
+            } catch (Throwable) {
+                // Fall back silently when cache storage is temporarily unavailable.
+            }
         }
 
         return $this->section($section);
@@ -245,7 +255,8 @@ class PlatformSettingsService
     public function publicBranding(): array
     {
         $branding = $this->section('branding');
-        $defaultLogoUrl = $this->normalizePublicAssetUrl($this->defaultBrandingAssetUrl('images/brand/logo.png'));
+        $defaultLogoUrl = $this->normalizePublicAssetUrl($this->defaultBrandingAssetUrl('images/brand/logo-192.png'));
+        $defaultFaviconUrl = $this->normalizePublicAssetUrl($this->defaultBrandingAssetUrl('favicon-32x32.png'));
 
         return [
             'website_name' => $branding['website_name'],
@@ -257,7 +268,7 @@ class PlatformSettingsService
             'app_title' => $branding['app_title'],
             'app_tagline' => $branding['app_tagline'],
             'app_logo_url' => $this->assetUrl($branding['app_logo_path']) ?: $defaultLogoUrl,
-            'favicon_url' => $this->assetUrl($branding['favicon_path']) ?: $defaultLogoUrl,
+            'favicon_url' => $this->assetUrl($branding['favicon_path']) ?: $defaultFaviconUrl,
             'brand_initial' => strtoupper(substr(trim((string) $branding['website_name']) ?: 'V', 0, 1)),
         ];
     }

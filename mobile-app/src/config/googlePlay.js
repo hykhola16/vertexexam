@@ -1,6 +1,15 @@
 const GOOGLE_PLAY_PACKAGE_NAME = 'in.vertexexam.app';
 
 const GOOGLE_PLAY_PRODUCTS = {
+  premium_monthly_129: {
+    id: 'premium_monthly_129',
+    type: 'subs',
+    purchaseType: 'subscription',
+    pricingPlanSlug: 'premium-30-day-pack',
+    label: 'Monthly',
+    description: '30 days premium access.',
+    aliases: ['premium_monthly'],
+  },
   premium_half_yearly: {
     id: 'premium_half_yearly',
     type: 'subs',

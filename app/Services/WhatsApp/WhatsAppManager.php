@@ -32,22 +32,23 @@ class WhatsAppManager
         $template = $this->catalog->definitions(config('services.whatsapp.template_language', 'en_US'))[$templateName] ?? null;
         $normalizedPhone = $this->phoneNumberFormatter->normalize($phone);
         $provider = $this->resolveProvider();
+        $isOtpTemplate = $this->isOtpTemplate($templateName);
 
         $log = WhatsAppLog::query()->create([
             'user_id' => $user?->id,
             'provider' => $provider->providerKey(),
             'template_name' => $templateName,
             'template_category' => $template['category'] ?? null,
-            'recipient_phone' => $phone,
-            'normalized_phone' => $normalizedPhone,
+            'recipient_phone' => $isOtpTemplate ? $this->maskPhone($phone) : $phone,
+            'normalized_phone' => $isOtpTemplate ? null : $normalizedPhone,
             'status' => 'queued',
-            'context' => $context,
+            'context' => $this->sanitizeContext($templateName, $context),
         ]);
 
         if (! $template) {
             $log->update([
                 'status' => 'failed',
-                'error_message' => 'Unknown WhatsApp template: '.$templateName,
+                'error_message' => $this->failureMessage($templateName, 'unknown_template'),
             ]);
 
             return $log->fresh();
@@ -56,7 +57,7 @@ class WhatsAppManager
         if (! $normalizedPhone) {
             $log->update([
                 'status' => 'skipped',
-                'error_message' => 'Phone number is missing or invalid.',
+                'error_message' => $this->failureMessage($templateName, 'invalid_phone'),
             ]);
 
             return $log->fresh();
@@ -68,14 +69,18 @@ class WhatsAppManager
             $log->update([
                 'status' => 'sent',
                 'provider_message_id' => $result['message_id'] ?? null,
-                'request_payload' => $result['request'] ?? null,
-                'response_payload' => $result['response'] ?? null,
+                'request_payload' => $this->sanitizeStoredPayload($templateName, $result['request'] ?? null),
+                'response_payload' => $this->sanitizeStoredPayload($templateName, $result['response'] ?? null),
                 'sent_at' => now(),
             ]);
         } catch (Throwable $exception) {
             $log->update([
                 'status' => 'failed',
-                'error_message' => $exception->getMessage(),
+                'error_message' => $this->failureMessage($templateName, 'provider_send_failed'),
+                'request_payload' => $this->sanitizeStoredPayload($templateName, null),
+                'response_payload' => $this->sanitizeStoredPayload($templateName, [
+                    'status' => 'failed',
+                ]),
             ]);
         }
 
@@ -174,5 +179,109 @@ class WhatsAppManager
             'msg91' => $this->msg91Provider,
             default => $this->nullProvider,
         };
+    }
+
+    protected function sanitizeContext(string $templateName, array $context): array
+    {
+        if ($this->isOtpTemplate($templateName)) {
+            return array_filter([
+                'event' => Arr::get($context, 'event'),
+                'request_id' => Arr::get($context, 'request_id') ?: Arr::get($context, 'correlation_id'),
+            ], fn ($value) => filled($value));
+        }
+
+        return $this->redactArray($context, $this->isOtpTemplate($templateName));
+    }
+
+    protected function sanitizeStoredPayload(string $templateName, mixed $payload): ?array
+    {
+        if (! is_array($payload)) {
+            return $this->isOtpTemplate($templateName)
+                ? null
+                : (is_null($payload) ? null : ['status' => 'redacted']);
+        }
+
+        $payload = $this->redactArray($payload, $this->isOtpTemplate($templateName));
+
+        if ($this->isOtpTemplate($templateName)) {
+            return [
+                'provider' => Arr::get($payload, 'provider'),
+                'template_name' => Arr::get($payload, 'payload.template.name') ?: Arr::get($payload, 'template.name'),
+                'message_id' => Arr::get($payload, 'message_id') ?: Arr::get($payload, 'request_id') ?: Arr::get($payload, 'data.0.message_id'),
+                'status' => Arr::get($payload, 'status') ?: Arr::get($payload, 'result.status'),
+            ];
+        }
+
+        return $payload;
+    }
+
+    protected function failureMessage(string $templateName, string $code): string
+    {
+        if ($this->isOtpTemplate($templateName)) {
+            return 'OTP delivery failed.';
+        }
+
+        return match ($code) {
+            'unknown_template' => 'Unknown WhatsApp template.',
+            'invalid_phone' => 'Phone number is missing or invalid.',
+            default => 'WhatsApp delivery failed.',
+        };
+    }
+
+    protected function redactArray(array $payload, bool $otpTemplate = false): array
+    {
+        $redacted = [];
+
+        foreach ($payload as $key => $value) {
+            $normalizedKey = strtolower((string) $key);
+
+            if ($this->shouldRedactKey($normalizedKey, $otpTemplate)) {
+                $redacted[$key] = '[REDACTED]';
+                continue;
+            }
+
+            if (is_array($value)) {
+                $redacted[$key] = $this->redactArray($value, $otpTemplate);
+                continue;
+            }
+
+            $redacted[$key] = $value;
+        }
+
+        return $redacted;
+    }
+
+    protected function shouldRedactKey(string $key, bool $otpTemplate = false): bool
+    {
+        if (in_array($key, ['otp', 'code', 'password', 'token', 'authorization', 'authkey', 'secret'], true)) {
+            return true;
+        }
+
+        if (! $otpTemplate) {
+            return false;
+        }
+
+        return preg_match('/\Abody_\d+\z/', $key) === 1
+            || preg_match('/\Abutton_\d+\z/', $key) === 1;
+    }
+
+    protected function isOtpTemplate(string $templateName): bool
+    {
+        return $templateName === 'vertex_otp_register';
+    }
+
+    protected function maskPhone(string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', $phone);
+
+        if (! $digits) {
+            return 'Destination unavailable';
+        }
+
+        if (strlen($digits) <= 4) {
+            return str_repeat('*', strlen($digits));
+        }
+
+        return substr($digits, 0, min(2, strlen($digits))).str_repeat('*', max(4, strlen($digits) - 6)).substr($digits, -4);
     }
 }

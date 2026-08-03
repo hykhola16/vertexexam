@@ -84,6 +84,42 @@ class AuthController extends Controller
         ], 202);
     }
 
+    public function registerV2(Request $request, RegistrationVerificationService $registrationVerificationService): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'country_code' => ['nullable', 'string', 'max:8'],
+            'phone' => ['required', 'string', 'max:25'],
+            'selected_exam_id' => ['required', 'exists:taxonomy_exams,id'],
+            'password' => ['required', 'confirmed', Password::defaults()],
+            'referral_code' => ['nullable', 'string', 'max:32', 'regex:/^[A-Za-z0-9]+$/'],
+            'accepted_legal' => ['accepted'],
+            'verification_token' => ['nullable', 'string', 'exists:registration_verifications,public_token'],
+        ]);
+
+        $verification = filled($data['verification_token'] ?? null)
+            ? RegistrationVerification::query()->where('public_token', $data['verification_token'])->first()
+            : null;
+
+        $payload = $registrationVerificationService->startQueued([
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'country_code' => $data['country_code'] ?? '+91',
+            'phone' => $data['phone'],
+            'selected_exam_id' => $data['selected_exam_id'],
+            'referral_code' => $data['referral_code'] ?? null,
+            'password' => $data['password'],
+        ], $verification, trim((string) $request->header('X-Request-ID')));
+
+        $verificationRecord = $registrationVerificationService->fromToken($payload['verification_token']);
+
+        return response()->json([
+            'status' => $registrationVerificationService->deliveryResponseStatus($verificationRecord),
+            'verification' => $payload,
+        ], 202);
+    }
+
     public function verifyRegistration(
         Request $request,
         RegistrationVerificationService $registrationVerificationService,
@@ -132,6 +168,30 @@ class AuthController extends Controller
                 $registrationVerificationService->fromToken($data['verification_token'])
             ),
         ]);
+    }
+
+    public function registrationDeliveryStatus(string $token, RegistrationVerificationService $registrationVerificationService): JsonResponse
+    {
+        $verification = $registrationVerificationService->fromToken($token);
+
+        return response()->json([
+            'status' => $registrationVerificationService->deliveryResponseStatus($verification),
+            'verification' => $registrationVerificationService->deliveryStatusPayload($verification),
+        ]);
+    }
+
+    public function resendRegistrationOtpV2(Request $request, RegistrationVerificationService $registrationVerificationService): JsonResponse
+    {
+        $data = $request->validate([
+            'verification_token' => ['required', 'string', 'exists:registration_verifications,public_token'],
+        ]);
+
+        $verification = $registrationVerificationService->fromToken($data['verification_token']);
+
+        return response()->json([
+            'status' => 'otp_delivery_pending',
+            'verification' => $registrationVerificationService->resendQueued($verification),
+        ], 202);
     }
 
     public function logout(Request $request): JsonResponse

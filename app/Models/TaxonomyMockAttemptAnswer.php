@@ -10,6 +10,10 @@ class TaxonomyMockAttemptAnswer extends Model
 {
     use HasFactory;
 
+    protected $hidden = [
+        'last_operation_id',
+    ];
+
     protected $fillable = [
         'taxonomy_mock_attempt_id',
         'taxonomy_question_id',
@@ -22,6 +26,8 @@ class TaxonomyMockAttemptAnswer extends Model
         'final_answer_changed',
         'changed_answer_corrected',
         'was_revisited',
+        'version',
+        'last_operation_id',
         'position',
     ];
 
@@ -34,6 +40,7 @@ class TaxonomyMockAttemptAnswer extends Model
             'final_answer_changed' => 'boolean',
             'changed_answer_corrected' => 'boolean',
             'was_revisited' => 'boolean',
+            'version' => 'integer',
         ];
     }
 

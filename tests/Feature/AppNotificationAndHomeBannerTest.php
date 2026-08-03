@@ -83,6 +83,46 @@ class AppNotificationAndHomeBannerTest extends TestCase
         $this->assertDatabaseCount('app_notifications', 0);
     }
 
+    public function test_student_notification_api_supports_cursor_pagination(): void
+    {
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+        ]);
+
+        Sanctum::actingAs($user);
+
+        foreach (range(1, 5) as $index) {
+            AppNotification::query()->create([
+                'user_id' => $user->id,
+                'title' => 'Notification '.$index,
+                'body' => 'Body '.$index,
+                'type' => 'info',
+                'action_url' => '/app/mock',
+                'is_read' => $index === 5,
+                'published_at' => now()->subMinutes(6 - $index),
+            ]);
+        }
+
+        $firstPage = $this->getJson('/api/student/notifications?limit=2')
+            ->assertOk()
+            ->assertJsonPath('meta.unread_count', 4)
+            ->assertJsonPath('meta.limit', 2)
+            ->assertJsonPath('meta.has_more', true)
+            ->assertJsonCount(2, 'notifications');
+
+        $cursor = $firstPage->json('meta.next_cursor');
+
+        $this->assertNotNull($cursor);
+
+        $this->getJson('/api/student/notifications?limit=2&cursor='.urlencode((string) $cursor))
+            ->assertOk()
+            ->assertJsonPath('meta.limit', 2)
+            ->assertJsonCount(2, 'notifications')
+            ->assertJsonPath('notifications.0.title', 'Notification 3');
+    }
+
     public function test_home_banner_service_respects_platform_targeting_without_hardcoded_state_banners(): void
     {
         $user = User::factory()->create([

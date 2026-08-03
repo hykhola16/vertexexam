@@ -115,7 +115,7 @@ final class IndiaAdministrativeArea
         'wb' => 'WEST BENGAL',
     ];
 
-    public static function normalize(null|string $value): ?string
+    public static function normalize(?string $value): ?string
     {
         $normalized = self::normalizeKey($value);
 
@@ -128,12 +128,12 @@ final class IndiaAdministrativeArea
             ?? null;
     }
 
-    public static function isValid(null|string $value): bool
+    public static function isValid(?string $value): bool
     {
         return self::normalize($value) !== null;
     }
 
-    protected static function normalizeKey(null|string $value): string
+    protected static function normalizeKey(?string $value): string
     {
         $normalized = mb_strtolower(trim((string) $value), 'UTF-8');
         $normalized = str_replace(['&', '.', ',', '-', '_', '/'], [' and ', ' ', ' ', ' ', ' ', ' '], $normalized);

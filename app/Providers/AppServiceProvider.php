@@ -2,22 +2,35 @@
 
 namespace App\Providers;
 
+use App\Models\HomeExamCategory;
+use App\Models\MarketingAsset;
+use App\Models\Partner;
+use App\Models\PricingPlan;
 use App\Models\Referral;
 use App\Models\ReferralReward;
-use App\Models\Partner;
+use App\Models\SystemSetting;
+use App\Models\TaxonomyCategoryTopic;
+use App\Models\TaxonomyExam;
+use App\Models\TaxonomyMasterTopic;
+use App\Models\TaxonomyMock;
+use App\Models\TaxonomyQuestion;
+use App\Models\TaxonomySubject;
 use App\Models\User;
 use App\Services\PlatformSettingsService;
 use App\Services\ReferralRewardService;
+use App\Services\StudentDashboardCacheService;
 use App\Services\TaxonomyCoverageGapService;
 use App\Services\TaxonomyMentorPracticeService;
-use Illuminate\Support\ServiceProvider;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
+use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
@@ -28,6 +41,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(PlatformSettingsService::class);
+        $this->app->singleton(StudentDashboardCacheService::class);
         $this->app->scoped(TaxonomyCoverageGapService::class);
         $this->app->scoped(TaxonomyMentorPracticeService::class);
     }
@@ -40,6 +54,8 @@ class AppServiceProvider extends ServiceProvider
         if ($this->app->environment('production')) {
             URL::forceScheme('https');
         }
+
+        $this->registerSlowQueryLogging();
 
         $platformSettings = app(PlatformSettingsService::class);
         $platformSettings->applyRuntimeConfig();
@@ -102,6 +118,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Broadcast::routes(['middleware' => ['auth:sanctum']]);
+        $this->registerStudentDashboardCacheInvalidation();
 
         foreach ([
             'viewBackupRestoreCenter',
@@ -172,5 +189,51 @@ class AppServiceProvider extends ServiceProvider
                 'granted_at' => now(),
             ]);
         });
+    }
+
+    private function registerSlowQueryLogging(): void
+    {
+        if (! config('observability.slow_queries.enabled', true)) {
+            return;
+        }
+
+        $thresholdMs = (int) config('observability.slow_queries.threshold_ms', 500);
+        $channel = trim((string) config('observability.slow_queries.log_channel'));
+
+        DB::listen(function ($query) use ($thresholdMs, $channel): void {
+            if ((float) $query->time < $thresholdMs) {
+                return;
+            }
+
+            $logger = $channel !== '' ? Log::channel($channel) : Log::getFacadeRoot();
+            $logger->warning('database.slow_query', [
+                'connection' => $query->connectionName,
+                'duration_ms' => round((float) $query->time, 2),
+                'sql' => $query->sql,
+                'bindings_count' => count($query->bindings),
+            ]);
+        });
+    }
+
+    private function registerStudentDashboardCacheInvalidation(): void
+    {
+        $flushCatalog = static fn () => app(StudentDashboardCacheService::class)->flushCatalog();
+        $flushPricing = static fn () => app(StudentDashboardCacheService::class)->flushPricing();
+        $flushCampaigns = static fn () => app(StudentDashboardCacheService::class)->flushCampaigns();
+        $flushAll = static fn () => app(StudentDashboardCacheService::class)->flushAll();
+
+        foreach ([TaxonomyExam::class, TaxonomySubject::class, TaxonomyMasterTopic::class, TaxonomyCategoryTopic::class, TaxonomyQuestion::class, TaxonomyMock::class, HomeExamCategory::class] as $modelClass) {
+            $modelClass::saved($flushCatalog);
+            $modelClass::deleted($flushCatalog);
+        }
+
+        PricingPlan::saved($flushPricing);
+        PricingPlan::deleted($flushPricing);
+
+        MarketingAsset::saved($flushCampaigns);
+        MarketingAsset::deleted($flushCampaigns);
+
+        SystemSetting::saved($flushAll);
+        SystemSetting::deleted($flushAll);
     }
 }

@@ -15,7 +15,7 @@
             })();
         </script>
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/main-admin.js'])
     </head>
     <body class="admin-shell">
         <div class="mx-auto flex min-h-screen max-w-[1500px] gap-6 px-4 py-4 lg:px-6">

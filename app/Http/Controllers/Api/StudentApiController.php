@@ -4,13 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Subscription;
+use App\Services\AccountDeletionService;
 use App\Services\Auth\StudentSingleSessionService;
 use App\Services\Payments\CashfreeService;
-use App\Services\Payments\GooglePlayBillingService;
-use App\Services\AccountDeletionService;
 use App\Services\Payments\CoinWalletService;
 use App\Services\ProfileUpdateVerificationService;
 use App\Services\StudentDashboardService;
+use App\Services\StudentDashboardSnapshotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -27,36 +27,51 @@ class StudentApiController extends Controller
         }
 
         $payload = $dashboardService->bootstrap($request->user(), $platform);
-        $payload['platform'] = is_array($payload['platform'] ?? null) ? $payload['platform'] : [];
-        $payload['platform']['realtime'] = array_merge(
-            is_array($payload['platform']['realtime'] ?? null) ? $payload['platform']['realtime'] : [],
-            ['vini' => $this->resolveViniRealtimeConfig($request)]
-        );
-        $cashfreeConfigured = app(CashfreeService::class)->configured();
-        $alternativeBillingEnabled = (bool) config('alternative_billing.enabled') && $cashfreeConfigured;
-        $payload['platform']['billing'] = array_merge(
-            is_array($payload['platform']['billing'] ?? null) ? $payload['platform']['billing'] : [],
-            [
-                'alternative_billing' => [
-                    'enabled' => $alternativeBillingEnabled,
-                    'server_configured' => $alternativeBillingEnabled,
-                    'google_play_user_choice_enabled' => $alternativeBillingEnabled,
-                    'program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
-                    'requested_program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
-                    'countries' => array_values((array) config('alternative_billing.countries', ['IN'])),
-                    'package_name' => (string) config('google_play.package_name', 'in.vertexexam.app'),
-                ],
-            ]
-        );
-        $payload['auth'] = array_merge(
-            is_array($payload['auth'] ?? null) ? $payload['auth'] : [],
-            [
-                'session_uuid' => trim((string) $request->user()?->student_active_login_uuid),
-                'session_storage_key' => StudentSingleSessionService::WEB_SESSION_KEY,
-            ]
-        );
+        $payload = $this->appendStudentRuntimeContext($request, $payload);
 
         return response()->json($payload);
+    }
+
+    public function bootstrapShell(Request $request, StudentDashboardService $dashboardService): JsonResponse
+    {
+        $platform = strtolower(trim((string) $request->header('X-Client-Platform', 'app')));
+        if (! in_array($platform, ['web', 'app'], true)) {
+            $platform = 'app';
+        }
+
+        $payload = $dashboardService->shell($request->user(), $platform);
+        $payload = $this->appendStudentRuntimeContext($request, $payload);
+
+        return response()->json($payload);
+    }
+
+    public function homeSummary(Request $request, StudentDashboardSnapshotService $snapshotService): JsonResponse
+    {
+        return response()->json($snapshotService->summaryPayload($request->user()));
+    }
+
+    public function catalog(Request $request, StudentDashboardService $dashboardService): JsonResponse
+    {
+        return response()->json($dashboardService->catalog($request->user()));
+    }
+
+    public function mockCenter(Request $request, StudentDashboardService $dashboardService): JsonResponse
+    {
+        $data = $request->validate([
+            'history_cursor' => ['nullable', 'string', 'max:120'],
+            'history_limit' => ['nullable', 'integer', 'min:1', 'max:20'],
+        ]);
+
+        return response()->json($dashboardService->mockCenter(
+            $request->user(),
+            (int) ($data['history_limit'] ?? 10),
+            $data['history_cursor'] ?? null,
+        ));
+    }
+
+    public function pricing(Request $request, StudentDashboardService $dashboardService): JsonResponse
+    {
+        return response()->json($dashboardService->pricing($request->user()));
     }
 
     private function resolveViniRealtimeConfig(Request $request): array
@@ -99,10 +114,8 @@ class StudentApiController extends Controller
         CoinWalletService $coinWalletService,
         AccountDeletionService $accountDeletionService,
         ProfileUpdateVerificationService $profileUpdateVerificationService,
-        GooglePlayBillingService $googlePlayBillingService,
-    ): JsonResponse
-    {
-        $googlePlayBillingService->refreshLinkedPurchases($request->user());
+        StudentDashboardService $dashboardService,
+    ): JsonResponse {
         $user = $request->user()->fresh()->load('aiCoinBalance');
         $latestSubscription = Subscription::query()
             ->with('pricingPlan')
@@ -119,6 +132,7 @@ class StudentApiController extends Controller
                 'plan_type' => $user->plan_type,
                 'premium_active' => (bool) $user->premium_ends_at && $user->premium_ends_at->isFuture(),
                 'premium_ends_at' => optional($user->premium_ends_at)->toIso8601String(),
+                'billing_last_synced_at' => $dashboardService->billingLastSyncedAt($user),
                 'account_deletion_request' => $accountDeletionService->payload($accountDeletionService->pendingForUser($user)),
                 'profile_update_verification' => $profileUpdateVerificationService->payload($profileUpdateVerificationService->pendingForUser($user)),
             ],
@@ -139,9 +153,9 @@ class StudentApiController extends Controller
 
     public function updateProfile(
         Request $request,
-        ProfileUpdateVerificationService $profileUpdateVerificationService
-    ): JsonResponse
-    {
+        ProfileUpdateVerificationService $profileUpdateVerificationService,
+        StudentDashboardSnapshotService $snapshotService,
+    ): JsonResponse {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
@@ -167,6 +181,7 @@ class StudentApiController extends Controller
                 $data,
                 $request->file('avatar')
             );
+            $snapshotService->scheduleRebuild($user);
 
             return response()->json([
                 'status' => 'saved',
@@ -242,6 +257,7 @@ class StudentApiController extends Controller
         }
 
         $user = $profileUpdateVerificationService->verify($pendingVerification, $data['otp']);
+        app(StudentDashboardSnapshotService::class)->scheduleRebuild($user);
 
         return response()->json([
             'status' => 'verified',
@@ -323,5 +339,39 @@ class StudentApiController extends Controller
             'message' => 'Your account deletion request has been withdrawn.',
             'deletion_request' => $accountDeletionService->payload($withdrawnRequest),
         ]);
+    }
+
+    private function appendStudentRuntimeContext(Request $request, array $payload): array
+    {
+        $payload['platform'] = is_array($payload['platform'] ?? null) ? $payload['platform'] : [];
+        $payload['platform']['realtime'] = array_merge(
+            is_array($payload['platform']['realtime'] ?? null) ? $payload['platform']['realtime'] : [],
+            ['vini' => $this->resolveViniRealtimeConfig($request)]
+        );
+        $cashfreeConfigured = app(CashfreeService::class)->configured();
+        $alternativeBillingEnabled = (bool) config('alternative_billing.enabled') && $cashfreeConfigured;
+        $payload['platform']['billing'] = array_merge(
+            is_array($payload['platform']['billing'] ?? null) ? $payload['platform']['billing'] : [],
+            [
+                'alternative_billing' => [
+                    'enabled' => $alternativeBillingEnabled,
+                    'server_configured' => $alternativeBillingEnabled,
+                    'google_play_user_choice_enabled' => $alternativeBillingEnabled,
+                    'program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
+                    'requested_program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
+                    'countries' => array_values((array) config('alternative_billing.countries', ['IN'])),
+                    'package_name' => (string) config('google_play.package_name', 'in.vertexexam.app'),
+                ],
+            ]
+        );
+        $payload['auth'] = array_merge(
+            is_array($payload['auth'] ?? null) ? $payload['auth'] : [],
+            [
+                'session_uuid' => trim((string) $request->user()?->student_active_login_uuid),
+                'session_storage_key' => StudentSingleSessionService::WEB_SESSION_KEY,
+            ]
+        );
+
+        return $payload;
     }
 }

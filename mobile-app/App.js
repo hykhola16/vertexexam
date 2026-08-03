@@ -30,17 +30,17 @@ import {
 import { GestureHandlerRootView, Swipeable } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Asset } from 'expo-asset';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import * as SecureStore from 'expo-secure-store';
-import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgUri, SvgXml } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
+import { createApiClient } from './src/services/api/client';
+import { sanitizeRuntimeContext } from './src/services/api/errors';
 import {
   buildJobsAlertPlatformLabel,
   clearJobsAlertIdentity,
@@ -57,7 +57,39 @@ import {
   isExpoGoRuntime,
   supportsNativePushPermissions,
 } from './src/services/oneSignal';
+import { getConnectivitySnapshot, isOfflineSnapshot } from './src/services/network/connectivity';
+import { createRequestId } from './src/services/network/requestId';
 const bundledAppConfig = require('./app.json');
+const {
+  ANSWER_SYNC_ERROR_CODES,
+  ANSWER_SYNC_KINDS,
+} = require('./src/features/assessment-sync/constants');
+const { useAnswerSync } = require('./src/features/assessment-sync/useAnswerSync');
+const {
+  applyMockAnswerDelta,
+  applyOptimisticMockAnswer,
+  shouldKeepAwakeForMockAttempt,
+} = require('./src/features/mock/sessionHelpers');
+const {
+  applyOptimisticPracticeAnswer,
+  applyPracticeAnswerDelta,
+} = require('./src/features/practice/sessionHelpers');
+const {
+  getApiErrorMessage,
+  getApiErrorStatus,
+  isMockSessionRecoveryError,
+  toHttpError,
+} = require('./src/services/api/runtimeErrors');
+const {
+  createSecureTokenStorage,
+  getMobileViniStorageKeys,
+  loadJsonItem,
+  resolvedAsyncStorage,
+  saveJsonItem,
+  storageGetMany,
+  storageRemoveMany,
+  storageSetMany,
+} = require('./src/storage/appStorage');
 
 const isNewArchitectureEnabled = typeof global?.nativeFabricUIManager !== 'undefined';
 
@@ -98,9 +130,8 @@ const SUPPORT_EMAIL = 'support@vertexexam.in';
 const APP_KEEP_AWAKE_TAG = 'VertexExamAppActive';
 const GOOGLE_PLAY_UNAVAILABLE_MESSAGE = 'Google Play Billing needs an Android dev or production build. Expo Go does not include the ExpoIap native module.';
 const ALTERNATIVE_BILLING_UNAVAILABLE_MESSAGE = 'Cashfree alternative billing is not available in this app build. Please continue with Google Play or update the app.';
-const resolvedAsyncStorage = AsyncStorage?.default || AsyncStorage;
-const resolvedSecureStore = SecureStore?.default || SecureStore;
 const AUTH_TOKEN_STORAGE_KEY = 'vertexexam.auth.token';
+const authTokenStorage = createSecureTokenStorage(AUTH_TOKEN_STORAGE_KEY);
 const normalizedMentorTargetSvg = mentorTargetSvg
   .replace('<?xml version="1.0" encoding="UTF-8"?>\n', '')
   .replace(
@@ -894,178 +925,16 @@ function normalizePhoneLogin(identifier = '') {
   return digits;
 }
 
-function applyOptimisticMockAnswer(attempt, answerId, payload) {
-  if (!attempt?.answers?.length) {
-    return attempt;
+function getAnswerSyncBlockedMessage(stopReasonCode = '') {
+  if ([ANSWER_SYNC_ERROR_CODES.OFFLINE, ANSWER_SYNC_ERROR_CODES.TIMEOUT, ANSWER_SYNC_ERROR_CODES.DNS_OR_CONNECTION].includes(stopReasonCode)) {
+    return 'Answers device par safe hain. Internet aane par sync karke submit karein.';
   }
 
-  const answers = attempt.answers.map((answer) => {
-    if (answer.id !== answerId) {
-      return answer;
-    }
-
-    const hasSelection = Object.prototype.hasOwnProperty.call(payload, 'selected_option_id');
-    const hasReview = Object.prototype.hasOwnProperty.call(payload, 'mark_for_review');
-    const hasBookmark = Object.prototype.hasOwnProperty.call(payload, 'bookmark');
-    const hasTime = Object.prototype.hasOwnProperty.call(payload, 'time_spent_seconds');
-    const hasSwitchCount = Object.prototype.hasOwnProperty.call(payload, 'option_switch_count');
-    const hasAnswerChanged = Object.prototype.hasOwnProperty.call(payload, 'final_answer_changed');
-    const hasRevisited = Object.prototype.hasOwnProperty.call(payload, 'was_revisited');
-
-    return {
-      ...answer,
-      selected_option_id: hasSelection ? payload.selected_option_id ?? null : answer.selected_option_id,
-      is_marked_for_review: hasReview ? Boolean(payload.mark_for_review) : answer.is_marked_for_review,
-      is_bookmarked: hasBookmark ? Boolean(payload.bookmark) : answer.is_bookmarked,
-      time_spent_seconds: hasTime ? Number(payload.time_spent_seconds || 0) : answer.time_spent_seconds,
-      option_switch_count: hasSwitchCount ? Number(payload.option_switch_count || 0) : answer.option_switch_count,
-      final_answer_changed: hasAnswerChanged ? Boolean(payload.final_answer_changed) : answer.final_answer_changed,
-      was_revisited: hasRevisited ? Boolean(payload.was_revisited) : answer.was_revisited,
-    };
-  });
-
-  return {
-    ...attempt,
-    answers,
-    time_spent_seconds: answers.reduce((sum, answer) => sum + Number(answer.time_spent_seconds || 0), 0),
-  };
-}
-
-function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
-  if (!serverAttempt?.answers?.length || !currentAttempt?.answers?.length) {
-    return serverAttempt;
+  if (stopReasonCode === ANSWER_SYNC_ERROR_CODES.AUTH) {
+    return 'Please log in again before syncing pending answers.';
   }
 
-  const localAnswers = new Map(currentAttempt.answers.map((answer) => [answer.id, answer]));
-
-  return {
-    ...serverAttempt,
-    answers: serverAttempt.answers.map((answer) => {
-      const local = localAnswers.get(answer.id);
-
-      return local ? {
-        ...answer,
-        selected_option_id: local.selected_option_id,
-        is_marked_for_review: local.is_marked_for_review,
-        is_bookmarked: local.is_bookmarked,
-        time_spent_seconds: local.time_spent_seconds,
-        option_switch_count: local.option_switch_count,
-        final_answer_changed: local.final_answer_changed,
-        was_revisited: local.was_revisited,
-      } : answer;
-    }),
-    time_spent_seconds: currentAttempt.time_spent_seconds ?? serverAttempt.time_spent_seconds,
-  };
-}
-
-function getApiErrorStatus(error) {
-  return Number(error?.status || 0);
-}
-
-function getApiErrorRedirect(error) {
-  return `${error?.redirect || ''}`.trim();
-}
-
-function getApiErrorMessage(error, fallback = 'Request failed') {
-  return `${error?.message || fallback}`.trim() || fallback;
-}
-
-function toHttpError(responseLike, payload = {}, fallback = 'Request failed') {
-  const status = Number(responseLike?.status || 0);
-  const responseText = `${responseLike?.responseText || ''}`.trim();
-  const message = payload?.message
-    || Object.values(payload?.errors || {})?.flat?.()[0]
-    || (status > 0 ? `HTTP ${status} request failed` : fallback);
-  const error = new Error(message);
-  error.status = status;
-  error.errors = payload?.errors || {};
-  error.redirect = `${payload?.redirect || ''}`.trim();
-  error.payload = payload;
-  error.responseText = responseText;
-
-  return error;
-}
-
-function isMockSessionRecoveryError(error) {
-  return [401, 409].includes(getApiErrorStatus(error)) || getApiErrorRedirect(error) !== '';
-}
-
-function applyOptimisticPracticeAnswer(session, sessionQuestionId, payload) {
-  if (!session?.session_questions?.length) {
-    return session;
-  }
-
-  const sessionQuestions = session.session_questions.map((sessionQuestion) => {
-    if (sessionQuestion.id !== sessionQuestionId) {
-      return sessionQuestion;
-    }
-
-    const hasSelection = Object.prototype.hasOwnProperty.call(payload, 'selected_option_id');
-    const hasSkip = Object.prototype.hasOwnProperty.call(payload, 'is_skipped');
-    const hasBookmark = Object.prototype.hasOwnProperty.call(payload, 'bookmark');
-    const hasTime = Object.prototype.hasOwnProperty.call(payload, 'time_spent_seconds');
-    const selectedOptionId = hasSelection ? payload.selected_option_id ?? null : sessionQuestion.selected_option_id;
-    const isSkipped = hasSkip ? Boolean(payload.is_skipped) : sessionQuestion.is_skipped;
-    const matchedOption = selectedOptionId === null
-      ? null
-      : sessionQuestion.question?.options?.find((option) => String(option.id) === String(selectedOptionId));
-    const isCorrect = isSkipped
-      ? null
-      : (selectedOptionId === null ? sessionQuestion.is_correct : Boolean(matchedOption?.is_correct));
-
-    return {
-      ...sessionQuestion,
-      selected_option_id: selectedOptionId,
-      is_skipped: isSkipped,
-      is_bookmarked: hasBookmark ? Boolean(payload.bookmark) : sessionQuestion.is_bookmarked,
-      time_spent_seconds: hasTime ? Number(payload.time_spent_seconds || 0) : sessionQuestion.time_spent_seconds,
-      is_correct: isCorrect,
-    };
-  });
-
-  const answeredCount = sessionQuestions.filter((item) => item.is_correct !== null).length;
-  const correctCount = sessionQuestions.filter((item) => item.is_correct === true).length;
-  const wrongCount = sessionQuestions.filter((item) => item.is_correct === false).length;
-  const skippedCount = sessionQuestions.filter((item) => item.is_skipped).length;
-
-  return {
-    ...session,
-    session_questions: sessionQuestions,
-    answered_count: answeredCount,
-    correct_count: correctCount,
-    wrong_count: wrongCount,
-    skipped_count: skippedCount,
-    time_spent_seconds: sessionQuestions.reduce((sum, item) => sum + Number(item.time_spent_seconds || 0), 0),
-  };
-}
-
-function mergePracticeSessionSnapshot(serverSession, currentSession) {
-  if (!serverSession?.session_questions?.length || !currentSession?.session_questions?.length) {
-    return serverSession;
-  }
-
-  const localQuestions = new Map(currentSession.session_questions.map((item) => [item.id, item]));
-
-  return {
-    ...serverSession,
-    session_questions: serverSession.session_questions.map((item) => {
-      const local = localQuestions.get(item.id);
-
-      return local ? {
-        ...item,
-        selected_option_id: local.selected_option_id,
-        is_skipped: local.is_skipped,
-        is_bookmarked: local.is_bookmarked,
-        time_spent_seconds: local.time_spent_seconds,
-        is_correct: local.is_correct,
-      } : item;
-    }),
-    answered_count: currentSession.answered_count ?? serverSession.answered_count,
-    correct_count: currentSession.correct_count ?? serverSession.correct_count,
-    wrong_count: currentSession.wrong_count ?? serverSession.wrong_count,
-    skipped_count: currentSession.skipped_count ?? serverSession.skipped_count,
-    time_spent_seconds: currentSession.time_spent_seconds ?? serverSession.time_spent_seconds,
-  };
+  return 'Pending answers sync hone ke baad hi yeh action complete hoga.';
 }
 
 function resolveCoachPayload(bootstrap) {
@@ -1568,6 +1437,42 @@ function describePasswordResetChannels(verification = {}) {
   return 'your registered contact channel';
 }
 
+function isRegistrationOtpDelivered(verification = {}) {
+  return ['sent_whatsapp', 'sent_email'].includes(`${verification?.delivery_status || ''}`.trim());
+}
+
+function isRegistrationDeliveryPending(verification = {}) {
+  return ['queued', 'sending_whatsapp', 'sending_email'].includes(`${verification?.delivery_status || ''}`.trim());
+}
+
+function getRegistrationDeliveryStatusMessage(verification = {}) {
+  switch (`${verification?.delivery_status || ''}`.trim()) {
+    case 'sending_whatsapp':
+      return 'WhatsApp delivery check ho rahi hai...';
+    case 'sending_email':
+      return 'WhatsApp par OTP nahi ja saka. Email par bhej rahe hain...';
+    case 'sent_whatsapp':
+      return 'OTP WhatsApp number par bhej diya gaya.';
+    case 'sent_email':
+      return 'WhatsApp par OTP nahi ja saka, isliye OTP email par bheja gaya.';
+    case 'failed':
+      return 'OTP deliver nahi ho saka. Resend karein.';
+    case 'queued':
+    default:
+      return 'WhatsApp par OTP bhej rahe hain...';
+  }
+}
+
+function getRegistrationVerificationIntro(verification = {}) {
+  if (isRegistrationOtpDelivered(verification)) {
+    return verification?.destination
+      ? `Enter the OTP sent to ${verification.destination}`
+      : 'Enter the OTP that was delivered to your contact channel.';
+  }
+
+  return 'Wait for OTP delivery. WhatsApp is checked first and email fallback happens automatically if needed.';
+}
+
 function createViniSessionId() {
   return `vini-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
@@ -1582,148 +1487,22 @@ function debugLog(...args) {
   }
 }
 
-async function getStoredAuthToken() {
-  if (!resolvedSecureStore || typeof resolvedSecureStore.getItemAsync !== 'function') {
-    return '';
-  }
-
-  try {
-    return `${await resolvedSecureStore.getItemAsync(AUTH_TOKEN_STORAGE_KEY) || ''}`.trim();
-  } catch {
-    return '';
-  }
-}
-
-async function setStoredAuthToken(token) {
-  if (!resolvedSecureStore || typeof resolvedSecureStore.setItemAsync !== 'function') {
-    return;
-  }
-
-  const normalizedToken = `${token || ''}`.trim();
-  if (!normalizedToken) {
-    await clearStoredAuthToken();
-    return;
-  }
-
-  try {
-    await resolvedSecureStore.setItemAsync(AUTH_TOKEN_STORAGE_KEY, normalizedToken);
-  } catch {
-    // Ignore storage write failures and keep runtime session alive.
-  }
-}
-
-async function clearStoredAuthToken() {
-  if (!resolvedSecureStore || typeof resolvedSecureStore.deleteItemAsync !== 'function') {
-    return;
-  }
-
-  try {
-    await resolvedSecureStore.deleteItemAsync(AUTH_TOKEN_STORAGE_KEY);
-  } catch {
-    // Ignore storage cleanup failures during logout/account deletion.
-  }
-}
-
 async function loadStoredAppPermissionsState(userId) {
-  if (!resolvedAsyncStorage || typeof resolvedAsyncStorage.getItem !== 'function') {
-    return createDefaultAppPermissionsState();
-  }
+  const parsed = await loadJsonItem(
+    getAppPermissionsStorageKey(userId),
+    createDefaultAppPermissionsState(),
+    resolvedAsyncStorage,
+  );
 
-  try {
-    const raw = await resolvedAsyncStorage.getItem(getAppPermissionsStorageKey(userId));
-    if (!raw) {
-      return createDefaultAppPermissionsState();
-    }
-
-    return normalizeStoredAppPermissionsState(JSON.parse(raw));
-  } catch {
-    return createDefaultAppPermissionsState();
-  }
+  return normalizeStoredAppPermissionsState(parsed);
 }
 
 async function saveStoredAppPermissionsState(userId, snapshot) {
-  if (!resolvedAsyncStorage || typeof resolvedAsyncStorage.setItem !== 'function') {
-    return;
-  }
-
-  try {
-    await resolvedAsyncStorage.setItem(
-      getAppPermissionsStorageKey(userId),
-      JSON.stringify(normalizeStoredAppPermissionsState(snapshot)),
-    );
-  } catch {
-  }
-}
-
-async function viniStorageGetMany(keys) {
-  if (!resolvedAsyncStorage || !Array.isArray(keys) || !keys.length) {
-    return [];
-  }
-
-  if (typeof resolvedAsyncStorage.multiGet === 'function') {
-    return resolvedAsyncStorage.multiGet(keys);
-  }
-
-  if (typeof resolvedAsyncStorage.getMany === 'function') {
-    const values = await resolvedAsyncStorage.getMany(keys);
-    return keys.map((key) => [key, values?.[key] ?? null]);
-  }
-
-  if (typeof resolvedAsyncStorage.getItem === 'function') {
-    const values = await Promise.all(keys.map(async (key) => [key, await resolvedAsyncStorage.getItem(key)]));
-    return values;
-  }
-
-  return [];
-}
-
-async function viniStorageSetMany(entries) {
-  if (!resolvedAsyncStorage || !Array.isArray(entries) || !entries.length) {
-    return;
-  }
-
-  if (typeof resolvedAsyncStorage.multiSet === 'function') {
-    await resolvedAsyncStorage.multiSet(entries);
-    return;
-  }
-
-  if (typeof resolvedAsyncStorage.setMany === 'function') {
-    await resolvedAsyncStorage.setMany(Object.fromEntries(entries));
-    return;
-  }
-
-  if (typeof resolvedAsyncStorage.setItem === 'function') {
-    await Promise.all(entries.map(([key, value]) => resolvedAsyncStorage.setItem(key, value)));
-  }
-}
-
-async function viniStorageRemoveMany(keys) {
-  if (!resolvedAsyncStorage || !Array.isArray(keys) || !keys.length) {
-    return;
-  }
-
-  if (typeof resolvedAsyncStorage.multiRemove === 'function') {
-    await resolvedAsyncStorage.multiRemove(keys);
-    return;
-  }
-
-  if (typeof resolvedAsyncStorage.removeMany === 'function') {
-    await resolvedAsyncStorage.removeMany(keys);
-    return;
-  }
-
-  if (typeof resolvedAsyncStorage.removeItem === 'function') {
-    await Promise.all(keys.map((key) => resolvedAsyncStorage.removeItem(key)));
-  }
-}
-
-function getMobileViniStorageKeys(userId) {
-  const normalizedUserId = String(userId || '').trim();
-
-  return {
-    sessionKey: `vertexexam.vini.session_id.${normalizedUserId}`,
-    messagesKey: `vertexexam.vini.messages.${normalizedUserId}`,
-  };
+  await saveJsonItem(
+    getAppPermissionsStorageKey(userId),
+    normalizeStoredAppPermissionsState(snapshot),
+    resolvedAsyncStorage,
+  );
 }
 
 function toViniAssistantMessage(response) {
@@ -2599,7 +2378,60 @@ export default function App() {
   const mockLaunchInFlightRef = useRef(false);
   const aiMockGenerationInFlightRef = useRef(false);
   const submittedAttemptOpenInFlightRef = useRef('');
-  const mockSaveQueueRef = useRef(Promise.resolve());
+  const currentStudentUserId = `${bootstrap?.user?.id || ''}`.trim();
+  const answerSync = useAnswerSync({
+    userId: currentStudentUserId,
+    storageClient: resolvedAsyncStorage,
+    createOperationId(prefix = 'answer-sync') {
+      return createRequestId(prefix);
+    },
+    async isOnline() {
+      const snapshot = await getConnectivitySnapshot();
+      return !isOfflineSnapshot(snapshot);
+    },
+    async sendOperation(operation) {
+      const authToken = tokenRef.current || token;
+      const path = operation.kind === ANSWER_SYNC_KINDS.MOCK_ANSWER
+        ? `/api/v2/mock-attempts/${operation.resource_id}/answer`
+        : `/api/v2/practice-sessions/${operation.resource_id}/answer`;
+      const body = operation.kind === ANSWER_SYNC_KINDS.MOCK_ANSWER
+        ? {
+            answer_id: operation.answer_id,
+            ...operation.payload,
+            operation_id: operation.operation_id,
+            expected_version: operation.expected_version,
+          }
+        : {
+            session_question_id: operation.answer_id,
+            ...operation.payload,
+            operation_id: operation.operation_id,
+            expected_version: operation.expected_version,
+          };
+
+      return fetchJson(path, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        requestId: operation.operation_id,
+        timeoutMs: 12000,
+      }, authToken);
+    },
+    applyServerDelta(operation, payload) {
+      if (operation.kind === ANSWER_SYNC_KINDS.MOCK_ANSWER) {
+        setMockAttempt((current) => (
+          current?.id === Number(payload?.attempt?.id || operation.resource_id)
+            ? applyMockAnswerDelta(current, payload)
+            : current
+        ));
+        return;
+      }
+
+      setPracticeSession((current) => (
+        current?.id === Number(payload?.session?.id || operation.resource_id)
+          ? applyPracticeAnswerDelta(current, payload)
+          : current
+      ));
+    },
+  });
   const [theme, setTheme] = useState('light');
   const [form, setForm] = useState({
     email: '',
@@ -2628,6 +2460,9 @@ export default function App() {
     password_confirmation: '',
   });
   const [registrationVerification, setRegistrationVerification] = useState(null);
+  const registrationRequestIdRef = useRef('');
+  const [registrationStatusPollTimedOut, setRegistrationStatusPollTimedOut] = useState(false);
+  const [registrationStatusChecking, setRegistrationStatusChecking] = useState(false);
   const [passwordResetVerification, setPasswordResetVerification] = useState(null);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
@@ -2804,13 +2639,12 @@ export default function App() {
           error_class: normalizeRuntimeIssueValue(payload.error_class),
           message,
           stack_trace: stackTrace || null,
-          context: {
+          context: sanitizeRuntimeContext({
             ...(payload.context && typeof payload.context === 'object' ? payload.context : {}),
             auth_state: bearerToken ? 'authenticated' : 'guest',
             current_screen: screenRef.current || 'home',
             has_bootstrap: !!bootstrapRef.current,
-            user_id: bootstrapRef.current?.user?.id || null,
-          },
+          }),
           device: {
             os: Platform.OS,
             os_version: `${Platform.Version ?? ''}`.trim() || null,
@@ -2970,7 +2804,7 @@ export default function App() {
     let active = true;
 
     async function hydrateStoredAuthToken() {
-      const storedToken = await getStoredAuthToken();
+      const storedToken = await authTokenStorage.getToken();
       if (!active) {
         return;
       }
@@ -2991,7 +2825,7 @@ export default function App() {
         }
 
         if (Number(error?.status || 0) === 401) {
-          await clearStoredAuthToken();
+          await authTokenStorage.clearToken();
           setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
           setToken('');
         }
@@ -3011,11 +2845,11 @@ export default function App() {
     }
 
     if (token) {
-      setStoredAuthToken(token);
+      authTokenStorage.setToken(token);
       return;
     }
 
-    clearStoredAuthToken();
+    authTokenStorage.clearToken();
   }, [token]);
 
   useEffect(() => () => {
@@ -3071,7 +2905,7 @@ export default function App() {
 
       try {
         const keys = getMobileViniStorageKeys(viniUserId);
-        const entries = await viniStorageGetMany([keys.sessionKey, keys.messagesKey]);
+        const entries = await storageGetMany([keys.sessionKey, keys.messagesKey], resolvedAsyncStorage);
         if (!active) {
           return;
         }
@@ -3114,10 +2948,10 @@ export default function App() {
     }
 
     const keys = getMobileViniStorageKeys(viniUserId);
-    viniStorageSetMany([
+    storageSetMany([
       [keys.sessionKey, viniSessionId || createViniSessionId()],
       [keys.messagesKey, JSON.stringify((viniMessages || []).slice(-20))],
-    ]).catch(() => {});
+    ], resolvedAsyncStorage).catch(() => {});
   }, [viniMessages, viniSessionId, viniUserId]);
 
   useEffect(() => {
@@ -3125,28 +2959,52 @@ export default function App() {
       return undefined;
     }
 
-    const syncKeepAwake = async (nextState) => {
+    let active = true;
+
+    const syncKeepAwake = async (nextState = AppState.currentState) => {
+      if (!active) {
+        return;
+      }
+
+      const shouldEnable = shouldKeepAwakeForMockAttempt({
+        visible: mockModalVisible,
+        mode: mockModalMode,
+        appState: nextState,
+        attempt: mockAttemptRef.current,
+      });
+
       try {
-        if (nextState === 'active') {
+        if (shouldEnable) {
           await activateKeepAwakeAsync(APP_KEEP_AWAKE_TAG);
         } else {
           await deactivateKeepAwake(APP_KEEP_AWAKE_TAG);
         }
       } catch (error) {
         if (__DEV__) {
-        debugLog('Keep awake error:', error);
+          debugLog('Keep awake error:', error);
         }
       }
     };
 
     syncKeepAwake(AppState.currentState);
 
-    const subscription = AppState.addEventListener('change', syncKeepAwake);
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      syncKeepAwake(nextState);
+    });
+
     return () => {
+      active = false;
       subscription.remove?.();
       deactivateKeepAwake(APP_KEEP_AWAKE_TAG).catch(() => {});
     };
-  }, []);
+  }, [
+    mockAttempt?.duration_seconds,
+    mockAttempt?.id,
+    mockAttempt?.status,
+    mockAttempt?.time_remaining_seconds,
+    mockModalMode,
+    mockModalVisible,
+  ]);
 
   useEffect(() => {
     const animation = Animated.sequence([
@@ -3221,108 +3079,32 @@ export default function App() {
   }
 
   async function fetchJson(path, options = {}, authToken = token) {
-    const {
-      timeoutMs = 15000,
-      ...requestOptions
-    } = options || {};
-    const isFormData = typeof FormData !== 'undefined' && requestOptions?.body instanceof FormData;
-    const targetUrl = buildApiUrl(path);
-    const requestMethod = `${requestOptions?.method || 'GET'}`.toUpperCase();
-    let response;
-    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = abortController
-      ? setTimeout(() => abortController.abort(), Math.max(1000, Number(timeoutMs) || 15000))
-      : null;
+    const { timeoutMs = 15000, requestId = '', ...requestOptions } = options || {};
+    const resolvedRequestId = `${requestId || createRequestId('app')}`.trim();
+    const apiClient = createApiClient({
+      reportRuntimeIssue: (payload) => reportMobileRuntimeIssueRef.current(payload),
+      appVersion: MOBILE_APP_VERSION || null,
+      screen: screenRef.current || 'home',
+    });
 
     try {
-      response = await fetch(targetUrl, {
-        headers: {
-          Accept: 'application/json',
-          ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-          'X-Client-Platform': 'app',
-        },
-        ...(abortController ? { signal: abortController.signal } : {}),
+      return await apiClient.request(path, {
         ...requestOptions,
+        authToken,
+        requestId: resolvedRequestId,
+        timeoutMs,
+        idempotencyKey: resolvedRequestId,
+        retryOnFailure: false,
       });
     } catch (error) {
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-      }
-
-      if (error?.name === 'AbortError') {
-        reportMobileRuntimeIssueRef.current({
-          severity: 'error',
-          category: 'api_timeout_error',
-          action: `${requestMethod} ${path}`,
-          error_class: 'AbortError',
-          message: `API request timed out for ${path}`,
-          context: {
-            target_url: targetUrl,
-            timeout_ms: timeoutMs,
-          },
-        });
-        throw new Error(`Request timed out. Verify backend is reachable at ${API_ROOT_URL}`);
-      }
-
-      reportMobileRuntimeIssueRef.current({
-        severity: 'error',
-        category: 'api_connection_error',
-        action: `${requestMethod} ${path}`,
-        error_class: normalizeRuntimeIssueValue(error?.name, 'NetworkError'),
-        message: `API connection failed for ${path}`,
-        stack_trace: normalizeRuntimeIssueValue(error?.stack),
-        context: {
-          target_url: targetUrl,
-        },
-      });
-      throw new Error(`API connection failed. Verify backend is reachable at ${API_ROOT_URL}`);
-    }
-
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-    }
-
-    const responseText = await response.text().catch(() => '');
-    let data = {};
-
-    if (responseText) {
-      try {
-        data = JSON.parse(responseText);
-      } catch {
-        data = {};
-      }
-    }
-
-    if (!response.ok) {
-      if (response.status >= 500) {
-        reportMobileRuntimeIssueRef.current({
-          severity: response.status >= 500 ? 'error' : 'warning',
-          category: 'api_server_error',
-          action: `${requestMethod} ${path}`,
-          error_class: 'HttpError',
-          message: normalizeRuntimeIssueValue(data?.message, `Server error ${response.status} for ${path}`),
-          context: {
-            status: response.status,
-            target_url: targetUrl,
-            response_preview: `${responseText || ''}`.slice(0, 1000),
-          },
-        });
-      }
-
-      if (response.status === 401 && authToken) {
+      if (error?.status === 401 && authToken) {
         await clearAuthenticatedLocalState({
-          nextMessage: data?.message || 'Your account was signed in on another device. Please log in again.',
+          nextMessage: error?.message || 'Your account was signed in on another device. Please log in again.',
         });
       }
 
-      throw toHttpError({
-        status: response.status,
-        responseText,
-      }, data, 'Request failed');
+      throw error;
     }
-
-    return data;
   }
 
   async function waitForOneSignalSubscriptionId(oneSignal) {
@@ -3846,6 +3628,73 @@ export default function App() {
     };
   }, []);
 
+  function mergeStudentBootstrapBundle(shell = {}, home = {}, catalog = {}, mockCenter = {}, pricing = {}) {
+    const selectedExam = shell?.user?.selected_exam;
+    const normalizedUser = {
+      ...(shell?.user || {}),
+      selected_exam_id: shell?.user?.selected_exam_id || catalog?.exam_id || selectedExam?.id || null,
+      selected_exam: selectedExam && typeof selectedExam === 'object'
+        ? (selectedExam.name || '')
+        : `${selectedExam || ''}`,
+    };
+    const revisionItems = Array.isArray(home?.revision_summary?.items) ? home.revision_summary.items : [];
+    const mockCenterUi = mockCenter?.mock_center || {};
+    const activeAttempt = home?.active_mock_attempt || mockCenter?.active_attempt || null;
+
+    return {
+      user: normalizedUser,
+      auth: shell?.auth || {},
+      plan_rule: home?.plan_rule || shell?.plan_rule || {},
+      catalog: {
+        ...(shell?.catalog || {}),
+        ...(catalog || {}),
+      },
+      today_target: home?.today_target || {},
+      overview: home?.overview || {},
+      readiness: home?.readiness || {},
+      coach: home?.coach || {},
+      recommendation: home?.recommendation || {},
+      subjects: Array.isArray(home?.subjects) ? home.subjects : [],
+      trends: home?.trends || {},
+      revision_queue: revisionItems,
+      revision_summary: home?.revision_summary || {},
+      ongoing_session: home?.ongoing_session || null,
+      latest_mock_attempt: activeAttempt,
+      mock_attempt_history: Array.isArray(home?.mock_attempt_history)
+        ? home.mock_attempt_history
+        : (Array.isArray(mockCenterUi?.previous_attempts) ? mockCenterUi.previous_attempts : []),
+      notifications: [],
+      notifications_meta: shell?.notifications_meta || { unread_count: 0 },
+      campaigns: Array.isArray(home?.campaigns) ? home.campaigns : [],
+      pricing: Array.isArray(pricing?.plans) ? pricing.plans : [],
+      wallet: home?.wallet || {},
+      upgrade: shell?.upgrade || {},
+      referral: home?.referral || {},
+      milestones: Array.isArray(home?.milestones) ? home.milestones : [],
+      feature_flags: shell?.feature_flags || {},
+      platform: {
+        ...(shell?.platform || {}),
+        ...(home?.platform || {}),
+      },
+      ui: {
+        ...(home?.ui || {}),
+        mock_center: mockCenterUi,
+      },
+    };
+  }
+
+  async function fetchStudentBootstrapBundle(authToken = token) {
+    const [shell, home, catalog, mockCenter, pricing] = await Promise.all([
+      fetchJson('/api/v2/student/bootstrap-shell', { timeoutMs: 15000 }, authToken),
+      fetchJson('/api/v2/student/home-summary', { timeoutMs: 15000 }, authToken),
+      fetchJson('/api/v2/student/catalog', { timeoutMs: 15000 }, authToken),
+      fetchJson('/api/v2/student/mock-center', { timeoutMs: 15000 }, authToken),
+      fetchJson('/api/v2/student/pricing', { timeoutMs: 15000 }, authToken),
+    ]);
+
+    return mergeStudentBootstrapBundle(shell, home, catalog, mockCenter, pricing);
+  }
+
   async function refreshBootstrap(authToken = token) {
     if (bootstrapRequestRef.current) {
       return bootstrapRequestRef.current;
@@ -3855,11 +3704,16 @@ export default function App() {
     setBootstrapError('');
     const request = (async () => {
       try {
-        const data = await fetchJson(
-          '/api/student/bootstrap',
-          { timeoutMs: 45000 },
-          authToken
-        );
+        let data;
+        try {
+          data = await fetchStudentBootstrapBundle(authToken);
+        } catch (bundleError) {
+          data = await fetchJson(
+            '/api/student/bootstrap',
+            { timeoutMs: 45000 },
+            authToken
+          );
+        }
         setBootstrap(data);
         setBootstrapError('');
         if (data?.platform?.branding) {
@@ -5222,13 +5076,16 @@ export default function App() {
 
     setBusy(true);
     try {
+      const currentRequestId = registrationRequestIdRef.current || createRequestId('register');
+      registrationRequestIdRef.current = currentRequestId;
       const payload = {
         ...registerForm,
         verification_token: registrationVerification?.verification_token || undefined,
       };
-      const data = await fetchJson('/api/mobile/register', {
+      const data = await fetchJson('/api/v2/mobile/register', {
         method: 'POST',
         body: JSON.stringify(payload),
+        requestId: currentRequestId,
       }, '');
       setRegisterForm((current) => ({
         ...current,
@@ -5241,9 +5098,11 @@ export default function App() {
         accepted_legal: true,
       }));
       setRegistrationVerification(data.verification);
+      setRegistrationStatusPollTimedOut(false);
+      setRegistrationStatusChecking(false);
       setVerificationForm({ otp: '' });
       setAuthMode('verify');
-      setMessage(`OTP sent to your ${data.verification.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${data.verification.destination}`);
+      setMessage(getRegistrationDeliveryStatusMessage(data.verification));
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -5259,7 +5118,7 @@ export default function App() {
 
     setBusy(true);
     try {
-      const data = await fetchJson('/api/mobile/register/verify', {
+      const data = await fetchJson('/api/v2/mobile/register/verify', {
         method: 'POST',
         body: JSON.stringify({
           verification_token: registrationVerification.verification_token,
@@ -5269,6 +5128,9 @@ export default function App() {
       setNotificationPermissionStatus(Platform.OS === 'web' ? 'granted' : 'idle');
       setToken(data.token);
       setRegistrationVerification(null);
+      registrationRequestIdRef.current = '';
+      setRegistrationStatusPollTimedOut(false);
+      setRegistrationStatusChecking(false);
       setMessage('');
       await refreshBootstrap(data.token);
     } catch (error) {
@@ -5286,7 +5148,7 @@ export default function App() {
 
     setBusy(true);
     try {
-      const data = await fetchJson('/api/mobile/register/resend', {
+      const data = await fetchJson('/api/v2/mobile/register/resend', {
         method: 'POST',
         body: JSON.stringify({
           verification_token: registrationVerification.verification_token,
@@ -5302,11 +5164,54 @@ export default function App() {
         email: data.verification?.registration?.email || current.email,
         referral_code: data.verification?.registration?.referral_code || current.referral_code || '',
       }));
-      setMessage(`OTP resent to your ${data.verification.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${data.verification.destination}`);
+      setRegistrationStatusPollTimedOut(false);
+      setRegistrationStatusChecking(false);
+      setMessage(getRegistrationDeliveryStatusMessage(data.verification));
     } catch (error) {
       setMessage(error.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function checkRegistrationDeliveryStatus({ silent = false } = {}) {
+    if (!registrationVerification?.verification_token) {
+      return null;
+    }
+
+    if (!silent) {
+      setRegistrationStatusChecking(true);
+    }
+
+    try {
+      const data = await fetchJson(
+        `/api/v2/mobile/register/${encodeURIComponent(registrationVerification.verification_token)}/delivery-status`,
+        {
+          requestId: createRequestId('register-status'),
+          timeoutMs: 12000,
+        },
+        '',
+      );
+
+      if (data?.verification) {
+        setRegistrationVerification(data.verification);
+
+        if (!silent || !isRegistrationDeliveryPending(data.verification)) {
+          setMessage(getRegistrationDeliveryStatusMessage(data.verification));
+        }
+      }
+
+      return data?.verification || null;
+    } catch (error) {
+      if (!silent) {
+        setMessage(error.message);
+      }
+
+      return null;
+    } finally {
+      if (!silent) {
+        setRegistrationStatusChecking(false);
+      }
     }
   }
 
@@ -5329,6 +5234,32 @@ export default function App() {
 
     return () => clearInterval(interval);
   }, [authMode, registrationVerification?.verification_token]);
+
+  useEffect(() => {
+    if (authMode !== 'verify' || !registrationVerification?.verification_token || !isRegistrationDeliveryPending(registrationVerification)) {
+      return undefined;
+    }
+
+    setRegistrationStatusPollTimedOut(false);
+    const startedAt = Date.now();
+
+    const interval = setInterval(() => {
+      if (Date.now() - startedAt >= 30000) {
+        setRegistrationStatusPollTimedOut(true);
+        clearInterval(interval);
+        return;
+      }
+
+      checkRegistrationDeliveryStatus({ silent: true }).then((nextVerification) => {
+        if (nextVerification && !isRegistrationDeliveryPending(nextVerification)) {
+          setRegistrationStatusPollTimedOut(false);
+          clearInterval(interval);
+        }
+      });
+    }, 1800);
+
+    return () => clearInterval(interval);
+  }, [authMode, registrationVerification?.verification_token, registrationVerification?.delivery_status]);
 
   useEffect(() => {
     if (authMode !== 'forgot-verify' || !passwordResetVerification?.resend_available_in_seconds) {
@@ -5367,6 +5298,9 @@ export default function App() {
     setAuthMode('register');
     setRegisterExamPickerVisible(false);
     setVerificationForm({ otp: '' });
+    registrationRequestIdRef.current = '';
+    setRegistrationStatusPollTimedOut(false);
+    setRegistrationStatusChecking(false);
     setMessage('');
   }
 
@@ -5377,6 +5311,9 @@ export default function App() {
     setLoginAlert(null);
     setAuthMode('register');
     setRegisterExamPickerVisible(false);
+    registrationRequestIdRef.current = '';
+    setRegistrationStatusPollTimedOut(false);
+    setRegistrationStatusChecking(false);
     setMessage('');
   }
 
@@ -5387,6 +5324,9 @@ export default function App() {
     setLoginAlert(null);
     setAuthMode('login');
     setRegisterExamPickerVisible(false);
+    registrationRequestIdRef.current = '';
+    setRegistrationStatusPollTimedOut(false);
+    setRegistrationStatusChecking(false);
     setMessage('');
   }
 
@@ -5404,6 +5344,9 @@ export default function App() {
     setRegisterExamPickerVisible(false);
     setLoginAlert(null);
     setAuthMode(supportsAndroidAuthLanding ? 'landing' : 'login');
+    registrationRequestIdRef.current = '';
+    setRegistrationStatusPollTimedOut(false);
+    setRegistrationStatusChecking(false);
     setMessage('');
   }
 
@@ -5421,6 +5364,9 @@ export default function App() {
       password_confirmation: '',
     });
     setAuthMode('forgot-request');
+    registrationRequestIdRef.current = '';
+    setRegistrationStatusPollTimedOut(false);
+    setRegistrationStatusChecking(false);
     setMessage('');
   }
 
@@ -5586,15 +5532,24 @@ export default function App() {
     setPracticeSession(null);
 
     try {
-      const data = await fetchJson('/api/practice-sessions', {
+      const data = await fetchJson('/api/v2/practice-sessions', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       if (requestId !== practiceOpenRequestRef.current) {
         return;
       }
-      setPracticeSession(data);
+      const hydratedSession = answerSync.applyPendingToResource(
+        ANSWER_SYNC_KINDS.PRACTICE_ANSWER,
+        data?.id,
+        data,
+        (current, operation) => applyOptimisticPracticeAnswer(current, operation.answer_id, operation.payload || {}),
+      );
+      setPracticeSession(hydratedSession);
       setPracticeSessionLoading(false);
+      if (data?.id) {
+        answerSync.flushResource(ANSWER_SYNC_KINDS.PRACTICE_ANSWER, data.id).catch(() => null);
+      }
     } catch (error) {
       if (requestId !== practiceOpenRequestRef.current) {
         return;
@@ -5613,28 +5568,29 @@ export default function App() {
     const previousSession = practiceSessionRef.current;
     const sessionId = previousSession?.id;
     if (!sessionId) return;
-    setBusy(true);
+    const currentSessionQuestion = previousSession?.session_questions?.find((item) => item.id === sessionQuestionId);
     const payload = { session_question_id: sessionQuestionId, time_spent_seconds: 35, ...extra };
     setPracticeSession((current) => current?.id === sessionId ? applyOptimisticPracticeAnswer(current, sessionQuestionId, payload) : current);
-    try {
-      const data = await fetchJson(`/api/practice-sessions/${sessionId}/answer`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      setPracticeSession((current) => current?.id === sessionId ? mergePracticeSessionSnapshot(data, current) : data);
-    } catch (error) {
-      setPracticeSession((current) => current?.id === sessionId ? previousSession : current);
-      setMessage(error.message);
-    } finally {
-      setBusy(false);
-    }
+    answerSync.enqueueOperation({
+      kind: ANSWER_SYNC_KINDS.PRACTICE_ANSWER,
+      resource_id: sessionId,
+      answer_id: sessionQuestionId,
+      expected_version: Number(currentSessionQuestion?.version || 0),
+      payload,
+    });
   }
 
   async function finishPractice() {
     if (!practiceSession || busy) return;
     setBusy(true);
     try {
-      const data = await fetchJson(`/api/practice-sessions/${practiceSession.id}/complete`, { method: 'POST' });
+      const syncResult = await answerSync.flushResource(ANSWER_SYNC_KINDS.PRACTICE_ANSWER, practiceSession.id);
+      if (answerSync.hasPendingResource(ANSWER_SYNC_KINDS.PRACTICE_ANSWER, practiceSession.id)) {
+        setMessage(getAnswerSyncBlockedMessage(syncResult?.stopReason?.code));
+        return;
+      }
+
+      const data = await fetchJson(`/api/v2/practice-sessions/${practiceSession.id}/complete`, { method: 'POST' });
       const impact = data?.meta?.practice_impact || null;
       const nextActionLabel = `${impact?.next_action?.label || ''}`.trim();
       closePracticeSessionShell();
@@ -5688,12 +5644,21 @@ export default function App() {
     setMockAttempt(null);
 
     try {
-      const data = await fetchJson(`/api/mock-tests/${mockId}/start`, { method: 'POST' });
+      const data = await fetchJson(`/api/v2/mock-tests/${mockId}/start`, { method: 'POST' });
       if (requestId !== mockShellRequestRef.current) {
         return;
       }
-      setMockAttempt(data);
+      const hydratedAttempt = answerSync.applyPendingToResource(
+        ANSWER_SYNC_KINDS.MOCK_ANSWER,
+        data?.id,
+        data,
+        (current, operation) => applyOptimisticMockAnswer(current, operation.answer_id, operation.payload || {}),
+      );
+      setMockAttempt(hydratedAttempt);
       setMockAttemptLoading(false);
+      if (data?.id) {
+        answerSync.flushResource(ANSWER_SYNC_KINDS.MOCK_ANSWER, data.id).catch(() => null);
+      }
     } catch (error) {
       if (requestId !== mockShellRequestRef.current) {
         return;
@@ -5753,8 +5718,17 @@ export default function App() {
       if (requestId !== mockShellRequestRef.current) {
         return;
       }
-      setMockAttempt(data);
+      const hydratedAttempt = answerSync.applyPendingToResource(
+        ANSWER_SYNC_KINDS.MOCK_ANSWER,
+        data?.id,
+        data,
+        (current, operation) => applyOptimisticMockAnswer(current, operation.answer_id, operation.payload || {}),
+      );
+      setMockAttempt(hydratedAttempt);
       setMockAttemptLoading(false);
+      if (data?.id) {
+        answerSync.flushResource(ANSWER_SYNC_KINDS.MOCK_ANSWER, data.id).catch(() => null);
+      }
     } catch (error) {
       if (requestId !== mockShellRequestRef.current) {
         return;
@@ -5794,60 +5768,23 @@ export default function App() {
     }
   }
 
-  function queueMockSave(runner) {
-    mockSaveQueueRef.current = mockSaveQueueRef.current
-      .catch(() => null)
-      .then(runner);
-
-    return mockSaveQueueRef.current;
-  }
-
   async function answerMock(answerId, extra = {}) {
     const attemptId = mockAttemptRef.current?.id;
     const previousAttempt = mockAttemptRef.current;
+    const currentAnswer = previousAttempt?.answers?.find((item) => item.id === answerId);
     if (!attemptId) return previousAttempt;
 
     const payload = { answer_id: answerId, time_spent_seconds: 42, ...extra };
     setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, answerId, payload) : current);
-
-    return queueMockSave(async () => {
-      try {
-        const data = await fetchJson(`/api/mock-attempts/${attemptId}/answer`, {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        setMockAttempt((current) => current?.id === attemptId ? mergeMockAttemptSnapshot(data, current) : current);
-        if (data?.status === 'submitted') {
-          refreshBootstrap().catch(() => null);
-        }
-        return data;
-      } catch (error) {
-        setMessage(getApiErrorMessage(error, 'Mock answer could not be saved. Resyncing the test.'));
-
-        if (isMockSessionRecoveryError(error)) {
-          await clearAuthenticatedLocalState({
-            nextMessage: getApiErrorMessage(error, 'Your session changed before this answer could be saved. Please log in again.'),
-          });
-          return previousAttempt;
-        }
-
-        try {
-          const restored = await fetchJson(`/api/mock-attempts/${attemptId}`);
-          setMockAttempt((current) => current?.id === attemptId ? restored : current);
-          return restored;
-        } catch (restoreError) {
-          if (isMockSessionRecoveryError(restoreError)) {
-            await clearAuthenticatedLocalState({
-              nextMessage: getApiErrorMessage(restoreError, 'Your session changed before this answer could be saved. Please log in again.'),
-            });
-            return previousAttempt;
-          }
-
-          setMockAttempt((current) => current?.id === attemptId ? previousAttempt : current);
-          return previousAttempt;
-        }
-      }
+    answerSync.enqueueOperation({
+      kind: ANSWER_SYNC_KINDS.MOCK_ANSWER,
+      resource_id: attemptId,
+      answer_id: answerId,
+      expected_version: Number(currentAnswer?.version || 0),
+      payload,
     });
+
+    return previousAttempt;
   }
 
   async function submitCurrentMock(options = {}) {
@@ -5855,7 +5792,13 @@ export default function App() {
     setBusy(true);
     try {
       setMockSubmittedView('result');
-      const data = await fetchJson(`/api/mock-attempts/${mockAttempt.id}/submit`, {
+      const syncResult = await answerSync.flushResource(ANSWER_SYNC_KINDS.MOCK_ANSWER, mockAttempt.id);
+      if (answerSync.hasPendingResource(ANSWER_SYNC_KINDS.MOCK_ANSWER, mockAttempt.id)) {
+        setMessage(getAnswerSyncBlockedMessage(syncResult?.stopReason?.code));
+        return;
+      }
+
+      const data = await fetchJson(`/api/v2/mock-attempts/${mockAttempt.id}/submit`, {
         method: 'POST',
         body: JSON.stringify(options || {}),
       });
@@ -6021,10 +5964,10 @@ export default function App() {
   async function clearAuthenticatedLocalState({ nextMessage = '' } = {}) {
     const storageKeys = viniStorageKeysRef.current;
     if (storageKeys) {
-      await viniStorageRemoveMany([storageKeys.sessionKey, storageKeys.messagesKey]).catch(() => {});
+      await storageRemoveMany([storageKeys.sessionKey, storageKeys.messagesKey], resolvedAsyncStorage).catch(() => {});
     }
 
-    await clearStoredAuthToken();
+    await authTokenStorage.clearToken();
     disableNativeNotificationDelivery(getOneSignalClient());
     appPermissionsHydratedUserRef.current = '';
     appPermissionsStateRef.current = createDefaultAppPermissionsState();
@@ -6048,7 +5991,9 @@ export default function App() {
   async function logoutStudent() {
     setBusy(true);
     try {
+      const userIdToClear = currentStudentUserId;
       await fetchJson('/api/mobile/logout', { method: 'POST' });
+      await answerSync.clearUserOutbox(userIdToClear).catch(() => {});
       await clearAuthenticatedLocalState({ nextMessage: 'Logged out successfully.' });
     } catch (error) {
       setMessage(error.message);
@@ -7361,6 +7306,8 @@ function AppBody({
     getAvailablePurchases: getGooglePlayAvailablePurchases,
     reconnect: reconnectGooglePlay,
     checkAlternativeBillingAvailabilityAndroid,
+    showAlternativeBillingDialogAndroid,
+    createAlternativeBillingTokenAndroid,
   } = useSafeIAP({
     onPurchaseSuccess(purchase) {
       handleGooglePlayPurchaseSuccess(purchase);
@@ -7587,6 +7534,14 @@ function AppBody({
   const currentQuestion = practiceSession?.session_questions?.find((item) => item.id === practiceQuestionId)
     || practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped)
     || practiceSession?.session_questions?.[0];
+  const practiceSyncState = practiceSession?.id
+    ? answerSync.getResourceSyncState(ANSWER_SYNC_KINDS.PRACTICE_ANSWER, practiceSession.id)
+    : {
+        state: 'saved',
+        label: 'Saved',
+        retryable: false,
+        blocking: false,
+      };
   const practiceAiExplainTone = getAiExplainToneNative(palette);
   const practiceQuestionLanguage = String(currentQuestion?.question?.language || '').trim().toLowerCase();
   const practiceQuestionHasEnglish = Boolean(String(currentQuestion?.question?.question_text_en || currentQuestion?.question?.explanation_en || '').trim());
@@ -7594,6 +7549,14 @@ function AppBody({
   const practiceQuestionIsBilingual = practiceQuestionLanguage === 'bilingual'
     || (!practiceQuestionLanguage && practiceQuestionHasEnglish && practiceQuestionHasHindi);
   const currentMockQuestion = mockAttempt?.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review) || mockAttempt?.answers?.[0];
+  const mockSyncState = mockAttempt?.id && mockModalMode === 'live' && mockAttempt?.status !== 'submitted'
+    ? answerSync.getResourceSyncState(ANSWER_SYNC_KINDS.MOCK_ANSWER, mockAttempt.id)
+    : {
+        state: 'saved',
+        label: 'Saved',
+        retryable: false,
+        blocking: false,
+      };
   const showSoonMessage = () => setToastMessage('Test attempt will be available soon');
   const isMockSubscreen = mockView !== 'overview';
   const mockViewLabel = getMockViewLabel(mockView);
@@ -7733,7 +7696,6 @@ function AppBody({
       action_type: `${category?.action_type || ''}`.trim(),
       cta_label: `${category?.cta_label || ''}`.trim(),
       payload: category?.payload || null,
-      logoSvg: `${category?.logo_svg || ''}`.trim(),
       logoUrl: resolveApiAssetUrl(category?.logo_url || ''),
       icon: paletteItem.icon,
       accent: paletteItem.accent,
@@ -8218,15 +8180,16 @@ function AppBody({
     const productId = normalizeAlternativeBillingProductId(details, fallbackProductId);
     const productMeta = resolveGooglePlayProduct(productId);
 
-    setBillingProcessingProductId('');
-    billingProcessingProductIdRef.current = '';
-
     if (!tokenRef.current || !productMeta) {
+      setBillingProcessingProductId('');
+      billingProcessingProductIdRef.current = '';
       setToastMessage('Alternative billing could not be started. Please try again.');
       return;
     }
 
     if (!alternativeBillingProgramRequested) {
+      setBillingProcessingProductId('');
+      billingProcessingProductIdRef.current = '';
       setToastMessage(
         resolveAlternativeBillingUnavailableMessage(),
       );
@@ -8262,6 +8225,8 @@ function AppBody({
     } catch (error) {
       setToastMessage(error?.message || 'Cashfree checkout could not be started.');
     } finally {
+      setBillingProcessingProductId('');
+      billingProcessingProductIdRef.current = '';
       setBillingSyncing(false);
     }
   }
@@ -8412,6 +8377,82 @@ function AppBody({
     await processPendingGooglePlayQueue(queue);
   }
 
+  async function startGooglePlayProductPurchase(productId) {
+    const productMeta = resolveGooglePlayProduct(productId);
+
+    if (!productMeta) {
+      setToastMessage('Purchase could not be completed. Please try again.');
+      return;
+    }
+
+    if (Platform.OS !== 'android') {
+      setToastMessage('Purchase could not be completed. Please try again.');
+      return;
+    }
+
+    if (!expoIapNativeModule) {
+      setToastMessage(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+      return;
+    }
+
+    if (!billingConnected) {
+      const reconnected = await reconnectGooglePlay().catch(() => false);
+      if (!reconnected) {
+        setToastMessage(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
+        return;
+      }
+    }
+
+    setBillingProcessingProductId(productId);
+    billingProcessingProductIdRef.current = productId;
+
+    try {
+      if (productMeta.type === 'subs') {
+        const targetSubscription = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === productId) || null;
+        const pricingEntry = getGooglePlayPricingEntryForProduct(billingPricingPlans, productMeta);
+        const selectedOffer = findMatchingGooglePlaySubscriptionOffer(targetSubscription, pricingEntry);
+        const subscriptionOffers = getGooglePlaySubscriptionOffers(targetSubscription);
+        const selectedOfferToken = getGooglePlayOfferToken(selectedOffer);
+
+        if (subscriptionOffers.length > 1 && !selectedOfferToken) {
+          setBillingProcessingProductId('');
+          billingProcessingProductIdRef.current = '';
+          setToastMessage('Selected plan price is not available on Google Play right now. Please use the website plan screen.');
+          return;
+        }
+
+        await requestGooglePlayPurchase({
+          request: {
+            google: {
+              skus: [productId],
+              ...(selectedOfferToken ? {
+                subscriptionOffers: [{
+                  sku: productId,
+                  offerToken: selectedOfferToken,
+                }],
+              } : {}),
+            },
+          },
+          type: 'subs',
+        });
+        return;
+      }
+
+      await requestGooglePlayPurchase({
+        request: {
+          google: {
+            skus: [productId],
+          },
+        },
+        type: 'in-app',
+      });
+    } catch (error) {
+      setBillingProcessingProductId('');
+      billingProcessingProductIdRef.current = '';
+      setToastMessage(resolveGooglePlayUserFacingMessage(error));
+    }
+  }
+
   function handleGooglePlayPurchaseError(error) {
     const productMeta = resolveGooglePlayProduct(billingProcessingProductIdRef.current);
     setBillingProcessingProductId('');
@@ -8462,67 +8503,83 @@ function AppBody({
       return;
     }
 
-    if (!billingConnected) {
-      const reconnected = await reconnectGooglePlay().catch(() => false);
-      if (!reconnected) {
-        setToastMessage(GOOGLE_PLAY_UNAVAILABLE_MESSAGE);
-        return;
-      }
+    if (productMeta?.type !== 'subs' || !alternativeBillingClientEnabled) {
+      await startGooglePlayProductPurchase(productId);
+      return;
     }
 
-    setBillingProcessingProductId(productId);
-    billingProcessingProductIdRef.current = productId;
-
     try {
-      if (alternativeBillingProgramRequested) {
-        await probeAlternativeBillingAvailability({
-          reconnectIfNeeded: false,
-          silent: false,
-        });
-      }
+      const available = await probeAlternativeBillingAvailability({
+        reconnectIfNeeded: true,
+        silent: false,
+      });
 
-      if (productMeta.type === 'subs') {
-        const targetSubscription = googlePlaySubscriptions.find((item) => getGooglePlayCatalogProductId(item) === productId) || null;
-        const pricingEntry = getGooglePlayPricingEntryForProduct(billingPricingPlans, productMeta);
-        const selectedOffer = findMatchingGooglePlaySubscriptionOffer(targetSubscription, pricingEntry);
-        const subscriptionOffers = getGooglePlaySubscriptionOffers(targetSubscription);
-        const selectedOfferToken = getGooglePlayOfferToken(selectedOffer);
-
-        if (subscriptionOffers.length > 1 && !selectedOfferToken) {
-          setBillingProcessingProductId('');
-          billingProcessingProductIdRef.current = '';
-          setToastMessage('Selected plan price is not available on Google Play right now. Please use the website plan screen.');
-          return;
-        }
-
-        await requestGooglePlayPurchase({
-          request: {
-            google: {
-              skus: [productId],
-              ...(selectedOfferToken ? {
-                subscriptionOffers: [{
-                  sku: productId,
-                  offerToken: selectedOfferToken,
-                }],
-              } : {}),
-            },
-          },
-          type: 'subs',
-        });
+      if (!available) {
         return;
       }
 
-      await requestGooglePlayPurchase({
-        request: {
-          google: {
-            skus: [productId],
+      Alert.alert(
+        'Choose Payment Method',
+        'Select Google Play or Cashfree for this premium plan.',
+        [
+          {
+            text: 'Google Play',
+            onPress: () => {
+              startGooglePlayProductPurchase(productId).catch((error) => {
+                setToastMessage(resolveGooglePlayUserFacingMessage(error));
+              });
+            },
           },
-        },
-        type: 'in-app',
-      });
+          {
+            text: 'Cashfree',
+            onPress: () => {
+              (async () => {
+                setBillingProcessingProductId(productId);
+                billingProcessingProductIdRef.current = productId;
+
+                try {
+                  const accepted = typeof showAlternativeBillingDialogAndroid === 'function'
+                    ? await showAlternativeBillingDialogAndroid()
+                    : false;
+
+                  if (!accepted) {
+                    setBillingProcessingProductId('');
+                    billingProcessingProductIdRef.current = '';
+                    setToastMessage('Cashfree payment dialog was cancelled.');
+                    return;
+                  }
+
+                  const externalTransactionToken = typeof createAlternativeBillingTokenAndroid === 'function'
+                    ? await createAlternativeBillingTokenAndroid(productId)
+                    : null;
+
+                  if (!externalTransactionToken) {
+                    throw new Error('Google Play did not provide an external transaction token.');
+                  }
+
+                  await startAlternativeBillingFlow({
+                    products: [productId],
+                    externalTransactionToken,
+                  });
+                } catch (error) {
+                  setBillingProcessingProductId('');
+                  billingProcessingProductIdRef.current = '';
+                  setToastMessage(error?.message || 'Cashfree checkout could not be started.');
+                }
+              })().catch((error) => {
+                setBillingProcessingProductId('');
+                billingProcessingProductIdRef.current = '';
+                setToastMessage(error?.message || 'Cashfree checkout could not be started.');
+              });
+            },
+          },
+          {
+            text: 'Cancel',
+            style: 'cancel',
+          },
+        ],
+      );
     } catch (error) {
-      setBillingProcessingProductId('');
-      billingProcessingProductIdRef.current = '';
       setToastMessage(resolveGooglePlayUserFacingMessage(error));
     }
   }
@@ -8982,9 +9039,18 @@ function AppBody({
     const normalized = String(actionType || '');
 
     if (normalized.includes('practice_resume') && payload?.session_id) {
-      fetchJson(`/api/practice-sessions/${payload.session_id}`)
+      fetchJson(`/api/v2/practice-sessions/${payload.session_id}`)
         .then((data) => {
-          setPracticeSession(data);
+          const hydratedSession = answerSync.applyPendingToResource(
+            ANSWER_SYNC_KINDS.PRACTICE_ANSWER,
+            data?.id,
+            data,
+            (current, operation) => applyOptimisticPracticeAnswer(current, operation.answer_id, operation.payload || {}),
+          );
+          setPracticeSession(hydratedSession);
+          if (data?.id) {
+            answerSync.flushResource(ANSWER_SYNC_KINDS.PRACTICE_ANSWER, data.id).catch(() => null);
+          }
           setScreen('practice');
         })
         .catch((error) => setMessage(error.message || 'Practice session could not be resumed.'));
@@ -9499,7 +9565,7 @@ function AppBody({
                     : authMode === 'register'
                       ? 'Enter your details, accept the legal terms, and verify the OTP sent to WhatsApp or email fallback.'
                       : authMode === 'verify'
-                        ? `Enter the OTP sent to your ${registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email'}: ${registrationVerification?.destination || ''}`
+                        ? getRegistrationVerificationIntro(registrationVerification)
                         : authMode === 'forgot-request'
                           ? 'Enter your registered email or mobile number. We will send an OTP to your WhatsApp number and email address.'
                           : authMode === 'forgot-verify'
@@ -9971,11 +10037,24 @@ function AppBody({
                   <>
                     <View style={[styles.authDeliveryCard, { borderColor: palette.borderStrong, backgroundColor: palette.panelSoft }]}>
                       <Text style={[styles.infoText, themeStyles.infoText, { marginBottom: 6 }]}>
-                        OTP sent to your {registrationVerification?.channel === 'whatsapp' ? 'WhatsApp number' : 'email address'}
+                        {getRegistrationDeliveryStatusMessage(registrationVerification)}
                       </Text>
-                      <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '800' }}>
-                        {registrationVerification?.destination || 'Destination unavailable'}
-                      </Text>
+                      {registrationVerification?.destination ? (
+                        <Text style={{ color: palette.textStrong, fontSize: 15, fontWeight: '800' }}>
+                          {registrationVerification.destination}
+                        </Text>
+                      ) : null}
+                      {registrationStatusPollTimedOut && isRegistrationDeliveryPending(registrationVerification) ? (
+                        <Pressable
+                          style={[styles.secondaryButton, themeStyles.secondaryButton, { marginTop: 12 }]}
+                          onPress={() => checkRegistrationDeliveryStatus()}
+                          disabled={registrationStatusChecking}
+                        >
+                          <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
+                            {registrationStatusChecking ? 'Checking...' : 'Check Status'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                     <TextInput
                       style={[styles.input, themeStyles.input, styles.authOtpInput]}
@@ -9985,17 +10064,24 @@ function AppBody({
                       placeholderTextColor={palette.muted}
                       value={verificationForm.otp}
                       onChangeText={(otp) => setVerificationForm({ otp })}
+                      editable={isRegistrationOtpDelivered(registrationVerification)}
                     />
-                    <Pressable style={[styles.primaryButton, { backgroundColor: palette.accent }]} onPress={verifyRegistrationOtp}>
+                    <Pressable
+                      style={[styles.primaryButton, { backgroundColor: palette.accent, opacity: isRegistrationOtpDelivered(registrationVerification) ? 1 : 0.5 }]}
+                      onPress={verifyRegistrationOtp}
+                      disabled={!isRegistrationOtpDelivered(registrationVerification) || busy}
+                    >
                       {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Verify & Create Account</Text>}
                     </Pressable>
                     <Pressable
-                      style={[styles.secondaryButton, themeStyles.secondaryButton, registrationVerification?.resend_available_in_seconds > 0 ? { opacity: 0.5 } : null]}
-                      disabled={registrationVerification?.resend_available_in_seconds > 0}
+                      style={[styles.secondaryButton, themeStyles.secondaryButton, (registrationVerification?.resend_available_in_seconds > 0 || isRegistrationDeliveryPending(registrationVerification) || busy) ? { opacity: 0.5 } : null]}
+                      disabled={registrationVerification?.resend_available_in_seconds > 0 || isRegistrationDeliveryPending(registrationVerification) || busy}
                       onPress={resendRegistrationOtp}
                     >
                       <Text style={[styles.secondaryButtonText, themeStyles.secondaryButtonText]}>
-                        {registrationVerification?.resend_available_in_seconds > 0
+                        {isRegistrationDeliveryPending(registrationVerification)
+                          ? 'OTP is being delivered...'
+                          : registrationVerification?.resend_available_in_seconds > 0
                           ? `Resend in ${registrationVerification.resend_available_in_seconds}s`
                           : 'Resend OTP'}
                       </Text>
@@ -10537,7 +10623,7 @@ function AppBody({
                             <View
                               style={[
                                 styles.homePremiumExamRailLogoWrap,
-                                (category.logoSvg || category.logoUrl) ? styles.homePremiumExamRailLogoWrapPlain : {
+                                category.logoUrl ? styles.homePremiumExamRailLogoWrapPlain : {
                                   backgroundColor: accentSoft[0],
                                 },
                                 {
@@ -10547,19 +10633,11 @@ function AppBody({
                                 },
                               ]}
                             >
-                              {category.logoSvg ? (
-                                <SvgXml
-                                  xml={category.logoSvg}
-                                  width={homeExamLogoSize}
-                                  height={homeExamLogoSize}
-                                  preserveAspectRatio="xMidYMid meet"
-                                />
-                              ) : category.logoUrl ? (
-                                <SvgUri
-                                  uri={category.logoUrl}
-                                  width={homeExamLogoSize}
-                                  height={homeExamLogoSize}
-                                  preserveAspectRatio="xMidYMid meet"
+                              {category.logoUrl ? (
+                                <Image
+                                  source={{ uri: category.logoUrl }}
+                                  style={{ width: homeExamLogoSize, height: homeExamLogoSize }}
+                                  resizeMode="contain"
                                 />
                               ) : (
                                 <View
@@ -10677,7 +10755,7 @@ function AppBody({
                           <View
                             style={[
                               styles.homePremiumExamRailLogoWrap,
-                              (category.logoSvg || category.logoUrl) ? styles.homePremiumExamRailLogoWrapPlain : {
+                              category.logoUrl ? styles.homePremiumExamRailLogoWrapPlain : {
                                 backgroundColor: accentSoft[0],
                               },
                               {
@@ -10687,19 +10765,11 @@ function AppBody({
                               },
                             ]}
                           >
-                            {category.logoSvg ? (
-                              <SvgXml
-                                xml={category.logoSvg}
-                                width={homeExamLogoSize}
-                                height={homeExamLogoSize}
-                                preserveAspectRatio="xMidYMid meet"
-                              />
-                            ) : category.logoUrl ? (
-                              <SvgUri
-                                uri={category.logoUrl}
-                                width={homeExamLogoSize}
-                                height={homeExamLogoSize}
-                                preserveAspectRatio="xMidYMid meet"
+                            {category.logoUrl ? (
+                              <Image
+                                source={{ uri: category.logoUrl }}
+                                style={{ width: homeExamLogoSize, height: homeExamLogoSize }}
+                                resizeMode="contain"
                               />
                             ) : (
                               <View
@@ -11259,6 +11329,32 @@ function AppBody({
                         Question {(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) + 1} of {(practiceSession?.session_questions || []).length}
                       </Text>
                       <Pressable
+                        disabled={!practiceSyncState.retryable}
+                        style={({ pressed }) => [{
+                          minHeight: 24,
+                          paddingHorizontal: 10,
+                          borderRadius: 999,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: practiceSyncState.state === 'failed'
+                            ? 'rgba(239, 68, 68, 0.12)'
+                            : practiceSyncState.state === 'offline_saved'
+                              ? 'rgba(245, 158, 11, 0.12)'
+                              : 'rgba(59, 130, 246, 0.10)',
+                          borderWidth: 1,
+                          borderColor: practiceSyncState.state === 'failed'
+                            ? 'rgba(239, 68, 68, 0.28)'
+                            : practiceSyncState.state === 'offline_saved'
+                              ? 'rgba(245, 158, 11, 0.28)'
+                              : 'rgba(59, 130, 246, 0.24)',
+                        }, getButtonPressState(pressed)]}
+                        onPress={() => answerSync.flushResource(ANSWER_SYNC_KINDS.PRACTICE_ANSWER, practiceSession?.id).catch(() => null)}
+                      >
+                        <Text style={{ color: practiceSyncState.state === 'failed' ? '#DC2626' : palette.textSoft, fontSize: 10.5, fontWeight: '700' }}>
+                          {practiceSyncState.label}
+                        </Text>
+                      </Pressable>
+                      <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Report question"
                         style={({ pressed }) => [{
@@ -11354,7 +11450,7 @@ function AppBody({
                               borderWidth: 1,
                               borderColor: tone.borderColor,
                             }, getCardPressState(pressed)]}
-                            disabled={busy || currentQuestion.selected_option_id !== null}
+                            disabled={currentQuestion.selected_option_id !== null}
                             onPress={() => answerPractice(currentQuestion.id, { selected_option_id: option.id })}
                           >
                             <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: tone.badgeColor }}>
@@ -11696,10 +11792,13 @@ function AppBody({
         errorMessage={mockAttemptError}
         mode={mockModalMode}
         busy={busy}
+        syncStatusLabel={mockSyncState.label}
+        syncRetryable={mockSyncState.retryable}
         submittedView={mockSubmittedView}
         palette={palette}
         themeStyles={themeStyles}
         onRetry={retryMockAttemptOpen}
+        onRetrySync={() => answerSync.flushResource(ANSWER_SYNC_KINDS.MOCK_ANSWER, mockAttempt?.id).catch(() => null)}
         onClose={closeMockAttemptShell}
         onAnswer={(answerId, payload) => answerMock(answerId, payload)}
         onSubmit={submitCurrentMock}
@@ -11933,14 +12032,16 @@ function GooglePlayBillingModal({
                 const supportsDisplayedPrice = !requiresMatchingOffer || Boolean(getGooglePlayOfferToken(selectedSubscriptionOffer));
                 const disablePurchase = busy || cardProcessing || !connected || premiumActive || !supportsDisplayedPrice || !card.productId;
                 const ctaLabel = cardProcessing
-                  ? 'Opening Payment Options...'
+                  ? (alternativeBillingEnabled && card.productId ? 'Opening Payment Options...' : 'Opening Google Play...')
                   : premiumActive
                     ? 'Premium Active'
                     : !card.productId
                       ? 'Available On Website'
                     : !supportsDisplayedPrice
                       ? 'Price Currently Unavailable'
-                      : 'Choose Payment Method';
+                      : alternativeBillingEnabled && card.productId
+                        ? 'Choose Payment Method'
+                        : 'Continue with Google Play';
 
                 return (
                   <View key={card.key} style={[styles.billingPremiumCard, { marginBottom: 18, borderColor: card.borderColor, shadowColor: card.borderColor }]}>
@@ -20475,7 +20576,7 @@ function MockIntroModalNative({ visible, mock, palette, currentBranding, onClose
   );
 }
 
-function MockExamModalNative({ visible, attempt, loading = false, errorMessage = '', mode = 'live', busy, submittedView = 'result', palette, onClose, onRetry, onAnswer, onSubmit, onPause, onReportQuestion, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
+function MockExamModalNative({ visible, attempt, loading = false, errorMessage = '', mode = 'live', busy, syncStatusLabel = 'Saved', syncRetryable = false, submittedView = 'result', palette, onClose, onRetry, onRetrySync, onAnswer, onSubmit, onPause, onReportQuestion, onRegisterViolation, onReattempt, onSwitchSubmittedAttempt, onOpenMentor }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = screenWidth >= 768;
@@ -21992,6 +22093,34 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                 <Text style={{ color: palette.accent, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.8 }}>Submission Summary</Text>
                 <Text style={{ color: palette.textStrong, fontSize: 24, fontWeight: '800', marginTop: 8 }}>{attempt.mock_test?.title || 'Mock Test'}</Text>
                 <Text style={{ color: palette.textSoft, fontSize: 14, lineHeight: 22, marginTop: 8 }}>{summaryReason}</Text>
+                <Pressable
+                  disabled={!syncRetryable}
+                  style={({ pressed }) => [{
+                    alignSelf: 'flex-start',
+                    minHeight: 28,
+                    marginTop: 10,
+                    paddingHorizontal: 12,
+                    borderRadius: 999,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: syncStatusLabel === 'Sync failed - tap to retry'
+                      ? 'rgba(239, 68, 68, 0.12)'
+                      : syncStatusLabel === 'Offline - saved on device'
+                        ? 'rgba(245, 158, 11, 0.12)'
+                        : 'rgba(59, 130, 246, 0.10)',
+                    borderWidth: 1,
+                    borderColor: syncStatusLabel === 'Sync failed - tap to retry'
+                      ? 'rgba(239, 68, 68, 0.28)'
+                      : syncStatusLabel === 'Offline - saved on device'
+                        ? 'rgba(245, 158, 11, 0.28)'
+                        : 'rgba(59, 130, 246, 0.24)',
+                  }, getButtonPressState(pressed)]}
+                  onPress={() => onRetrySync?.()}
+                >
+                  <Text style={{ color: syncStatusLabel === 'Sync failed - tap to retry' ? '#DC2626' : palette.textSoft, fontSize: 11, fontWeight: '700' }}>
+                    {syncStatusLabel}
+                  </Text>
+                </Pressable>
                 {requiresAllAnswers && summary.unattempted > 0 ? (
                   <Text style={{ marginTop: 10, fontSize: 14, fontWeight: '700', color: '#ef4444' }}>Answer all remaining questions to submit this diagnostic mock.</Text>
                 ) : null}
@@ -22052,6 +22181,34 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                   <Text style={{ color: timerColor, fontSize: 22, fontWeight: '800', marginTop: 4 }}>{formatMockClockNative(remainingSeconds)}</Text>
                 </View>
               </View>
+              <Pressable
+                disabled={!syncRetryable}
+                style={({ pressed }) => [{
+                  alignSelf: 'flex-start',
+                  minHeight: 28,
+                  marginTop: 12,
+                  paddingHorizontal: 12,
+                  borderRadius: 999,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: syncStatusLabel === 'Sync failed - tap to retry'
+                    ? 'rgba(239, 68, 68, 0.12)'
+                    : syncStatusLabel === 'Offline - saved on device'
+                      ? 'rgba(245, 158, 11, 0.12)'
+                      : 'rgba(59, 130, 246, 0.10)',
+                  borderWidth: 1,
+                  borderColor: syncStatusLabel === 'Sync failed - tap to retry'
+                    ? 'rgba(239, 68, 68, 0.28)'
+                    : syncStatusLabel === 'Offline - saved on device'
+                      ? 'rgba(245, 158, 11, 0.28)'
+                      : 'rgba(59, 130, 246, 0.24)',
+                }, getButtonPressState(pressed)]}
+                onPress={() => onRetrySync?.()}
+              >
+                <Text style={{ color: syncStatusLabel === 'Sync failed - tap to retry' ? '#DC2626' : palette.textSoft, fontSize: 11, fontWeight: '700' }}>
+                  {syncStatusLabel}
+                </Text>
+              </Pressable>
               {!!warningText && (
                 <View style={{ marginTop: 12, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: 'rgba(239,68,68,0.12)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.28)' }}>
                   <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '700' }}>{warningText}</Text>

@@ -2,22 +2,21 @@
 
 namespace App\Services;
 
-use App\Models\MarketingAsset;
 use App\Models\HomeExamCategory;
+use App\Models\MarketingAsset;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
+use App\Models\PurchaseTransaction;
 use App\Models\TaxonomyExam;
 use App\Models\TaxonomyMasterTopic;
 use App\Models\TaxonomyMock;
 use App\Models\TaxonomyMockAttempt;
 use App\Models\TaxonomySubject;
-use App\Models\UserActivityLog;
 use App\Models\User;
+use App\Services\Payments\CoinWalletService;
+use App\Services\Payments\UpgradeCatalogService;
 use App\Support\Mocks\MockExamRules;
 use App\Support\Mocks\MockSubmitLock;
-use App\Services\Payments\CoinWalletService;
-use App\Services\Payments\GooglePlayBillingService;
-use App\Services\Payments\UpgradeCatalogService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -26,8 +25,8 @@ class StudentDashboardService
 {
     public function __construct(
         protected ExamCatalogBridgeService $examCatalogBridge,
-    ) {
-    }
+        protected StudentDashboardCacheService $dashboardCache,
+    ) {}
 
     public function bootstrap(User $user, string $platform = 'web'): array
     {
@@ -41,27 +40,6 @@ class StudentDashboardService
         $accountDeletionService = app(AccountDeletionService::class);
         $profileUpdateVerificationService = app(ProfileUpdateVerificationService::class);
         $coinWalletService = app(CoinWalletService::class);
-        app(GooglePlayBillingService::class)->refreshLinkedPurchases($user);
-        $user->refresh();
-        $user->forceFill([
-            'last_seen_at' => now(),
-        ])->saveQuietly();
-
-        $hasDailySeenLog = UserActivityLog::query()
-            ->where('user_id', $user->id)
-            ->where('action', 'daily_seen')
-            ->whereDate('created_at', now()->toDateString())
-            ->exists();
-
-        if (! $hasDailySeenLog) {
-            UserActivityLog::query()->create([
-                'user_id' => $user->id,
-                'action' => 'daily_seen',
-                'payload' => [
-                    'source' => 'student_bootstrap',
-                ],
-            ]);
-        }
 
         $plan = $planService->syncUserPlan($user);
         $rule = $planService->ruleFor($user);
@@ -97,46 +75,17 @@ class StudentDashboardService
         $examQuestionCounts = $this->questionCountMapForExams($taxonomyExams);
 
         $selectedExam = $this->resolveSelectedExam($user, $taxonomyExams);
-        $selectedExam?->load([
-            'subjects' => fn ($query) => $query
-                ->where('is_active', true)
-                ->with([
-                    'masterTopics' => fn ($masterQuery) => $masterQuery
-                        ->where('is_active', true)
-                        ->withCount(['categoryTopics', 'categoryTopics as questions_count' => fn ($categoryQuery) => $categoryQuery
-                            ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
-                            ->where('taxonomy_questions.is_active', true)])
-                        ->orderBy('sort_order')
-                        ->orderBy('name'),
-                ])
-                ->withCount(['masterTopics', 'masterTopics as questions_count' => fn ($masterQuery) => $masterQuery
-                    ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
-                    ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
-                    ->where('taxonomy_master_topics.is_active', true)
-                    ->where('taxonomy_category_topics.is_active', true)
-                    ->where('taxonomy_questions.is_active', true)])
-                ->orderBy('name'),
-        ]);
-
-        $catalogSubjects = collect($selectedExam?->subjects ?? [])
-            ->map(fn ($subject) => [
-                'id' => $subject->id,
-                'name' => $subject->name,
-                'icon' => $this->subjectIcon($subject->name),
-                'topics_count' => (int) ($subject->master_topics_count ?? 0),
-                'questions_count' => (int) ($subject->questions_count ?? 0),
-                'topics' => collect($subject->masterTopics)->map(fn ($topic) => [
-                    'id' => $topic->id,
-                    'name' => $topic->name,
-                    'questions_count' => (int) ($topic->questions_count ?? 0),
-                ])->values()->all(),
-            ])
-            ->values();
+        $catalogSubjects = $selectedExam
+            ? collect($this->dashboardCache->rememberCatalogSubjects(
+                $selectedExam->id,
+                fn () => $this->buildCatalogSubjectsForExam($selectedExam)
+            ))->values()
+            : collect();
 
         $mockLibrary = $this->buildMockLibrary($user, $selectedExam, $catalogSubjects);
         $diagnosticState = $this->buildDiagnosticState($user, $mockLibrary);
         $mockAttemptHistory = $this->buildMockAttemptHistory($user, $selectedExam, 6);
-        $mockCenterAttemptHistory = $this->buildMockAttemptHistory($user, $selectedExam, null, false);
+        $mockCenterAttemptHistory = $this->buildMockAttemptHistoryPage($user, $selectedExam, 10, null, false);
         $campaigns = $this->buildCampaigns();
         $coinBalance = $coinWalletService->balanceFor($user);
         $latestTransaction = PaymentTransaction::query()->where('user_id', $user->id)->latest('id')->first();
@@ -148,56 +97,7 @@ class StudentDashboardService
             ->take(20)
             ->get(['id', 'title', 'body', 'type', 'action_url', 'is_read', 'published_at']);
         $unreadNotificationCount = $user->notificationsFeed()->where('is_read', false)->count();
-        $partnerPricingService = app(PartnerPricingService::class);
-        $pricingState = $partnerPricingService->pricingStateForUser($user);
-        $upgradeCatalog = app(UpgradeCatalogService::class);
-        $catalogPlans = $upgradeCatalog->subscriptionPlans();
-        $featuredPlanSlug = $upgradeCatalog->featuredPlanSlug($catalogPlans);
-        $mobileProductMap = $upgradeCatalog->googlePlayProductsByPlanSlug();
-        $monthlyAiCredits = (int) $platformSettings->get('vini.premium_monthly_credits', 50);
-        $plans = $catalogPlans
-            ->values()
-            ->map(function (PricingPlan $planItem, int $index) use (
-                $partnerPricingService,
-                $pricingState,
-                $upgradeCatalog,
-                $mobileProductMap,
-                $featuredPlanSlug,
-                $monthlyAiCredits
-            ) {
-                $pricing = $partnerPricingService->websitePriceForPlan($planItem, $pricingState);
-                $mobileProduct = $mobileProductMap[$planItem->slug] ?? null;
-                $isFeatured = $planItem->slug === $featuredPlanSlug;
-
-                return [
-                    'id' => $planItem->id,
-                    'slug' => $planItem->slug,
-                    'name' => $planItem->name,
-                    'display_title' => $planItem->name,
-                    'price' => $planItem->price,
-                    'discount_price' => $planItem->discount_price,
-                    'mrp_price' => $pricing['base_amount'] ?? $planItem->price,
-                    'standard_price' => $pricing['standard_amount'] ?? ($planItem->discount_price ?? $planItem->price),
-                    'referral_price' => $pricing['referral_amount'] ?? ($planItem->discount_price ?? $planItem->price),
-                    'current_price' => $pricing['final_amount'] ?? ($planItem->discount_price ?? $planItem->price),
-                    'pricing_rule' => $pricing['rule'] ?? 'standard_price',
-                    'pricing_source' => $pricing['source'] ?? 'default_discount',
-                    'billing_cycle' => $planItem->billing_cycle,
-                    'billing_cycle_label' => $planItem->billingCycleLabel(),
-                    'duration_days' => $planItem->duration_days,
-                    'duration_label' => $planItem->durationLabel(),
-                    'period_label' => $upgradeCatalog->periodLabel($planItem),
-                    'features' => $planItem->features ?? [],
-                    'monthly_ai_credits' => $monthlyAiCredits,
-                    'badge_label' => $isFeatured ? 'Best Value' : ($index === 0 ? 'Popular Choice' : null),
-                    'highlight_theme' => $isFeatured ? 'orange' : 'violet',
-                    'is_featured' => $isFeatured,
-                    'google_play_product_id' => $mobileProduct['product_id'] ?? null,
-                    'mobile_purchase_supported' => $mobileProduct !== null,
-                    'website_upgrade_url' => route('billing.plans'),
-                ];
-            })
-            ->values();
+        $plans = $this->buildPricingPayload($user);
 
         $referral = [
             'invited' => $user->referrals()->count(),
@@ -227,6 +127,7 @@ class StudentDashboardService
                 'target_exam_date' => optional($user->target_exam_date)->toDateString(),
                 'premium_ends_at' => optional($user->premium_ends_at)->toDateString(),
                 'trial_ends_at' => optional($user->trial_ends_at)->toDateString(),
+                'billing_last_synced_at' => $this->billingLastSyncedAt($user),
                 'account_deletion_request' => $accountDeletionService->payload($pendingDeletionRequest),
                 'profile_update_verification' => $profileUpdateVerificationService->payload($pendingProfileUpdateVerification),
             ],
@@ -291,22 +192,396 @@ class StudentDashboardService
             ],
             'ui' => [
                 'home' => [
-                'banners' => $this->buildHomeBanners($user, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $diagnosticState, $freeModeExperience, $ongoingSession, $notificationFeed, $readiness, $platform),
-                'exam_categories' => $this->buildExamCategories(
-                    $user,
-                    HomeExamCategory::query()
-                        ->with('exam')
-                        ->orderByRaw("CASE state WHEN 'current' THEN 0 WHEN 'active' THEN 1 ELSE 2 END")
-                        ->orderBy('id')
-                        ->get()
+                    'banners' => $this->buildHomeBanners($user, $recommendation, $mockLibrary, $selectedExam, $catalogSubjects, $diagnosticState, $freeModeExperience, $ongoingSession, $notificationFeed, $readiness, $platform),
+                    'exam_categories' => $this->buildExamCategories(
+                        $user,
+                        HomeExamCategory::query()
+                            ->with('exam')
+                            ->orderByRaw("CASE state WHEN 'current' THEN 0 WHEN 'active' THEN 1 ELSE 2 END")
+                            ->orderBy('id')
+                            ->get()
                     ),
                 ],
                 'mentor' => $this->buildMentorUi($catalogSubjects, $subjectPerformance, $user, $diagnosticState, $selectedExam),
-                'mock_center' => $this->buildMockCenterUi($user, $selectedExam, $catalogSubjects, $mockLibrary, $mockCenterAttemptHistory),
+                'mock_center' => $this->buildMockCenterUi(
+                    $user,
+                    $selectedExam,
+                    $catalogSubjects,
+                    $mockLibrary,
+                    $mockCenterAttemptHistory['items'],
+                    $mockCenterAttemptHistory['pagination'],
+                ),
                 'trial_experience' => $this->buildTrialExperienceUi($user, $diagnosticState),
                 'free_mode_experience' => $freeModeExperience,
             ],
         ];
+    }
+
+    public function shell(User $user, string $platform = 'web'): array
+    {
+        $planService = app(PlanService::class);
+        $platformSettings = app(PlatformSettingsService::class);
+        $accountDeletionService = app(AccountDeletionService::class);
+        $profileUpdateVerificationService = app(ProfileUpdateVerificationService::class);
+        $context = $this->buildCatalogContext($user);
+        $plan = $planService->syncUserPlan($user);
+
+        return [
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'state' => $user->state,
+                'district' => $user->district,
+                'avatar_url' => $this->assetUrl($user->avatar_url, $user->updated_at?->timestamp),
+                'plan_type' => $plan,
+                'preferred_language' => $user->preferred_language,
+                'referral_code' => $user->referral_code,
+                'target_exam_date' => optional($user->target_exam_date)->toDateString(),
+                'premium_ends_at' => optional($user->premium_ends_at)->toDateString(),
+                'trial_ends_at' => optional($user->trial_ends_at)->toDateString(),
+                'billing_last_synced_at' => $this->billingLastSyncedAt($user),
+                'selected_exam_id' => $context['selected_exam']?->id,
+                'selected_exam' => $context['selected_exam'] ? [
+                    'id' => $context['selected_exam']->id,
+                    'name' => $context['selected_exam']->name,
+                ] : null,
+                'account_deletion_request' => $accountDeletionService->payload($accountDeletionService->pendingForUser($user)),
+                'profile_update_verification' => $profileUpdateVerificationService->payload($profileUpdateVerificationService->pendingForUser($user)),
+            ],
+            'catalog' => [
+                'exam_id' => $context['selected_exam']?->id,
+                'exams' => $context['exams']->map(fn ($exam) => [
+                    'id' => $exam->id,
+                    'name' => $exam->name,
+                    'subjects_count' => (int) ($exam->subjects_count ?? 0),
+                    'questions_count' => (int) ($context['exam_question_counts'][$exam->id] ?? 0),
+                ])->values()->all(),
+            ],
+            'notifications_meta' => [
+                'unread_count' => $user->notificationsFeed()->where('is_read', false)->count(),
+            ],
+            'upgrade' => [
+                'manage_url' => route('billing.plans'),
+                'cta_label' => $plan === 'premium' ? 'Plan History' : 'Upgrade Plan',
+            ],
+            'feature_flags' => [
+                'vini_enabled' => (bool) config('vini.enabled', true),
+                'jobs_alerts_enabled' => (bool) config('jobs_alerts.enabled'),
+                'alternative_billing_enabled' => (bool) config('alternative_billing.enabled'),
+            ],
+            'platform' => [
+                'branding' => $platformSettings->publicBranding(),
+                'vini' => [
+                    'enabled' => (bool) config('vini.enabled', true),
+                ],
+                'onesignal' => [
+                    'enabled' => (bool) config('services.onesignal.enabled')
+                        && filled((string) config('services.onesignal.app_id')),
+                    'app_id' => filled((string) config('services.onesignal.app_id'))
+                        ? (string) config('services.onesignal.app_id')
+                        : null,
+                ],
+                'jobs_alerts' => [
+                    'enabled' => (bool) config('jobs_alerts.enabled'),
+                    'mobile_push_enabled' => (bool) config('jobs_alerts.mobile_push_enabled'),
+                    'manage_url' => route('jobs.alerts.manage'),
+                ],
+            ],
+        ];
+    }
+
+    public function catalog(User $user): array
+    {
+        $context = $this->buildCatalogContext($user);
+
+        return [
+            'exam_id' => $context['selected_exam']?->id,
+            'exams' => $context['exams']->map(fn ($exam) => [
+                'id' => $exam->id,
+                'name' => $exam->name,
+                'subjects_count' => (int) ($exam->subjects_count ?? 0),
+                'questions_count' => (int) ($context['exam_question_counts'][$exam->id] ?? 0),
+            ])->values()->all(),
+            'subjects' => $context['subjects']->values()->all(),
+            'question_bank_count' => $context['selected_exam']
+                ? (int) ($context['exam_question_counts'][$context['selected_exam']->id] ?? 0)
+                : 0,
+        ];
+    }
+
+    public function pricing(User $user): array
+    {
+        return [
+            'plans' => $this->buildPricingPayload($user)->values()->all(),
+        ];
+    }
+
+    public function mockCenter(User $user, int $historyLimit = 10, ?string $historyCursor = null): array
+    {
+        $context = $this->buildCatalogContext($user);
+        $mockLibrary = $this->buildMockLibrary($user, $context['selected_exam'], $context['subjects']);
+        $mockCenterAttemptHistory = $this->buildMockAttemptHistoryPage(
+            $user,
+            $context['selected_exam'],
+            max(1, min(20, $historyLimit)),
+            $historyCursor,
+            false,
+        );
+
+        return [
+            'active_attempt' => TaxonomyMockAttempt::query()
+                ->with(['mockTest:id,duration_minutes'])
+                ->where('user_id', $user->id)
+                ->whereIn('status', ['in_progress', 'paused'])
+                ->latest('updated_at')
+                ->latest('id')
+                ->first([
+                    'id',
+                    'taxonomy_mock_id',
+                    'status',
+                    'started_at',
+                    'paused_at',
+                    'submitted_at',
+                    'total_paused_seconds',
+                    'updated_at',
+                ]),
+            'mock_center' => $this->buildMockCenterUi(
+                $user,
+                $context['selected_exam'],
+                $context['subjects'],
+                $mockLibrary,
+                $mockCenterAttemptHistory['items'],
+                $mockCenterAttemptHistory['pagination'],
+            ),
+        ];
+    }
+
+    public function campaigns(): array
+    {
+        return $this->buildCampaigns()->values()->all();
+    }
+
+    public function billingLastSyncedAt(User $user): ?string
+    {
+        $transaction = PurchaseTransaction::query()
+            ->where('user_id', $user->id)
+            ->where('source', 'google_play')
+            ->orderByDesc('last_verified_at')
+            ->orderByDesc('updated_at')
+            ->latest('id')
+            ->first(['last_verified_at', 'updated_at']);
+
+        return optional($transaction?->last_verified_at ?? $transaction?->updated_at)->toIso8601String();
+    }
+
+    public function homeSummarySupplement(User $user, array $summaryContext): array
+    {
+        $planService = app(PlanService::class);
+        $platformSettings = app(PlatformSettingsService::class);
+        $analyticsService = app(AnalyticsService::class);
+        $coinWalletService = app(CoinWalletService::class);
+        $freeModeExperienceService = app(FreeModeExperienceService::class);
+        $context = $this->buildCatalogContext($user);
+        $selectedExam = $context['selected_exam'];
+        $catalogSubjects = $context['subjects'];
+        $plan = $planService->syncUserPlan($user);
+        $planRule = $planService->ruleFor($user);
+        $freeModeExperience = $freeModeExperienceService->payload($user, $plan);
+        $summaryRecommendation = is_array($summaryContext['recommendation'] ?? null) ? $summaryContext['recommendation'] : [];
+        $summaryReadiness = is_array($summaryContext['readiness'] ?? null) ? $summaryContext['readiness'] : [];
+        $summarySubjects = collect($summaryContext['subjects'] ?? [])->values();
+        $ongoingSession = $user->taxonomyPracticeSessions()->where('status', 'in_progress')->latest()->first();
+        $mockLibrary = $this->buildMockLibrary($user, $selectedExam, $catalogSubjects);
+        $diagnosticState = $this->buildDiagnosticState($user, $mockLibrary);
+        $notificationFeed = $user->notificationsFeed()
+            ->latest('published_at')
+            ->latest('id')
+            ->take(10)
+            ->get(['id', 'is_read', 'published_at']);
+        $coinBalance = $coinWalletService->balanceFor($user);
+        $latestTransaction = PaymentTransaction::query()
+            ->where('user_id', $user->id)
+            ->latest('id')
+            ->first(['status', 'type']);
+
+        $referral = [
+            'invited' => $user->referrals()->count(),
+            'converted' => $user->referrals()->whereNotNull('premium_converted_at')->count(),
+            'coins' => $coinBalance,
+            'premium_days_earned' => $user->referrals()->with('rewards')->get()->flatMap->rewards->where('reward_type', 'premium_days')->sum('value'),
+            'reward_rules' => [
+                'signup_coins' => ReferralRewardService::SIGNUP_REWARD_COINS,
+                'half_yearly_premium_days' => ReferralRewardService::HALF_YEARLY_PREMIUM_REWARD_DAYS,
+                'yearly_premium_days' => ReferralRewardService::YEARLY_PREMIUM_REWARD_DAYS,
+            ],
+        ];
+
+        return [
+            'plan_rule' => $planRule,
+            'milestones' => $analyticsService->milestones($user),
+            'mock_attempt_history' => $this->buildMockAttemptHistory($user, $selectedExam, 6)->values()->all(),
+            'campaigns' => $this->buildCampaigns()->values()->all(),
+            'referral' => $referral,
+            'wallet' => [
+                'coins_balance' => $coinBalance,
+                'last_transaction_status' => $latestTransaction?->status,
+                'last_transaction_type' => $latestTransaction?->type,
+            ],
+            'ui' => [
+                'home' => [
+                    'banners' => $this->buildHomeBanners(
+                        $user,
+                        $summaryRecommendation,
+                        $mockLibrary,
+                        $selectedExam,
+                        $catalogSubjects,
+                        $diagnosticState,
+                        $freeModeExperience,
+                        $ongoingSession,
+                        $notificationFeed,
+                        $summaryReadiness
+                    ),
+                    'exam_categories' => $this->buildExamCategories(
+                        $user,
+                        HomeExamCategory::query()
+                            ->with('exam')
+                            ->orderByRaw("CASE state WHEN 'current' THEN 0 WHEN 'active' THEN 1 ELSE 2 END")
+                            ->orderBy('id')
+                            ->get()
+                    ),
+                ],
+                'mentor' => $this->buildMentorUi($catalogSubjects, $summarySubjects, $user, $diagnosticState, $selectedExam),
+                'trial_experience' => $this->buildTrialExperienceUi($user, $diagnosticState),
+                'free_mode_experience' => $freeModeExperience,
+            ],
+            'platform' => [
+                'branding' => $platformSettings->publicBranding(),
+            ],
+        ];
+    }
+
+    protected function buildCatalogContext(User $user): array
+    {
+        $taxonomyExams = TaxonomyExam::query()
+            ->where('is_active', true)
+            ->withCount('subjects')
+            ->orderBy('name')
+            ->get();
+        $examQuestionCounts = $this->questionCountMapForExams($taxonomyExams);
+        $selectedExam = $this->resolveSelectedExam($user, $taxonomyExams);
+
+        $selectedExam?->load([
+            'subjects' => fn ($query) => $query
+                ->where('is_active', true)
+                ->with([
+                    'masterTopics' => fn ($masterQuery) => $masterQuery
+                        ->where('is_active', true)
+                        ->withCount(['categoryTopics', 'categoryTopics as questions_count' => fn ($categoryQuery) => $categoryQuery
+                            ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
+                            ->where('taxonomy_questions.is_active', true)])
+                        ->orderBy('sort_order')
+                        ->orderBy('name'),
+                ])
+                ->withCount(['masterTopics', 'masterTopics as questions_count' => fn ($masterQuery) => $masterQuery
+                    ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
+                    ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
+                    ->where('taxonomy_master_topics.is_active', true)
+                    ->where('taxonomy_category_topics.is_active', true)
+                    ->where('taxonomy_questions.is_active', true)])
+                ->orderBy('name'),
+        ]);
+
+        $catalogSubjects = collect($selectedExam?->subjects ?? [])
+            ->map(fn ($subject) => [
+                'id' => $subject->id,
+                'name' => $subject->name,
+                'icon' => $this->subjectIcon($subject->name),
+                'topics_count' => (int) ($subject->master_topics_count ?? 0),
+                'questions_count' => (int) ($subject->questions_count ?? 0),
+                'topics' => collect($subject->masterTopics)->map(fn ($topic) => [
+                    'id' => $topic->id,
+                    'name' => $topic->name,
+                    'questions_count' => (int) ($topic->questions_count ?? 0),
+                ])->values()->all(),
+            ])
+            ->values();
+
+        return [
+            'exams' => $taxonomyExams,
+            'exam_question_counts' => $examQuestionCounts,
+            'selected_exam' => $selectedExam,
+            'subjects' => $catalogSubjects,
+        ];
+    }
+
+    protected function buildPricingPayload(User $user): Collection
+    {
+        $partnerPricingService = app(PartnerPricingService::class);
+        $pricingState = $partnerPricingService->pricingStateForUser($user);
+        $upgradeCatalog = app(UpgradeCatalogService::class);
+        $catalogPlans = $upgradeCatalog->subscriptionPlans();
+        $featuredPlanSlug = $upgradeCatalog->featuredPlanSlug($catalogPlans);
+        $mobileProductMap = $upgradeCatalog->googlePlayProductsByPlanSlug();
+        $monthlyAiCredits = (int) app(PlatformSettingsService::class)->get('vini.premium_monthly_credits', 50);
+
+        $plans = $this->dashboardCache->rememberPricing($pricingState, function () use (
+            $catalogPlans,
+            $featuredPlanSlug,
+            $mobileProductMap,
+            $monthlyAiCredits,
+            $partnerPricingService,
+            $pricingState,
+            $upgradeCatalog
+        ) {
+            return $catalogPlans
+                ->values()
+                ->map(function (PricingPlan $planItem, int $index) use (
+                    $partnerPricingService,
+                    $pricingState,
+                    $upgradeCatalog,
+                    $mobileProductMap,
+                    $featuredPlanSlug,
+                    $monthlyAiCredits
+                ) {
+                    $pricing = $partnerPricingService->websitePriceForPlan($planItem, $pricingState);
+                    $mobileProduct = $mobileProductMap[$planItem->slug] ?? null;
+                    $isFeatured = $planItem->slug === $featuredPlanSlug;
+
+                    return [
+                        'id' => $planItem->id,
+                        'slug' => $planItem->slug,
+                        'name' => $planItem->name,
+                        'display_title' => $planItem->name,
+                        'price' => $planItem->price,
+                        'discount_price' => $planItem->discount_price,
+                        'mrp_price' => $pricing['base_amount'] ?? $planItem->price,
+                        'standard_price' => $pricing['standard_amount'] ?? ($planItem->discount_price ?? $planItem->price),
+                        'referral_price' => $pricing['referral_amount'] ?? ($planItem->discount_price ?? $planItem->price),
+                        'current_price' => $pricing['final_amount'] ?? ($planItem->discount_price ?? $planItem->price),
+                        'pricing_rule' => $pricing['rule'] ?? 'standard_price',
+                        'pricing_source' => $pricing['source'] ?? 'default_discount',
+                        'billing_cycle' => $planItem->billing_cycle,
+                        'billing_cycle_label' => $planItem->billingCycleLabel(),
+                        'duration_days' => $planItem->duration_days,
+                        'duration_label' => $planItem->durationLabel(),
+                        'period_label' => $upgradeCatalog->periodLabel($planItem),
+                        'features' => $planItem->features ?? [],
+                        'monthly_ai_credits' => $monthlyAiCredits,
+                        'badge_label' => $isFeatured ? 'Best Value' : ($index === 0 ? 'Popular Choice' : null),
+                        'highlight_theme' => $isFeatured ? 'orange' : 'violet',
+                        'is_featured' => $isFeatured,
+                        'google_play_product_id' => $mobileProduct['product_id'] ?? null,
+                        'mobile_purchase_supported' => $mobileProduct !== null,
+                        'website_upgrade_url' => route('billing.plans'),
+                    ];
+                })
+                ->values()
+                ->all();
+        });
+
+        return collect($plans);
     }
 
     protected function questionCountMapForExams(Collection $taxonomyExams): array
@@ -321,20 +596,22 @@ class StudentDashboardService
             return [];
         }
 
-        return DB::table('taxonomy_subjects')
-            ->join('taxonomy_master_topics', 'taxonomy_master_topics.taxonomy_subject_id', '=', 'taxonomy_subjects.id')
-            ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
-            ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
-            ->whereIn('taxonomy_subjects.taxonomy_exam_id', $examIds->all())
-            ->where('taxonomy_subjects.is_active', true)
-            ->where('taxonomy_master_topics.is_active', true)
-            ->where('taxonomy_category_topics.is_active', true)
-            ->where('taxonomy_questions.is_active', true)
-            ->groupBy('taxonomy_subjects.taxonomy_exam_id')
-            ->selectRaw('taxonomy_subjects.taxonomy_exam_id, COUNT(taxonomy_questions.id) as questions_count')
-            ->pluck('questions_count', 'taxonomy_subjects.taxonomy_exam_id')
-            ->map(fn ($count) => (int) $count)
-            ->all();
+        return $this->dashboardCache->rememberCatalogQuestionCounts($examIds->all(), function () use ($examIds) {
+            return DB::table('taxonomy_subjects')
+                ->join('taxonomy_master_topics', 'taxonomy_master_topics.taxonomy_subject_id', '=', 'taxonomy_subjects.id')
+                ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
+                ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
+                ->whereIn('taxonomy_subjects.taxonomy_exam_id', $examIds->all())
+                ->where('taxonomy_subjects.is_active', true)
+                ->where('taxonomy_master_topics.is_active', true)
+                ->where('taxonomy_category_topics.is_active', true)
+                ->where('taxonomy_questions.is_active', true)
+                ->groupBy('taxonomy_subjects.taxonomy_exam_id')
+                ->selectRaw('taxonomy_subjects.taxonomy_exam_id, COUNT(taxonomy_questions.id) as questions_count')
+                ->pluck('questions_count', 'taxonomy_subjects.taxonomy_exam_id')
+                ->map(fn ($count) => (int) $count)
+                ->all();
+        });
     }
 
     protected function resolveSelectedExam(User $user, Collection $taxonomyExams): ?TaxonomyExam
@@ -540,39 +817,46 @@ class StudentDashboardService
 
     protected function buildMockAttemptHistory(User $user, ?TaxonomyExam $selectedExam, ?int $limit = 6, bool $perMockLimit = true): Collection
     {
-        $normalizedLimit = $limit !== null ? max(1, $limit) : null;
-        $contextLimit = $normalizedLimit !== null ? max($normalizedLimit * 6, 60) : null;
-        $attemptsQuery = TaxonomyMockAttempt::query()
+        return $this->buildMockAttemptHistoryPage(
+            $user,
+            $selectedExam,
+            $limit ?? 6,
+            null,
+            $perMockLimit,
+        )['items'];
+    }
+
+    protected function buildMockAttemptHistoryPage(
+        User $user,
+        ?TaxonomyExam $selectedExam,
+        int $limit = 10,
+        ?string $cursor = null,
+        bool $perMockLimit = false
+    ): array {
+        $attempts = TaxonomyMockAttempt::query()
             ->with('mockTest')
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
             ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
             ->orderByDesc('submitted_at')
-            ->orderByDesc('id');
-
-        if ($contextLimit !== null) {
-            $attemptsQuery->take($contextLimit);
-        }
-
-        $attempts = $attemptsQuery->get()->values();
+            ->orderByDesc('id')
+            ->get()
+            ->values();
 
         $this->primePublishedMockStandings($attempts);
 
-        $attemptsQuery = TaxonomyMockAttempt::query()
+        $attempts = TaxonomyMockAttempt::query()
             ->with('mockTest')
             ->where('user_id', $user->id)
             ->where('status', 'submitted')
             ->whereNotNull('submitted_at')
             ->when($selectedExam, fn ($query) => $query->whereHas('mockTest', fn ($mockQuery) => $mockQuery->where('taxonomy_exam_id', $selectedExam->id)))
             ->orderByDesc('submitted_at')
-            ->orderByDesc('id');
+            ->orderByDesc('id')
+            ->get()
+            ->values();
 
-        if ($contextLimit !== null) {
-            $attemptsQuery->take($contextLimit);
-        }
-
-        $attempts = $attemptsQuery->get()->values();
         $submittedAttemptCounts = $attempts
             ->groupBy('taxonomy_mock_id')
             ->map(fn (Collection $group) => $group->count());
@@ -580,66 +864,21 @@ class StudentDashboardService
             ? $this->limitMockAttemptsPerMock($attempts, 2, true)
             : $attempts->values();
         $attemptMeta = $this->buildMockAttemptMetaMap($visibleAttempts, $submittedAttemptCounts);
+        $normalizedLimit = max(1, min(20, $limit));
+        $offset = $this->decodeOffsetCursor($cursor);
+        $window = $visibleAttempts->slice($offset, $normalizedLimit)->values();
+        $nextOffset = $offset + $window->count();
+        $hasMore = $nextOffset < $visibleAttempts->count();
 
-        if ($normalizedLimit !== null) {
-            $visibleAttempts = $visibleAttempts->take($normalizedLimit)->values();
-        }
-
-        return $visibleAttempts
-            ->values()
-            ->map(function (TaxonomyMockAttempt $attempt, int $index) use ($visibleAttempts, $attemptMeta) {
-                $scorePercent = $this->resolveMockAttemptScorePercent($attempt);
-                $trend = $this->buildMockAttemptTrendPayload($attempt, $visibleAttempts, $index, $scorePercent);
-                $meta = $attemptMeta->get((int) $attempt->id, [
-                    'attempt_number' => null,
-                    'attempt_label' => null,
-                    'attempt_total' => 1,
-                    'can_reattempt' => true,
-                ]);
-
-                return [
-                    'id' => $attempt->id,
-                    'title' => $attempt->mockTest?->name ?: 'Mock Attempt',
-                    'date' => optional($attempt->submitted_at ?? $attempt->created_at)->format('d M Y'),
-                    'created_at' => optional($attempt->created_at)->toIso8601String(),
-                    'submitted_at' => optional($attempt->submitted_at)->toIso8601String(),
-                    'mock_id' => $attempt->taxonomy_mock_id,
-                    'question_count' => (int) ($attempt->mockTest?->total_questions ?? 0),
-                    'duration' => (int) ($attempt->mockTest?->duration_minutes ?? 0),
-                    'difficulty' => ucfirst((string) data_get($attempt->mockTest?->summary_payload ?? [], 'difficulty', 'Adaptive')),
-                    'meta' => $attempt->mockTest
-                        ? sprintf('%d Qs | %d mins', (int) $attempt->mockTest->total_questions, (int) $attempt->mockTest->duration_minutes)
-                        : null,
-                    'generated_type' => (string) ($attempt->mockTest?->mock_type ?? ''),
-                    'category' => (string) ($attempt->mockTest?->category ?? ''),
-                    'category_label' => match ((string) ($attempt->mockTest?->mock_type ?? '')) {
-                        'pyq' => 'PYQ Mock',
-                        'expert' => 'Expert Mock',
-                        default => null,
-                    },
-                    'is_pyq' => (bool) data_get($attempt->mockTest?->meta ?? [], 'is_pyq', false),
-                    'score' => (float) $attempt->score,
-                    'score_percent' => $scorePercent,
-                    'result_percentage' => $scorePercent,
-                    'trend' => $trend['label'],
-                    'trend_payload' => $trend,
-                    'accuracy' => $this->resolveMockAttemptAccuracy($attempt),
-                    'rank' => $attempt->rank,
-                    'percentile' => $attempt->percentile,
-                    'total_candidates' => data_get($attempt->analysis, 'ui.total_candidates'),
-                    'attempt_number' => $meta['attempt_number'],
-                    'attempt_label' => $meta['attempt_label'],
-                    'attempt_total' => $meta['attempt_total'],
-                    'can_reattempt' => $meta['can_reattempt'],
-                    'action_type' => $attempt->mockTest ? 'submitted_mock' : 'none',
-                    'cta_label' => $attempt->mockTest ? 'Reattempt' : null,
-                    'attempt_status' => $attempt->status,
-                    'payload' => $attempt->mockTest ? [
-                        'mock_id' => $attempt->mockTest->id,
-                        'submitted_attempt_id' => $attempt->id,
-                    ] : null,
-                ];
-            })->values();
+        return [
+            'items' => $this->serializeMockAttemptHistoryItems($window, $attemptMeta, $visibleAttempts, $offset),
+            'pagination' => [
+                'limit' => $normalizedLimit,
+                'has_more' => $hasMore,
+                'next_cursor' => $hasMore ? $this->encodeOffsetCursor($nextOffset) : null,
+                'total_visible' => $visibleAttempts->count(),
+            ],
+        ];
     }
 
     protected function limitMockAttemptsPerMock(Collection $attempts, int $maxPerMock = 2, bool $preferEarliest = false): Collection
@@ -850,6 +1089,7 @@ class StudentDashboardService
 
         if ($recentPreviousScores->count() >= 2) {
             $baseline = round((float) $recentPreviousScores->avg(), 1);
+
             return $this->resolveMockAttemptTrendFromDelta($scorePercent - $baseline, 'recent_average');
         }
 
@@ -922,26 +1162,69 @@ class StudentDashboardService
 
     protected function buildCampaigns(): Collection
     {
-        return MarketingAsset::query()
-            ->where('is_active', true)
-            ->latest('id')
-            ->take(4)
-            ->get()
-            ->map(function (MarketingAsset $asset) {
-                $payload = $asset->payload ?? [];
-                if (! empty($payload['image_url'])) {
-                    $payload['image_url'] = $this->assetUrl($payload['image_url']);
-                }
+        return collect($this->dashboardCache->rememberCampaigns(function () {
+            return MarketingAsset::query()
+                ->where('is_active', true)
+                ->latest('id')
+                ->take(4)
+                ->get()
+                ->map(function (MarketingAsset $asset) {
+                    $payload = $asset->payload ?? [];
+                    if (! empty($payload['image_url'])) {
+                        $payload['image_url'] = $this->assetUrl($payload['image_url']);
+                    }
 
-                return [
-                    'id' => $asset->id,
-                    'asset_type' => $asset->asset_type,
-                    'title' => $asset->title,
-                    'subtitle' => $asset->subtitle,
-                    'payload' => $payload,
-                ];
-            })
-            ->values();
+                    return [
+                        'id' => $asset->id,
+                        'asset_type' => $asset->asset_type,
+                        'title' => $asset->title,
+                        'subtitle' => $asset->subtitle,
+                        'payload' => $payload,
+                    ];
+                })
+                ->values()
+                ->all();
+        }));
+    }
+
+    protected function buildCatalogSubjectsForExam(TaxonomyExam $selectedExam): array
+    {
+        $selectedExam->load([
+            'subjects' => fn ($query) => $query
+                ->where('is_active', true)
+                ->with([
+                    'masterTopics' => fn ($masterQuery) => $masterQuery
+                        ->where('is_active', true)
+                        ->withCount(['categoryTopics', 'categoryTopics as questions_count' => fn ($categoryQuery) => $categoryQuery
+                            ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
+                            ->where('taxonomy_questions.is_active', true)])
+                        ->orderBy('sort_order')
+                        ->orderBy('name'),
+                ])
+                ->withCount(['masterTopics', 'masterTopics as questions_count' => fn ($masterQuery) => $masterQuery
+                    ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
+                    ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
+                    ->where('taxonomy_master_topics.is_active', true)
+                    ->where('taxonomy_category_topics.is_active', true)
+                    ->where('taxonomy_questions.is_active', true)])
+                ->orderBy('name'),
+        ]);
+
+        return collect($selectedExam->subjects ?? [])
+            ->map(fn ($subject) => [
+                'id' => $subject->id,
+                'name' => $subject->name,
+                'icon' => $this->subjectIcon($subject->name),
+                'topics_count' => (int) ($subject->master_topics_count ?? 0),
+                'questions_count' => (int) ($subject->questions_count ?? 0),
+                'topics' => collect($subject->masterTopics)->map(fn ($topic) => [
+                    'id' => $topic->id,
+                    'name' => $topic->name,
+                    'questions_count' => (int) ($topic->questions_count ?? 0),
+                ])->values()->all(),
+            ])
+            ->values()
+            ->all();
     }
 
     protected function buildHomeBanners(
@@ -956,8 +1239,7 @@ class StudentDashboardService
         Collection $notificationFeed,
         array $readiness,
         string $platform = 'web'
-    ): array
-    {
+    ): array {
         $homeBannerService = app(HomeBannerService::class);
         $homeBannerContext = $this->buildHomeBannerContext(
             $user,
@@ -1411,7 +1693,6 @@ class StudentDashboardService
                     'subject_count' => 0,
                     'question_count' => 0,
                     'logo_url' => $this->assetUrl($category->logoUrl()),
-                    'logo_svg' => $category->logoSvgMarkup(),
                 ];
             })
             ->values();
@@ -1718,8 +1999,14 @@ class StudentDashboardService
         ];
     }
 
-    protected function buildMockCenterUi(User $user, ?TaxonomyExam $selectedExam, Collection $catalogSubjects, Collection $mockLibrary, Collection $mockAttemptHistory): array
-    {
+    protected function buildMockCenterUi(
+        User $user,
+        ?TaxonomyExam $selectedExam,
+        Collection $catalogSubjects,
+        Collection $mockLibrary,
+        Collection $mockAttemptHistory,
+        array $mockAttemptHistoryPagination = []
+    ): array {
         $fullMocks = $this->sortMockCenterFullItems(
             $mockLibrary->where('category', 'full')
         )
@@ -1754,7 +2041,101 @@ class StudentDashboardService
             'topic_groups' => $topicGroups,
             'pyq_mocks' => $pyqMocks,
             'previous_attempts' => $mockAttemptHistory->values()->all(),
+            'previous_attempts_pagination' => array_merge([
+                'limit' => $mockAttemptHistory->count(),
+                'has_more' => false,
+                'next_cursor' => null,
+                'total_visible' => $mockAttemptHistory->count(),
+            ], $mockAttemptHistoryPagination),
         ];
+    }
+
+    protected function serializeMockAttemptHistoryItems(
+        Collection $visibleAttempts,
+        Collection $attemptMeta,
+        ?Collection $fullVisibleAttempts = null,
+        int $baseOffset = 0
+    ): Collection {
+        $comparisonSource = $fullVisibleAttempts ?? $visibleAttempts;
+
+        return $visibleAttempts
+            ->values()
+            ->map(function (TaxonomyMockAttempt $attempt, int $index) use ($attemptMeta, $comparisonSource, $baseOffset) {
+                $scorePercent = $this->resolveMockAttemptScorePercent($attempt);
+                $trend = $this->buildMockAttemptTrendPayload($attempt, $comparisonSource, $baseOffset + $index, $scorePercent);
+                $meta = $attemptMeta->get((int) $attempt->id, [
+                    'attempt_number' => null,
+                    'attempt_label' => null,
+                    'attempt_total' => 1,
+                    'can_reattempt' => true,
+                ]);
+
+                return [
+                    'id' => $attempt->id,
+                    'title' => $attempt->mockTest?->name ?: 'Mock Attempt',
+                    'date' => optional($attempt->submitted_at ?? $attempt->created_at)->format('d M Y'),
+                    'created_at' => optional($attempt->created_at)->toIso8601String(),
+                    'submitted_at' => optional($attempt->submitted_at)->toIso8601String(),
+                    'mock_id' => $attempt->taxonomy_mock_id,
+                    'question_count' => (int) ($attempt->mockTest?->total_questions ?? 0),
+                    'duration' => (int) ($attempt->mockTest?->duration_minutes ?? 0),
+                    'difficulty' => ucfirst((string) data_get($attempt->mockTest?->summary_payload ?? [], 'difficulty', 'Adaptive')),
+                    'meta' => $attempt->mockTest
+                        ? sprintf('%d Qs | %d mins', (int) $attempt->mockTest->total_questions, (int) $attempt->mockTest->duration_minutes)
+                        : null,
+                    'generated_type' => (string) ($attempt->mockTest?->mock_type ?? ''),
+                    'category' => (string) ($attempt->mockTest?->category ?? ''),
+                    'category_label' => match ((string) ($attempt->mockTest?->mock_type ?? '')) {
+                        'pyq' => 'PYQ Mock',
+                        'expert' => 'Expert Mock',
+                        default => null,
+                    },
+                    'is_pyq' => (bool) data_get($attempt->mockTest?->meta ?? [], 'is_pyq', false),
+                    'score' => (float) $attempt->score,
+                    'score_percent' => $scorePercent,
+                    'result_percentage' => $scorePercent,
+                    'trend' => $trend['label'],
+                    'trend_payload' => $trend,
+                    'accuracy' => $this->resolveMockAttemptAccuracy($attempt),
+                    'rank' => $attempt->rank,
+                    'percentile' => $attempt->percentile,
+                    'total_candidates' => data_get($attempt->analysis, 'ui.total_candidates'),
+                    'attempt_number' => $meta['attempt_number'],
+                    'attempt_label' => $meta['attempt_label'],
+                    'attempt_total' => $meta['attempt_total'],
+                    'can_reattempt' => $meta['can_reattempt'],
+                    'action_type' => $attempt->mockTest ? 'submitted_mock' : 'none',
+                    'cta_label' => $attempt->mockTest ? 'Reattempt' : null,
+                    'attempt_status' => $attempt->status,
+                    'payload' => $attempt->mockTest ? [
+                        'mock_id' => $attempt->mockTest->id,
+                        'submitted_attempt_id' => $attempt->id,
+                    ] : null,
+                ];
+            })
+            ->values();
+    }
+
+    protected function encodeOffsetCursor(int $offset): string
+    {
+        return base64_encode(json_encode([
+            'offset' => max(0, $offset),
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    protected function decodeOffsetCursor(?string $cursor): int
+    {
+        if (! is_string($cursor) || trim($cursor) === '') {
+            return 0;
+        }
+
+        try {
+            $decoded = json_decode(base64_decode($cursor, true) ?: '', true, 512, JSON_THROW_ON_ERROR);
+        } catch (\Throwable) {
+            return 0;
+        }
+
+        return max(0, (int) ($decoded['offset'] ?? 0));
     }
 
     protected function buildDiagnosticState(User $user, Collection $mockLibrary): array

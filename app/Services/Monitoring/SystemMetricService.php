@@ -3,6 +3,8 @@
 namespace App\Services\Monitoring;
 
 use App\Models\PaymentOrder;
+use App\Models\RegistrationVerification;
+use App\Models\ExternalTransactionReport;
 use App\Models\Subscription;
 use App\Models\ViniLog;
 use Carbon\Carbon;
@@ -26,6 +28,8 @@ class SystemMetricService
         $recentErrors = $this->recentApplicationErrors($checkedAt);
         $paymentFailures = $this->recentPaymentFailures($checkedAt);
         $aiFailures = $this->recentAiFailures($checkedAt);
+        $otpDelivery = $this->otpDeliveryHealth($checkedAt);
+        $alternativeBilling = $this->alternativeBillingHealth($checkedAt);
 
         return [
             'current_cpu' => $cpuMetrics['current_cpu'],
@@ -39,6 +43,11 @@ class SystemMetricService
             'recent_500_errors' => $recentErrors,
             'payment_failures' => $paymentFailures,
             'ai_api_failures' => $aiFailures,
+            'otp_delivery_total' => $otpDelivery['total'],
+            'otp_delivery_failures' => $otpDelivery['failures'],
+            'otp_delivery_failure_rate' => $otpDelivery['failure_rate'],
+            'alternative_billing_overdue_reports' => $alternativeBilling['overdue_reports'],
+            'alternative_billing_due_soon_reports' => $alternativeBilling['due_soon_reports'],
             'checked_at' => $checkedAt,
         ];
     }
@@ -313,6 +322,109 @@ class SystemMetricService
             ]);
 
             return 0;
+        }
+    }
+
+    public function otpDeliveryHealth(?CarbonInterface $checkedAt = null): array
+    {
+        $checkedAt ??= now();
+
+        try {
+            if (! config('observability.otp_delivery.enabled', true) || ! Schema::hasTable('registration_verifications')) {
+                return [
+                    'total' => 0,
+                    'failures' => 0,
+                    'failure_rate' => 0.0,
+                ];
+            }
+
+            $windowMinutes = (int) config('observability.otp_delivery.window_minutes', 15);
+            $cutoff = $checkedAt->copy()->subMinutes($windowMinutes);
+
+            $query = RegistrationVerification::query()
+                ->where(function ($builder) use ($cutoff): void {
+                    $builder->where('delivery_requested_at', '>=', $cutoff)
+                        ->orWhere('delivery_started_at', '>=', $cutoff)
+                        ->orWhere('delivery_failed_at', '>=', $cutoff)
+                        ->orWhere('delivered_at', '>=', $cutoff)
+                        ->orWhere('created_at', '>=', $cutoff);
+                });
+
+            $total = (clone $query)->count();
+            $failures = (clone $query)
+                ->where('delivery_status', 'failed')
+                ->count();
+            $failureRate = $total > 0 ? round(($failures / $total) * 100, 2) : 0.0;
+
+            return [
+                'total' => (int) $total,
+                'failures' => (int) $failures,
+                'failure_rate' => $failureRate,
+            ];
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring OTP delivery health check failed.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return [
+                'total' => 0,
+                'failures' => 0,
+                'failure_rate' => 0.0,
+            ];
+        }
+    }
+
+    public function alternativeBillingHealth(?CarbonInterface $checkedAt = null): array
+    {
+        $checkedAt ??= now();
+
+        try {
+            if (! Schema::hasTable('external_transaction_reports') || ! Schema::hasTable('alternative_billing_intents')) {
+                return [
+                    'overdue_reports' => 0,
+                    'due_soon_reports' => 0,
+                ];
+            }
+
+            $deadlineHours = max(1, (int) config('alternative_billing.report_deadline_hours', 24));
+            $alertHours = collect((array) config('alternative_billing.report_alert_hours', [1, 12, 20]))
+                ->map(fn ($value) => (int) $value)
+                ->filter(fn ($value) => $value >= 0)
+                ->sort()
+                ->values();
+            $soonThresholdHours = max(1, $deadlineHours - (int) ($alertHours->max() ?? 0));
+            $overdueCutoff = $checkedAt->copy()->subHours($deadlineHours);
+            $soonCutoff = $checkedAt->copy()->subHours($soonThresholdHours);
+
+            $baseQuery = ExternalTransactionReport::query()
+                ->where('type', 'create')
+                ->whereIn('status', ['pending', 'failed'])
+                ->whereNull('reported_at')
+                ->whereHas('alternativeBillingIntent', fn ($builder) => $builder->whereNotNull('authorized_at'));
+
+            $overdueReports = (clone $baseQuery)
+                ->whereHas('alternativeBillingIntent', fn ($builder) => $builder->where('authorized_at', '<=', $overdueCutoff))
+                ->count();
+
+            $dueSoonReports = (clone $baseQuery)
+                ->whereHas('alternativeBillingIntent', fn ($builder) => $builder->where('authorized_at', '<=', $soonCutoff))
+                ->count();
+
+            return [
+                'overdue_reports' => (int) $overdueReports,
+                'due_soon_reports' => (int) $dueSoonReports,
+            ];
+        } catch (Throwable $exception) {
+            Log::warning('System monitoring alternative billing health check failed.', [
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            return [
+                'overdue_reports' => 0,
+                'due_soon_reports' => 0,
+            ];
         }
     }
 

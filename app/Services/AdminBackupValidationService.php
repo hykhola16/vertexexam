@@ -134,7 +134,7 @@ class AdminBackupValidationService
         $checks[] = $this->databaseConnectionCheck();
         $checks[] = $this->diskSpaceCheck($packagePath);
         $checks[] = $this->requiredTablesCheck($packagePath);
-        $checks[] = $this->requiredKeysCheck(config('backup.required_env_keys', []));
+        $checks[] = $this->requiredKeysCheck(config('backup.required_keys', []));
         $checks[] = $this->sqlReadabilityCheck($packagePath);
         $checks[] = $this->s3ReadinessCheck();
 
@@ -302,26 +302,41 @@ class AdminBackupValidationService
 
     private function requiredKeysCheck(array $keys): array
     {
-        $resolved = [
-            'APP_KEY' => config('app.key'),
-            'DB_HOST' => config('database.connections.'.config('database.default').'.host'),
-            'DB_DATABASE' => config('database.connections.'.config('database.default').'.database'),
-            'AWS_BUCKET' => config('filesystems.disks.s3.bucket'),
-            'ONESIGNAL_APP_ID' => config('services.onesignal.app_id'),
-            'ONESIGNAL_REST_API_KEY' => config('services.onesignal.rest_api_key'),
-            'FILESYSTEM_DISK' => config('filesystems.default'),
-            'WEB_PUSH_VAPID_PUBLIC_KEY' => config('jobs_alerts.web_push.public_key'),
-            'WEB_PUSH_VAPID_PRIVATE_KEY' => config('jobs_alerts.web_push.private_key'),
-        ];
+        $configuredMappings = (array) config('backup.required_keys', []);
+        $normalizedKeys = array_is_list($keys)
+            ? collect($keys)->mapWithKeys(fn (string $key) => [$key => $configuredMappings[$key] ?? null])->all()
+            : $keys;
 
-        $missing = collect($keys)
-            ->filter(fn (string $key) => blank($resolved[$key] ?? env($key)))
+        $missing = collect($normalizedKeys)
+            ->filter(function (mixed $path, string $key): bool {
+                $value = $this->resolveRequiredConfigValue($key, $path);
+
+                return blank($value);
+            })
+            ->keys()
             ->values()
             ->all();
 
         return empty($missing)
             ? $this->pass('Required environment keys', 'Required environment variable names are present.')
             : $this->warn('Required environment keys', 'Missing required environment values for: '.implode(', ', $missing));
+    }
+
+    private function resolveRequiredConfigValue(string $key, mixed $path): mixed
+    {
+        $configuredMappings = (array) config('backup.required_keys', []);
+        $resolvedPath = is_string($path) && trim($path) !== ''
+            ? $path
+            : ($configuredMappings[$key] ?? null);
+
+        if (! is_string($resolvedPath) || trim($resolvedPath) === '') {
+            return null;
+        }
+
+        $defaultConnection = (string) config('database.default');
+        $resolvedPath = str_replace('{default}', $defaultConnection, $resolvedPath);
+
+        return config($resolvedPath);
     }
 
     private function decodeJsonEntry(ZipArchive $zip, string $name): ?array

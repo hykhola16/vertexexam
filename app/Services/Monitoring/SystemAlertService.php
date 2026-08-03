@@ -268,6 +268,35 @@ class SystemAlertService
             ];
         }
 
+        $otpSampleSize = (int) config('observability.otp_delivery.minimum_sample_size', 5);
+        $otpFailureRate = (float) ($metrics['otp_delivery_failure_rate'] ?? 0);
+        $otpTotal = (int) ($metrics['otp_delivery_total'] ?? 0);
+        $otpFailures = (int) ($metrics['otp_delivery_failures'] ?? 0);
+        if ((bool) config('observability.otp_delivery.enabled', true)
+            && $otpTotal >= $otpSampleSize
+            && $otpFailureRate >= (float) config('observability.otp_delivery.warning_rate_percent', 5)) {
+            $criticalThreshold = (float) config('observability.otp_delivery.critical_rate_percent', 15);
+            $definitions[] = [
+                'alert_key' => 'otp_delivery_failure_rate_high',
+                'title' => 'OTP delivery failure rate is elevated',
+                'message' => 'Recent OTP delivery failures crossed the configured threshold.',
+                'severity' => $otpFailureRate >= $criticalThreshold ? 'critical' : 'warning',
+                'source' => 'otp',
+                'metric_value' => sprintf('%d/%d failed (%.2f%%)', $otpFailures, $otpTotal, $otpFailureRate),
+            ];
+        }
+
+        if ((int) ($metrics['alternative_billing_overdue_reports'] ?? 0) > 0) {
+            $definitions[] = [
+                'alert_key' => 'alternative_billing_reports_overdue',
+                'title' => 'Alternative billing reports are overdue',
+                'message' => 'At least one Google external transaction report appears overdue for the configured deadline.',
+                'severity' => 'critical',
+                'source' => 'payments',
+                'metric_value' => (string) ((int) $metrics['alternative_billing_overdue_reports']),
+            ];
+        }
+
         if (($metrics['ai_api_failures'] ?? 0) >= $settings->ai_failure_threshold) {
             $definitions[] = [
                 'alert_key' => 'ai_failures_high',

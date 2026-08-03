@@ -10,6 +10,7 @@ use App\Models\PaymentOrder;
 use App\Models\PricingPlan;
 use App\Models\Subscription;
 use App\Models\User;
+use App\Services\Payments\AlternativeBillingService;
 use App\Services\Payments\GooglePlayExternalTransactionsService;
 use App\Services\Payments\GooglePlayPublisherService;
 use App\Support\PlanType;
@@ -50,7 +51,7 @@ class AlternativeBillingTest extends TestCase
                 'plan_type' => PlanType::PREMIUM,
                 'billing_cycle' => 'custom',
                 'price' => 899,
-                'discount_price' => 699,
+                'discount_price' => 399,
                 'duration_days' => 180,
                 'features' => ['Premium access'],
                 'is_active' => true,
@@ -113,6 +114,8 @@ class AlternativeBillingTest extends TestCase
         $this->assertSame($order->id, $intent->payment_order_id);
         $this->assertSame($intent->id, $order->alternative_billing_intent_id);
         $this->assertSame('android_user_choice', $order->checkout_context);
+        $this->assertSame(399.0, (float) $order->amount);
+        $this->assertSame(399.0, (float) $intent->expected_amount);
         $this->assertSame('cashfree_order_created', $intent->status);
     }
 
@@ -188,7 +191,7 @@ class AlternativeBillingTest extends TestCase
                 [
                     'cf_payment_id' => 'cfpay_success_1003',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -217,7 +220,7 @@ class AlternativeBillingTest extends TestCase
                     'order_id' => $order->order_id,
                     'cf_payment_id' => 'cfpay_success_1003',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -273,7 +276,7 @@ class AlternativeBillingTest extends TestCase
             'checkout_context' => 'android_user_choice',
             'status' => 'checkout_ready',
             'currency' => 'INR',
-            'amount' => 699,
+            'amount' => 399,
             'expires_at' => now()->addMinutes(30),
             'public_id' => 'PAY-STALE001',
         ]);
@@ -285,7 +288,7 @@ class AlternativeBillingTest extends TestCase
                     'order_id' => $order->order_id,
                     'cf_payment_id' => 'cfpay_stale_1006',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -310,7 +313,7 @@ class AlternativeBillingTest extends TestCase
                 [
                     'cf_payment_id' => 'cfpay_success_1004',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -339,7 +342,7 @@ class AlternativeBillingTest extends TestCase
                     'order_id' => $order->order_id,
                     'cf_payment_id' => 'cfpay_failed_1004',
                     'payment_status' => 'FAILED',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Failed',
                     'payment_time' => now()->toIso8601String(),
@@ -362,7 +365,7 @@ class AlternativeBillingTest extends TestCase
                     'order_id' => $order->order_id,
                     'cf_payment_id' => 'cfpay_success_1004',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -379,7 +382,7 @@ class AlternativeBillingTest extends TestCase
         $publisher = Mockery::mock(GooglePlayPublisherService::class);
         $publisher->shouldReceive('createExternalTransaction')
             ->once()
-            ->andReturn(new ExternalTransaction());
+            ->andReturn(new ExternalTransaction);
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
         app(GooglePlayExternalTransactionsService::class)->processReport($report);
@@ -404,7 +407,7 @@ class AlternativeBillingTest extends TestCase
                 [
                     'cf_payment_id' => 'cfpay_success_1004b',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -433,7 +436,7 @@ class AlternativeBillingTest extends TestCase
                     'order_id' => $order->order_id,
                     'cf_payment_id' => 'cfpay_success_1004b',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -460,7 +463,7 @@ class AlternativeBillingTest extends TestCase
                 return $packageName === 'in.vertexexam.app'
                     && $externalTransactionId !== '';
             })
-            ->andReturn(new ExternalTransaction());
+            ->andReturn(new ExternalTransaction);
         $this->app->instance(GooglePlayPublisherService::class, $publisher);
 
         app(GooglePlayExternalTransactionsService::class)->processReport($report);
@@ -482,7 +485,7 @@ class AlternativeBillingTest extends TestCase
                 [
                     'cf_payment_id' => 'cfpay_success_1004c',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -510,7 +513,7 @@ class AlternativeBillingTest extends TestCase
                     'order_id' => $order->order_id,
                     'cf_payment_id' => 'cfpay_success_1004c',
                     'payment_status' => 'SUCCESS',
-                    'payment_amount' => 699,
+                    'payment_amount' => 399,
                     'payment_currency' => 'INR',
                     'payment_message' => 'Paid',
                     'payment_time' => now()->toIso8601String(),
@@ -534,7 +537,7 @@ class AlternativeBillingTest extends TestCase
 
         Queue::fake();
 
-        $processed = app(\App\Services\Payments\AlternativeBillingService::class)->dispatchDueReports();
+        $processed = app(AlternativeBillingService::class)->dispatchDueReports();
 
         $report->refresh();
         $intent = $order->alternativeBillingIntent->fresh();

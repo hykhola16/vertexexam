@@ -10,7 +10,7 @@
         @endif
         @include('partials.theme-script')
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/main-admin.js'])
     </head>
     <body class="admin-shell">
         @php
@@ -118,7 +118,7 @@
                 <div class="admin-side-nav__inner">
                 <div class="admin-side-nav__brand">
                     @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="admin-side-nav__logo-image">
+                        <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="admin-side-nav__logo-image" width="40" height="40" decoding="async">
                     @else
                         <div class="brand-orb admin-side-nav__logo-fallback">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                     @endif
@@ -168,7 +168,7 @@
                 <div class="admin-top-nav admin-card mb-4 xl:hidden">
                     <div class="admin-top-nav__brand">
                         @if (data_get($platformBranding ?? [], 'website_logo_url'))
-                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="admin-side-nav__logo-image">
+                            <img src="{{ data_get($platformBranding, 'website_logo_url') }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="admin-side-nav__logo-image" width="40" height="40" decoding="async">
                         @else
                             <div class="brand-orb admin-side-nav__logo-fallback">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                         @endif

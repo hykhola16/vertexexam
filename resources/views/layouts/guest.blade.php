@@ -19,15 +19,16 @@
             })();
         </script>
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/auth-shell.js'])
         @php($isPremiumAuthRoute = request()->routeIs('login') || request()->routeIs('register'))
         @if ($isPremiumAuthRoute)
             <style>
                 .vertex-auth-page,
                 .vertex-auth-shell {
-                    --vertex-auth-text-strong: var(--text-strong, #111827);
-                    --vertex-auth-text-main: var(--text-main, #334155);
-                    --vertex-auth-text-soft: var(--text-soft, #64748b);
+                    --vertex-auth-text-strong: #111827;
+                    --vertex-auth-text-main: #334155;
+                    --vertex-auth-text-soft: #64748b;
+                    color-scheme: light;
                 }
 
                 .vertex-auth-page {
@@ -247,6 +248,14 @@
                     font-weight: 500;
                     box-shadow: none;
                     transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+                }
+
+                .vertex-auth-form-card input,
+                .vertex-auth-form-card textarea,
+                .vertex-auth-form-card select,
+                .vertex-auth-country-display,
+                .vertex-auth-legal {
+                    color-scheme: light;
                 }
 
                 .vertex-auth-form-card .field-control::placeholder {
@@ -562,6 +571,22 @@
                     margin-top: 4px;
                 }
 
+                :root[data-theme='dark'] .vertex-auth-page,
+                :root[data-theme='dark'] .vertex-auth-page * {
+                    color-scheme: light;
+                }
+
+                :root[data-theme='dark'] .vertex-auth-brand-panel,
+                :root[data-theme='dark'] .vertex-auth-form-card,
+                :root[data-theme='dark'] .vertex-auth-feature-card,
+                :root[data-theme='dark'] .vertex-auth-country-display,
+                :root[data-theme='dark'] .vertex-auth-legal,
+                :root[data-theme='dark'] .vertex-auth-form-card .field-control {
+                    background-color: #ffffff;
+                    color: var(--vertex-auth-text-strong);
+                    border-color: #e5e7eb;
+                }
+
                 @keyframes vertex-auth-spin {
                     to {
                         transform: rotate(360deg);
@@ -690,7 +715,7 @@
                     <section class="vertex-auth-brand-panel">
                         <div class="vertex-auth-brand-row">
                             @if ($authBrandLogoUrl)
-                                <img src="{{ $authBrandLogoUrl }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="vertex-auth-logo">
+                                <img src="{{ $authBrandLogoUrl }}" alt="{{ data_get($platformBranding, 'website_name', 'Vertex Exam') }} logo" class="vertex-auth-logo" width="50" height="50" decoding="async">
                             @else
                                 <div class="vertex-auth-logo-fallback">{{ data_get($platformBranding ?? [], 'brand_initial', 'V') }}</div>
                             @endif

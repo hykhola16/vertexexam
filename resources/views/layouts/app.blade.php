@@ -13,7 +13,7 @@
 
         <!-- Scripts -->
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/public-shell.js'])
     </head>
     <body class="student-shell student-body font-sans antialiased">
         <div class="min-h-screen">

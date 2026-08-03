@@ -38,8 +38,10 @@
              * default logo use hoga, taki local HTTP dev break na ho.
              */
             if (! $studentFaviconUrl) {
-                $studentFaviconUrl = asset('images/brand/logo.png');
+                $studentFaviconUrl = asset('favicon-32x32.png');
             }
+
+            $studentAppleTouchIconUrl = $normalizeStudentAssetUrl(asset('apple-touch-icon-180x180.png'));
 
             $studentBrandingPayload = [
                 'website_name' => data_get(
@@ -81,12 +83,14 @@
         <link
             rel="icon"
             type="image/png"
+            sizes="32x32"
             href="{{ $studentFaviconUrl }}"
         >
 
         <link
             rel="apple-touch-icon"
-            href="{{ $studentFaviconUrl }}"
+            sizes="180x180"
+            href="{{ $studentAppleTouchIconUrl }}"
         >
 
         <link

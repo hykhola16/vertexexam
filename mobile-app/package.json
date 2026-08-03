@@ -1,6 +1,6 @@
 {
   "name": "mobile-app",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "main": "index.js",
   "scripts": {
     "start": "expo start --lan",
@@ -8,7 +8,10 @@
     "ios": "expo start --lan --ios",
     "web": "expo start --lan --web",
     "android:export-release-artifacts": "node ./scripts/export-android-release-artifacts.js",
-    "eas-build-on-success": "node ./scripts/export-android-release-artifacts.js"
+    "eas-build-on-success": "node ./scripts/export-android-release-artifacts.js",
+    "lint": "eslint src tests scripts eslint.config.js",
+    "test": "node --test tests/assessment-sync.test.cjs tests/mobile-architecture-modules.test.cjs",
+    "validate:expo": "npx expo config --json"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
@@ -46,6 +49,18 @@
   },
   "private": true,
   "devDependencies": {
-    "babel-preset-expo": "~54.0.10"
+    "@eslint/js": "^10.0.1",
+    "babel-preset-expo": "~54.0.10",
+    "eslint": "^10.8.0",
+    "globals": "^17.9.0"
+  },
+  "expo": {
+    "doctor": {
+      "reactNativeDirectoryCheck": {
+        "exclude": [
+          "react-native-cashfree-pg-sdk"
+        ]
+      }
+    }
   }
 }

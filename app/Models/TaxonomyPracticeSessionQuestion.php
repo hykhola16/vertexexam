@@ -10,6 +10,10 @@ class TaxonomyPracticeSessionQuestion extends Model
 {
     use HasFactory;
 
+    protected $hidden = [
+        'last_operation_id',
+    ];
+
     protected $fillable = [
         'taxonomy_practice_session_id',
         'taxonomy_question_id',
@@ -18,6 +22,8 @@ class TaxonomyPracticeSessionQuestion extends Model
         'is_bookmarked',
         'is_skipped',
         'time_spent_seconds',
+        'version',
+        'last_operation_id',
         'position',
     ];
 
@@ -27,6 +33,7 @@ class TaxonomyPracticeSessionQuestion extends Model
             'is_correct' => 'boolean',
             'is_bookmarked' => 'boolean',
             'is_skipped' => 'boolean',
+            'version' => 'integer',
         ];
     }
 

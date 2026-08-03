@@ -21,21 +21,13 @@ class HomeExamCategoryLogoUploadTest extends TestCase
         $this->seedPremiumPlanRule();
 
         $admin = $this->admin();
-        $svgUpload = UploadedFile::fake()->createWithContent(
-            'group-d-logo.svg',
-            <<<'SVG'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
-    <circle cx="60" cy="60" r="48" fill="#16A34A" />
-    <text x="60" y="68" text-anchor="middle" font-size="20" fill="#FFFFFF">GD</text>
-</svg>
-SVG
-        );
+        $logoUpload = UploadedFile::fake()->image('group-d-logo.png', 120, 120);
 
         $response = $this->actingAs($admin)->post(route('admin.exam-categories.store'), [
             'name' => 'HSSC CET Group D',
             'subtitle' => 'Haryana Staff Selection Commission',
             'state' => 'current',
-            'logo_svg' => $svgUpload,
+            'logo_image' => $logoUpload,
         ]);
 
         $response->assertRedirect(route('admin.exam-categories.index'));
@@ -62,7 +54,7 @@ SVG
         $this->assertSame('HSSC CET Group D', $category['title']);
         $this->assertSame('Current Exam', $category['status']);
         $this->assertStringContainsString('/storage/exam-category-logos/', (string) ($category['logo_url'] ?? ''));
-        $this->assertStringContainsString('<svg', (string) ($category['logo_svg'] ?? ''));
+        $this->assertArrayNotHasKey('logo_svg', $category);
     }
 
     public function test_admin_can_replace_and_remove_home_exam_category_logo(): void
@@ -83,10 +75,7 @@ SVG
             'name' => $category->name,
             'subtitle' => 'Updated Haryana Police',
             'state' => 'active',
-            'logo_svg' => UploadedFile::fake()->createWithContent(
-                'updated-logo.svg',
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#1D4ED8" /></svg>'
-            ),
+            'logo_image' => UploadedFile::fake()->image('updated-logo.png', 60, 60),
         ]);
 
         $replaceResponse->assertRedirect(route('admin.exam-categories.index'));
@@ -111,6 +100,30 @@ SVG
 
         $this->assertNull($removed->logo_path);
         Storage::disk('public')->assertMissing($fresh->logo_path);
+    }
+
+    public function test_svg_upload_is_rejected_for_home_exam_category_logo(): void
+    {
+        Storage::fake('public');
+
+        $admin = $this->admin();
+        $svgUpload = UploadedFile::fake()->createWithContent(
+            'group-d-logo.svg',
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><circle cx="60" cy="60" r="48" fill="#16A34A" /></svg>'
+        );
+
+        $response = $this->from(route('admin.exam-categories.index'))
+            ->actingAs($admin)
+            ->post(route('admin.exam-categories.store'), [
+                'name' => 'HSSC CET Group D',
+                'subtitle' => 'Haryana Staff Selection Commission',
+                'state' => 'current',
+                'logo_image' => $svgUpload,
+            ]);
+
+        $response->assertRedirect(route('admin.exam-categories.index'));
+        $response->assertSessionHasErrors('logo_image');
+        $this->assertDatabaseCount('home_exam_categories', 0);
     }
 
     protected function seedPremiumPlanRule(): void

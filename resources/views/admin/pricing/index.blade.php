@@ -1,4 +1,4 @@
-<x-layouts.admin title="Pricing" eyebrow="Monetization" heading="Pricing and plan packs" subheading="Public billing now reads only the final Half Yearly and Yearly premium plans. Legacy monthly, 3-month, and AI coin purchases stay in history but are no longer part of the active checkout flow.">
+<x-layouts.admin title="Pricing" eyebrow="Monetization" heading="Pricing and plan packs" subheading="Student web, website checkout, alternative billing, and mobile pricing payloads active premium catalog se read hote hain. Yahan jo premium plans active honge wahi public pricing surface par dikhne chahiye.">
     @php
         $isEditing = $editingPlan !== null;
         $formAction = $isEditing ? route('admin.pricing.update', $editingPlan) : route('admin.pricing.store');
@@ -8,7 +8,7 @@
     <div class="space-y-6">
         <section class="admin-card">
             <div class="grid gap-4 md:grid-cols-2">
-                @foreach ($featuredPlans as $plan)
+                @forelse ($activePremiumPlans as $plan)
                     <article class="rounded-[28px] border border-white/8 bg-white/5 p-5">
                         <p class="text-xs uppercase tracking-[0.24em] text-violet-300">Active Public Plan</p>
                         <h2 class="mt-3 text-2xl font-semibold text-white">{{ $plan->name }}</h2>
@@ -23,26 +23,31 @@
                             @endforeach
                         </div>
                     </article>
-                @endforeach
+                @empty
+                    <article class="rounded-[28px] border border-dashed border-white/10 bg-white/5 p-5">
+                        <p class="text-sm font-semibold text-white">No active premium plan</p>
+                        <p class="mt-2 text-sm text-slate-300">Student app/web pricing blank aa sakta hai agar premium catalog me koi active plan nahi hoga.</p>
+                    </article>
+                @endforelse
             </div>
 
             <div class="mt-5 rounded-[24px] border border-amber-400/20 bg-amber-500/10 px-5 py-4 text-sm text-amber-100">
-                Referral pricing is applied by billing logic on top of these two plans only. Admin can keep legacy plans for history, but public checkout and student payload no longer read monthly or 3-month packs.
+                Active premium plan ki `price` aur `discount_price` ab catalog source-of-truth hain. Referral-specific adjustment sirf referral users par apply hota hai; normal student pricing directly active plan catalog se aati hai.
             </div>
         </section>
 
-        @if ($legacyPlans->isNotEmpty())
+        @if ($inactivePremiumPlans->isNotEmpty())
             <section class="admin-card">
                 <div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
                     <div>
-                        <p class="text-xs uppercase tracking-[0.24em] text-slate-400">Legacy Catalog</p>
-                        <h2 class="mt-2 text-2xl font-semibold text-white">Deprecated website plans</h2>
-                        <p class="mt-2 text-sm text-slate-300">These plans are preserved for historical orders and reports, but should stay inactive for public purchase.</p>
+                        <p class="text-xs uppercase tracking-[0.24em] text-slate-400">Inactive Catalog</p>
+                        <h2 class="mt-2 text-2xl font-semibold text-white">Inactive premium plans</h2>
+                        <p class="mt-2 text-sm text-slate-300">Ye plans history, reports, ya future reuse ke liye reh sakte hain, lekin inactive hone par student web/app pricing payload me nahi jayenge.</p>
                     </div>
                 </div>
 
                 <div class="mt-5 grid gap-4 md:grid-cols-2">
-                    @foreach ($legacyPlans as $plan)
+                    @foreach ($inactivePremiumPlans as $plan)
                         <article class="rounded-[24px] border border-white/8 bg-slate-950/40 p-4">
                             <p class="text-lg font-semibold text-white">{{ $plan->name }}</p>
                             <p class="mt-1 text-sm text-slate-400">{{ $plan->slug }}</p>
@@ -81,7 +86,7 @@
 
                     <div class="space-y-2">
                         <label class="block text-sm font-semibold text-white">Exam Selection</label>
-                        <p class="text-xs text-slate-300">Agar combo/global premium plan banana hai to exam blank chhodo. Public checkout sirf locked featured slugs ko read karega.</p>
+                        <p class="text-xs text-slate-300">Agar combo/global premium plan banana hai to exam blank chhodo. Active premium plan student app, web checkout, aur alternative billing payload me ja sakta hai.</p>
                         <select class="admin-input" name="exam_id">
                             <option value="">Combo or Global</option>
                             @foreach ($exams as $exam)
@@ -98,8 +103,8 @@
 
                     <div class="space-y-2">
                         <label class="block text-sm font-semibold text-white">Plan Slug</label>
-                        <p class="text-xs text-slate-300">Final public slugs: `premium-half-yearly-pack` and `premium-1-year-pack`.</p>
-                        <input class="admin-input" name="slug" placeholder="premium-half-yearly-pack" value="{{ old('slug', $editingPlan?->slug) }}" required>
+                        <p class="text-xs text-slate-300">Unique slug use karo. Google Play / reporting mappings ke liye stable slugs best rehte hain.</p>
+                        <input class="admin-input" name="slug" placeholder="premium-30-day-pack" value="{{ old('slug', $editingPlan?->slug) }}" required>
                     </div>
 
                     <div class="space-y-2">
@@ -113,7 +118,7 @@
 
                     <div class="space-y-2">
                         <label class="block text-sm font-semibold text-white">Billing Cycle</label>
-                        <p class="text-xs text-slate-300">Half yearly plan ko `Custom` + 180 days ke saath save karo. Yearly plan ke liye `Yearly` use karo.</p>
+                        <p class="text-xs text-slate-300">30-day ke liye `Monthly`, 365-day ke liye `Yearly`, aur 180-day ya koi custom duration ke liye `Custom` use karo.</p>
                         <select class="admin-input" name="billing_cycle">
                             @foreach (['custom' => 'Custom', 'yearly' => 'Yearly', 'monthly' => 'Monthly'] as $value => $label)
                                 <option value="{{ $value }}" @selected(old('billing_cycle', $editingPlan?->billing_cycle ?? 'custom') === $value)>{{ $label }}</option>
@@ -124,19 +129,21 @@
                     <div class="grid grid-cols-2 gap-3">
                         <div class="space-y-2">
                             <label class="block text-sm font-semibold text-white">Original Price</label>
-                            <input class="admin-input" name="price" placeholder="899" value="{{ old('price', $editingPlan?->price) }}" required>
+                            <p class="text-xs text-slate-300">MRP ya base amount jo strike-through/reference price ke liye use hoga.</p>
+                            <input class="admin-input" name="price" placeholder="149" value="{{ old('price', $editingPlan?->price) }}" required>
                         </div>
 
                         <div class="space-y-2">
                             <label class="block text-sm font-semibold text-white">Discount Price</label>
-                            <input class="admin-input" name="discount_price" placeholder="699" value="{{ old('discount_price', $editingPlan?->discount_price) }}">
+                            <p class="text-xs text-slate-300">Normal student pricing isi amount se render hogi jab tak referral adjustment applicable na ho.</p>
+                            <input class="admin-input" name="discount_price" placeholder="99" value="{{ old('discount_price', $editingPlan?->discount_price) }}">
                         </div>
                     </div>
 
                     <div class="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
                         <div class="space-y-2">
                             <label class="block text-sm font-semibold text-white">Duration In Days</label>
-                            <p class="text-xs text-slate-300">Half yearly ke liye `180`, yearly ke liye blank chhod sakte ho.</p>
+                            <p class="text-xs text-slate-300">Monthly auto 30 set hota hai, yearly auto 365. Half yearly ke liye `180` aur custom plans ke liye actual duration do.</p>
                             <input class="admin-input" name="duration_days" placeholder="180" value="{{ old('duration_days', $editingPlan?->duration_days) }}">
                         </div>
 
@@ -166,7 +173,7 @@
                 @if ($plans->isEmpty())
                     <div class="rounded-[24px] border border-dashed border-white/10 bg-white/5 px-6 py-10 text-center">
                         <p class="text-sm font-semibold text-white">No pricing packs created yet</p>
-                        <p class="mt-2 text-sm text-slate-300">Create your first premium plan here. Public billing will still stay locked to the final featured slugs.</p>
+                        <p class="mt-2 text-sm text-slate-300">Create your first premium plan here. Jo plan active hoga wahi student pricing surfaces par appear karega.</p>
                     </div>
                 @else
                     <div class="grid gap-4 md:grid-cols-2">

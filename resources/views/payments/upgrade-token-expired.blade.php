@@ -6,7 +6,7 @@
         <title>Secure Sign-In Link | Vertex Exam</title>
         @include('partials.theme-script')
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/public-shell.js'])
     </head>
     <body class="student-shell student-body">
         <div class="mx-auto flex min-h-screen max-w-3xl items-center px-4 py-8">

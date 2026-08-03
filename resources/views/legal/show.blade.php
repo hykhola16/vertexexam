@@ -9,7 +9,7 @@
             <link rel="icon" type="image/png" href="{{ data_get($platformBranding, 'favicon_url') }}">
         @endif
         @viteReactRefresh
-        @vite(['resources/css/app.css', 'resources/js/app.js'])
+        @vite(['resources/css/app.css', 'resources/js/public-shell.js'])
     </head>
     <body>
         {!! $footerPage->html_content !!}

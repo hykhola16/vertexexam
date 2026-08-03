@@ -34,6 +34,9 @@ Route::middleware('guest')->group(function () {
     Route::post('register', [RegisteredUserController::class, 'store'])->middleware('throttle:5,1');
     Route::get('register/verify/{token}', [RegisteredUserController::class, 'verifyScreen'])
         ->name('register.verify');
+    Route::get('register/verify/{token}/status', [RegisteredUserController::class, 'deliveryStatus'])
+        ->middleware('throttle:60,1')
+        ->name('register.verify.status');
     Route::post('register/verify/{token}', [RegisteredUserController::class, 'verify']);
     Route::post('register/resend/{token}', [RegisteredUserController::class, 'resend'])
         ->name('register.resend');

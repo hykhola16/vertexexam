@@ -9,6 +9,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -19,8 +20,7 @@ class AdminBackupService
         private readonly AdminBackupPackageService $packageService,
         private readonly AdminBackupStorageService $storageService,
         private readonly AdminBackupValidationService $validationService,
-    ) {
-    }
+    ) {}
 
     public function queueFullSystemBackup(User $user, array $options = []): AdminBackup
     {
@@ -35,7 +35,7 @@ class AdminBackupService
             'laravel_version' => app()->version(),
             'database_driver' => config('database.default'),
             'database_name_masked' => $this->maskDatabaseName((string) config('database.connections.'.config('database.default').'.database')),
-            'migration_count' => \Illuminate\Support\Facades\Schema::hasTable('migrations')
+            'migration_count' => Schema::hasTable('migrations')
                 ? (int) DB::table('migrations')->count()
                 : 0,
             'created_by' => $user->id,
@@ -70,7 +70,7 @@ class AdminBackupService
             'laravel_version' => app()->version(),
             'database_driver' => config('database.default'),
             'database_name_masked' => $this->maskDatabaseName((string) config('database.connections.'.config('database.default').'.database')),
-            'migration_count' => \Illuminate\Support\Facades\Schema::hasTable('migrations')
+            'migration_count' => Schema::hasTable('migrations')
                 ? (int) DB::table('migrations')->count()
                 : 0,
             'created_by' => $owner->id,

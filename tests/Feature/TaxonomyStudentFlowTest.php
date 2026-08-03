@@ -833,7 +833,7 @@ class TaxonomyStudentFlowTest extends TestCase
             ->assertJsonPath('ui.mock_center.previous_attempts.6.id', $attemptIds[0]);
     }
 
-    public function test_submitted_result_attempt_switcher_includes_full_mock_history(): void
+    public function test_submitted_result_attempt_switcher_exposes_labels_without_embedding_full_attempt_payloads(): void
     {
         [$exam, $subject, $masterA, , $categoryA1] = $this->buildSingleMasterTaxonomy();
         $question = $this->createTaxonomyQuestion($categoryA1, 'Switcher question', 'A', 'medium');
@@ -879,7 +879,8 @@ class TaxonomyStudentFlowTest extends TestCase
             ->assertJsonPath('attempt_switcher.1.label', 'Attempt 2')
             ->assertJsonPath('attempt_switcher.2.label', 'Attempt 3')
             ->assertJsonPath('attempt_switcher.2.active', true)
-            ->assertJsonPath('attempt_label', 'Attempt 3');
+            ->assertJsonPath('attempt_label', 'Attempt 3')
+            ->assertJsonMissingPath('attempt_switch_payloads');
     }
 
     public function test_mock_attempt_history_trends_compare_only_same_family_and_skip_subject_topic_comparisons(): void

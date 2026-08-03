@@ -11,7 +11,6 @@ class UpgradeCatalogService
     public function subscriptionPlans(): Collection
     {
         return $this->premiumPlansQuery()
-            ->orderByRaw("CASE slug WHEN 'premium-half-yearly-pack' THEN 0 WHEN 'premium-1-year-pack' THEN 1 ELSE 2 END")
             ->orderByRaw('CASE WHEN duration_days IS NULL OR duration_days = 0 THEN 1 ELSE 0 END')
             ->orderBy('duration_days')
             ->orderBy('id')

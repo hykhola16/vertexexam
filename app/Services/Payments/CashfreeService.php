@@ -11,6 +11,7 @@ use RuntimeException;
 class CashfreeService
 {
     protected const API_VERSION = '2023-08-01';
+
     protected const WEBHOOK_TOLERANCE_SECONDS = 300;
 
     public function enabled(): bool
@@ -36,8 +37,7 @@ class CashfreeService
         ?string $returnUrl = null,
         ?string $notifyUrl = null,
         array $options = [],
-    ): array
-    {
+    ): array {
         if (! $this->configured()) {
             throw new RuntimeException('Cashfree is not fully configured yet.');
         }

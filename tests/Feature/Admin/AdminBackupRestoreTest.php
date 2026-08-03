@@ -258,7 +258,7 @@ class AdminBackupRestoreTest extends TestCase
         $modules = [['module' => 'main_admin', 'tables' => [['name' => 'users', 'present' => true]]]];
         $requirements = [
             'manifest_version' => config('backup.manifest_version'),
-            'required_keys' => config('backup.required_env_keys'),
+            'required_keys' => config('backup.required_keys'),
             'php_version' => PHP_VERSION,
             'database_driver' => 'mysql',
         ];

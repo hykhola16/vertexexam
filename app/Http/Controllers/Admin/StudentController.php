@@ -28,6 +28,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 class StudentController extends Controller
@@ -627,15 +628,25 @@ class StudentController extends Controller
 
     protected function activityStreakForUserId(int $userId): int
     {
-        $dates = UserActivityLog::query()
-            ->where('user_id', $userId)
-            ->selectRaw('DATE(created_at) as activity_date')
-            ->groupBy('activity_date')
-            ->orderByDesc('activity_date')
-            ->limit(30)
-            ->pluck('activity_date')
-            ->map(fn ($value) => (string) $value)
-            ->all();
+        $dates = Schema::hasColumn('user_activity_logs', 'activity_date')
+            ? UserActivityLog::query()
+                ->where('user_id', $userId)
+                ->selectRaw('COALESCE(activity_date, DATE(created_at)) as activity_date')
+                ->groupBy('activity_date')
+                ->orderByDesc('activity_date')
+                ->limit(30)
+                ->pluck('activity_date')
+                ->map(fn ($value) => (string) $value)
+                ->all()
+            : UserActivityLog::query()
+                ->where('user_id', $userId)
+                ->orderByDesc('created_at')
+                ->limit(30)
+                ->pluck('created_at')
+                ->map(fn ($value) => Carbon::parse($value)->toDateString())
+                ->unique()
+                ->values()
+                ->all();
 
         if ($dates === []) {
             return 0;

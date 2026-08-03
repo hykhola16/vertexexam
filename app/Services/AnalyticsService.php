@@ -13,6 +13,7 @@ use App\Models\UserActivityLog;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 class AnalyticsService
 {
@@ -228,15 +229,25 @@ class AnalyticsService
 
     protected function calculateStreak(User $user, ?int $taxonomyExamId = null): int
     {
+        $activityDateAvailable = Schema::hasColumn('user_activity_logs', 'activity_date');
+
         $days = UserActivityLog::query()
             ->where('user_id', $user->id)
             ->whereIn('action', ['daily_seen', 'login'])
             ->orderByDesc('created_at')
-            ->get(['created_at'])
-            ->pluck('created_at')
+            ->get($activityDateAvailable ? ['activity_date', 'created_at'] : ['created_at'])
+            ->map(function (UserActivityLog $log) {
+                if ($log->activity_date) {
+                    return $log->activity_date->toDateString();
+                }
+
+                return $log->created_at
+                    ? Carbon::parse($log->created_at)->toDateString()
+                    : null;
+            })
             ->filter()
-            ->map(fn ($date) => Carbon::parse($date)->toDateString())
-            ->values();
+            ->values()
+            ->toBase();
 
         if ($user->last_seen_at) {
             $days->push($user->last_seen_at->toDateString());

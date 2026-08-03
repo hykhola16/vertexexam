@@ -1,40 +1,28 @@
-import axios from 'axios';
 import Echo from 'laravel-echo';
 import Pusher from 'pusher-js';
+import { createHttpClient } from './http-client';
 
 const apiBase = document
     .querySelector('meta[name="student-api-base"]')
     ?.getAttribute('content')
     ?.replace(/\/$/, '') || '/student-api';
 const viniApiBase = '/api/vini';
+const BOOTSTRAP_CACHE_STORAGE_KEY = 'vertexexam.student.bootstrap-shell.v2';
+const BOOTSTRAP_CACHE_TTL_MS = 5 * 60 * 1000;
+const BOOTSTRAP_SENSITIVE_KEY_PATTERN = /(?:^|_)(email|phone|otp|password|secret|authorization|payment|cashfree|token|session_uuid)(?:$|_)/i;
 
 let bootstrapRequest = null;
 let bootstrapCache = null;
 let viniEcho = null;
 let viniEchoSignature = null;
-let authConflictInterceptorBound = false;
-
-function bindStudentAuthConflictInterceptor() {
-    if (authConflictInterceptorBound) {
-        return;
-    }
-
-    axios.interceptors.response.use(
-        (response) => response,
-        (error) => {
-            if (typeof window !== 'undefined' && error?.response?.status === 401) {
-                const redirectUrl = String(error?.response?.data?.redirect || '/login');
-                window.location.assign(redirectUrl);
-            }
-
-            return Promise.reject(error);
+const axios = createHttpClient({
+    onUnauthorized(error) {
+        if (typeof window !== 'undefined' && error?.response?.status === 401) {
+            const redirectUrl = String(error?.response?.data?.redirect || '/login');
+            window.location.assign(redirectUrl);
         }
-    );
-
-    authConflictInterceptorBound = true;
-}
-
-bindStudentAuthConflictInterceptor();
+    },
+});
 
 function isPrivateOrLocalHost(host = '') {
     const normalized = String(host || '').trim().toLowerCase();
@@ -160,6 +148,125 @@ function sleep(ms) {
     return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function canUseSessionStorage() {
+    try {
+        return typeof window !== 'undefined' && Boolean(window.sessionStorage);
+    } catch {
+        return false;
+    }
+}
+
+function sanitizeBootstrapCacheValue(value, key = '') {
+    if (BOOTSTRAP_SENSITIVE_KEY_PATTERN.test(String(key || '').trim())) {
+        return undefined;
+    }
+
+    if (Array.isArray(value)) {
+        return value
+            .map((item) => sanitizeBootstrapCacheValue(item))
+            .filter((item) => item !== undefined);
+    }
+
+    if (value && typeof value === 'object') {
+        return Object.entries(value).reduce((result, [childKey, childValue]) => {
+            const sanitizedValue = sanitizeBootstrapCacheValue(childValue, childKey);
+
+            if (sanitizedValue !== undefined) {
+                result[childKey] = sanitizedValue;
+            }
+
+            return result;
+        }, {});
+    }
+
+    return value;
+}
+
+function buildBootstrapShellSnapshot(payload = {}) {
+    return sanitizeBootstrapCacheValue({
+        auth: payload.auth || {},
+        campaigns: payload.campaigns || [],
+        catalog: payload.catalog || {},
+        feature_flags: payload.feature_flags || {},
+        milestones: payload.milestones || [],
+        mock_attempt_history: Array.isArray(payload.mock_attempt_history)
+            ? payload.mock_attempt_history.slice(0, 8)
+            : [],
+        notifications: [],
+        notifications_meta: {
+            unread_count: Number(payload.notifications_meta?.unread_count || 0),
+        },
+        ongoing_session: payload.ongoing_session || null,
+        overview: payload.overview || {},
+        plan_rule: payload.plan_rule || {},
+        platform: {
+            branding: payload.platform?.branding || null,
+            vini: payload.platform?.vini || null,
+        },
+        pricing: payload.pricing || [],
+        readiness: payload.readiness || {},
+        recommendation: payload.recommendation || {},
+        referral: payload.referral || {},
+        revision_queue: payload.revision_queue || {},
+        subjects: payload.subjects || [],
+        ui: payload.ui || {},
+        upgrade: payload.upgrade || {},
+        user: payload.user || {},
+        wallet: payload.wallet || {},
+    });
+}
+
+function readBootstrapCacheSnapshot() {
+    if (!canUseSessionStorage()) {
+        return null;
+    }
+
+    try {
+        const rawValue = window.sessionStorage.getItem(BOOTSTRAP_CACHE_STORAGE_KEY);
+
+        if (!rawValue) {
+            return null;
+        }
+
+        const parsedValue = JSON.parse(rawValue);
+        if (!parsedValue?.data || typeof parsedValue.data !== 'object') {
+            return null;
+        }
+
+        const storedAt = Number(parsedValue.storedAt || 0);
+        const expiresAt = Number(parsedValue.expiresAt || 0);
+        const now = Date.now();
+
+        return {
+            data: parsedValue.data,
+            storedAt,
+            expiresAt,
+            isExpired: expiresAt > 0 ? expiresAt <= now : (storedAt + BOOTSTRAP_CACHE_TTL_MS) <= now,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function persistBootstrapCacheSnapshot(payload = {}) {
+    if (!canUseSessionStorage()) {
+        return;
+    }
+
+    try {
+        const storedAt = Date.now();
+        const snapshot = {
+            storedAt,
+            expiresAt: storedAt + BOOTSTRAP_CACHE_TTL_MS,
+            data: buildBootstrapShellSnapshot(payload),
+        };
+
+        window.sessionStorage.setItem(BOOTSTRAP_CACHE_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {
+        // Ignore storage quota and browser privacy mode errors.
+    }
+}
+
 export function generateViniSessionId() {
     if (window.crypto?.randomUUID) {
         return window.crypto.randomUUID();
@@ -168,10 +275,101 @@ export function generateViniSessionId() {
     return `vini-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
+function normalizeShellUser(shell = {}, catalog = {}) {
+    const selectedExam = shell?.selected_exam;
+
+    return {
+        ...shell,
+        selected_exam_id: shell?.selected_exam_id || catalog?.exam_id || selectedExam?.id || null,
+        selected_exam: typeof selectedExam === 'object' && selectedExam !== null
+            ? (selectedExam.name || '')
+            : (selectedExam || ''),
+    };
+}
+
+function mergeBootstrapBundle(shell = {}, home = {}, catalog = {}, mockCenter = {}, pricing = {}) {
+    const normalizedUser = normalizeShellUser(shell.user || {}, catalog);
+    const revisionItems = Array.isArray(home?.revision_summary?.items) ? home.revision_summary.items : [];
+    const mockCenterUi = mockCenter?.mock_center || {};
+    const activeAttempt = home?.active_mock_attempt || mockCenter?.active_attempt || null;
+
+    return {
+        user: normalizedUser,
+        auth: shell.auth || {},
+        plan_rule: home.plan_rule || shell.plan_rule || {},
+        catalog: {
+            ...(shell.catalog || {}),
+            ...(catalog || {}),
+        },
+        today_target: home.today_target || {},
+        overview: home.overview || {},
+        readiness: home.readiness || {},
+        coach: home.coach || {},
+        recommendation: home.recommendation || {},
+        subjects: Array.isArray(home.subjects) ? home.subjects : [],
+        trends: home.trends || {},
+        revision_queue: revisionItems,
+        revision_summary: home.revision_summary || {},
+        ongoing_session: home.ongoing_session || null,
+        latest_mock_attempt: activeAttempt,
+        mock_attempt_history: Array.isArray(home.mock_attempt_history)
+            ? home.mock_attempt_history
+            : (Array.isArray(mockCenterUi.previous_attempts) ? mockCenterUi.previous_attempts : []),
+        notifications: [],
+        notifications_meta: shell.notifications_meta || { unread_count: 0 },
+        campaigns: Array.isArray(home.campaigns) ? home.campaigns : [],
+        pricing: Array.isArray(pricing?.plans) ? pricing.plans : [],
+        wallet: home.wallet || {},
+        upgrade: shell.upgrade || {},
+        referral: home.referral || {},
+        milestones: Array.isArray(home.milestones) ? home.milestones : [],
+        feature_flags: shell.feature_flags || {},
+        platform: {
+            ...(shell.platform || {}),
+            ...(home.platform || {}),
+        },
+        ui: {
+            ...(home.ui || {}),
+            mock_center: mockCenterUi,
+        },
+    };
+}
+
+async function loadBootstrapBundleV2({ signal } = {}) {
+    const headers = {
+        'X-Client-Platform': 'web',
+    };
+
+    const [shellResponse, homeResponse, catalogResponse, mockCenterResponse, pricingResponse] = await Promise.all([
+        axios.get(`${apiBase}/v2/bootstrap-shell`, { headers, signal }),
+        axios.get(`${apiBase}/v2/home-summary`, { headers, signal }),
+        axios.get(`${apiBase}/v2/catalog`, { headers, signal }),
+        axios.get(`${apiBase}/v2/mock-center`, { headers, signal }),
+        axios.get(`${apiBase}/v2/pricing`, { headers, signal }),
+    ]);
+
+    return mergeBootstrapBundle(
+        shellResponse?.data || {},
+        homeResponse?.data || {},
+        catalogResponse?.data || {},
+        mockCenterResponse?.data || {},
+        pricingResponse?.data || {},
+    );
+}
+
 export async function loadBootstrap(options = {}) {
-    const { force = false } = options;
+    const { force = false, signal, allowStaleOnError = false } = options;
 
     if (!force && bootstrapCache) {
+        return bootstrapCache;
+    }
+
+    const cachedSnapshot = !force
+        ? getCachedBootstrapSnapshot({ includeExpired: false })
+        : null;
+
+    if (!force && cachedSnapshot?.data) {
+        bootstrapCache = cachedSnapshot.data;
         return bootstrapCache;
     }
 
@@ -179,14 +377,34 @@ export async function loadBootstrap(options = {}) {
         return bootstrapRequest;
     }
 
-    bootstrapRequest = axios.get(`${apiBase}/bootstrap`, {
-        headers: {
-            'X-Client-Platform': 'web',
-        },
-    })
-        .then(({ data }) => {
+    bootstrapRequest = loadBootstrapBundleV2({ signal })
+        .then((data) => {
             bootstrapCache = data;
+            persistBootstrapCacheSnapshot(data);
             return data;
+        })
+        .catch((error) => {
+            if (!signal?.aborted && allowStaleOnError) {
+                const staleSnapshot = getCachedBootstrapSnapshot({ includeExpired: true });
+
+                if (staleSnapshot?.data) {
+                    bootstrapCache = staleSnapshot.data;
+                    return staleSnapshot.data;
+                }
+            }
+
+            return axios.get(`${apiBase}/bootstrap`, {
+                headers: {
+                    'X-Client-Platform': 'web',
+                },
+                signal,
+            }).then(({ data }) => {
+                bootstrapCache = data;
+                persistBootstrapCacheSnapshot(data);
+                return data;
+            }).catch(() => {
+                throw error;
+            });
         })
         .finally(() => {
             bootstrapRequest = null;
@@ -195,12 +413,55 @@ export async function loadBootstrap(options = {}) {
     return bootstrapRequest;
 }
 
-export function clearBootstrapCache() {
-    bootstrapCache = null;
+export function getCachedBootstrapSnapshot({ includeExpired = true } = {}) {
+    if (bootstrapCache) {
+        return {
+            data: bootstrapCache,
+            storedAt: Date.now(),
+            expiresAt: Date.now() + BOOTSTRAP_CACHE_TTL_MS,
+            isExpired: false,
+        };
+    }
+
+    const snapshot = readBootstrapCacheSnapshot();
+
+    if (!snapshot || (snapshot.isExpired && !includeExpired)) {
+        return null;
+    }
+
+    return snapshot;
 }
 
-export async function loadNotifications() {
-    const { data } = await axios.get(`${apiBase}/notifications`);
+export function clearBootstrapCache() {
+    bootstrapCache = null;
+
+    if (!canUseSessionStorage()) {
+        return;
+    }
+
+    try {
+        window.sessionStorage.removeItem(BOOTSTRAP_CACHE_STORAGE_KEY);
+    } catch {
+        // Ignore storage cleanup failures.
+    }
+}
+
+export async function loadNotifications(options = {}) {
+    const { signal, cursor, limit } = options;
+    const params = {};
+
+    if (cursor) {
+        params.cursor = cursor;
+    }
+
+    if (limit) {
+        params.limit = limit;
+    }
+
+    const { data } = await axios.get(`${apiBase}/notifications`, {
+        params,
+        signal,
+    });
     return data;
 }
 
@@ -279,6 +540,11 @@ export async function startPractice(payload) {
     return data;
 }
 
+export async function loadPracticeSession(sessionId) {
+    const { data } = await axios.get(`${apiBase}/practice-sessions/${sessionId}`);
+    return data;
+}
+
 export async function answerPractice(sessionId, payload) {
     const { data } = await axios.post(`${apiBase}/practice-sessions/${sessionId}/answer`, payload);
     return data;
@@ -301,6 +567,25 @@ export async function generateAiMock(payload = {}) {
 
 export async function loadMockAttempt(mockAttemptId) {
     const { data } = await axios.get(`${apiBase}/mock-attempts/${mockAttemptId}`);
+    return data;
+}
+
+export async function loadMockCenter(options = {}) {
+    const { signal, historyCursor, historyLimit } = options;
+    const params = {};
+
+    if (historyCursor) {
+        params.history_cursor = historyCursor;
+    }
+
+    if (historyLimit) {
+        params.history_limit = historyLimit;
+    }
+
+    const { data } = await axios.get(`${apiBase}/v2/mock-center`, {
+        params,
+        signal,
+    });
     return data;
 }
 
@@ -334,8 +619,16 @@ export async function reportMockQuestion(mockAttemptId, payload) {
     return data;
 }
 
-export async function loadDoubts(params = {}) {
-    const { data } = await axios.get(`${apiBase}/doubts`, { params });
+export async function loadDoubts(params = {}, options = {}) {
+    const signal = options.signal ?? params.signal ?? null;
+    const requestParams = { ...params };
+
+    delete requestParams.signal;
+
+    const { data } = await axios.get(`${apiBase}/doubts`, {
+        params: requestParams,
+        signal,
+    });
     return data;
 }
 
@@ -367,8 +660,16 @@ export async function deleteDoubt(doubtId) {
     return data;
 }
 
-export async function loadDoubtThread(doubtId, params = {}) {
-    const { data } = await axios.get(`${apiBase}/doubt/${doubtId}`, { params });
+export async function loadDoubtThread(doubtId, params = {}, options = {}) {
+    const signal = options.signal ?? params.signal ?? null;
+    const requestParams = { ...params };
+
+    delete requestParams.signal;
+
+    const { data } = await axios.get(`${apiBase}/doubt/${doubtId}`, {
+        params: requestParams,
+        signal,
+    });
     return data;
 }
 

@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsApp\Providers;
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -38,10 +39,11 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
             ]);
         }
 
-        $mappedTemplateName = (string) (config('services.whatsapp.msg91.template_ids.'.$template['name'])
-            ?: $template['name']);
+        $templateName = (string) $template['name'];
+        $mappedTemplateName = (string) (config('services.whatsapp.msg91.template_ids.'.$templateName)
+            ?: $templateName);
         $endpoint = $this->endpoint();
-        $templateComponents = $this->mapTemplateVariables((string) $template['name'], $bindings, $context);
+        $templateComponents = $this->mapTemplateVariables($templateName, $bindings, $context);
 
         $payload = [
             'integrated_number' => $this->integratedNumber(),
@@ -69,8 +71,8 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                 'endpoint' => $endpoint,
                 'template_name' => $mappedTemplateName,
                 'authkey' => $this->maskSecret($this->authKey()),
-                'payload' => $this->sanitizePayloadForLogs($payload),
-                'context' => $context,
+                'payload' => $this->sanitizePayloadForLogs($payload, $templateName),
+                'context' => $this->sanitizeContextForLogs($context),
             ]);
 
             $response = Http::withHeaders([
@@ -83,6 +85,7 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
 
             $responseBody = $response->json();
             $responseText = $response->body();
+            $sanitizedResponse = $this->sanitizeResponseForLogs($responseBody, $responseText);
 
             if (! $response->successful()) {
                 Log::warning('MSG91 WhatsApp request failed.', [
@@ -90,15 +93,15 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                     'template_name' => $mappedTemplateName,
                     'phone' => $this->maskPhone($phone),
                     'http_status' => $response->status(),
-                    'response_body' => $responseText,
-                    'payload' => $this->sanitizePayloadForLogs($payload),
-                    'context' => $context,
+                    'response' => $sanitizedResponse,
+                    'payload' => $this->sanitizePayloadForLogs($payload, $templateName),
+                    'context' => $this->sanitizeContextForLogs($context),
                 ]);
 
                 throw new RuntimeException($this->buildFailureMessage(
                     $response->status(),
                     $responseText,
-                    (string) $template['name'],
+                    $templateName,
                     $mappedTemplateName
                 ));
             }
@@ -108,7 +111,8 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                 'template_name' => $mappedTemplateName,
                 'phone' => $this->maskPhone($phone),
                 'http_status' => $response->status(),
-                'context' => $context,
+                'response' => $sanitizedResponse,
+                'context' => $this->sanitizeContextForLogs($context),
             ]);
 
             return [
@@ -125,9 +129,9 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
                 'template_name' => $mappedTemplateName,
                 'phone' => $this->maskPhone($phone),
                 'exception_class' => $exception::class,
-                'message' => $exception->getMessage(),
-                'payload' => $this->sanitizePayloadForLogs($payload),
-                'context' => $context,
+                'message' => $this->isOtpTemplate($templateName) ? 'OTP delivery failed.' : $exception->getMessage(),
+                'payload' => $this->sanitizePayloadForLogs($payload, $templateName),
+                'context' => $this->sanitizeContextForLogs($context),
             ]);
 
             throw $exception;
@@ -236,9 +240,9 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         return $code !== '' ? $code : 'en';
     }
 
-    protected function sanitizePayloadForLogs(array $payload): array
+    protected function sanitizePayloadForLogs(array $payload, string $templateName): array
     {
-        $sanitized = $payload;
+        $sanitized = $this->redactArray($payload, $this->isOtpTemplate($templateName));
         $phones = data_get($sanitized, 'payload.template.to_and_components.0.to', []);
 
         if (is_array($phones)) {
@@ -249,6 +253,73 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
         }
 
         return $sanitized;
+    }
+
+    protected function sanitizeContextForLogs(array $context): array
+    {
+        return array_filter([
+            'event' => Arr::get($context, 'event'),
+            'request_id' => Arr::get($context, 'request_id') ?: Arr::get($context, 'correlation_id'),
+        ], fn ($value) => filled($value));
+    }
+
+    protected function sanitizeResponseForLogs(mixed $responseBody, string $responseText): array
+    {
+        if (is_array($responseBody)) {
+            return $this->redactArray($responseBody);
+        }
+
+        $trimmed = trim($responseText);
+
+        if ($trimmed === '') {
+            return [];
+        }
+
+        return [
+            'raw' => substr($trimmed, 0, 160),
+        ];
+    }
+
+    protected function redactArray(array $payload, bool $otpTemplate = false): array
+    {
+        $redacted = [];
+
+        foreach ($payload as $key => $value) {
+            $normalizedKey = strtolower((string) $key);
+
+            if ($this->shouldRedactKey($normalizedKey, $otpTemplate)) {
+                $redacted[$key] = '[REDACTED]';
+                continue;
+            }
+
+            if (is_array($value)) {
+                $redacted[$key] = $this->redactArray($value, $otpTemplate);
+                continue;
+            }
+
+            $redacted[$key] = $value;
+        }
+
+        return $redacted;
+    }
+
+    protected function shouldRedactKey(string $key, bool $otpTemplate = false): bool
+    {
+        if (in_array($key, ['otp', 'code', 'password', 'token', 'authorization', 'authkey', 'secret'], true)) {
+            return true;
+        }
+
+        if (! $otpTemplate) {
+            return false;
+        }
+
+        return preg_match('/\Abody_\d+\z/', $key) === 1
+            || preg_match('/\Abutton_\d+\z/', $key) === 1;
+    }
+
+    protected function isOtpTemplate(string $templateName): bool
+    {
+        return $templateName === 'vertex_otp_register';
     }
 
     protected function maskSecret(string $secret): string
@@ -272,5 +343,4 @@ class Msg91WhatsAppProvider implements WhatsAppProvider
 
         return substr($phone, 0, 2).str_repeat('*', max(4, $length - 4)).substr($phone, -2);
     }
-
 }

@@ -4,13 +4,13 @@ namespace App\Jobs;
 
 use App\Models\ExternalTransactionReport;
 use App\Services\Payments\GooglePlayExternalTransactionsService;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\DB;
 
-class ProcessExternalTransactionReportJob implements ShouldQueue, ShouldBeUnique
+class ProcessExternalTransactionReportJob implements ShouldBeUnique, ShouldQueue
 {
     use InteractsWithQueue;
     use Queueable;
@@ -19,8 +19,7 @@ class ProcessExternalTransactionReportJob implements ShouldQueue, ShouldBeUnique
 
     public function __construct(
         public int $reportId
-    ) {
-    }
+    ) {}
 
     public function uniqueId(): string
     {

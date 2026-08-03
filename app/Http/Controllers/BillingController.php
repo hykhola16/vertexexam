@@ -5,12 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\PaymentOrder;
 use App\Models\PaymentTransaction;
 use App\Models\PricingPlan;
+use App\Services\PartnerPricingService;
 use App\Services\Payments\AlternativeBillingService;
 use App\Services\Payments\CashfreeService;
 use App\Services\Payments\CoinWalletService;
 use App\Services\Payments\UpgradeCatalogService;
 use App\Services\Payments\UpgradePurchaseService;
-use App\Services\PartnerPricingService;
 use App\Services\PlatformSettingsService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -28,8 +28,7 @@ class BillingController extends Controller
         CoinWalletService $coinWalletService,
         PartnerPricingService $partnerPricingService,
         PlatformSettingsService $platformSettings,
-    ): View
-    {
+    ): View {
         $user = $request->user();
         $partnerPricingState = $partnerPricingService->pricingStateForUser($user);
         $plans = $catalogService->subscriptionPlans();
@@ -101,8 +100,7 @@ class BillingController extends Controller
         CashfreeService $cashfreeService,
         UpgradePurchaseService $purchaseService,
         PartnerPricingService $partnerPricingService,
-    ): RedirectResponse
-    {
+    ): RedirectResponse {
         if ($this->isAndroidSafeMode($request)) {
             return back()->withErrors([
                 'pricing_plan_id' => 'Android app se digital purchases disabled hain. Plan status, refund, aur support details yahan available rahengi.',
@@ -269,8 +267,7 @@ class BillingController extends Controller
         CashfreeService $cashfreeService,
         UpgradePurchaseService $purchaseService,
         AlternativeBillingService $alternativeBillingService,
-    ): JsonResponse
-    {
+    ): JsonResponse {
         $rawBody = $request->getContent();
         $timestamp = $request->header('x-webhook-timestamp');
         $signature = $request->header('x-webhook-signature');

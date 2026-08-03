@@ -340,6 +340,16 @@ Artisan::command('whatsapp:diagnose {provider=msg91}', function (string $provide
     $this->info('Final verdict: '.$diagnostics['final_verdict']);
 })->purpose('Diagnose Laravel-to-provider network connectivity for WhatsApp integrations');
 
+Artisan::command('whatsapp:cleanup-otp-logs {--days=}', function () {
+    $days = max(7, (int) ($this->option('days') ?: config('services.whatsapp.otp_log_retention_days', 14)));
+    $deleted = WhatsAppLog::query()
+        ->where('template_name', 'vertex_otp_register')
+        ->where('created_at', '<', now()->subDays($days))
+        ->delete();
+
+    $this->info(sprintf('Deleted %d OTP WhatsApp log(s) older than %d day(s).', $deleted, $days));
+})->purpose('Delete old OTP-related WhatsApp logs after the configured retention window');
+
 Schedule::command(\App\Console\Commands\CheckSystemHealthCommand::class)->everyMinute();
 Schedule::command(ProcessAccountDeletionRequestsCommand::class)->hourly();
 Schedule::command(ExpirePartnerReferralsCommand::class)->dailyAt('01:30');
@@ -354,3 +364,4 @@ Schedule::command(EvaluateJobNotificationHealthCommand::class)->everyFiveMinutes
 Schedule::command(CleanupJobNotificationAnalyticsCommand::class)->weeklyOn(1, '03:15');
 Schedule::command(RefillViniCreditsCommand::class)->dailyAt('01:00');
 Schedule::command(BuildViniWeeklyInsightsCommand::class)->weeklyOn(1, '02:00');
+Schedule::command('whatsapp:cleanup-otp-logs')->dailyAt('03:45');

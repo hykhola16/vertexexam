@@ -1,5 +1,17 @@
 <?php
 
+$requiredKeys = [
+    'APP_KEY' => 'app.key',
+    'DB_HOST' => 'database.connections.{default}.host',
+    'DB_DATABASE' => 'database.connections.{default}.database',
+    'AWS_BUCKET' => 'filesystems.disks.s3.bucket',
+    'ONESIGNAL_APP_ID' => 'services.onesignal.app_id',
+    'ONESIGNAL_REST_API_KEY' => 'services.onesignal.rest_api_key',
+    'FILESYSTEM_DISK' => 'filesystems.default',
+    'WEB_PUSH_VAPID_PUBLIC_KEY' => 'jobs_alerts.web_push.public_key',
+    'WEB_PUSH_VAPID_PRIVATE_KEY' => 'jobs_alerts.web_push.private_key',
+];
+
 return [
     'manifest_version' => env('BACKUP_MANIFEST_VERSION', '1.0.0'),
     'local_root' => storage_path('app/backups'),
@@ -9,6 +21,8 @@ return [
     'pre_restore_directory' => 'pre-restore',
     'restore_reports_directory' => storage_path('app/restores'),
     'remote_disk' => env('BACKUP_REMOTE_DISK', 's3'),
+    'mysqldump_binary' => env('MYSQLDUMP_BINARY'),
+    'mysql_binary' => env('MYSQL_BINARY'),
     'max_upload_bytes' => (int) env('BACKUP_MAX_UPLOAD_BYTES', 536870912),
     'dump_timeout_seconds' => (int) env('BACKUP_DUMP_TIMEOUT_SECONDS', 1800),
     'required_tables' => [
@@ -20,14 +34,8 @@ return [
         'job_recruitments',
         'taxonomy_exams',
     ],
-    'required_env_keys' => [
-        'APP_KEY',
-        'DB_HOST',
-        'DB_DATABASE',
-        'AWS_BUCKET',
-        'ONESIGNAL_APP_ID',
-        'ONESIGNAL_REST_API_KEY',
-    ],
+    'required_keys' => $requiredKeys,
+    'required_env_keys' => array_keys($requiredKeys),
     'restore' => [
         'enabled' => env('BACKUP_RESTORE_ENABLED', true),
         'new_database_enabled' => env('BACKUP_RESTORE_NEW_DATABASE_ENABLED', true),

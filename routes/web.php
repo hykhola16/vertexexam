@@ -215,6 +215,11 @@ Route::middleware('partner.auth')->group(function () {
 
 Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen', 'impersonation.context', 'single.student.session'])->group(function () {
     Route::get('/bootstrap', [\App\Http\Controllers\Api\StudentApiController::class, 'bootstrap']);
+    Route::get('/v2/bootstrap-shell', [\App\Http\Controllers\Api\StudentApiController::class, 'bootstrapShell']);
+    Route::get('/v2/home-summary', [\App\Http\Controllers\Api\StudentApiController::class, 'homeSummary']);
+    Route::get('/v2/catalog', [\App\Http\Controllers\Api\StudentApiController::class, 'catalog']);
+    Route::get('/v2/mock-center', [\App\Http\Controllers\Api\StudentApiController::class, 'mockCenter']);
+    Route::get('/v2/pricing', [\App\Http\Controllers\Api\StudentApiController::class, 'pricing']);
     Route::put('/profile', [\App\Http\Controllers\Api\StudentApiController::class, 'updateProfile'])->middleware('impersonation.protected');
     Route::post('/profile/verify', [\App\Http\Controllers\Api\StudentApiController::class, 'verifyProfileUpdate'])->middleware('impersonation.protected');
     Route::post('/profile/resend', [\App\Http\Controllers\Api\StudentApiController::class, 'resendProfileUpdateOtp'])->middleware(['throttle:6,1', 'impersonation.protected']);
@@ -236,6 +241,18 @@ Route::prefix('student-api')->middleware(['force-json', 'auth', 'touch-last-seen
     Route::get('/practice-sessions/{practiceSession}', [\App\Http\Controllers\Api\PracticeSessionController::class, 'show']);
     Route::post('/practice-sessions/{practiceSession}/answer', [\App\Http\Controllers\Api\PracticeSessionController::class, 'answer']);
     Route::post('/practice-sessions/{practiceSession}/complete', [\App\Http\Controllers\Api\PracticeSessionController::class, 'complete']);
+
+    Route::prefix('v2')->group(function () {
+        Route::post('/practice-sessions', [\App\Http\Controllers\Api\PracticeSessionController::class, 'store']);
+        Route::get('/practice-sessions/{practiceSession}', [\App\Http\Controllers\Api\PracticeSessionController::class, 'show']);
+        Route::post('/practice-sessions/{practiceSession}/answer', [\App\Http\Controllers\Api\PracticeSessionController::class, 'answerV2']);
+        Route::post('/practice-sessions/{practiceSession}/complete', [\App\Http\Controllers\Api\PracticeSessionController::class, 'complete']);
+        Route::post('/mock-tests/{mockTest}/start', [\App\Http\Controllers\Api\MockAttemptController::class, 'store']);
+        Route::get('/mock-attempts/{mockAttempt}', [\App\Http\Controllers\Api\MockAttemptController::class, 'show']);
+        Route::post('/mock-attempts/{mockAttempt}/answer', [\App\Http\Controllers\Api\MockAttemptController::class, 'answerV2']);
+        Route::post('/mock-attempts/{mockAttempt}/submit', [\App\Http\Controllers\Api\MockAttemptController::class, 'submit']);
+    });
+
     Route::post('/mock-tests/{mockTest}/start', [\App\Http\Controllers\Api\MockAttemptController::class, 'store']);
     Route::post('/ai-mocks/generate', [\App\Http\Controllers\Api\AiMockController::class, 'store'])->middleware('throttle:6,1');
     Route::get('/mock-attempts/{mockAttempt}', [\App\Http\Controllers\Api\MockAttemptController::class, 'show']);

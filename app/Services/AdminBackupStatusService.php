@@ -95,10 +95,7 @@ class AdminBackupStatusService
                 ],
             ],
             'required_env_keys' => [
-                ...config('backup.required_env_keys', []),
-                'FILESYSTEM_DISK',
-                'WEB_PUSH_VAPID_PUBLIC_KEY',
-                'WEB_PUSH_VAPID_PRIVATE_KEY',
+                ...config('backup.required_env_keys', array_keys((array) config('backup.required_keys', []))),
             ],
             'restore_logs' => $this->restoreLogs($restoreRoot),
             'source_manifest' => [
@@ -386,6 +383,7 @@ class AdminBackupStatusService
     private function databaseToolStatus(): array
     {
         $path = $this->findExecutable([
+            (string) config('backup.mysqldump_binary'),
             'C:\\xampp\\mysql\\bin\\mysqldump.exe',
             'C:\\xampp\\mysql\\bin\\mysqldump',
             '/usr/bin/mysqldump',
@@ -402,6 +400,7 @@ class AdminBackupStatusService
     private function databaseRestoreToolStatus(): array
     {
         $path = $this->findExecutable([
+            (string) config('backup.mysql_binary'),
             'C:\\xampp\\mysql\\bin\\mysql.exe',
             'C:\\xampp\\mysql\\bin\\mysql',
             '/usr/bin/mysql',

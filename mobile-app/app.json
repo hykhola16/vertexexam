@@ -4,7 +4,7 @@
     "slug": "vertex-exam",
     "scheme": "vertexexam",
     "owner": "vertexexam",
-    "version": "2.0.8",
+    "version": "2.0.9",
     "jsEngine": "hermes",
     "orientation": "portrait",
     "icon": "./assets/app-icon.png",
@@ -21,7 +21,7 @@
     },
     "android": {
       "package": "in.vertexexam.app",
-      "versionCode": 29,
+      "versionCode": 30,
       "allowBackup": false,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [

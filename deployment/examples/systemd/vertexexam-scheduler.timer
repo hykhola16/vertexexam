@@ -1,0 +1,9 @@
+[Unit]
+Description=VertexExam scheduler timer bootstrap
+
+[Timer]
+OnBootSec=30s
+Unit=vertexexam-scheduler.service
+
+[Install]
+WantedBy=timers.target

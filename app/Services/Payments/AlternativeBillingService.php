@@ -26,8 +26,7 @@ class AlternativeBillingService
         protected CashfreeService $cashfreeService,
         protected AlternativeBillingTaxService $taxService,
         protected PartnerPricingService $partnerPricingService,
-    ) {
-    }
+    ) {}
 
     public function createIntentAndOrder(User $user, array $payload): array
     {

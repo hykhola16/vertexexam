@@ -32,13 +32,17 @@ Route::post('/mobile/login', [AuthController::class, 'login'])->middleware('thro
 Route::post('/mobile/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
 Route::post('/mobile/register/verify', [AuthController::class, 'verifyRegistration'])->middleware('throttle:10,1');
 Route::post('/mobile/register/resend', [AuthController::class, 'resendRegistrationOtp'])->middleware('throttle:6,1');
+Route::post('/v2/mobile/register', [AuthController::class, 'registerV2'])->middleware('throttle:5,1');
+Route::get('/v2/mobile/register/{token}/delivery-status', [AuthController::class, 'registrationDeliveryStatus'])->middleware('throttle:60,1');
+Route::post('/v2/mobile/register/verify', [AuthController::class, 'verifyRegistration'])->middleware('throttle:10,1');
+Route::post('/v2/mobile/register/resend', [AuthController::class, 'resendRegistrationOtpV2'])->middleware('throttle:6,1');
 Route::post('/mobile/password/forgot', [AuthController::class, 'requestPasswordReset'])->middleware('throttle:5,1');
 Route::post('/mobile/password/resend', [AuthController::class, 'resendPasswordResetOtp'])->middleware('throttle:6,1');
 Route::post('/mobile/password/verify', [AuthController::class, 'verifyPasswordResetOtp'])->middleware('throttle:10,1');
 Route::post('/mobile/password/reset', [AuthController::class, 'resetPasswordWithOtp'])->middleware('throttle:6,1');
 Route::post('/mobile/runtime-errors', [MobileRuntimeErrorReportController::class, 'store'])->middleware('throttle:30,1');
 
-Route::middleware(['auth:sanctum', 'single.student.session'])->group(function () {
+Route::middleware(['auth:sanctum', 'touch-last-seen', 'single.student.session'])->group(function () {
     Route::post('/mobile/logout', [AuthController::class, 'logout']);
     Route::get('/mobile/google-play/catalog', [GooglePlayBillingController::class, 'catalog']);
     Route::post('/mobile/google-play/verify', [GooglePlayBillingController::class, 'verify'])->middleware('throttle:12,1');
@@ -51,6 +55,11 @@ Route::middleware(['auth:sanctum', 'single.student.session'])->group(function ()
     Route::post('/play-billing/sync', [GooglePlayBillingController::class, 'sync'])->middleware('throttle:12,1');
     Route::post('/generate-login-token', [UpgradeAccessController::class, 'store']);
     Route::get('/student/bootstrap', [StudentApiController::class, 'bootstrap']);
+    Route::get('/v2/student/bootstrap-shell', [StudentApiController::class, 'bootstrapShell']);
+    Route::get('/v2/student/home-summary', [StudentApiController::class, 'homeSummary']);
+    Route::get('/v2/student/catalog', [StudentApiController::class, 'catalog']);
+    Route::get('/v2/student/mock-center', [StudentApiController::class, 'mockCenter']);
+    Route::get('/v2/student/pricing', [StudentApiController::class, 'pricing']);
     Route::get('/user/profile', [StudentApiController::class, 'profile']);
     Route::get('/student/plan-history', [StudentPlanHistoryController::class, 'index']);
     Route::put('/student/profile', [StudentApiController::class, 'updateProfile']);
@@ -80,6 +89,17 @@ Route::middleware(['auth:sanctum', 'single.student.session'])->group(function ()
     Route::post('/practice-sessions/{practiceSession}/answer', [PracticeSessionController::class, 'answer']);
     Route::post('/practice-sessions/{practiceSession}/complete', [PracticeSessionController::class, 'complete']);
     Route::post('/practice-sessions/{practiceSession}/report-question', [TaxonomyQuestionReportController::class, 'storeFromPractice'])->middleware('throttle:15,1');
+
+    Route::prefix('v2')->group(function () {
+        Route::post('/practice-sessions', [PracticeSessionController::class, 'store']);
+        Route::get('/practice-sessions/{practiceSession}', [PracticeSessionController::class, 'show']);
+        Route::post('/practice-sessions/{practiceSession}/answer', [PracticeSessionController::class, 'answerV2']);
+        Route::post('/practice-sessions/{practiceSession}/complete', [PracticeSessionController::class, 'complete']);
+        Route::post('/mock-tests/{mockTest}/start', [MockAttemptController::class, 'store']);
+        Route::get('/mock-attempts/{mockAttempt}', [MockAttemptController::class, 'show']);
+        Route::post('/mock-attempts/{mockAttempt}/answer', [MockAttemptController::class, 'answerV2']);
+        Route::post('/mock-attempts/{mockAttempt}/submit', [MockAttemptController::class, 'submit']);
+    });
 
     Route::post('/mock-tests/{mockTest}/start', [MockAttemptController::class, 'store']);
     Route::post('/student/ai-mocks/generate', [AiMockController::class, 'store'])->middleware('throttle:6,1');

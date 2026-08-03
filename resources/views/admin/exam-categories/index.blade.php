@@ -63,7 +63,7 @@
                                         </div>
                                     @else
                                         <div class="flex h-16 w-16 items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/5 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-                                            SVG
+                                            Logo
                                         </div>
                                     @endif
                                 </td>
@@ -172,7 +172,7 @@
                 </label>
 
                 <div class="block text-sm text-slate-200">
-                    <span>SVG</span>
+                    <span>Logo</span>
                     <div class="mt-2 rounded-3xl border border-white/10 bg-white/5 p-4">
                         <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                             <div class="flex items-center gap-4">
@@ -182,18 +182,18 @@
                                     </div>
                                 @else
                                     <div class="flex h-20 w-20 items-center justify-center rounded-3xl border border-dashed border-white/15 bg-white/5 text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
-                                        SVG
+                                        Logo
                                     </div>
                                 @endif
 
                                 <div class="max-w-xl space-y-1">
                                     <p class="text-sm font-medium text-white">Responsive logo placeholder</p>
-                                    <p class="text-xs text-slate-300">Upload any SVG size. Web and mobile cards will auto-fit it inside the card space.</p>
+                                    <p class="text-xs text-slate-300">Upload PNG or WebP only. Existing legacy SVG logos should be replaced with raster images for secure web and mobile rendering.</p>
                                 </div>
                             </div>
 
                             <div class="w-full max-w-sm">
-                                <input class="admin-input w-full" type="file" name="logo_svg" accept=".svg,image/svg+xml">
+                                <input class="admin-input w-full" type="file" name="logo_image" accept=".png,.webp,image/png,image/webp">
                             </div>
                         </div>
 
@@ -201,7 +201,7 @@
                             <label class="mt-4 inline-flex items-center gap-3 text-sm text-slate-200">
                                 <input type="hidden" name="remove_logo" value="0">
                                 <input type="checkbox" name="remove_logo" value="1" @checked(old('remove_logo', false))>
-                                <span>Remove current logo and show the SVG placeholder</span>
+                                <span>Remove current logo and show the default placeholder</span>
                             </label>
                         @else
                             <input type="hidden" name="remove_logo" value="0">

@@ -10,8 +10,8 @@ use App\Services\AdminBackupService;
 use App\Services\AdminBackupStorageService;
 use App\Services\AdminBackupValidationService;
 use App\Services\AdminDatabaseBackupService;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
@@ -238,7 +238,7 @@ class AdminBackupCenterTest extends TestCase
         $modules = [['module' => 'main_admin', 'tables' => [['name' => 'users', 'present' => true]]]];
         $requirements = [
             'manifest_version' => config('backup.manifest_version'),
-            'required_keys' => config('backup.required_env_keys'),
+            'required_keys' => config('backup.required_keys'),
             'php_version' => PHP_VERSION,
             'database_driver' => config('database.default'),
         ];
@@ -268,7 +268,7 @@ class AdminBackupCenterTest extends TestCase
         );
 
         $zipPath = $workspace.DIRECTORY_SEPARATOR.'package.zip';
-        $zip = new ZipArchive();
+        $zip = new ZipArchive;
         $zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
         foreach (File::allFiles($workspace.DIRECTORY_SEPARATOR.'vertexexam-backup') as $file) {

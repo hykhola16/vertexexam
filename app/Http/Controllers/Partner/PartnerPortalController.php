@@ -8,7 +8,9 @@ use App\Models\PartnerAgreement;
 use App\Models\PartnerPayout;
 use App\Services\PartnerAgreementService;
 use App\Services\PartnerAttributionService;
+use App\Services\PartnerPricingService;
 use App\Services\PartnerPayoutService;
+use App\Services\Payments\UpgradeCatalogService;
 use App\Services\PlatformSettingsService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -17,11 +19,37 @@ use Illuminate\Support\Str;
 
 class PartnerPortalController extends Controller
 {
-    public function landing(PlatformSettingsService $platformSettings): View
+    public function landing(
+        PlatformSettingsService $platformSettings,
+        UpgradeCatalogService $upgradeCatalogService,
+        PartnerPricingService $partnerPricingService,
+    ): View
     {
+        $partnerPricingSummaries = $upgradeCatalogService->subscriptionPlans()
+            ->values()
+            ->map(function ($plan) use ($partnerPricingService) {
+                $partnerReferralPricing = $partnerPricingService->websitePriceForPlan($plan, [
+                    'source' => 'partner_referral',
+                    'state' => 'partner_referral',
+                    'referral_code' => null,
+                    'partner_id' => null,
+                ]);
+
+                return [
+                    'slug' => $plan->slug,
+                    'name' => $plan->name,
+                    'billing_cycle_label' => $plan->billingCycleLabel(),
+                    'mrp_amount' => (float) ($plan->price ?? 0),
+                    'standard_amount' => (float) ($plan->discount_price ?? $plan->price ?? 0),
+                    'referral_amount' => (float) ($partnerReferralPricing['final_amount'] ?? ($plan->discount_price ?? $plan->price ?? 0)),
+                ];
+            })
+            ->values();
+
         return view('partner.landing', [
             'partnerSettings' => $platformSettings->section('partner'),
             'approvedPartnersCount' => Partner::query()->where('status', 'approved')->count(),
+            'partnerPricingSummaries' => $partnerPricingSummaries,
         ]);
     }
 

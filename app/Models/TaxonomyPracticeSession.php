@@ -13,6 +13,7 @@ class TaxonomyPracticeSession extends Model
 
     protected $fillable = [
         'user_id',
+        'client_request_id',
         'taxonomy_exam_id',
         'taxonomy_subject_id',
         'taxonomy_master_topic_id',
