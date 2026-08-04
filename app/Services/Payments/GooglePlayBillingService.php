@@ -283,6 +283,7 @@ class GooglePlayBillingService
         }
 
         $transaction = PurchaseTransaction::query()
+            ->where('source', 'google_play')
             ->where('purchase_type', 'subscription')
             ->where(function ($query) use ($normalizedPurchaseToken, $tokenHash): void {
                 $query->where('purchase_token_hash', $tokenHash)

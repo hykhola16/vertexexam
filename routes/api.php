@@ -1,28 +1,30 @@
 <?php
 
-use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AiMockController;
 use App\Http\Controllers\Api\AlternativeBillingController;
 use App\Http\Controllers\Api\AppNotificationController;
+use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\GooglePlayBillingController;
+use App\Http\Controllers\Api\GooglePlayRtdnController;
 use App\Http\Controllers\Api\JobAlertDeviceController as ApiJobAlertDeviceController;
 use App\Http\Controllers\Api\MobileRuntimeErrorReportController;
 use App\Http\Controllers\Api\MockAttemptController;
-use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\PracticeSessionController;
+use App\Http\Controllers\Api\PublicConfigController;
 use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\StudentPlanHistoryController;
 use App\Http\Controllers\Api\TaxonomyQuestionReportController;
 use App\Http\Controllers\Api\UpgradeAccessController;
-use App\Http\Controllers\Webhooks\GooglePlayRtdnController;
 use App\Http\Controllers\ViniChatController;
 use App\Http\Controllers\ViniChatStatusController;
 use App\Http\Controllers\ViniChatSyncController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/public/platform-config', PublicConfigController::class);
-Route::post('/webhooks/google-play/rtdn', GooglePlayRtdnController::class)->middleware('throttle:30,1');
+Route::post('/google-play/rtdn', GooglePlayRtdnController::class)
+    ->middleware('throttle:120,1')
+    ->name('google-play.rtdn');
 Route::get('/jobs/alerts/options', [ApiJobAlertDeviceController::class, 'options'])->middleware('throttle:jobs-alerts-api-read');
 Route::post('/jobs/alerts/devices/register', [ApiJobAlertDeviceController::class, 'register'])->middleware('throttle:jobs-alerts-api-write');
 Route::get('/jobs/alerts/devices/{publicId}', [ApiJobAlertDeviceController::class, 'show'])->middleware('throttle:jobs-alerts-api-read');

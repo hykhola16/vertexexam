@@ -4,8 +4,19 @@ return [
     'credentials_path' => env('GOOGLE_PLAY_CREDENTIALS_PATH', 'storage/app/google-play/credentials.json'),
     'package_name' => env('GOOGLE_PLAY_PACKAGE_NAME', 'in.vertexexam.app'),
     'rtdn' => [
-        'enabled' => env('GOOGLE_PLAY_RTDN_ENABLED', true),
-        'auth_token' => env('GOOGLE_PLAY_RTDN_AUTH_TOKEN', ''),
+        'enabled' => env('GOOGLE_PLAY_RTDN_ENABLED', false),
+        'audience' => env(
+            'GOOGLE_PLAY_RTDN_AUDIENCE',
+            'https://vertexexam.in/api/google-play/rtdn'
+        ),
+        'push_service_account' => env(
+            'GOOGLE_PLAY_RTDN_PUSH_SERVICE_ACCOUNT',
+            'vertexexam-rtdn-push@vertex-exam.iam.gserviceaccount.com'
+        ),
+        'package_name' => env(
+            'GOOGLE_PLAY_PACKAGE_NAME',
+            'in.vertexexam.app'
+        ),
     ],
     'products' => [
         'premium_half_yearly' => [
