@@ -81,6 +81,12 @@ return new class extends Migration
             });
         }
 
+        if ($this->foreignKeyExists('student_dashboard_snapshots', 'student_dashboard_snapshots_exam_id_foreign')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+                $table->dropForeign('student_dashboard_snapshots_exam_id_foreign');
+            });
+        }
+
         if ($this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_exam_unique')) {
             Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->dropUnique('student_dashboard_snapshots_user_exam_unique');
@@ -90,6 +96,15 @@ return new class extends Migration
         if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_scope_unique')) {
             Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->unique(['user_id', 'exam_scope_key'], 'student_dashboard_snapshots_user_scope_unique');
+            });
+        }
+
+        if (! $this->foreignKeyExists('student_dashboard_snapshots', 'student_dashboard_snapshots_exam_id_foreign')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+                $table->foreign('exam_id', 'student_dashboard_snapshots_exam_id_foreign')
+                    ->references('id')
+                    ->on('taxonomy_exams')
+                    ->nullOnDelete();
             });
         }
     }
@@ -125,6 +140,15 @@ return new class extends Migration
             ->where('table_schema', DB::raw('schema()'))
             ->where('table_name', $table)
             ->where('index_name', $indexName)
+            ->exists();
+    }
+
+    protected function foreignKeyExists(string $table, string $constraintName): bool
+    {
+        return DB::table('information_schema.referential_constraints')
+            ->where('constraint_schema', DB::raw('schema()'))
+            ->where('table_name', $table)
+            ->where('constraint_name', $constraintName)
             ->exists();
     }
 };
