@@ -75,32 +75,40 @@ return new class extends Migration
             }
         }
 
-        Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
-            if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_exam_id_index')) {
+        if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_exam_id_index')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->index('exam_id', 'student_dashboard_snapshots_exam_id_index');
-            }
+            });
+        }
 
-            if ($this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_exam_unique')) {
+        if ($this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_exam_unique')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->dropUnique('student_dashboard_snapshots_user_exam_unique');
-            }
+            });
+        }
 
-            if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_scope_unique')) {
+        if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_scope_unique')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->unique(['user_id', 'exam_scope_key'], 'student_dashboard_snapshots_user_scope_unique');
-            }
-        });
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
-            if ($this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_scope_unique')) {
+        if ($this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_scope_unique')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->dropUnique('student_dashboard_snapshots_user_scope_unique');
-            }
+            });
+        }
 
-            if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_exam_unique')) {
+        if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_exam_unique')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->unique(['user_id', 'exam_id'], 'student_dashboard_snapshots_user_exam_unique');
-            }
+            });
+        }
 
+        Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
             if (Schema::hasColumn('student_dashboard_snapshots', 'supplement')) {
                 $table->dropColumn('supplement');
             }
@@ -109,7 +117,7 @@ return new class extends Migration
                 $table->dropColumn('exam_scope_key');
             }
         });
-    }
+    }    
 
     protected function indexExists(string $table, string $indexName): bool
     {
