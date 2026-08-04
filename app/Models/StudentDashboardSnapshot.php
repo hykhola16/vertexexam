@@ -13,6 +13,7 @@ class StudentDashboardSnapshot extends Model
     protected $fillable = [
         'user_id',
         'exam_id',
+        'exam_scope_key',
         'overview',
         'readiness',
         'subject_performance',
@@ -21,6 +22,7 @@ class StudentDashboardSnapshot extends Model
         'coach',
         'recommendation',
         'today_target',
+        'supplement',
         'computed_at',
         'calculation_status',
         'calculation_version',
@@ -38,6 +40,7 @@ class StudentDashboardSnapshot extends Model
             'coach' => 'array',
             'recommendation' => 'array',
             'today_target' => 'array',
+            'supplement' => 'array',
             'computed_at' => 'datetime',
             'calculation_version' => 'integer',
         ];

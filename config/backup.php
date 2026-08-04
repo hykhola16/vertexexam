@@ -15,6 +15,7 @@ $requiredKeys = [
 return [
     'manifest_version' => env('BACKUP_MANIFEST_VERSION', '1.0.0'),
     'local_root' => storage_path('app/backups'),
+    'queue' => env('BACKUP_QUEUE', 'backups'),
     'package_directory' => 'packages',
     'validated_directory' => 'validated',
     'quarantine_directory' => 'quarantine',

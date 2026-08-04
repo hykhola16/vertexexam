@@ -1,0 +1,99 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+            if (! Schema::hasColumn('student_dashboard_snapshots', 'exam_scope_key')) {
+                $table->string('exam_scope_key', 40)->default('default')->after('exam_id');
+            }
+
+            if (! Schema::hasColumn('student_dashboard_snapshots', 'supplement')) {
+                $table->json('supplement')->nullable()->after('today_target');
+            }
+        });
+
+        DB::table('student_dashboard_snapshots')
+            ->select(['id', 'exam_id'])
+            ->orderBy('id')
+            ->chunkById(200, function ($rows): void {
+                foreach ($rows as $row) {
+                    DB::table('student_dashboard_snapshots')
+                        ->where('id', $row->id)
+                        ->update([
+                            'exam_scope_key' => $row->exam_id ? sprintf('exam:%d', $row->exam_id) : 'default',
+                        ]);
+                }
+            });
+
+        $duplicateGroups = DB::table('student_dashboard_snapshots')
+            ->select(['id', 'user_id', 'exam_scope_key', 'computed_at', 'updated_at'])
+            ->orderBy('id')
+            ->get()
+            ->groupBy(fn ($row) => sprintf('%d|%s', $row->user_id, $row->exam_scope_key));
+
+        foreach ($duplicateGroups as $rows) {
+            if ($rows->count() < 2) {
+                continue;
+            }
+
+            $sorted = $rows->sort(function ($left, $right) {
+                $leftComputed = strtotime((string) ($left->computed_at ?? '')) ?: 0;
+                $rightComputed = strtotime((string) ($right->computed_at ?? '')) ?: 0;
+
+                if ($leftComputed !== $rightComputed) {
+                    return $rightComputed <=> $leftComputed;
+                }
+
+                $leftUpdated = strtotime((string) ($left->updated_at ?? '')) ?: 0;
+                $rightUpdated = strtotime((string) ($right->updated_at ?? '')) ?: 0;
+
+                if ($leftUpdated !== $rightUpdated) {
+                    return $rightUpdated <=> $leftUpdated;
+                }
+
+                return $right->id <=> $left->id;
+            })->values();
+
+            $keepId = $sorted->first()?->id;
+            $deleteIds = $sorted
+                ->skip(1)
+                ->pluck('id')
+                ->filter()
+                ->values();
+
+            if ($keepId && $deleteIds->isNotEmpty()) {
+                DB::table('student_dashboard_snapshots')
+                    ->whereIn('id', $deleteIds->all())
+                    ->delete();
+            }
+        }
+
+        Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+            $table->dropUnique('student_dashboard_snapshots_user_exam_unique');
+            $table->unique(['user_id', 'exam_scope_key'], 'student_dashboard_snapshots_user_scope_unique');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+            $table->dropUnique('student_dashboard_snapshots_user_scope_unique');
+            $table->unique(['user_id', 'exam_id'], 'student_dashboard_snapshots_user_exam_unique');
+
+            if (Schema::hasColumn('student_dashboard_snapshots', 'supplement')) {
+                $table->dropColumn('supplement');
+            }
+
+            if (Schema::hasColumn('student_dashboard_snapshots', 'exam_scope_key')) {
+                $table->dropColumn('exam_scope_key');
+            }
+        });
+    }
+};

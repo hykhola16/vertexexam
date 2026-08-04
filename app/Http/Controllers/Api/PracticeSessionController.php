@@ -40,7 +40,7 @@ class PracticeSessionController extends Controller
         $session = $practiceService->createSession(
             $request->user(),
             $payload,
-            $payload['client_request_id'] ?? $request->header('X-Request-ID')
+            $payload['client_request_id'] ?? null
         );
 
         return response()->json($session, 201);

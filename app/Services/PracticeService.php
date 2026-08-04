@@ -305,10 +305,21 @@ class PracticeService
             ]);
             $lockedSession->save();
 
-            $user = User::query()->findOrFail($lockedSession->user_id);
+            DB::afterCommit(function () use ($lockedSession, $question, $isCorrect, $isSkipped, $payload): void {
+                $user = User::query()->find($lockedSession->user_id);
 
-            app(TaxonomyRevisionService::class)->syncFromAnswer($user, $question, $isCorrect, $isSkipped ? 'skipped' : 'wrong_question');
-            app(TaxonomyRevisionService::class)->toggleBookmark($user, $question, (bool) ($payload['bookmark'] ?? false));
+                if (! $user) {
+                    return;
+                }
+
+                app(TaxonomyRevisionService::class)->syncFromAnswer(
+                    $user,
+                    $question,
+                    $isCorrect,
+                    $isSkipped ? 'skipped' : 'wrong_question'
+                );
+                app(TaxonomyRevisionService::class)->toggleBookmark($user, $question, (bool) ($payload['bookmark'] ?? false));
+            });
 
             return [
                 'http_status' => 200,

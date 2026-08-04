@@ -269,6 +269,49 @@ class GooglePlayBillingService
         return $results;
     }
 
+    public function refreshSubscriptionPurchaseByToken(string $productId, string $purchaseToken, ?string $packageName = null): array
+    {
+        $normalizedProductId = trim($productId);
+        $normalizedPurchaseToken = trim($purchaseToken);
+        $tokenHash = $this->tokenHash($normalizedPurchaseToken);
+
+        if ($normalizedProductId === '' || $normalizedPurchaseToken === '') {
+            return [
+                'skipped' => true,
+                'reason' => 'missing_product_or_purchase_token',
+            ];
+        }
+
+        $transaction = PurchaseTransaction::query()
+            ->where('purchase_type', 'subscription')
+            ->where(function ($query) use ($normalizedPurchaseToken, $tokenHash): void {
+                $query->where('purchase_token_hash', $tokenHash)
+                    ->orWhere('purchase_token', $normalizedPurchaseToken);
+            })
+            ->with('user')
+            ->first();
+
+        if (! $transaction || ! $transaction->user) {
+            return [
+                'skipped' => true,
+                'reason' => 'purchase_not_linked',
+            ];
+        }
+
+        return [
+            'skipped' => false,
+            'user_id' => $transaction->user_id,
+            'transaction_id' => $transaction->id,
+            'result' => $this->verifyPurchase($transaction->user, [
+                'product_id' => $normalizedProductId,
+                'purchase_token' => $normalizedPurchaseToken,
+                'purchase_type' => 'subscription',
+                'package_name' => trim((string) ($packageName ?: $transaction->package_name ?: $this->publisherService->packageName())),
+                'order_id' => $transaction->order_id,
+            ]),
+        ];
+    }
+
     protected function verifySubscriptionPurchase(
         User $user,
         string $productId,

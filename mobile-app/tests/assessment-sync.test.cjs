@@ -89,6 +89,27 @@ test('outbox storage persists per-user records and resets syncing state after re
   assert.equal(untouchedUser.operations.length, 1);
 });
 
+test('outbox storage save failure is surfaced instead of being silently swallowed', async () => {
+  const storage = createOutboxStorage({
+    async getItem() {
+      return null;
+    },
+    async setItem() {
+      throw new Error('disk full');
+    },
+    async removeItem() {
+      return null;
+    },
+  });
+
+  await assert.rejects(
+    () => storage.saveUserOutbox('22', {
+      operations: [createOperation()],
+    }),
+    /disk full/
+  );
+});
+
 test('repeated unsynced changes coalesce to one latest desired operation', async () => {
   const firstSnapshot = upsertOperation({}, createOperation({
     operation_id: 'first-op',

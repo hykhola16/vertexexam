@@ -17,6 +17,19 @@ function createRequestId(prefix = 'web') {
     return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
+export function createUuid() {
+    if (window.crypto?.randomUUID) {
+        return window.crypto.randomUUID();
+    }
+
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
+        const random = Math.floor(Math.random() * 16);
+        const value = character === 'x' ? random : ((random & 0x3) | 0x8);
+
+        return value.toString(16);
+    });
+}
+
 function sleep(ms) {
     return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
@@ -84,6 +97,7 @@ function mapHttpError(error) {
 export const __httpClientInternals = {
     createDedupeKey,
     createRequestId,
+    createUuid,
     mapHttpError,
     normalizeMethod,
     shouldRetryRequest,

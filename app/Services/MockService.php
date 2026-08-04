@@ -305,21 +305,39 @@ class MockService
             ]);
             $answer->save();
 
-            $this->syncInsightTracking(
-                $lockedAttempt,
-                $answer,
-                $selectedOptionKey,
-                (bool) ($payload['mark_for_review'] ?? false),
-                $this->resolveInsightElapsedSeconds($lockedAttempt, $payload)
-            );
+            $elapsedSeconds = $this->resolveInsightElapsedSeconds($lockedAttempt, $payload);
 
-            $user = User::query()->findOrFail($lockedAttempt->user_id);
+            DB::afterCommit(function () use ($lockedAttempt, $answer, $selectedOptionKey, $payload, $elapsedSeconds, $question, $correctOptionKey): void {
+                $freshAttempt = TaxonomyMockAttempt::query()->find($lockedAttempt->id);
+                $freshAnswer = TaxonomyMockAttemptAnswer::query()->find($answer->id);
 
-            if ($selectedOptionKey !== null && $selectedOptionKey !== MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
-                app(TaxonomyRevisionService::class)->syncFromAnswer($user, $question, $selectedOptionKey === $correctOptionKey, 'mock_error');
-            }
+                if ($freshAttempt && $freshAnswer) {
+                    $this->syncInsightTracking(
+                        $freshAttempt,
+                        $freshAnswer,
+                        $selectedOptionKey,
+                        (bool) ($payload['mark_for_review'] ?? false),
+                        $elapsedSeconds
+                    );
+                }
 
-            app(TaxonomyRevisionService::class)->toggleBookmark($user, $question, (bool) ($payload['bookmark'] ?? false));
+                $user = User::query()->find($lockedAttempt->user_id);
+
+                if (! $user) {
+                    return;
+                }
+
+                if ($selectedOptionKey !== null && $selectedOptionKey !== MockExamRules::NOT_ATTEMPTED_OPTION_KEY) {
+                    app(TaxonomyRevisionService::class)->syncFromAnswer(
+                        $user,
+                        $question,
+                        $selectedOptionKey === $correctOptionKey,
+                        'mock_error'
+                    );
+                }
+
+                app(TaxonomyRevisionService::class)->toggleBookmark($user, $question, (bool) ($payload['bookmark'] ?? false));
+            });
 
             return [
                 'http_status' => 200,

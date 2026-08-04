@@ -148,6 +148,70 @@ class StudentDashboardV2Test extends TestCase
         Queue::assertNothingPushed();
     }
 
+    public function test_home_summary_reuses_stale_ready_snapshot_while_queueing_refresh(): void
+    {
+        Queue::fake();
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+        ]);
+
+        StudentDashboardSnapshot::query()->create([
+            'user_id' => $user->id,
+            'exam_id' => null,
+            'exam_scope_key' => 'default',
+            'overview' => [
+                'accuracy' => 64,
+                'attempted' => 18,
+            ],
+            'readiness' => [
+                'score' => 52,
+                'band' => 'Recovering',
+            ],
+            'subject_performance' => [],
+            'trends' => [],
+            'revision_summary' => [
+                'count' => 1,
+                'items' => [],
+                'next_item' => null,
+            ],
+            'coach' => [
+                'enabled' => false,
+            ],
+            'recommendation' => [
+                'title' => 'Retry the weak set',
+            ],
+            'today_target' => [
+                'title' => '15 questions',
+            ],
+            'supplement' => [
+                'wallet' => [
+                    'coins_balance' => 9,
+                ],
+                'milestones' => [
+                    ['label' => 'Snapshot cache'],
+                ],
+            ],
+            'computed_at' => now()->subMinutes(20),
+            'calculation_status' => 'ready',
+            'calculation_version' => 2,
+        ]);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->getJson('/api/v2/student/home-summary');
+
+        $response->assertOk()
+            ->assertJsonPath('overview.accuracy', 64)
+            ->assertJsonPath('wallet.coins_balance', 9)
+            ->assertJsonPath('milestones.0.label', 'Snapshot cache')
+            ->assertJsonPath('meta.calculation_status', 'refreshing')
+            ->assertJsonPath('meta.calculation_version', 2);
+
+        Queue::assertPushed(RebuildStudentDashboardSnapshot::class, 1);
+    }
+
     public function test_mock_center_returns_paginated_previous_attempts(): void
     {
         [$exam, $subject, $masterTopic, $category] = $this->buildMockCenterTaxonomy();

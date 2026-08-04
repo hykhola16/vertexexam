@@ -64,6 +64,7 @@ import {
     X,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { createUuid } from '../../services/http-client';
 import {
     answerMock,
     answerPractice,
@@ -330,6 +331,27 @@ function mergeMockAttemptSnapshot(serverAttempt, currentAttempt) {
     };
 }
 
+function applyMockAnswerDelta(currentAttempt, payload = {}) {
+    if (!currentAttempt) {
+        return currentAttempt;
+    }
+
+    const attemptDelta = payload?.attempt || {};
+    const answerDelta = payload?.answer || null;
+
+    return {
+        ...currentAttempt,
+        ...attemptDelta,
+        answers: Array.isArray(currentAttempt.answers)
+            ? currentAttempt.answers.map((answer) => (
+                answerDelta && Number(answer.id) === Number(answerDelta.id)
+                    ? { ...answer, ...answerDelta }
+                    : answer
+            ))
+            : currentAttempt.answers,
+    };
+}
+
 function getApiErrorStatus(error) {
     return Number(error?.response?.status || 0);
 }
@@ -441,6 +463,27 @@ function mergePracticeSessionSnapshot(serverSession, currentSession) {
         wrong_count: currentSession.wrong_count ?? serverSession.wrong_count,
         skipped_count: currentSession.skipped_count ?? serverSession.skipped_count,
         time_spent_seconds: currentSession.time_spent_seconds ?? serverSession.time_spent_seconds,
+    };
+}
+
+function applyPracticeAnswerDelta(currentSession, payload = {}) {
+    if (!currentSession) {
+        return currentSession;
+    }
+
+    const sessionDelta = payload?.session || {};
+    const questionDelta = payload?.question || null;
+
+    return {
+        ...currentSession,
+        ...sessionDelta,
+        session_questions: Array.isArray(currentSession.session_questions)
+            ? currentSession.session_questions.map((item) => (
+                questionDelta && Number(item.id) === Number(questionDelta.id)
+                    ? { ...item, ...questionDelta }
+                    : item
+            ))
+            : currentSession.session_questions,
     };
 }
 
@@ -838,6 +881,9 @@ function StudentApp() {
             force,
             signal: options.signal,
             allowStaleOnError: options.allowStaleOnError,
+            onPartial(partialBootstrap) {
+                setBootstrap(partialBootstrap);
+            },
         });
         setBootstrap(data);
         return data;
@@ -896,27 +942,43 @@ function StudentApp() {
     const handlePracticeAnswer = async (payload) => {
         const previousSession = practiceSessionRef.current;
         const sessionId = previousSession?.id;
+        const currentSessionQuestion = previousSession?.session_questions?.find((item) => item.id === payload.session_question_id);
 
         if (! sessionId) {
             return previousSession;
         }
 
+        const versionedPayload = {
+            ...payload,
+            operation_id: createUuid(),
+            expected_version: Number(currentSessionQuestion?.version || 0),
+        };
+
         setBusy(true);
         setPracticeSession((current) => current?.id === sessionId
-            ? applyOptimisticPracticeAnswer(current, payload)
+            ? applyOptimisticPracticeAnswer(current, versionedPayload)
             : current
         );
 
         try {
-            const syncedSession = await answerPractice(sessionId, payload);
+            const syncedSession = await answerPractice(sessionId, versionedPayload);
 
             setPracticeSession((current) => current?.id === sessionId
-                ? mergePracticeSessionSnapshot(syncedSession, current)
+                ? applyPracticeAnswerDelta(current, syncedSession)
                 : current
             );
 
             return syncedSession;
         } catch (error) {
+            if (error?.response?.status === 409 && error?.response?.data) {
+                setPracticeSession((current) => current?.id === sessionId
+                    ? applyPracticeAnswerDelta(current, error.response.data)
+                    : current
+                );
+                setNotice(error?.response?.data?.message || 'Practice answer state was refreshed from the server.');
+                return error.response.data;
+            }
+
             setPracticeSession((current) => current?.id === sessionId
                 ? previousSession
                 : current
@@ -945,17 +1007,24 @@ function StudentApp() {
     const handleMockAnswer = (payload) => {
         const attemptId = mockAttemptRef.current?.id;
         const previousAttempt = mockAttemptRef.current;
+        const currentAnswer = previousAttempt?.answers?.find((item) => item.id === payload.answer_id);
 
         if (!attemptId) {
             return Promise.resolve(previousAttempt);
         }
 
-        setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, payload) : current);
+        const versionedPayload = {
+            ...payload,
+            operation_id: createUuid(),
+            expected_version: Number(currentAnswer?.version || 0),
+        };
+
+        setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, versionedPayload) : current);
 
         return queueMockSave(async () => {
             try {
-                const syncedAttempt = await answerMock(attemptId, payload);
-                setMockAttempt((current) => current?.id === attemptId ? mergeMockAttemptSnapshot(syncedAttempt, current) : current);
+                const syncedAttempt = await answerMock(attemptId, versionedPayload);
+                setMockAttempt((current) => current?.id === attemptId ? applyMockAnswerDelta(current, syncedAttempt) : current);
 
                 if (syncedAttempt?.status === 'submitted') {
                     refreshBootstrap(true).catch(() => null);
@@ -963,6 +1032,12 @@ function StudentApp() {
 
                 return syncedAttempt;
             } catch (error) {
+                if (error?.response?.status === 409 && error?.response?.data) {
+                    setMockAttempt((current) => current?.id === attemptId ? applyMockAnswerDelta(current, error.response.data) : current);
+                    setNotice(getApiErrorMessage(error, 'Mock answer state was refreshed from the server.'));
+                    return error.response.data;
+                }
+
                 setNotice(getApiErrorMessage(error, 'Mock answer could not be saved. Resyncing the test.'));
 
                 if (isMockSessionRecoveryError(error)) {
@@ -2609,7 +2684,7 @@ function AppScaffold(props) {
 
                         try {
                             setMockSubmittedView('result');
-                            setMockAttempt(await startMock(mockIntro.payload.mock_id));
+                            setMockAttempt(await startMock(mockIntro.payload.mock_id, mockIntro.payload));
                             setMockIntro(null);
                             await onRefresh();
                         } catch (error) {

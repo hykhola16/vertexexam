@@ -15,12 +15,14 @@ use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\StudentPlanHistoryController;
 use App\Http\Controllers\Api\TaxonomyQuestionReportController;
 use App\Http\Controllers\Api\UpgradeAccessController;
+use App\Http\Controllers\Webhooks\GooglePlayRtdnController;
 use App\Http\Controllers\ViniChatController;
 use App\Http\Controllers\ViniChatStatusController;
 use App\Http\Controllers\ViniChatSyncController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/public/platform-config', PublicConfigController::class);
+Route::post('/webhooks/google-play/rtdn', GooglePlayRtdnController::class)->middleware('throttle:30,1');
 Route::get('/jobs/alerts/options', [ApiJobAlertDeviceController::class, 'options'])->middleware('throttle:jobs-alerts-api-read');
 Route::post('/jobs/alerts/devices/register', [ApiJobAlertDeviceController::class, 'register'])->middleware('throttle:jobs-alerts-api-write');
 Route::get('/jobs/alerts/devices/{publicId}', [ApiJobAlertDeviceController::class, 'show'])->middleware('throttle:jobs-alerts-api-read');

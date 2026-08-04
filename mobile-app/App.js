@@ -58,7 +58,7 @@ import {
   supportsNativePushPermissions,
 } from './src/services/oneSignal';
 import { getConnectivitySnapshot, isOfflineSnapshot } from './src/services/network/connectivity';
-import { createRequestId } from './src/services/network/requestId';
+import { createRequestId, createUuid } from './src/services/network/requestId';
 const bundledAppConfig = require('./app.json');
 const {
   ANSWER_SYNC_ERROR_CODES,
@@ -928,6 +928,10 @@ function normalizePhoneLogin(identifier = '') {
 function getAnswerSyncBlockedMessage(stopReasonCode = '') {
   if ([ANSWER_SYNC_ERROR_CODES.OFFLINE, ANSWER_SYNC_ERROR_CODES.TIMEOUT, ANSWER_SYNC_ERROR_CODES.DNS_OR_CONNECTION].includes(stopReasonCode)) {
     return 'Answers device par safe hain. Internet aane par sync karke submit karein.';
+  }
+
+  if (stopReasonCode === ANSWER_SYNC_ERROR_CODES.DEVICE_PERSIST_FAILED) {
+    return 'Answer device par save nahi ho paya. Dobara try karein aur is screen ko abhi close mat karein.';
   }
 
   if (stopReasonCode === ANSWER_SYNC_ERROR_CODES.AUTH) {
@@ -2383,7 +2387,7 @@ export default function App() {
     userId: currentStudentUserId,
     storageClient: resolvedAsyncStorage,
     createOperationId(prefix = 'answer-sync') {
-      return createRequestId(prefix);
+      return createUuid();
     },
     async isOnline() {
       const snapshot = await getConnectivitySnapshot();
@@ -3079,7 +3083,7 @@ export default function App() {
   }
 
   async function fetchJson(path, options = {}, authToken = token) {
-    const { timeoutMs = 15000, requestId = '', ...requestOptions } = options || {};
+    const { timeoutMs = 15000, requestId = '', idempotencyKey = '', retryOnFailure = false, ...requestOptions } = options || {};
     const resolvedRequestId = `${requestId || createRequestId('app')}`.trim();
     const apiClient = createApiClient({
       reportRuntimeIssue: (payload) => reportMobileRuntimeIssueRef.current(payload),
@@ -3093,8 +3097,8 @@ export default function App() {
         authToken,
         requestId: resolvedRequestId,
         timeoutMs,
-        idempotencyKey: resolvedRequestId,
-        retryOnFailure: false,
+        idempotencyKey: `${idempotencyKey || resolvedRequestId}`.trim(),
+        retryOnFailure: Boolean(retryOnFailure),
       });
     } catch (error) {
       if (error?.status === 401 && authToken) {
@@ -3684,18 +3688,67 @@ export default function App() {
   }
 
   async function fetchStudentBootstrapBundle(authToken = token) {
-    const [shell, home, catalog, mockCenter, pricing] = await Promise.all([
-      fetchJson('/api/v2/student/bootstrap-shell', { timeoutMs: 15000 }, authToken),
-      fetchJson('/api/v2/student/home-summary', { timeoutMs: 15000 }, authToken),
-      fetchJson('/api/v2/student/catalog', { timeoutMs: 15000 }, authToken),
-      fetchJson('/api/v2/student/mock-center', { timeoutMs: 15000 }, authToken),
-      fetchJson('/api/v2/student/pricing', { timeoutMs: 15000 }, authToken),
-    ]);
+    const shell = await fetchJson('/api/v2/student/bootstrap-shell', { timeoutMs: 15000 }, authToken);
 
-    return mergeStudentBootstrapBundle(shell, home, catalog, mockCenter, pricing);
+    const sections = {
+      shell,
+      home: {},
+      catalog: {},
+      mockCenter: {},
+      pricing: {},
+    };
+    let merged = mergeStudentBootstrapBundle(
+      sections.shell,
+      sections.home,
+      sections.catalog,
+      sections.mockCenter,
+      sections.pricing
+    );
+
+    setBootstrap(merged);
+    setBootstrapError('');
+    if (merged?.platform?.branding) {
+      setPublicBranding((current) => ({
+        ...current,
+        ...merged.platform.branding,
+      }));
+    }
+
+    setBusy(false);
+
+    const sectionLoaders = [
+      ['home', () => fetchJson('/api/v2/student/home-summary', { timeoutMs: 15000 }, authToken)],
+      ['catalog', () => fetchJson('/api/v2/student/catalog', { timeoutMs: 15000 }, authToken)],
+      ['mockCenter', () => fetchJson('/api/v2/student/mock-center', { timeoutMs: 15000 }, authToken)],
+      ['pricing', () => fetchJson('/api/v2/student/pricing', { timeoutMs: 15000 }, authToken)],
+    ];
+
+    await Promise.all(sectionLoaders.map(async ([sectionName, loader]) => {
+      try {
+        sections[sectionName] = await loader();
+        merged = mergeStudentBootstrapBundle(
+          sections.shell,
+          sections.home,
+          sections.catalog,
+          sections.mockCenter,
+          sections.pricing
+        );
+        setBootstrap(merged);
+        if (merged?.platform?.branding) {
+          setPublicBranding((current) => ({
+            ...current,
+            ...merged.platform.branding,
+          }));
+        }
+      } catch {
+        // Keep already-loaded sections available even when one follow-up section fails.
+      }
+    }));
+
+    return merged;
   }
 
-  async function refreshBootstrap(authToken = token) {
+  async function refreshBootstrap(authToken = token, options = {}) {
     if (bootstrapRequestRef.current) {
       return bootstrapRequestRef.current;
     }
@@ -3704,16 +3757,7 @@ export default function App() {
     setBootstrapError('');
     const request = (async () => {
       try {
-        let data;
-        try {
-          data = await fetchStudentBootstrapBundle(authToken);
-        } catch (bundleError) {
-          data = await fetchJson(
-            '/api/student/bootstrap',
-            { timeoutMs: 45000 },
-            authToken
-          );
-        }
+        const data = await fetchStudentBootstrapBundle(authToken);
         setBootstrap(data);
         setBootstrapError('');
         if (data?.platform?.branding) {
@@ -3796,7 +3840,7 @@ export default function App() {
     }
 
     if (mockPendingAction.type === 'start') {
-      startMock(mockPendingAction.mockId);
+      startMock(mockPendingAction.mockId, { clientRequestId: mockPendingAction.clientRequestId });
     }
   }
 
@@ -5522,10 +5566,16 @@ export default function App() {
       return;
     }
 
+    const clientRequestId = `${payload?.client_request_id || createUuid()}`.trim();
+    const requestPayload = {
+      ...payload,
+      client_request_id: clientRequestId,
+    };
+
     practiceOpenInFlightRef.current = true;
     const requestId = practiceOpenRequestRef.current + 1;
     practiceOpenRequestRef.current = requestId;
-    setPracticePendingPayload(payload);
+    setPracticePendingPayload(requestPayload);
     setPracticeSessionVisible(true);
     setPracticeSessionLoading(true);
     setPracticeSessionError('');
@@ -5534,7 +5584,10 @@ export default function App() {
     try {
       const data = await fetchJson('/api/v2/practice-sessions', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(requestPayload),
+        requestId: createRequestId('practice-start'),
+        idempotencyKey: clientRequestId,
+        retryOnFailure: true,
       });
       if (requestId !== practiceOpenRequestRef.current) {
         return;
@@ -5571,13 +5624,17 @@ export default function App() {
     const currentSessionQuestion = previousSession?.session_questions?.find((item) => item.id === sessionQuestionId);
     const payload = { session_question_id: sessionQuestionId, time_spent_seconds: 35, ...extra };
     setPracticeSession((current) => current?.id === sessionId ? applyOptimisticPracticeAnswer(current, sessionQuestionId, payload) : current);
-    answerSync.enqueueOperation({
+    const enqueueResult = await answerSync.enqueueOperation({
       kind: ANSWER_SYNC_KINDS.PRACTICE_ANSWER,
       resource_id: sessionId,
       answer_id: sessionQuestionId,
       expected_version: Number(currentSessionQuestion?.version || 0),
       payload,
     });
+
+    if (enqueueResult?.ok === false) {
+      setMessage('Answer could not be saved on device. Please retry before leaving this screen.');
+    }
   }
 
   async function finishPractice() {
@@ -5627,16 +5684,17 @@ export default function App() {
     return data;
   }
 
-  async function startMock(mockId) {
+  async function startMock(mockId, options = {}) {
     if (!mockId || mockLaunchInFlightRef.current) {
       return;
     }
 
+    const clientRequestId = `${options?.clientRequestId || createUuid()}`.trim();
     mockLaunchInFlightRef.current = true;
     const requestId = mockShellRequestRef.current + 1;
     mockShellRequestRef.current = requestId;
     setMockModalMode('live');
-    setMockPendingAction({ type: 'start', mockId });
+    setMockPendingAction({ type: 'start', mockId, clientRequestId });
     setMockSubmittedView('result');
     setMockModalVisible(true);
     setMockAttemptLoading(true);
@@ -5644,7 +5702,13 @@ export default function App() {
     setMockAttempt(null);
 
     try {
-      const data = await fetchJson(`/api/v2/mock-tests/${mockId}/start`, { method: 'POST' });
+      const data = await fetchJson(`/api/v2/mock-tests/${mockId}/start`, {
+        method: 'POST',
+        body: JSON.stringify({ client_request_id: clientRequestId }),
+        requestId: createRequestId('mock-start'),
+        idempotencyKey: clientRequestId,
+        retryOnFailure: true,
+      });
       if (requestId !== mockShellRequestRef.current) {
         return;
       }
@@ -5776,13 +5840,17 @@ export default function App() {
 
     const payload = { answer_id: answerId, time_spent_seconds: 42, ...extra };
     setMockAttempt((current) => current?.id === attemptId ? applyOptimisticMockAnswer(current, answerId, payload) : current);
-    answerSync.enqueueOperation({
+    const enqueueResult = await answerSync.enqueueOperation({
       kind: ANSWER_SYNC_KINDS.MOCK_ANSWER,
       resource_id: attemptId,
       answer_id: answerId,
       expected_version: Number(currentAnswer?.version || 0),
       payload,
     });
+
+    if (enqueueResult?.ok === false) {
+      setMessage('Answer could not be saved on device. Please retry before leaving this test.');
+    }
 
     return previousAttempt;
   }

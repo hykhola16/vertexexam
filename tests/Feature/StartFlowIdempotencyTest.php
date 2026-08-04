@@ -151,6 +151,77 @@ class StartFlowIdempotencyTest extends TestCase
         $this->assertDatabaseCount('taxonomy_mock_attempt_answers', 2);
     }
 
+    public function test_practice_start_ignores_non_uuid_request_header_when_body_client_request_id_is_valid(): void
+    {
+        [$exam, $subject, $masterTopic, $category] = $this->buildSimpleTaxonomy();
+
+        $question = $this->createTaxonomyQuestion($category, 'Practice header isolation');
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+        ]);
+
+        $requestId = (string) Str::uuid();
+        $payload = [
+            'exam_id' => $exam->id,
+            'subject_id' => $subject->id,
+            'topic_id' => $masterTopic->id,
+            'mode' => 'mixed',
+            'question_count' => 1,
+            'question_ids' => [$question->id],
+            'client_request_id' => $requestId,
+        ];
+
+        $first = $this->actingAs($user)
+            ->withHeaders(['X-Request-ID' => 'student-'.Str::uuid().'-trace-suffix'])
+            ->postJson('/api/practice-sessions', $payload)
+            ->assertCreated();
+
+        $second = $this->actingAs($user)
+            ->withHeaders(['X-Request-ID' => str_repeat('student-', 10)])
+            ->postJson('/api/practice-sessions', $payload)
+            ->assertCreated();
+
+        $this->assertSame((int) $first->json('id'), (int) $second->json('id'));
+        $this->assertDatabaseHas('taxonomy_practice_sessions', [
+            'client_request_id' => $requestId,
+        ]);
+    }
+
+    public function test_mock_start_does_not_fallback_to_request_header_when_client_request_id_is_missing(): void
+    {
+        [$exam, $subject, $masterTopic, $category] = $this->buildSimpleTaxonomy();
+
+        $questions = [
+            $this->createTaxonomyQuestion($category, 'No body id 1'),
+            $this->createTaxonomyQuestion($category, 'No body id 2'),
+        ];
+
+        $mock = $this->createTaxonomyMock($exam, 'Headerless Mock', 'full', $questions, [
+            'primary_subject_id' => $subject->id,
+            'primary_master_topic_id' => $masterTopic->id,
+        ]);
+
+        $user = User::factory()->create([
+            'role' => 'student',
+            'status' => 'active',
+            'plan_type' => 'premium',
+        ]);
+
+        $response = $this->actingAs($user)
+            ->withHeaders(['X-Request-ID' => 'app-1722752282-deadbeef'])
+            ->postJson("/api/mock-tests/{$mock->id}/start", [])
+            ->assertCreated();
+
+        $attemptId = (int) $response->json('id');
+
+        $this->assertDatabaseHas('taxonomy_mock_attempts', [
+            'id' => $attemptId,
+            'client_request_id' => null,
+        ]);
+    }
+
     protected function buildSimpleTaxonomy(): array
     {
         Exam::query()->create([

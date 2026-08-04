@@ -3,6 +3,10 @@
 return [
     'credentials_path' => env('GOOGLE_PLAY_CREDENTIALS_PATH', 'storage/app/google-play/credentials.json'),
     'package_name' => env('GOOGLE_PLAY_PACKAGE_NAME', 'in.vertexexam.app'),
+    'rtdn' => [
+        'enabled' => env('GOOGLE_PLAY_RTDN_ENABLED', true),
+        'auth_token' => env('GOOGLE_PLAY_RTDN_AUTH_TOKEN', ''),
+    ],
     'products' => [
         'premium_half_yearly' => [
             'type' => 'subscription',
@@ -39,7 +43,7 @@ return [
             'display_name' => 'Monthly',
             'billing_cycle' => 'monthly',
             'duration_days' => 30,
-            'external_subscription_type' => 'RECURRING',
+            'external_subscription_type' => 'PREPAID',
             'bonus_coins' => 0,
             'price' => 99,
             'aliases' => ['premium_monthly'],

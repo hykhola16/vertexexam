@@ -31,6 +31,15 @@ function deriveResourceSyncState(snapshot = {}, kind, resourceId) {
   }
 
   if (operations.some((operation) => operation.status === ANSWER_SYNC_STATES.FAILED)) {
+    if (operations.some((operation) => operation.last_error_code === ANSWER_SYNC_ERROR_CODES.DEVICE_PERSIST_FAILED)) {
+      return {
+        state: 'failed',
+        label: 'Answer could not be saved on device',
+        retryable: false,
+        blocking: true,
+      };
+    }
+
     return {
       state: 'failed',
       label: 'Sync failed - tap to retry',
@@ -130,7 +139,7 @@ function useAnswerSync({
       return;
     }
 
-    storage.saveUserOutbox(normalizedUserId, snapshot).catch(() => {});
+    storage.saveUserOutbox(normalizedUserId, snapshot).catch(() => null);
   }, [hydrated, normalizedUserId, snapshot, storage]);
 
   const flushOperations = React.useMemo(() => (
@@ -215,17 +224,40 @@ function useAnswerSync({
   }, [flushOperations, hydrated, normalizedUserId]);
 
   const enqueueOperation = React.useMemo(() => (
-    (operation) => {
+    async (operation) => {
       const now = new Date().toISOString();
+      const operationId = operation?.operation_id || createOperationId(operation?.kind === ANSWER_SYNC_KINDS.MOCK_ANSWER ? 'mock-answer' : 'practice-answer');
       const nextSnapshot = upsertOperation(snapshotRef.current, {
         ...operation,
-        operation_id: operation?.operation_id || createOperationId(operation?.kind === ANSWER_SYNC_KINDS.MOCK_ANSWER ? 'mock-answer' : 'practice-answer'),
+        operation_id: operationId,
         created_at: operation?.created_at || now,
         updated_at: now,
         retry_count: 0,
         last_error_code: null,
         status: ANSWER_SYNC_STATES.PENDING,
       });
+
+      try {
+        if (normalizedUserId) {
+          await storageRef.current.saveUserOutbox(normalizedUserId, nextSnapshot);
+        }
+      } catch {
+        const failedSnapshot = patchOperation(nextSnapshot, operationId, {
+          status: ANSWER_SYNC_STATES.FAILED,
+          last_error_code: ANSWER_SYNC_ERROR_CODES.DEVICE_PERSIST_FAILED,
+          updated_at: new Date().toISOString(),
+        });
+
+        snapshotRef.current = failedSnapshot;
+        setSnapshot(failedSnapshot);
+
+        return {
+          ok: false,
+          operation_id: operationId,
+          snapshot: failedSnapshot,
+          error_code: ANSWER_SYNC_ERROR_CODES.DEVICE_PERSIST_FAILED,
+        };
+      }
 
       snapshotRef.current = nextSnapshot;
       setSnapshot(nextSnapshot);
@@ -235,9 +267,13 @@ function useAnswerSync({
         resourceId: operation.resource_id,
       }).catch(() => null);
 
-      return nextSnapshot;
+      return {
+        ok: true,
+        operation_id: operationId,
+        snapshot: nextSnapshot,
+      };
     }
-  ), [createOperationId, flushOperations]);
+  ), [createOperationId, flushOperations, normalizedUserId]);
 
   function getPendingResourceOperations(kind, resourceId) {
     return getOperationsForResource(snapshotRef.current, kind, resourceId);

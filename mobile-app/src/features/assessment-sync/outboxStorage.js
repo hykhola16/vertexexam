@@ -24,10 +24,7 @@ function createOutboxStorage(asyncStorageClient) {
       return;
     }
 
-    try {
-      await asyncStorageClient.setItem(key, value);
-    } catch {
-    }
+    await asyncStorageClient.setItem(key, value);
   }
 
   async function removeRaw(key) {

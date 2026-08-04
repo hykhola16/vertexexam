@@ -21,7 +21,7 @@ class MockAttemptController extends Controller
             $mockService->start(
                 $request->user(),
                 $mockTest,
-                $payload['client_request_id'] ?? $request->header('X-Request-ID')
+                $payload['client_request_id'] ?? null
             ),
             201
         );

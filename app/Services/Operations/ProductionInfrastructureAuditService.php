@@ -59,7 +59,8 @@ class ProductionInfrastructureAuditService
 
     private function queueChecks(): array
     {
-        $priorityQueues = implode(', ', (array) config('production_infrastructure.priority_queues', []));
+        $priorityQueueList = (array) config('production_infrastructure.priority_queues', []);
+        $priorityQueues = implode(', ', $priorityQueueList);
         $otpQueue = (new DeliverRegistrationOtp(1, (string) Str::uuid()))->queue;
         $analyticsQueue = (new RebuildStudentDashboardSnapshot(1))->queue;
 
@@ -67,7 +68,16 @@ class ProductionInfrastructureAuditService
             $this->check('queues', 'Priority queue policy', $priorityQueues !== '', 'Expected priority queues: '.$priorityQueues),
             $this->check('queues', 'OTP queue lane', $otpQueue === 'otp', sprintf('DeliverRegistrationOtp should use otp queue, got %s.', $otpQueue ?: '(empty)')),
             $this->check('queues', 'Alternative billing queue lane', (string) config('alternative_billing.queue.name') === 'billing', sprintf('Expected ALTERNATIVE_BILLING_QUEUE=billing, got %s.', config('alternative_billing.queue.name'))),
-            $this->check('queues', 'Analytics queue lane', $analyticsQueue === 'analytics', sprintf('RebuildStudentDashboardSnapshot should use analytics queue, got %s.', $analyticsQueue ?: '(empty)')),
+            $this->check(
+                'queues',
+                'Student dashboard snapshot queue lane',
+                $analyticsQueue !== null && in_array($analyticsQueue, $priorityQueueList, true),
+                sprintf(
+                    'RebuildStudentDashboardSnapshot queue should be one of [%s], got %s.',
+                    $priorityQueues,
+                    $analyticsQueue ?: '(empty)'
+                )
+            ),
         ];
     }
 

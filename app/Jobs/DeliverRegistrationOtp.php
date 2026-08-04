@@ -17,9 +17,11 @@ class DeliverRegistrationOtp implements ShouldBeUnique, ShouldQueue
     use Queueable;
     use SerializesModels;
 
-    public int $tries = 1;
+    public int $tries = 3;
 
     public int $timeout = 35;
+
+    public int $uniqueFor = 300;
 
     public function __construct(
         public readonly int $verificationId,
@@ -39,5 +41,10 @@ class DeliverRegistrationOtp implements ShouldBeUnique, ShouldQueue
             $this->verificationId,
             $this->deliveryAttemptToken,
         );
+    }
+
+    public function backoff(): array
+    {
+        return [5, 20, 60];
     }
 }

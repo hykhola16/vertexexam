@@ -1,6 +1,6 @@
 import Echo from 'laravel-echo';
 import Pusher from 'pusher-js';
-import { createHttpClient } from './http-client';
+import { createHttpClient, createUuid } from './http-client';
 
 const apiBase = document
     .querySelector('meta[name="student-api-base"]')
@@ -335,30 +335,78 @@ function mergeBootstrapBundle(shell = {}, home = {}, catalog = {}, mockCenter = 
     };
 }
 
-async function loadBootstrapBundleV2({ signal } = {}) {
+function buildBootstrapSectionLoaders(signal) {
     const headers = {
         'X-Client-Platform': 'web',
     };
 
-    const [shellResponse, homeResponse, catalogResponse, mockCenterResponse, pricingResponse] = await Promise.all([
-        axios.get(`${apiBase}/v2/bootstrap-shell`, { headers, signal }),
-        axios.get(`${apiBase}/v2/home-summary`, { headers, signal }),
-        axios.get(`${apiBase}/v2/catalog`, { headers, signal }),
-        axios.get(`${apiBase}/v2/mock-center`, { headers, signal }),
-        axios.get(`${apiBase}/v2/pricing`, { headers, signal }),
-    ]);
+    return {
+        shell: () => axios.get(`${apiBase}/v2/bootstrap-shell`, { headers, signal }).then(({ data }) => data || {}),
+        home: () => axios.get(`${apiBase}/v2/home-summary`, { headers, signal }).then(({ data }) => data || {}),
+        catalog: () => axios.get(`${apiBase}/v2/catalog`, { headers, signal }).then(({ data }) => data || {}),
+        mockCenter: () => axios.get(`${apiBase}/v2/mock-center`, { headers, signal }).then(({ data }) => data || {}),
+        pricing: () => axios.get(`${apiBase}/v2/pricing`, { headers, signal }).then(({ data }) => data || {}),
+    };
+}
 
-    return mergeBootstrapBundle(
-        shellResponse?.data || {},
-        homeResponse?.data || {},
-        catalogResponse?.data || {},
-        mockCenterResponse?.data || {},
-        pricingResponse?.data || {},
+async function loadBootstrapBundleV2({ signal, onPartial } = {}) {
+    const loaders = buildBootstrapSectionLoaders(signal);
+    const sections = {
+        shell: await loaders.shell(),
+        home: {},
+        catalog: {},
+        mockCenter: {},
+        pricing: {},
+    };
+    let merged = mergeBootstrapBundle(
+        sections.shell,
+        sections.home,
+        sections.catalog,
+        sections.mockCenter,
+        sections.pricing,
     );
+
+    onPartial?.(merged, { section: 'shell', failedSections: [] });
+    persistBootstrapCacheSnapshot(merged);
+
+    const failedSections = [];
+    const sectionEntries = [
+        ['home', loaders.home],
+        ['catalog', loaders.catalog],
+        ['mockCenter', loaders.mockCenter],
+        ['pricing', loaders.pricing],
+    ];
+
+    await Promise.all(sectionEntries.map(async ([sectionName, loadSection]) => {
+        try {
+            sections[sectionName] = await loadSection();
+            merged = mergeBootstrapBundle(
+                sections.shell,
+                sections.home,
+                sections.catalog,
+                sections.mockCenter,
+                sections.pricing,
+            );
+            onPartial?.(merged, {
+                section: sectionName,
+                failedSections: [...failedSections],
+            });
+            persistBootstrapCacheSnapshot(merged);
+        } catch {
+            failedSections.push(sectionName);
+        }
+    }));
+
+    return merged;
 }
 
 export async function loadBootstrap(options = {}) {
-    const { force = false, signal, allowStaleOnError = false } = options;
+    const {
+        force = false,
+        signal,
+        allowStaleOnError = false,
+        onPartial,
+    } = options;
 
     if (!force && bootstrapCache) {
         return bootstrapCache;
@@ -377,7 +425,13 @@ export async function loadBootstrap(options = {}) {
         return bootstrapRequest;
     }
 
-    bootstrapRequest = loadBootstrapBundleV2({ signal })
+    bootstrapRequest = loadBootstrapBundleV2({
+        signal,
+        onPartial: (data, metadata) => {
+            bootstrapCache = data;
+            onPartial?.(data, metadata);
+        },
+    })
         .then((data) => {
             bootstrapCache = data;
             persistBootstrapCacheSnapshot(data);
@@ -393,18 +447,7 @@ export async function loadBootstrap(options = {}) {
                 }
             }
 
-            return axios.get(`${apiBase}/bootstrap`, {
-                headers: {
-                    'X-Client-Platform': 'web',
-                },
-                signal,
-            }).then(({ data }) => {
-                bootstrapCache = data;
-                persistBootstrapCacheSnapshot(data);
-                return data;
-            }).catch(() => {
-                throw error;
-            });
+            throw error;
         })
         .finally(() => {
             bootstrapRequest = null;
@@ -536,7 +579,17 @@ export async function logoutStudent() {
 }
 
 export async function startPractice(payload) {
-    const { data } = await axios.post(`${apiBase}/practice-sessions`, payload);
+    const sourcePayload = payload && typeof payload === 'object' ? payload : {};
+
+    if (!sourcePayload.client_request_id) {
+        sourcePayload.client_request_id = createUuid();
+    }
+
+    const resolvedPayload = {
+        ...sourcePayload,
+        client_request_id: String(sourcePayload.client_request_id).trim(),
+    };
+    const { data } = await axios.post(`${apiBase}/practice-sessions`, resolvedPayload);
     return data;
 }
 
@@ -546,7 +599,7 @@ export async function loadPracticeSession(sessionId) {
 }
 
 export async function answerPractice(sessionId, payload) {
-    const { data } = await axios.post(`${apiBase}/practice-sessions/${sessionId}/answer`, payload);
+    const { data } = await axios.post(`${apiBase}/v2/practice-sessions/${sessionId}/answer`, payload);
     return data;
 }
 
@@ -555,8 +608,18 @@ export async function completePractice(sessionId) {
     return data;
 }
 
-export async function startMock(mockId) {
-    const { data } = await axios.post(`${apiBase}/mock-tests/${mockId}/start`);
+export async function startMock(mockId, payload = {}) {
+    const sourcePayload = payload && typeof payload === 'object' ? payload : {};
+
+    if (!sourcePayload.client_request_id) {
+        sourcePayload.client_request_id = createUuid();
+    }
+
+    const resolvedPayload = {
+        ...sourcePayload,
+        client_request_id: String(sourcePayload.client_request_id).trim(),
+    };
+    const { data } = await axios.post(`${apiBase}/mock-tests/${mockId}/start`, resolvedPayload);
     return data;
 }
 
@@ -590,7 +653,7 @@ export async function loadMockCenter(options = {}) {
 }
 
 export async function answerMock(mockAttemptId, payload) {
-    const { data } = await axios.post(`${apiBase}/mock-attempts/${mockAttemptId}/answer`, payload);
+    const { data } = await axios.post(`${apiBase}/v2/mock-attempts/${mockAttemptId}/answer`, payload);
     return data;
 }
 

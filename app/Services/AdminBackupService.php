@@ -46,7 +46,7 @@ class AdminBackupService
             ],
         ]);
 
-        CreateFullSystemBackupJob::dispatch($backup->id)->onQueue('default');
+        CreateFullSystemBackupJob::dispatch($backup->id)->onQueue((string) config('backup.queue', 'backups'));
 
         return $backup;
     }

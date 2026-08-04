@@ -21,62 +21,75 @@ class StudentDashboardSnapshotService
     {
         $examId = $this->selectedExamIdFor($user);
         $snapshot = $this->findSnapshot($user->id, $examId);
+        $readySnapshot = $snapshot && $snapshot->calculation_status === 'ready'
+            ? $snapshot
+            : null;
+        $shouldRefresh = ! $readySnapshot || $this->snapshotNeedsRefresh($readySnapshot);
 
-        if (! $snapshot || $snapshot->calculation_status !== 'ready') {
+        if ($shouldRefresh) {
             $this->scheduleRebuild($user, $examId);
         }
 
         $defaults = $this->defaultSummaryPayload();
-        $source = $snapshot && $snapshot->calculation_status === 'ready'
-            ? $snapshot
-            : null;
         $basePayload = [
-            'overview' => $source?->overview ?: $defaults['overview'],
-            'readiness' => $source?->readiness ?: $defaults['readiness'],
-            'subjects' => $source?->subject_performance ?: $defaults['subjects'],
-            'trends' => $source?->trends ?: $defaults['trends'],
-            'revision_summary' => $source?->revision_summary ?: $defaults['revision_summary'],
-            'coach' => $source?->coach ?: $defaults['coach'],
-            'recommendation' => $source?->recommendation ?: $defaults['recommendation'],
-            'today_target' => $source?->today_target ?: $defaults['today_target'],
+            'overview' => $readySnapshot?->overview ?: $defaults['overview'],
+            'readiness' => $readySnapshot?->readiness ?: $defaults['readiness'],
+            'subjects' => $readySnapshot?->subject_performance ?: $defaults['subjects'],
+            'trends' => $readySnapshot?->trends ?: $defaults['trends'],
+            'revision_summary' => $readySnapshot?->revision_summary ?: $defaults['revision_summary'],
+            'coach' => $readySnapshot?->coach ?: $defaults['coach'],
+            'recommendation' => $readySnapshot?->recommendation ?: $defaults['recommendation'],
+            'today_target' => $readySnapshot?->today_target ?: $defaults['today_target'],
             'ongoing_session' => $this->compactOngoingPractice($user),
             'active_mock_attempt' => $this->compactActiveMockAttempt($user),
             'meta' => [
-                'calculation_status' => $source?->calculation_status ?? 'pending',
-                'computed_at' => optional($source?->computed_at)->toIso8601String(),
-                'calculation_version' => (int) ($source?->calculation_version ?? 1),
+                'calculation_status' => $readySnapshot
+                    ? ($shouldRefresh ? 'refreshing' : 'ready')
+                    : ($snapshot?->calculation_status ?? 'pending'),
+                'computed_at' => optional($readySnapshot?->computed_at)->toIso8601String(),
+                'calculation_version' => (int) ($readySnapshot?->calculation_version ?? $snapshot?->calculation_version ?? 1),
                 'exam_id' => $examId,
             ],
         ];
 
         return array_replace_recursive(
             $basePayload,
-            $this->dashboardService->homeSummarySupplement($user, $basePayload)
+            is_array($readySnapshot?->supplement) ? $readySnapshot->supplement : []
         );
     }
 
     public function scheduleRebuild(User $user, ?int $examId = null): void
     {
         $resolvedExamId = $examId ?? $this->selectedExamIdFor($user);
+        $scopeKey = $this->scopeKey($resolvedExamId);
 
         $snapshot = StudentDashboardSnapshot::query()->firstOrNew([
             'user_id' => $user->id,
-            'exam_id' => $resolvedExamId,
+            'exam_scope_key' => $scopeKey,
         ]);
 
-        $snapshot->fill([
-            'overview' => $snapshot->overview ?: [],
-            'readiness' => $snapshot->readiness ?: [],
-            'subject_performance' => $snapshot->subject_performance ?: [],
-            'trends' => $snapshot->trends ?: [],
-            'revision_summary' => $snapshot->revision_summary ?: [],
-            'coach' => $snapshot->coach ?: [],
-            'recommendation' => $snapshot->recommendation ?: [],
-            'today_target' => $snapshot->today_target ?: [],
-            'calculation_status' => 'pending',
-            'calculation_version' => (int) ($snapshot->calculation_version ?: 1),
-            'last_error_code' => null,
-        ]);
+        $snapshot->exam_id = $resolvedExamId;
+        $snapshot->exam_scope_key = $scopeKey;
+
+        if (! $snapshot->exists || ! $snapshot->computed_at || $snapshot->calculation_status === 'failed') {
+            $snapshot->fill([
+                'overview' => $snapshot->overview ?: [],
+                'readiness' => $snapshot->readiness ?: [],
+                'subject_performance' => $snapshot->subject_performance ?: [],
+                'trends' => $snapshot->trends ?: [],
+                'revision_summary' => $snapshot->revision_summary ?: [],
+                'coach' => $snapshot->coach ?: [],
+                'recommendation' => $snapshot->recommendation ?: [],
+                'today_target' => $snapshot->today_target ?: [],
+                'supplement' => is_array($snapshot->supplement) ? $snapshot->supplement : [],
+                'calculation_status' => 'pending',
+                'calculation_version' => (int) ($snapshot->calculation_version ?: 1),
+                'last_error_code' => null,
+            ]);
+        } else {
+            $snapshot->last_error_code = null;
+        }
+
         $snapshot->save();
 
         RebuildStudentDashboardSnapshot::dispatch($user->id, $resolvedExamId)->afterCommit();
@@ -97,8 +110,19 @@ class StudentDashboardSnapshotService
     {
         $snapshot = StudentDashboardSnapshot::query()->firstOrNew([
             'user_id' => $userId,
-            'exam_id' => $examId,
+            'exam_scope_key' => $this->scopeKey($examId),
         ]);
+
+        $snapshot->exam_id = $examId;
+        $snapshot->exam_scope_key = $this->scopeKey($examId);
+
+        if ($snapshot->exists && $snapshot->computed_at && $snapshot->calculation_status === 'ready') {
+            $snapshot->forceFill([
+                'last_error_code' => $errorCode,
+            ])->save();
+
+            return;
+        }
 
         $snapshot->fill([
             'calculation_status' => 'failed',
@@ -145,21 +169,38 @@ class StudentDashboardSnapshotService
 
         $snapshot = StudentDashboardSnapshot::query()->firstOrNew([
             'user_id' => $user->id,
-            'exam_id' => $resolvedExamId,
+            'exam_scope_key' => $this->scopeKey($resolvedExamId),
         ]);
-
-        $snapshot->fill([
+        $nextVersion = max(1, (int) ($snapshot->calculation_version ?: 0) + 1);
+        $summaryContext = [
             'overview' => $overview,
             'readiness' => $readiness,
-            'subject_performance' => $subjectPerformance,
+            'subjects' => $subjectPerformance,
             'trends' => $trends,
             'revision_summary' => $this->buildRevisionSummary($revisionQueue),
             'coach' => $coach,
             'recommendation' => $recommendation,
             'today_target' => $todayTarget,
+            'ongoing_session' => $this->compactOngoingPractice($user),
+            'active_mock_attempt' => $this->compactActiveMockAttempt($user),
+        ];
+        $supplement = $this->dashboardService->homeSummarySupplement($user, $summaryContext);
+
+        $snapshot->fill([
+            'exam_id' => $resolvedExamId,
+            'exam_scope_key' => $this->scopeKey($resolvedExamId),
+            'overview' => $overview,
+            'readiness' => $readiness,
+            'subject_performance' => $subjectPerformance,
+            'trends' => $trends,
+            'revision_summary' => $summaryContext['revision_summary'],
+            'coach' => $coach,
+            'recommendation' => $recommendation,
+            'today_target' => $todayTarget,
+            'supplement' => $supplement,
             'computed_at' => now(),
             'calculation_status' => 'ready',
-            'calculation_version' => 1,
+            'calculation_version' => $nextVersion,
             'last_error_code' => null,
         ]);
         $snapshot->save();
@@ -176,10 +217,26 @@ class StudentDashboardSnapshotService
     {
         return StudentDashboardSnapshot::query()
             ->where('user_id', $userId)
-            ->where('exam_id', $examId)
+            ->where('exam_scope_key', $this->scopeKey($examId))
             ->latest('computed_at')
             ->latest('id')
             ->first();
+    }
+
+    protected function snapshotNeedsRefresh(StudentDashboardSnapshot $snapshot): bool
+    {
+        if ($snapshot->calculation_status !== 'ready' || ! $snapshot->computed_at) {
+            return true;
+        }
+
+        $refreshAfterSeconds = max(60, (int) config('student_dashboard.snapshot_refresh_seconds', 300));
+
+        return $snapshot->computed_at->lt(now()->subSeconds($refreshAfterSeconds));
+    }
+
+    protected function scopeKey(?int $examId): string
+    {
+        return $examId ? sprintf('exam:%d', $examId) : 'default';
     }
 
     protected function buildRevisionSummary(Collection $revisionQueue): array
