@@ -75,9 +75,21 @@ return new class extends Migration
             }
         }
 
+        if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_id_index')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+                $table->index('user_id', 'student_dashboard_snapshots_user_id_index');
+            });
+        }
+
         if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_exam_id_index')) {
             Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->index('exam_id', 'student_dashboard_snapshots_exam_id_index');
+            });
+        }
+
+        if ($this->foreignKeyExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_id_foreign')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+                $table->dropForeign('student_dashboard_snapshots_user_id_foreign');
             });
         }
 
@@ -96,6 +108,15 @@ return new class extends Migration
         if (! $this->indexExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_scope_unique')) {
             Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
                 $table->unique(['user_id', 'exam_scope_key'], 'student_dashboard_snapshots_user_scope_unique');
+            });
+        }
+
+        if (! $this->foreignKeyExists('student_dashboard_snapshots', 'student_dashboard_snapshots_user_id_foreign')) {
+            Schema::table('student_dashboard_snapshots', function (Blueprint $table) {
+                $table->foreign('user_id', 'student_dashboard_snapshots_user_id_foreign')
+                    ->references('id')
+                    ->on('users')
+                    ->cascadeOnDelete();
             });
         }
 
