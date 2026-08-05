@@ -8589,7 +8589,7 @@ function AppBody({
 
       Alert.alert(
         'Choose Payment Method',
-        'Select Google Play or Cashfree for this premium plan.',
+        'Select Google Play auto-renew or Cashfree prepaid for this premium plan.',
         [
           {
             text: 'Google Play',
@@ -12185,14 +12185,14 @@ function GooglePlayBillingModal({
                         {!card.productId
                           ? 'This plan is currently available on website billing'
                           : alternativeBillingEnabled
-                          ? 'UPI • Cards • EMI available via Cashfree'
-                          : 'Secure payment through Google Play'}
+                          ? 'Cashfree prepaid: UPI • Cards • EMI available'
+                          : 'Google Play auto-renew subscription'}
                       </Text>
                     </View>
 
                     {alternativeBillingEnabled && card.productId ? (
                       <Text style={styles.billingPaymentRailText}>
-                        Google Play billing also available
+                        Google Play auto-renew billing also available
                       </Text>
                     ) : null}
 
@@ -12219,8 +12219,8 @@ function GooglePlayBillingModal({
               <Ionicons name="shield-checkmark" size={18} color="#2563EB" />
               <Text style={styles.billingInfoText}>
                 {alternativeBillingEnabled
-                  ? 'Choose Google Play or Cashfree from Google&apos;s official payment choice flow. Cashfree supports UPI, cards and eligible EMI options. Premium access activates only after secure server verification.'
-                  : 'Payments are handled securely by Google Play. Premium access activates only after secure server verification.'}
+                  ? 'Choose Google Play auto-renew or Cashfree prepaid from Google&apos;s official payment choice flow. Cashfree supports UPI, cards and eligible EMI options. Premium access activates only after secure server verification.'
+                  : 'Payments are handled securely by Google Play auto-renew billing. Premium access activates only after secure server verification.'}
               </Text>
             </View>
 

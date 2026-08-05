@@ -114,6 +114,7 @@ class AlternativeBillingTest extends TestCase
         $this->assertSame($order->id, $intent->payment_order_id);
         $this->assertSame($intent->id, $order->alternative_billing_intent_id);
         $this->assertSame('android_user_choice', $order->checkout_context);
+        $this->assertSame('PREPAID', $intent->subscription_type);
         $this->assertSame(399.0, (float) $order->amount);
         $this->assertSame(399.0, (float) $intent->expected_amount);
         $this->assertSame('cashfree_order_created', $intent->status);

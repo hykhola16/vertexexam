@@ -573,6 +573,8 @@ class StudentDashboardService
                         'highlight_theme' => $isFeatured ? 'orange' : 'violet',
                         'is_featured' => $isFeatured,
                         'google_play_product_id' => $mobileProduct['product_id'] ?? null,
+                        'cashfree_subscription_type' => $mobileProduct['external_subscription_type'] ?? null,
+                        'google_play_subscription_type' => $mobileProduct['google_play_subscription_type'] ?? 'AUTO_RENEWING',
                         'mobile_purchase_supported' => $mobileProduct !== null,
                         'website_upgrade_url' => route('billing.plans'),
                     ];
