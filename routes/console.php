@@ -351,6 +351,7 @@ Artisan::command('whatsapp:cleanup-otp-logs {--days=}', function () {
 })->purpose('Delete old OTP-related WhatsApp logs after the configured retention window');
 
 Schedule::command(\App\Console\Commands\CheckSystemHealthCommand::class)->everyMinute();
+Schedule::command(\App\Console\Commands\RescueStaleQueueCommand::class)->everyMinute()->withoutOverlapping();
 Schedule::command(ProcessAccountDeletionRequestsCommand::class)->hourly();
 Schedule::command(ExpirePartnerReferralsCommand::class)->dailyAt('01:30');
 Schedule::command(SyncPartnerPlayBillingRefundsCommand::class)->dailyAt('02:15');

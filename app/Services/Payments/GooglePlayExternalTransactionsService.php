@@ -300,14 +300,12 @@ class GooglePlayExternalTransactionsService
     protected function makeUserTaxAddress(PaymentOrder $paymentOrder): ExternalTransactionAddress
     {
         $administrativeArea = IndiaAdministrativeArea::normalize($paymentOrder->user?->state);
-
-        if ($administrativeArea === null) {
-            throw new RuntimeException('Student state is required in canonical Indian format for alternative billing tax reporting.');
-        }
-
         $address = new ExternalTransactionAddress;
         $address->setRegionCode('IN');
-        $address->setAdministrativeArea($administrativeArea);
+
+        if ($administrativeArea !== null) {
+            $address->setAdministrativeArea($administrativeArea);
+        }
 
         return $address;
     }

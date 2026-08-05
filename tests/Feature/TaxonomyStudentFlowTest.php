@@ -27,7 +27,6 @@ use App\Services\TaxonomyCategoryProgressService;
 use App\Services\TaxonomyCoverageGapService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -210,10 +209,13 @@ class TaxonomyStudentFlowTest extends TestCase
             ->assertCreated()
             ->json();
 
-        Schema::table('taxonomy_mock_attempts', function (Blueprint $table) {
-            $table->dropColumn('insight_tracking');
-        });
-
+        $schema = Schema::getFacadeRoot();
+        Schema::shouldReceive('hasColumn')
+            ->andReturnUsing(static function (string $table, string $column) use ($schema): bool {
+                return $table === 'taxonomy_mock_attempts' && $column === 'insight_tracking'
+                    ? false
+                    : $schema->hasColumn($table, $column);
+            });
         TaxonomyMockAttempt::flushInsightTrackingColumnCache();
 
         $answer = $attempt['answers'][0];

@@ -862,11 +862,13 @@ class WeaknessDetectionSystemTest extends TestCase
             'selected_exam_id' => $legacyExam->id,
         ]);
 
-        $exam = TaxonomyExam::query()->create([
-            'name' => 'Taxonomy Weakness Exam',
-            'slug' => 'taxonomy-weakness-exam',
-            'is_active' => true,
-        ]);
+        $exam = TaxonomyExam::query()->firstOrCreate(
+            ['slug' => 'taxonomy-weakness-exam'],
+            [
+                'name' => 'Taxonomy Weakness Exam',
+                'is_active' => true,
+            ]
+        );
 
         $subject = TaxonomySubject::query()->create([
             'taxonomy_exam_id' => $exam->id,

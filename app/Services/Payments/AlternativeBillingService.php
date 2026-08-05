@@ -10,7 +10,6 @@ use App\Models\PaymentOrder;
 use App\Models\PricingPlan;
 use App\Models\User;
 use App\Services\PartnerPricingService;
-use App\Support\IndiaAdministrativeArea;
 use Carbon\Carbon;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +30,8 @@ class AlternativeBillingService
     public function createIntentAndOrder(User $user, array $payload): array
     {
         $this->assertFeatureAvailable($user, $payload);
+        $countryCode = 'IN';
+        $currency = 'INR';
 
         $productId = trim((string) $payload['product_id']);
         $productConfig = $this->productConfig($productId);
@@ -54,7 +55,7 @@ class AlternativeBillingService
             ]);
         }
 
-        $tax = $this->taxService->breakdown($expectedAmount, null, 'INR');
+        $tax = $this->taxService->breakdown($expectedAmount, null, $currency);
 
         $intent = AlternativeBillingIntent::query()->create([
             'user_id' => $user->id,
@@ -67,8 +68,8 @@ class AlternativeBillingService
             'external_transaction_token_hash' => $tokenHash,
             'external_transaction_id' => $this->generateExternalTransactionId(),
             'program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
-            'country_code' => 'IN',
-            'currency' => 'INR',
+            'country_code' => $countryCode,
+            'currency' => $currency,
             'expected_amount' => $tax['amount'],
             'expected_pre_tax_amount' => $tax['pre_tax_amount'],
             'expected_tax_amount' => $tax['tax_amount'],
@@ -725,21 +726,11 @@ class AlternativeBillingService
             ]);
         }
 
-        if (! in_array('IN', (array) config('alternative_billing.countries', ['IN']), true)) {
+        $countryCode = 'IN';
+
+        if ($countryCode !== 'IN' || ! in_array($countryCode, (array) config('alternative_billing.countries', ['IN']), true)) {
             throw ValidationException::withMessages([
                 'country' => 'Alternative billing is not enabled for India.',
-            ]);
-        }
-
-        if (trim((string) $user->state) === '') {
-            throw ValidationException::withMessages([
-                'profile.state' => 'State is required in your profile before using alternative billing in India.',
-            ]);
-        }
-
-        if (! IndiaAdministrativeArea::isValid($user->state)) {
-            throw ValidationException::withMessages([
-                'profile.state' => 'Select a valid Indian state or union territory in your profile before using alternative billing.',
             ]);
         }
     }

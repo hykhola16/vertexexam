@@ -2343,7 +2343,7 @@ function AppScaffold(props) {
 
         if (item.action_type === 'mock' && item.payload?.mock_id) {
             setMockIntroError('');
-            setMockIntro(item);
+            setMockIntro(buildMockIntroItemFromCard(item));
             navigate('/mock?view=full');
             return;
         }
@@ -2358,10 +2358,7 @@ function AppScaffold(props) {
                 setMockSubmittedView('result');
                 setMockAttempt(null);
                 setMockIntroError('');
-                setMockIntro({
-                    ...item,
-                    action_type: 'mock',
-                });
+                setMockIntro(buildMockIntroItemFromCard(item));
                 navigate('/mock?view=full');
                 return;
             }
@@ -2426,6 +2423,25 @@ function AppScaffold(props) {
             duration: attempt?.instruction_snapshot?.duration_minutes || attempt?.duration || attempt?.mock_test?.duration_minutes || 0,
             instruction_snapshot: attempt?.instruction_snapshot || {},
             submit_lock: attempt?.submit_lock || null,
+        };
+    };
+
+    const buildMockIntroItemFromCard = (item) => {
+        if (!item) {
+            return null;
+        }
+
+        const mockId = item?.payload?.mock_id || item?.id || null;
+        if (!mockId) {
+            return null;
+        }
+
+        return {
+            ...item,
+            action_type: 'mock',
+            payload: {
+                mock_id: mockId,
+            },
         };
     };
 
@@ -2686,7 +2702,7 @@ function AppScaffold(props) {
                             setMockSubmittedView('result');
                             setMockAttempt(await startMock(mockIntro.payload.mock_id, mockIntro.payload));
                             setMockIntro(null);
-                            await onRefresh();
+                            onRefresh(true).catch(() => null);
                         } catch (error) {
                             setMockIntroError(getActionErrorMessage(error, 'Unable to start this test.'));
                         } finally {

@@ -237,11 +237,25 @@ return new class extends Migration
         Schema::dropIfExists('external_transaction_reports');
         Schema::dropIfExists('cashfree_payment_attempts');
 
-        Schema::table('payment_orders', function (Blueprint $table): void {
-            $table->dropConstrainedForeignId('alternative_billing_intent_id');
-            $table->dropUnique('payment_orders_public_id_unique');
-            $table->dropColumn('public_id');
-        });
+        if (Schema::hasTable('payment_orders')) {
+            Schema::table('payment_orders', function (Blueprint $table): void {
+                if ($this->foreignKeyExists('payment_orders', 'payment_orders_alt_bill_intent_fk')) {
+                    $table->dropForeign('payment_orders_alt_bill_intent_fk');
+                }
+
+                if (Schema::hasColumn('payment_orders', 'alternative_billing_intent_id')) {
+                    $table->dropColumn('alternative_billing_intent_id');
+                }
+
+                if ($this->indexExists('payment_orders', 'payment_orders_public_id_unique')) {
+                    $table->dropUnique('payment_orders_public_id_unique');
+                }
+
+                if (Schema::hasColumn('payment_orders', 'public_id')) {
+                    $table->dropColumn('public_id');
+                }
+            });
+        }
 
         Schema::dropIfExists('alternative_billing_intents');
     }
@@ -249,9 +263,10 @@ return new class extends Migration
     private function indexExists(string $table, string $indexName): bool
     {
         $driver = DB::connection()->getDriverName();
+        $safeTable = $this->quoteIdentifier($table);
 
         if ($driver === 'sqlite') {
-            $indexes = DB::select("PRAGMA index_list('{$table}')");
+            $indexes = DB::select("PRAGMA index_list('{$safeTable}')");
 
             foreach ($indexes as $index) {
                 if (($index->name ?? null) === $indexName) {
@@ -262,9 +277,19 @@ return new class extends Migration
             return false;
         }
 
-        $result = DB::select('SHOW INDEX FROM '.$table.' WHERE Key_name = ?', [$indexName]);
+        if ($driver === 'pgsql') {
+            return DB::table('pg_indexes')
+                ->where('schemaname', DB::raw('current_schema()'))
+                ->where('tablename', $table)
+                ->where('indexname', $indexName)
+                ->exists();
+        }
 
-        return $result !== [];
+        return DB::table('information_schema.statistics')
+            ->where('table_schema', DB::getDatabaseName())
+            ->where('table_name', $table)
+            ->where('index_name', $indexName)
+            ->exists();
     }
 
     private function foreignKeyExists(string $table, string $constraintName): bool
@@ -275,13 +300,23 @@ return new class extends Migration
             return false;
         }
 
-        $database = DB::getDatabaseName();
-
-        return DB::table('information_schema.TABLE_CONSTRAINTS')
-            ->where('TABLE_SCHEMA', $database)
-            ->where('TABLE_NAME', $table)
-            ->where('CONSTRAINT_NAME', $constraintName)
-            ->where('CONSTRAINT_TYPE', 'FOREIGN KEY')
+        return DB::table('information_schema.table_constraints')
+            ->where(
+                'table_schema',
+                $driver === 'pgsql' ? DB::raw('current_schema()') : DB::getDatabaseName()
+            )
+            ->where('table_name', $table)
+            ->where('constraint_name', $constraintName)
+            ->where('constraint_type', 'FOREIGN KEY')
             ->exists();
+    }
+
+    private function quoteIdentifier(string $identifier): string
+    {
+        if (! preg_match('/^[A-Za-z0-9_]+$/', $identifier)) {
+            throw new InvalidArgumentException(sprintf('Unsafe identifier [%s] passed to migration metadata lookup.', $identifier));
+        }
+
+        return $identifier;
     }
 };

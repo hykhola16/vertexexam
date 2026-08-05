@@ -16,6 +16,7 @@ use App\Models\TaxonomyMock;
 use App\Models\TaxonomyQuestion;
 use App\Models\TaxonomySubject;
 use App\Models\User;
+use App\Services\ExamCatalogBridgeService;
 use App\Services\PlatformSettingsService;
 use App\Services\ReferralRewardService;
 use App\Services\StudentDashboardCacheService;
@@ -28,6 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -131,13 +133,23 @@ class AppServiceProvider extends ServiceProvider
             Gate::define($ability, static fn (User $user): bool => $user->isSuperAdmin());
         }
 
+        User::saving(function (User $user): void {
+            if ($user->selected_exam_id) {
+                $user->selected_exam_id = app(ExamCatalogBridgeService::class)
+                    ->prepareStoredSelectedExamId($user->selected_exam_id, 'users');
+            }
+        });
+
         User::creating(function (User $user): void {
             if (! $user->referral_code) {
                 do {
                     $code = strtoupper(Str::random(8));
                 } while (
                     User::query()->where('referral_code', $code)->exists()
-                    || Partner::query()->where('referral_code', $code)->exists()
+                    || (
+                        Schema::hasTable('partners')
+                        && Partner::query()->where('referral_code', $code)->exists()
+                    )
                 );
 
                 $user->referral_code = $code;

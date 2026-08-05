@@ -21,7 +21,7 @@ class HomeExamCategoryLogoUploadTest extends TestCase
         $this->seedPremiumPlanRule();
 
         $admin = $this->admin();
-        $logoUpload = UploadedFile::fake()->image('group-d-logo.png', 120, 120);
+        $logoUpload = UploadedFile::fake()->image('group-d-logo.jpg', 320, 320);
 
         $response = $this->actingAs($admin)->post(route('admin.exam-categories.store'), [
             'name' => 'HSSC CET Group D',
@@ -37,7 +37,9 @@ class HomeExamCategoryLogoUploadTest extends TestCase
         $this->assertSame('Haryana Staff Selection Commission', $categoryRecord->subtitle);
         $this->assertSame('current', $categoryRecord->state);
         $this->assertNotNull($categoryRecord->logo_path);
+        $this->assertStringEndsWith('.webp', (string) $categoryRecord->logo_path);
         Storage::disk('public')->assertExists($categoryRecord->logo_path);
+        $this->assertLessThanOrEqual(10 * 1024, Storage::disk('public')->size($categoryRecord->logo_path));
 
         $student = User::factory()->create([
             'role' => 'student',
@@ -54,6 +56,7 @@ class HomeExamCategoryLogoUploadTest extends TestCase
         $this->assertSame('HSSC CET Group D', $category['title']);
         $this->assertSame('Current Exam', $category['status']);
         $this->assertStringContainsString('/storage/exam-category-logos/', (string) ($category['logo_url'] ?? ''));
+        $this->assertStringContainsString('.webp', (string) ($category['logo_url'] ?? ''));
         $this->assertArrayNotHasKey('logo_svg', $category);
     }
 
@@ -84,8 +87,10 @@ class HomeExamCategoryLogoUploadTest extends TestCase
 
         $this->assertSame('Updated Haryana Police', $fresh->subtitle);
         $this->assertNotSame('exam-category-logos/original-logo.svg', $fresh->logo_path);
+        $this->assertStringEndsWith('.webp', (string) $fresh->logo_path);
         Storage::disk('public')->assertMissing('exam-category-logos/original-logo.svg');
         Storage::disk('public')->assertExists($fresh->logo_path);
+        $this->assertLessThanOrEqual(10 * 1024, Storage::disk('public')->size($fresh->logo_path));
 
         $removeResponse = $this->actingAs($admin)->put(route('admin.exam-categories.update', $fresh), [
             'name' => $fresh->name,

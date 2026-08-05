@@ -609,15 +609,12 @@ export async function completePractice(sessionId) {
 }
 
 export async function startMock(mockId, payload = {}) {
-    const sourcePayload = payload && typeof payload === 'object' ? payload : {};
-
-    if (!sourcePayload.client_request_id) {
-        sourcePayload.client_request_id = createUuid();
-    }
-
     const resolvedPayload = {
-        ...sourcePayload,
-        client_request_id: String(sourcePayload.client_request_id).trim(),
+        client_request_id: String(
+            payload && typeof payload === 'object' && typeof payload.client_request_id === 'string' && payload.client_request_id.trim()
+                ? payload.client_request_id
+                : createUuid()
+        ).trim(),
     };
     const { data } = await axios.post(`${apiBase}/mock-tests/${mockId}/start`, resolvedPayload);
     return data;

@@ -6,6 +6,7 @@ use App\Models\Exam;
 use App\Models\TaxonomyExam;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class ExamCatalogBridgeService
 {
@@ -119,7 +120,8 @@ class ExamCatalogBridgeService
             return $this->resolveLegacyExamId($normalizedId);
         }
 
-        return $this->resolveTaxonomyExamId($normalizedId, false) ?? $normalizedId;
+        return $this->resolveTaxonomyExamId($normalizedId, false)
+            ?? $this->ensureTaxonomyExamId($normalizedId);
     }
 
     public function columnReferencesLegacyExams(string $table, string $column = 'selected_exam_id'): bool
@@ -160,6 +162,39 @@ class ExamCatalogBridgeService
         return TaxonomyExam::query()
             ->get(['id', 'name', 'slug', 'is_active'])
             ->first(fn (TaxonomyExam $exam) => $this->examLabelsOverlap($exam->name, $exam->slug, (string) $legacyExam->name, (string) $legacyExam->slug));
+    }
+
+    protected function ensureTaxonomyExamId(int $selectedExamId): ?int
+    {
+        $legacyExam = Exam::query()->find($selectedExamId);
+        if (! $legacyExam) {
+            return null;
+        }
+
+        $existingTaxonomyExam = $this->findTaxonomyExamForLegacy($legacyExam);
+        if ($existingTaxonomyExam) {
+            return $existingTaxonomyExam->id;
+        }
+
+        $slug = trim((string) $legacyExam->slug);
+        if ($slug === '') {
+            $slug = Str::slug((string) $legacyExam->name);
+        }
+
+        if ($slug === '') {
+            $slug = 'legacy-exam-'.$legacyExam->id;
+        }
+
+        $taxonomyExam = TaxonomyExam::query()->firstOrCreate(
+            ['slug' => $slug],
+            [
+                'name' => $legacyExam->name ?: 'Legacy Exam '.$legacyExam->id,
+                'description' => $legacyExam->description,
+                'is_active' => $legacyExam->status !== 'inactive',
+            ]
+        );
+
+        return $taxonomyExam->id;
     }
 
     protected function findLegacyExamForTaxonomy(TaxonomyExam $taxonomyExam): ?Exam

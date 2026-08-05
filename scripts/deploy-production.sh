@@ -34,6 +34,7 @@ if [[ "${RUN_FRONTEND_BUILD}" == "1" ]]; then
 fi
 
 php artisan migrate --force
+php artisan ops:validate-schema --strict
 php artisan optimize
 php artisan queue:restart
 
@@ -47,7 +48,7 @@ if [[ -z "${HEALTH_URL}" ]]; then
 fi
 
 curl --fail --silent --show-error "${HEALTH_URL}"
-php artisan ops:validate-production --smoke
+php artisan ops:validate-production --smoke --strict
 
 if [[ "${ENABLE_MAINTENANCE}" == "1" ]]; then
   php artisan up

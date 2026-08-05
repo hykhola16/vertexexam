@@ -31,7 +31,7 @@
         <div class="vertex-auth-field">
             <label for="selected_exam_id" class="vertex-auth-label">Choose Exam</label>
             <select id="selected_exam_id" name="selected_exam_id" required class="field-control @error('selected_exam_id') border-red-500 is-invalid @enderror">
-                <option value="">Select your target exam</option>
+                <option value="" disabled hidden @selected(blank($selectedExamId))>Select your target exam</option>
                 @foreach ($exams as $exam)
                     <option value="{{ $exam->id }}" @selected((string) $selectedExamId === (string) $exam->id)>{{ $exam->name }}</option>
                 @endforeach

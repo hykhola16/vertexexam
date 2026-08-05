@@ -10,6 +10,8 @@ class ViniKnowledge extends Model
 {
     use HasFactory;
 
+    protected $table = 'vini_knowledge';
+
     protected $fillable = [
         'exam_id',
         'subject_id',

@@ -50,11 +50,11 @@ class CashfreeService
         $payload = [
             'order_id' => $paymentOrder->order_id,
             'order_amount' => (float) $paymentOrder->amount,
-            'order_currency' => $paymentOrder->currency,
+            'order_currency' => $paymentOrder->currency ?: 'INR',
             'customer_details' => [
-                'customer_id' => 'vertex-user-'.$user->id,
-                'customer_name' => $user->name ?: 'Vertex Student',
-                'customer_email' => $user->email,
+                'customer_id' => (string) $user->id,
+                'customer_name' => $user->name ?: 'VertexExam Student',
+                'customer_email' => $user->email ?: 'payments@vertexexam.in',
                 'customer_phone' => $phone,
             ],
             'order_note' => Str::limit($paymentOrder->purchaseSubjectName().' purchase', 180, ''),

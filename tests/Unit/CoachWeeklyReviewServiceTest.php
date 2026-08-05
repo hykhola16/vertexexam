@@ -5,16 +5,13 @@ namespace Tests\Unit;
 use App\Models\MockAttempt;
 use App\Models\User;
 use App\Services\CoachWeeklyReviewService;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class CoachWeeklyReviewServiceTest extends TestCase
 {
-    use RefreshDatabase;
-
     public function test_it_builds_a_richer_weekly_review_preview_from_existing_signals(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->make();
         $mockAttempt = new MockAttempt();
         $mockAttempt->forceFill([
             'status' => 'submitted',
@@ -82,7 +79,7 @@ class CoachWeeklyReviewServiceTest extends TestCase
 
     public function test_it_handles_sparse_new_user_signals_without_overclaiming(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->make();
 
         $preview = app(CoachWeeklyReviewService::class)->build($user, [
             'overview' => [

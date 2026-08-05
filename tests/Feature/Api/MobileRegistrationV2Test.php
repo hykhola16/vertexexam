@@ -57,6 +57,30 @@ class MobileRegistrationV2Test extends TestCase
         Queue::assertPushed(DeliverRegistrationOtp::class, 1);
     }
 
+    public function test_v2_mobile_registration_requires_student_to_choose_an_exam(): void
+    {
+        Queue::fake();
+        Mail::fake();
+        $this->createExam();
+
+        $response = $this->postJson('/api/v2/mobile/register', [
+            'name' => 'Mobile User',
+            'selected_exam_id' => '',
+            'phone' => '9876543210',
+            'email' => 'mobile@example.com',
+            'password' => 'Password@123',
+            'password_confirmation' => 'Password@123',
+            'accepted_legal' => true,
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['selected_exam_id']);
+
+        $this->assertDatabaseCount('registration_verifications', 0);
+        Mail::assertNothingSent();
+        Queue::assertNothingPushed();
+    }
+
     public function test_v2_mobile_registration_reuses_the_same_verification_for_duplicate_request_ids(): void
     {
         Queue::fake();

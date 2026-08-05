@@ -8,10 +8,9 @@ use App\Jobs\ProcessGooglePlayRtdnJob;
 use App\Models\GooglePlayRtdnMessage;
 use App\Services\Payments\GooglePlayBillingService;
 use App\Services\Security\GoogleOidcTokenVerifier;
-use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Support\Facades\Schema;
 use Mockery;
 use Mockery\MockInterface;
 use Psr\Log\AbstractLogger;
@@ -19,6 +18,8 @@ use Tests\TestCase;
 
 class GooglePlayRtdnWebhookTest extends TestCase
 {
+    use RefreshDatabase;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -28,24 +29,6 @@ class GooglePlayRtdnWebhookTest extends TestCase
         config()->set('google_play.rtdn.push_service_account', 'vertexexam-rtdn-push@vertex-exam.iam.gserviceaccount.com');
         config()->set('google_play.rtdn.package_name', 'in.vertexexam.app');
         config()->set('google_play.package_name', 'in.vertexexam.app');
-
-        Schema::dropIfExists('google_play_rtdn_messages');
-        Schema::create('google_play_rtdn_messages', function (Blueprint $table): void {
-            $table->id();
-            $table->string('message_id', 191)->unique();
-            $table->string('package_name', 190);
-            $table->string('notification_category', 80);
-            $table->unsignedInteger('notification_type')->nullable();
-            $table->string('purchase_token_hash', 64)->nullable()->index();
-            $table->text('purchase_token_encrypted')->nullable();
-            $table->string('status', 32)->default('received')->index();
-            $table->unsignedInteger('attempts')->default(0);
-            $table->timestamp('published_at')->nullable();
-            $table->timestamp('processed_at')->nullable();
-            $table->string('last_error', 190)->nullable();
-            $table->json('payload');
-            $table->timestamps();
-        });
     }
 
     public function test_missing_authorization_returns_401(): void

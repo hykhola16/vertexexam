@@ -196,7 +196,14 @@ class AdminOrderWorkspaceTest extends TestCase
             'last_verified_at' => now()->subMinutes(3),
         ]);
 
-        Schema::drop('play_purchases');
+        $schema = Schema::getFacadeRoot();
+
+        Schema::shouldReceive('hasTable')
+            ->andReturnUsing(static function (string $table) use ($schema): bool {
+                return $table === 'play_purchases'
+                    ? false
+                    : $schema->hasTable($table);
+            });
 
         $this->actingAs($admin)
             ->get(route('admin.orders.index'))

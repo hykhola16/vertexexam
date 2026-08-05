@@ -36,7 +36,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as ImagePicker from 'expo-image-picker';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgXml } from 'react-native-svg';
+import Svg, { Circle, Defs, Ellipse, G, LinearGradient as SvgLinearGradient, Path, Rect, Stop, SvgUri, SvgXml } from 'react-native-svg';
 import mentorTargetSvg from './assets/mentor-target-svg';
 import { API_BASE_URL, API_ROOT_URL, buildApiUrl } from './src/config/api';
 import { createApiClient } from './src/services/api/client';
@@ -3617,7 +3617,7 @@ export default function App() {
           setRegisterForm((current) => ({
             ...current,
             country_code: current.country_code || data.register.default_country_code || '+91',
-            selected_exam_id: current.selected_exam_id || String(data.register.exams?.[0]?.id || ''),
+            selected_exam_id: current.selected_exam_id || '',
           }));
         }
       } catch {
@@ -5115,6 +5115,11 @@ export default function App() {
   async function startRegistration() {
     if (!registerForm.accepted_legal) {
       setMessage('Please accept the Terms & Conditions and Privacy Policy to continue.');
+      return;
+    }
+
+    if (!String(registerForm.selected_exam_id || '').trim()) {
+      setMessage('Please choose your exam to continue.');
       return;
     }
 
@@ -7323,14 +7328,12 @@ function AppBody({
     : [];
   const alternativeBillingCountryEligible = alternativeBillingCountries.length === 0
     || alternativeBillingCountries.includes('IN');
-  const alternativeBillingProfileStateReady = `${bootstrap?.user?.state || ''}`.trim().length > 0;
   const alternativeBillingProgramRequested = Platform.OS === 'android'
     && expoIapNativeModule
     && alternativeBillingCheckoutSupported
     && Boolean(resolvedUserChoiceBillingListenerAndroid)
     && alternativeBillingServerConfigured
-    && alternativeBillingCountryEligible
-    && alternativeBillingProfileStateReady;
+    && alternativeBillingCountryEligible;
 
   useEffect(() => {
     tokenRef.current = token;
@@ -7415,10 +7418,6 @@ function AppBody({
 
     if (!alternativeBillingCountryEligible) {
       return 'Cashfree alternative billing is currently available only for India. Please continue with Google Play.';
-    }
-
-    if (!alternativeBillingProfileStateReady) {
-      return 'Profile me state save karna required hai before Cashfree alternative billing can be offered.';
     }
 
     if (runtimeUnavailable) {
@@ -8571,18 +8570,20 @@ function AppBody({
       return;
     }
 
-    if (productMeta?.type !== 'subs' || !alternativeBillingClientEnabled) {
+    if (productMeta?.type !== 'subs' || !alternativeBillingProgramRequested) {
       await startGooglePlayProductPurchase(productId);
       return;
     }
 
     try {
+      setBillingSyncing(true);
       const available = await probeAlternativeBillingAvailability({
         reconnectIfNeeded: true,
         silent: false,
       });
 
       if (!available) {
+        await startGooglePlayProductPurchase(productId);
         return;
       }
 
@@ -8649,6 +8650,8 @@ function AppBody({
       );
     } catch (error) {
       setToastMessage(resolveGooglePlayUserFacingMessage(error));
+    } finally {
+      setBillingSyncing(false);
     }
   }
 
@@ -9757,7 +9760,9 @@ function AppBody({
                         <Ionicons name="chevron-down" size={18} color={palette.textSoft} />
                       </Pressable>
                       <Text style={[styles.authExamHint, { color: palette.textSoft }]}>
-                        {publicRegisterConfig.exams.length > 1 ? 'Tap to view and scroll all available exams.' : 'Tap to view the selected exam. More exams will appear here in future.'}
+                        {String(registerForm.selected_exam_id || '').trim() !== ''
+                          ? (publicRegisterConfig.exams.length > 1 ? 'Tap to view and scroll all available exams.' : 'Tap to view the selected exam. More exams will appear here in future.')
+                          : 'Choose your target exam before continuing.'}
                       </Text>
                     </View>
                     <View style={styles.authPhoneRow}>
@@ -9840,9 +9845,12 @@ function AppBody({
                     <Pressable
                       style={[
                         styles.primaryButton,
-                        { backgroundColor: palette.accent, opacity: registerForm.accepted_legal ? 1 : 0.5 },
+                        {
+                          backgroundColor: palette.accent,
+                          opacity: registerForm.accepted_legal && String(registerForm.selected_exam_id || '').trim() !== '' ? 1 : 0.5,
+                        },
                       ]}
-                      disabled={!registerForm.accepted_legal || busy}
+                      disabled={!registerForm.accepted_legal || !String(registerForm.selected_exam_id || '').trim() || busy}
                       onPress={startRegistration}
                     >
                       {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Send OTP</Text>}
@@ -10702,11 +10710,7 @@ function AppBody({
                               ]}
                             >
                               {category.logoUrl ? (
-                                <Image
-                                  source={{ uri: category.logoUrl }}
-                                  style={{ width: homeExamLogoSize, height: homeExamLogoSize }}
-                                  resizeMode="contain"
-                                />
+                                renderRemoteLogoAsset(category.logoUrl, homeExamLogoSize)
                               ) : (
                                 <View
                                   style={[
@@ -10834,11 +10838,7 @@ function AppBody({
                             ]}
                           >
                             {category.logoUrl ? (
-                              <Image
-                                source={{ uri: category.logoUrl }}
-                                style={{ width: homeExamLogoSize, height: homeExamLogoSize }}
-                                resizeMode="contain"
-                              />
+                              renderRemoteLogoAsset(category.logoUrl, homeExamLogoSize)
                             ) : (
                               <View
                                 style={[
@@ -13961,6 +13961,26 @@ function resolveApiAssetUrl(path) {
   } catch {
     return value;
   }
+}
+
+function renderRemoteLogoAsset(uri, size) {
+  const resolvedUri = resolveApiAssetUrl(uri);
+
+  if (!resolvedUri) {
+    return null;
+  }
+
+  if (/\.svg(\?|$)/i.test(resolvedUri)) {
+    return <SvgUri uri={resolvedUri} width={size} height={size} />;
+  }
+
+  return (
+    <Image
+      source={{ uri: resolvedUri }}
+      style={{ width: size, height: size }}
+      resizeMode="contain"
+    />
+  );
 }
 
 function renderQuestionDiagramNative(diagram, palette, keyPrefix = 'question-diagram') {

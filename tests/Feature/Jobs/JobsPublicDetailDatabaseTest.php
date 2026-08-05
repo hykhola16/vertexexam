@@ -56,8 +56,8 @@ class JobsPublicDetailDatabaseTest extends TestCase
             'date_status' => 'confirmed',
             'is_public' => true,
             'sort_order' => 1,
-            'created_by' => 1,
-            'updated_by' => 1,
+            'created_by' => $this->author->id,
+            'updated_by' => $this->author->id,
         ]);
 
         JobRecruitmentDate::query()->create([
@@ -67,8 +67,8 @@ class JobsPublicDetailDatabaseTest extends TestCase
             'date_status' => 'confirmed',
             'is_public' => true,
             'sort_order' => 2,
-            'created_by' => 1,
-            'updated_by' => 1,
+            'created_by' => $this->author->id,
+            'updated_by' => $this->author->id,
         ]);
 
         JobRecruitmentAdmitCard::query()->create([

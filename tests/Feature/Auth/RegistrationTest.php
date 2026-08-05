@@ -27,6 +27,8 @@ class RegistrationTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Create your Vertex Exam account');
+        $response->assertSee('Select your target exam');
+        $response->assertSee('<option value="" disabled hidden selected>Select your target exam</option>', false);
         $response->assertSee($exam->name);
         $response->assertSee(route('legal.terms'));
         $response->assertSee(route('legal.privacy'));

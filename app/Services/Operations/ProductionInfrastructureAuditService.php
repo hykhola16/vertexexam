@@ -5,7 +5,9 @@ namespace App\Services\Operations;
 use App\Jobs\DeliverRegistrationOtp;
 use App\Jobs\RebuildStudentDashboardSnapshot;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class ProductionInfrastructureAuditService
@@ -30,6 +32,29 @@ class ProductionInfrastructureAuditService
 
         return [
             'status' => $status,
+            'checked_at' => now()->toIso8601String(),
+            'checks' => $checks,
+        ];
+    }
+
+    public function schemaAudit(): array
+    {
+        $runtimeChecks = $this->schemaRuntimeChecks();
+        $databaseHealthy = collect($runtimeChecks)->firstWhere('label', 'Database connectivity')['status'] ?? 'fail';
+        $checks = $runtimeChecks;
+
+        if ($databaseHealthy === 'pass') {
+            $checks = [
+                ...$checks,
+                ...$this->schemaTableChecks(),
+                ...$this->schemaColumnChecks(),
+                ...$this->schemaIndexChecks(),
+                ...$this->schemaForeignKeyChecks(),
+            ];
+        }
+
+        return [
+            'status' => collect($checks)->contains(fn (array $check) => $check['status'] === 'fail') ? 'fail' : 'pass',
             'checked_at' => now()->toIso8601String(),
             'checks' => $checks,
         ];
@@ -146,6 +171,195 @@ class ProductionInfrastructureAuditService
             })
             ->values()
             ->all();
+    }
+
+    private function schemaRuntimeChecks(): array
+    {
+        $databaseCheck = $this->databaseConnectionCheck();
+        $pendingMigrationCount = $this->pendingMigrationCount();
+
+        return [
+            $this->check(
+                'schema',
+                'Database connectivity',
+                $databaseCheck['ok'],
+                $databaseCheck['message']
+            ),
+            $this->check(
+                'schema',
+                'Pending migrations',
+                $pendingMigrationCount === 0,
+                $pendingMigrationCount === 0
+                    ? 'No pending migration files were found against the current migrations table.'
+                    : sprintf('%d pending migration file(s) still need to run.', $pendingMigrationCount)
+            ),
+        ];
+    }
+
+    private function schemaTableChecks(): array
+    {
+        return collect((array) config('production_infrastructure.critical_schema.tables', []))
+            ->map(fn (string $table) => $this->check(
+                'schema',
+                sprintf('Table %s', $table),
+                Schema::hasTable($table),
+                sprintf('Expected table [%s] to exist.', $table)
+            ))
+            ->all();
+    }
+
+    private function schemaColumnChecks(): array
+    {
+        return collect((array) config('production_infrastructure.critical_schema.columns', []))
+            ->map(function (array $columnCheck): array {
+                $table = (string) ($columnCheck['table'] ?? '');
+                $column = (string) ($columnCheck['column'] ?? '');
+                $label = (string) ($columnCheck['label'] ?? sprintf('%s.%s', $table, $column));
+
+                $exists = $table !== '' && $column !== '' && Schema::hasTable($table) && Schema::hasColumn($table, $column);
+
+                return $this->check(
+                    'schema',
+                    $label,
+                    $exists,
+                    sprintf('Expected column [%s.%s] to exist.', $table, $column)
+                );
+            })
+            ->all();
+    }
+
+    private function schemaIndexChecks(): array
+    {
+        return collect((array) config('production_infrastructure.critical_schema.indexes', []))
+            ->map(function (array $indexCheck): array {
+                $table = (string) ($indexCheck['table'] ?? '');
+                $index = (string) ($indexCheck['index'] ?? '');
+                $label = (string) ($indexCheck['label'] ?? sprintf('%s:%s', $table, $index));
+
+                return $this->check(
+                    'schema',
+                    $label,
+                    $table !== '' && $index !== '' && $this->indexExists($table, $index),
+                    sprintf('Expected index [%s] on table [%s].', $index, $table)
+                );
+            })
+            ->all();
+    }
+
+    private function schemaForeignKeyChecks(): array
+    {
+        return collect((array) config('production_infrastructure.critical_schema.foreign_keys', []))
+            ->map(function (array $foreignKeyCheck): array {
+                $table = (string) ($foreignKeyCheck['table'] ?? '');
+                $constraint = (string) ($foreignKeyCheck['constraint'] ?? '');
+                $label = (string) ($foreignKeyCheck['label'] ?? sprintf('%s:%s', $table, $constraint));
+
+                return $this->check(
+                    'schema',
+                    $label,
+                    $table !== '' && $constraint !== '' && $this->foreignKeyExists($table, $constraint),
+                    sprintf('Expected foreign key [%s] on table [%s].', $constraint, $table)
+                );
+            })
+            ->all();
+    }
+
+    private function databaseConnectionCheck(): array
+    {
+        try {
+            DB::connection()->getPdo();
+            DB::select('select 1');
+
+            return [
+                'ok' => true,
+                'message' => sprintf(
+                    'Connected to [%s] using driver [%s].',
+                    DB::getDatabaseName() ?: '(default)',
+                    DB::connection()->getDriverName()
+                ),
+            ];
+        } catch (\Throwable $exception) {
+            return [
+                'ok' => false,
+                'message' => 'Database connectivity check failed: '.$exception->getMessage(),
+            ];
+        }
+    }
+
+    private function pendingMigrationCount(): int
+    {
+        try {
+            if (! Schema::hasTable('migrations')) {
+                return count(glob(database_path('migrations/*.php')) ?: []);
+            }
+
+            $ran = DB::table('migrations')->pluck('migration')->all();
+            $files = collect(glob(database_path('migrations/*.php')) ?: [])
+                ->map(fn (string $path) => pathinfo($path, PATHINFO_FILENAME))
+                ->all();
+
+            return count(array_diff($files, $ran));
+        } catch (\Throwable) {
+            return count(glob(database_path('migrations/*.php')) ?: []);
+        }
+    }
+
+    private function indexExists(string $table, string $indexName): bool
+    {
+        if (! Schema::hasTable($table)) {
+            return false;
+        }
+
+        $driver = DB::connection()->getDriverName();
+
+        return match ($driver) {
+            'sqlite' => collect(DB::select(sprintf(
+                "PRAGMA index_list('%s')",
+                $this->quoteIdentifier($table)
+            )))->contains(fn ($index) => ($index->name ?? null) === $indexName),
+            'pgsql' => DB::table('pg_indexes')
+                ->where('schemaname', DB::raw('current_schema()'))
+                ->where('tablename', $table)
+                ->where('indexname', $indexName)
+                ->exists(),
+            default => DB::table('information_schema.statistics')
+                ->where('table_schema', DB::getDatabaseName())
+                ->where('table_name', $table)
+                ->where('index_name', $indexName)
+                ->exists(),
+        };
+    }
+
+    private function foreignKeyExists(string $table, string $constraintName): bool
+    {
+        if (! Schema::hasTable($table)) {
+            return false;
+        }
+
+        $driver = DB::connection()->getDriverName();
+
+        if ($driver === 'sqlite') {
+            return false;
+        }
+
+        return DB::table('information_schema.table_constraints')
+            ->where(
+                'table_schema',
+                $driver === 'pgsql' ? DB::raw('current_schema()') : DB::getDatabaseName()
+            )
+            ->where('table_name', $table)
+            ->where('constraint_name', $constraintName)
+            ->where('constraint_type', 'FOREIGN KEY')
+            ->exists();
+    }
+
+    private function quoteIdentifier(string $identifier): string
+    {
+        if (! preg_match('/^[A-Za-z0-9_]+$/', $identifier)) {
+            throw new \InvalidArgumentException(sprintf('Unsafe identifier [%s] passed to schema audit metadata lookup.', $identifier));
+        }
+
+        return $identifier;
     }
 
     private function check(string $group, string $label, bool $pass, string $message): array

@@ -188,12 +188,13 @@
 
                                 <div class="max-w-xl space-y-1">
                                     <p class="text-sm font-medium text-white">Responsive logo placeholder</p>
-                                    <p class="text-xs text-slate-300">Upload PNG or WebP only. Existing legacy SVG logos should be replaced with raster images for secure web and mobile rendering.</p>
+                                    <p class="text-xs text-slate-300">Upload SVG, JPG, PNG, or WebP. The admin page will auto-convert it to a lightweight WebP and try to keep it below 10 KB for web and app rendering.</p>
                                 </div>
                             </div>
 
                             <div class="w-full max-w-sm">
-                                <input class="admin-input w-full" type="file" name="logo_image" accept=".png,.webp,image/png,image/webp">
+                                <input class="admin-input w-full" type="file" name="logo_image" accept=".svg,.jpg,.jpeg,.png,.webp,image/svg+xml,image/jpeg,image/png,image/webp" data-logo-upload-input>
+                                <p id="exam-category-logo-upload-status" class="mt-2 text-xs text-slate-400">Selected logo will be optimized automatically before save.</p>
                             </div>
                         </div>
 
@@ -246,6 +247,134 @@
                     });
                 });
             });
+
+            const logoInput = document.querySelector('[data-logo-upload-input]');
+            const logoStatus = document.getElementById('exam-category-logo-upload-status');
+            const targetBytes = 10 * 1024;
+            const qualitySteps = [0.92, 0.84, 0.76, 0.68, 0.6, 0.52, 0.44, 0.36, 0.28, 0.2, 0.14];
+            const maxDimensions = [512, 448, 384, 320, 256, 224, 192, 160, 144, 128, 112, 96, 80, 64];
+
+            const setLogoStatus = (message, tone = 'muted') => {
+                if (!logoStatus) {
+                    return;
+                }
+
+                logoStatus.textContent = message;
+                logoStatus.className = `mt-2 text-xs ${tone === 'error'
+                    ? 'text-rose-300'
+                    : tone === 'success'
+                        ? 'text-emerald-300'
+                        : 'text-slate-400'
+                }`;
+            };
+
+            const blobToOptimizedFile = async (blob, originalName) => {
+                const safeBaseName = `${originalName || 'exam-category-logo'}`
+                    .replace(/\.[^.]+$/, '')
+                    .replace(/[^a-z0-9-_]+/gi, '-')
+                    .replace(/-+/g, '-')
+                    .replace(/^-|-$/g, '') || 'exam-category-logo';
+
+                return new File([blob], `${safeBaseName}.webp`, {
+                    type: 'image/webp',
+                    lastModified: Date.now(),
+                });
+            };
+
+            const canvasToBlob = (canvas, quality) => new Promise((resolve, reject) => {
+                canvas.toBlob((blob) => {
+                    if (blob) {
+                        resolve(blob);
+                        return;
+                    }
+
+                    reject(new Error('Image conversion failed.'));
+                }, 'image/webp', quality);
+            });
+
+            const loadImageFromFile = (file) => new Promise((resolve, reject) => {
+                const objectUrl = URL.createObjectURL(file);
+                const image = new Image();
+
+                image.onload = () => {
+                    URL.revokeObjectURL(objectUrl);
+                    resolve(image);
+                };
+
+                image.onerror = () => {
+                    URL.revokeObjectURL(objectUrl);
+                    reject(new Error('Selected file could not be read as an image.'));
+                };
+
+                image.src = objectUrl;
+            });
+
+            const optimizeLogoFile = async (file) => {
+                const image = await loadImageFromFile(file);
+                const sourceWidth = Math.max(1, Number(image.naturalWidth || image.width || 0));
+                const sourceHeight = Math.max(1, Number(image.naturalHeight || image.height || 0));
+                let bestBlob = null;
+
+                for (const maxDimension of maxDimensions) {
+                    const scale = Math.min(1, maxDimension / Math.max(sourceWidth, sourceHeight));
+                    const targetWidth = Math.max(1, Math.round(sourceWidth * scale));
+                    const targetHeight = Math.max(1, Math.round(sourceHeight * scale));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = targetWidth;
+                    canvas.height = targetHeight;
+
+                    const context = canvas.getContext('2d', { alpha: true });
+                    if (!context) {
+                        throw new Error('Canvas image optimization is not available in this browser.');
+                    }
+
+                    context.clearRect(0, 0, targetWidth, targetHeight);
+                    context.drawImage(image, 0, 0, targetWidth, targetHeight);
+
+                    for (const quality of qualitySteps) {
+                        const blob = await canvasToBlob(canvas, quality);
+
+                        if (!bestBlob || blob.size < bestBlob.size) {
+                            bestBlob = blob;
+                        }
+
+                        if (blob.size <= targetBytes) {
+                            return blob;
+                        }
+                    }
+                }
+
+                if (bestBlob && bestBlob.size <= targetBytes) {
+                    return bestBlob;
+                }
+
+                throw new Error('Logo could not be compressed below 10 KB. Try a simpler square logo.');
+            };
+
+            if (logoInput) {
+                logoInput.addEventListener('change', async () => {
+                    const selectedFile = logoInput.files && logoInput.files[0] ? logoInput.files[0] : null;
+
+                    if (!selectedFile) {
+                        setLogoStatus('Selected logo will be optimized automatically before save.');
+                        return;
+                    }
+
+                    setLogoStatus('Optimizing logo for app and dashboard...', 'muted');
+
+                    try {
+                        const optimizedBlob = await optimizeLogoFile(selectedFile);
+                        const optimizedFile = await blobToOptimizedFile(optimizedBlob, selectedFile.name);
+                        const transfer = new DataTransfer();
+                        transfer.items.add(optimizedFile);
+                        logoInput.files = transfer.files;
+                        setLogoStatus(`Ready: ${Math.round(optimizedFile.size / 1024)} KB WebP optimized for save.`, 'success');
+                    } catch (error) {
+                        setLogoStatus(error instanceof Error ? error.message : 'Logo optimization failed.', 'error');
+                        logoInput.value = '';
+                    }
+                });
+            }
         })();
     </script>
 </x-layouts.admin>

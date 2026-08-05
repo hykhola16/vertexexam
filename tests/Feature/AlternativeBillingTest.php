@@ -119,6 +119,29 @@ class AlternativeBillingTest extends TestCase
         $this->assertSame('cashfree_order_created', $intent->status);
     }
 
+    public function test_alternative_billing_intent_does_not_require_profile_state(): void
+    {
+        Http::fake([
+            'https://sandbox.cashfree.com/pg/orders' => Http::response([
+                'cf_order_id' => 'cf_order_1001b',
+                'payment_session_id' => 'payment_session_1001b',
+            ], 200),
+        ]);
+
+        $user = $this->makeStudent();
+        $user->forceFill(['state' => null])->save();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/alternative-billing/intents', [
+            'product_id' => 'premium_half_yearly',
+            'package_name' => 'in.vertexexam.app',
+            'external_transaction_token' => 'ext-token-create-without-state',
+        ])
+            ->assertOk()
+            ->assertJsonPath('result.intent.country_code', 'IN')
+            ->assertJsonPath('result.intent.currency', 'INR');
+    }
+
     public function test_duplicate_external_transaction_token_is_rejected(): void
     {
         Http::fake([
@@ -471,6 +494,85 @@ class AlternativeBillingTest extends TestCase
         $report->refresh();
 
         $this->assertSame('UTTAR PRADESH', $capturedAdministrativeArea);
+        $this->assertSame('reported', $report->status);
+    }
+
+    public function test_google_report_succeeds_without_student_state(): void
+    {
+        Http::fake([
+            'https://sandbox.cashfree.com/pg/orders' => Http::response([
+                'cf_order_id' => 'cf_order_1004d',
+                'payment_session_id' => 'payment_session_1004d',
+            ], 200),
+            'https://sandbox.cashfree.com/pg/orders/*/payments' => Http::response([
+                [
+                    'cf_payment_id' => 'cfpay_success_1004d',
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 399,
+                    'payment_currency' => 'INR',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                    'is_captured' => true,
+                ],
+            ], 200),
+        ]);
+
+        Queue::fake();
+
+        $user = $this->makeStudent();
+        $user->forceFill(['state' => null])->save();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/alternative-billing/intents', [
+            'product_id' => 'premium_half_yearly',
+            'package_name' => 'in.vertexexam.app',
+            'external_transaction_token' => 'ext-token-success-2d',
+        ])->assertOk();
+
+        $order = PaymentOrder::query()->firstOrFail();
+        $successPayload = [
+            'data' => [
+                'order' => ['order_id' => $order->order_id],
+                'payment' => [
+                    'order_id' => $order->order_id,
+                    'cf_payment_id' => 'cfpay_success_1004d',
+                    'payment_status' => 'SUCCESS',
+                    'payment_amount' => 399,
+                    'payment_currency' => 'INR',
+                    'payment_message' => 'Paid',
+                    'payment_time' => now()->toIso8601String(),
+                    'is_captured' => true,
+                ],
+            ],
+        ];
+
+        $this->postJson('/payments/cashfree/webhook', $successPayload, $this->cashfreeWebhookHeaders($successPayload))
+            ->assertOk();
+
+        $report = ExternalTransactionReport::query()
+            ->where('payment_order_id', $order->id)
+            ->where('type', 'create')
+            ->firstOrFail();
+
+        $capturedAdministrativeArea = '__unset__';
+        $publisher = Mockery::mock(GooglePlayPublisherService::class);
+        $publisher->shouldReceive('createExternalTransaction')
+            ->once()
+            ->withArgs(function (string $packageName, string $externalTransactionId, ExternalTransaction $request) use (&$capturedAdministrativeArea): bool {
+                $capturedAdministrativeArea = $request->getUserTaxAddress()?->getAdministrativeArea();
+
+                return $packageName === 'in.vertexexam.app'
+                    && $externalTransactionId !== ''
+                    && $request->getUserTaxAddress()?->getRegionCode() === 'IN';
+            })
+            ->andReturn(new ExternalTransaction);
+        $this->app->instance(GooglePlayPublisherService::class, $publisher);
+
+        app(GooglePlayExternalTransactionsService::class)->processReport($report);
+
+        $report->refresh();
+
+        $this->assertNull($capturedAdministrativeArea);
         $this->assertSame('reported', $report->status);
     }
 

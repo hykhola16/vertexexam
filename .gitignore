@@ -38,6 +38,7 @@
 /.tmp-profile/
 /.tem-profile/
 /.temp-profile/
+/.tmp/
 
 # Local QA artifacts and runtime probes
 /artifacts/

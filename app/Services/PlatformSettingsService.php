@@ -193,7 +193,8 @@ class PlatformSettingsService
 
         $resolver = function () use ($section) {
             $value = $this->readValue($section);
-            $resolved = array_merge(self::DEFAULTS[$section], Arr::only($value, array_keys(self::DEFAULTS[$section])));
+            $defaults = $this->defaultsFor($section);
+            $resolved = array_merge($defaults, Arr::only($value, array_keys($defaults)));
 
             return $this->normalizeSection($section, $resolved);
         };
@@ -300,6 +301,16 @@ class PlatformSettingsService
         $payments = $this->section('payments');
         $onesignal = $this->section('onesignal');
         $vini = $this->section('vini');
+        $cashfreeConfig = array_merge((array) config('services.cashfree', []), [
+            'enabled' => (bool) $payments['cashfree_enabled'],
+            'app_id' => $payments['cashfree_app_id'],
+            'secret_key' => $payments['cashfree_secret_key'],
+            'environment' => $payments['cashfree_environment'],
+            'return_url' => $payments['cashfree_return_url'],
+            'notify_url' => $payments['cashfree_notify_url'],
+            'webhook_secret' => $payments['cashfree_webhook_secret'],
+            'upgrade_mode' => $payments['upgrade_mode'],
+        ]);
         $whatsappCatalog = app(WhatsAppTemplateCatalog::class)->definitions($whatsapp['template_language'] ?: 'en_US');
         $communityGeminiApiKey = (string) data_get($ai, 'community_gemini_api_key', '');
         $communityGeminiModel = (string) data_get($ai, 'community_gemini_model', 'gemini-1.5-flash-8b');
@@ -371,16 +382,7 @@ class PlatformSettingsService
                 'endpoint' => $whatsapp['msg91_endpoint'],
                 'timeout' => 20,
             ],
-            'services.cashfree' => [
-                'enabled' => (bool) $payments['cashfree_enabled'],
-                'app_id' => $payments['cashfree_app_id'],
-                'secret_key' => $payments['cashfree_secret_key'],
-                'environment' => $payments['cashfree_environment'],
-                'return_url' => $payments['cashfree_return_url'],
-                'notify_url' => $payments['cashfree_notify_url'],
-                'webhook_secret' => $payments['cashfree_webhook_secret'],
-                'upgrade_mode' => $payments['upgrade_mode'],
-            ],
+            'services.cashfree' => $cashfreeConfig,
             'services.onesignal' => [
                 'enabled' => (bool) $onesignal['enabled'],
                 'app_id' => $onesignal['app_id'],
@@ -548,6 +550,26 @@ class PlatformSettingsService
         }
 
         return 'https://'.substr($url, 7);
+    }
+
+    protected function defaultsFor(string $section): array
+    {
+        $defaults = self::DEFAULTS[$section];
+
+        if ($section !== 'payments') {
+            return $defaults;
+        }
+
+        return array_merge($defaults, [
+            'cashfree_enabled' => (bool) config('services.cashfree.enabled', false),
+            'cashfree_app_id' => (string) config('services.cashfree.app_id', ''),
+            'cashfree_secret_key' => (string) config('services.cashfree.secret_key', ''),
+            'cashfree_environment' => (string) config('services.cashfree.environment', 'sandbox'),
+            'cashfree_return_url' => (string) config('services.cashfree.return_url', ''),
+            'cashfree_notify_url' => (string) config('services.cashfree.notify_url', ''),
+            'cashfree_webhook_secret' => (string) config('services.cashfree.webhook_secret', ''),
+            'upgrade_mode' => (string) config('services.cashfree.upgrade_mode', 'website_redirect'),
+        ]);
     }
 
     protected function defaultBrandingAssetUrl(string $path): string
