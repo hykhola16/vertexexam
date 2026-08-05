@@ -2,16 +2,21 @@ const { createRunOncePlugin, withAppBuildGradle } = require('@expo/config-plugin
 
 const BILLING_VERSION = '9.1.0';
 
-function upsertDependency(contents, language, artifact) {
-  const dependencyLine = language === 'kotlin'
-    ? `    implementation("com.android.billingclient:${artifact}:${BILLING_VERSION}")`
-    : `    implementation "com.android.billingclient:${artifact}:${BILLING_VERSION}"`;
+function stripDependency(contents, artifact) {
   const existingPattern = new RegExp(
     `^\\s*(?:implementation|api)\\s*\\(?\\s*["']com\\.android\\.billingclient:${artifact}:[^"']+["']\\s*\\)?\\s*$`,
     'gm'
   );
 
-  let updated = contents.replace(existingPattern, '').replace(/\n{3,}/g, '\n\n');
+  return contents.replace(existingPattern, '').replace(/\n{3,}/g, '\n\n');
+}
+
+function upsertDependency(contents, language, artifact) {
+  const dependencyLine = language === 'kotlin'
+    ? `    implementation("com.android.billingclient:${artifact}:${BILLING_VERSION}")`
+    : `    implementation "com.android.billingclient:${artifact}:${BILLING_VERSION}"`;
+
+  let updated = stripDependency(contents, artifact);
 
   if (updated.includes(dependencyLine)) {
     return updated;
@@ -30,8 +35,8 @@ const withPlayBilling91 = (config) => withAppBuildGradle(config, (mod) => {
   const language = mod.modResults.language || 'groovy';
   let contents = mod.modResults.contents;
 
+  contents = stripDependency(contents, 'billing-ktx');
   contents = upsertDependency(contents, language, 'billing');
-  contents = upsertDependency(contents, language, 'billing-ktx');
 
   mod.modResults.contents = contents;
   return mod;
