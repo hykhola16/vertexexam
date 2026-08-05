@@ -114,6 +114,7 @@ class PlatformSettingsService
             'cashfree_secret_key' => '',
             'cashfree_environment' => 'sandbox',
             'cashfree_return_url' => '',
+            'cashfree_mobile_return_url' => '',
             'cashfree_notify_url' => '',
             'cashfree_webhook_secret' => '',
             'upgrade_mode' => 'website_redirect',
@@ -302,14 +303,15 @@ class PlatformSettingsService
         $onesignal = $this->section('onesignal');
         $vini = $this->section('vini');
         $cashfreeConfig = array_merge((array) config('services.cashfree', []), [
-            'enabled' => (bool) $payments['cashfree_enabled'],
-            'app_id' => $payments['cashfree_app_id'],
-            'secret_key' => $payments['cashfree_secret_key'],
-            'environment' => $payments['cashfree_environment'],
-            'return_url' => $payments['cashfree_return_url'],
-            'notify_url' => $payments['cashfree_notify_url'],
-            'webhook_secret' => $payments['cashfree_webhook_secret'],
-            'upgrade_mode' => $payments['upgrade_mode'],
+            'enabled' => (bool) data_get($payments, 'cashfree_enabled', false),
+            'app_id' => (string) data_get($payments, 'cashfree_app_id', ''),
+            'secret_key' => (string) data_get($payments, 'cashfree_secret_key', ''),
+            'environment' => (string) data_get($payments, 'cashfree_environment', 'sandbox'),
+            'return_url' => (string) data_get($payments, 'cashfree_return_url', ''),
+            'mobile_return_url' => (string) data_get($payments, 'cashfree_mobile_return_url', config('services.cashfree.mobile_return_url', '')),
+            'notify_url' => (string) data_get($payments, 'cashfree_notify_url', ''),
+            'webhook_secret' => (string) data_get($payments, 'cashfree_webhook_secret', ''),
+            'upgrade_mode' => (string) data_get($payments, 'upgrade_mode', 'website_redirect'),
         ]);
         $whatsappCatalog = app(WhatsAppTemplateCatalog::class)->definitions($whatsapp['template_language'] ?: 'en_US');
         $communityGeminiApiKey = (string) data_get($ai, 'community_gemini_api_key', '');
@@ -566,6 +568,7 @@ class PlatformSettingsService
             'cashfree_secret_key' => (string) config('services.cashfree.secret_key', ''),
             'cashfree_environment' => (string) config('services.cashfree.environment', 'sandbox'),
             'cashfree_return_url' => (string) config('services.cashfree.return_url', ''),
+            'cashfree_mobile_return_url' => (string) config('services.cashfree.mobile_return_url', ''),
             'cashfree_notify_url' => (string) config('services.cashfree.notify_url', ''),
             'cashfree_webhook_secret' => (string) config('services.cashfree.webhook_secret', ''),
             'upgrade_mode' => (string) config('services.cashfree.upgrade_mode', 'website_redirect'),

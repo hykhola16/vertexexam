@@ -278,6 +278,7 @@ class SettingsController extends Controller
             'cashfree_secret_key' => ['nullable', 'string', 'max:255'],
             'cashfree_environment' => ['required', Rule::in(['sandbox', 'live'])],
             'cashfree_return_url' => ['nullable', 'string', 'max:255'],
+            'cashfree_mobile_return_url' => ['nullable', 'string', 'max:255'],
             'cashfree_notify_url' => ['nullable', 'url', 'max:255'],
             'cashfree_webhook_secret' => ['nullable', 'string', 'max:255'],
             'upgrade_mode' => ['required', Rule::in(['website_redirect'])],
@@ -291,6 +292,7 @@ class SettingsController extends Controller
             : $appBase;
 
         $data['cashfree_return_url'] = trim((string) ($data['cashfree_return_url'] ?? '')) ?: $defaultBase.'/payments/cashfree/return/{payment_order_id}';
+        $data['cashfree_mobile_return_url'] = trim((string) ($data['cashfree_mobile_return_url'] ?? '')) ?: 'vertexexam://cashfree-return';
         $data['cashfree_notify_url'] = trim((string) ($data['cashfree_notify_url'] ?? '')) ?: $defaultBase.'/payments/cashfree/webhook';
 
         $platformSettings->save('payments', $data);

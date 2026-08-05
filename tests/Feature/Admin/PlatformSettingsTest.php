@@ -232,6 +232,37 @@ class PlatformSettingsTest extends TestCase
         $this->assertSame('support@vertexexam.in', config('mail.from.address'));
     }
 
+    public function test_admin_can_save_cashfree_mobile_return_url(): void
+    {
+        $admin = User::factory()->create([
+            'role' => 'admin',
+        ]);
+
+        $response = $this->actingAs($admin)->put(route('admin.settings.payments.update'), [
+            'cashfree_enabled' => 1,
+            'cashfree_app_id' => 'cf-app-id',
+            'cashfree_secret_key' => 'cf-secret',
+            'cashfree_environment' => 'live',
+            'cashfree_return_url' => 'https://vertexexam.in/payments/cashfree/return/{payment_order_id}',
+            'cashfree_mobile_return_url' => 'vertexexam://cashfree-return',
+            'cashfree_notify_url' => 'https://vertexexam.in/payments/cashfree/webhook',
+            'cashfree_webhook_secret' => 'cf-webhook-secret',
+            'upgrade_mode' => 'website_redirect',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status', 'Cashfree website payment settings saved.');
+
+        $payments = app(\App\Services\PlatformSettingsService::class)->section('payments');
+
+        $this->assertTrue($payments['cashfree_enabled']);
+        $this->assertSame('vertexexam://cashfree-return', $payments['cashfree_mobile_return_url']);
+
+        app(\App\Services\PlatformSettingsService::class)->applyRuntimeConfig();
+
+        $this->assertSame('vertexexam://cashfree-return', config('services.cashfree.mobile_return_url'));
+    }
+
     public function test_admin_can_save_vini_mock_insight_timing_settings(): void
     {
         $admin = User::factory()->create([

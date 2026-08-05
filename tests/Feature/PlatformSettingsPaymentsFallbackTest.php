@@ -31,6 +31,7 @@ class PlatformSettingsPaymentsFallbackTest extends TestCase
             'cashfree_secret_key' => 'env-cashfree-secret',
             'cashfree_environment' => 'live',
             'cashfree_return_url' => 'https://vertexexam.in/payments/cashfree/return/{payment_order_id}',
+            'cashfree_mobile_return_url' => 'vertexexam://cashfree-return',
             'cashfree_notify_url' => 'https://vertexexam.in/payments/cashfree/webhook',
             'cashfree_webhook_secret' => 'env-webhook-secret',
             'upgrade_mode' => 'website_redirect',
