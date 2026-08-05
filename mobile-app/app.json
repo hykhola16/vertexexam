@@ -61,6 +61,7 @@
       ],
       "expo-secure-store",
       "expo-iap",
+      "./plugins/withPlayBilling91",
       "expo-font",
       [
         "expo-build-properties",
