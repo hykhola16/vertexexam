@@ -1665,6 +1665,72 @@ class StudentDashboardService
     protected function buildExamCategories(User $user, Collection $categories): array
     {
         $currentExamId = $this->examCatalogBridge->resolveTaxonomyExamId($user->selected_exam_id);
+
+        if ($categories->isEmpty()) {
+            $fallbackExams = TaxonomyExam::query()
+                ->where('is_active', true)
+                ->withCount('subjects')
+                ->orderBy('name')
+                ->get();
+            $fallbackQuestionCounts = $this->questionCountMapForExams($fallbackExams);
+
+            return $fallbackExams
+                ->map(function (TaxonomyExam $exam, int $index) use ($currentExamId, $fallbackQuestionCounts) {
+                    $isCurrent = $currentExamId !== null && (int) $exam->id === (int) $currentExamId;
+                    $subjectCount = (int) ($exam->subjects_count ?? 0);
+                    $questionCount = (int) ($fallbackQuestionCounts[$exam->id] ?? 0);
+
+                    return [
+                        'id' => sprintf('fallback-exam-%d', $exam->id),
+                        'title' => $exam->name ?: 'Exam Category',
+                        'subtitle' => trim(sprintf(
+                            '%s%s',
+                            $subjectCount > 0 ? sprintf('%d subjects', $subjectCount) : 'Exam available',
+                            $questionCount > 0 ? sprintf(' • %d questions', $questionCount) : ''
+                        )),
+                        'description' => '',
+                        'status' => $isCurrent ? 'Current Exam' : 'Active Exam',
+                        'tone' => $isCurrent ? 'current' : 'active',
+                        'active' => true,
+                        'is_current' => $isCurrent,
+                        'exam_id' => (int) $exam->id,
+                        'exam_name' => $exam->name,
+                        'exam_slug' => $exam->slug,
+                        'cta_label' => $isCurrent ? null : 'Change Now',
+                        'action_type' => $isCurrent ? 'none' : 'switch_exam',
+                        'payload' => $isCurrent ? null : [
+                            'selected_exam_id' => (int) $exam->id,
+                            'selected_exam_name' => $exam->name,
+                            'selected_exam_slug' => $exam->slug,
+                        ],
+                        'subject_count' => $subjectCount,
+                        'question_count' => $questionCount,
+                        'logo_url' => null,
+                        '_sort_priority' => $isCurrent ? 0 : 1,
+                        '_index' => $index,
+                    ];
+                })
+                ->sort(function (array $left, array $right) {
+                    $leftTuple = [
+                        (int) ($left['_sort_priority'] ?? 9),
+                        (int) ($left['_index'] ?? 0),
+                    ];
+                    $rightTuple = [
+                        (int) ($right['_sort_priority'] ?? 9),
+                        (int) ($right['_index'] ?? 0),
+                    ];
+
+                    return $leftTuple <=> $rightTuple;
+                })
+                ->map(function (array $card) {
+                    unset($card['_sort_priority'], $card['_index']);
+
+                    return $card;
+                })
+                ->values()
+                ->all();
+        }
+
         $cards = $categories
             ->values()
             ->map(function (HomeExamCategory $category, int $index) {

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, Bell, BookOpen, Brain, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, ClipboardList, Clock3, Crown, Filter, Gauge, Gift, History, Home, Layers3, Lock, Minus, Moon, PauseCircle, Search, Sparkles, Sun, Target, TrendingDown, TrendingUp, Trophy, UsersRound, Wallet } from 'lucide-react';
-import { HeaderAvatarBadge, StudentDetailHeader, StudentHeaderIconButton, StudentMainHeader, clampPercent, countUnreadNotifications, getAttemptStatusLabel, getBackendAttemptStatusLabel, getInitials, getMockViewLabel, toFiniteNumber } from '../app/StudentAppRoot';
+import { HeaderAvatarBadge, StudentDetailHeader, StudentHeaderIconButton, StudentMainHeader, clampPercent, countUnreadNotifications, getAttemptScorePercent, getAttemptStatusLabel, getBackendAttemptStatusLabel, getInitials, getMockViewLabel, toFiniteNumber } from '../app/StudentAppRoot';
 import { loadMockCenter } from '../../services/student-api';
 
 function MockPage({ bootstrap, busy, aiMockGenerating = false, theme = 'light', onToggleTheme, onStart, onResumeMock, onOpenSubmittedAttempt, onStartPractice, onOpenUpgrade, onReattemptMock, onGenerateAiMock, onOpenNotifications, notificationUnreadCount = 0 }) {

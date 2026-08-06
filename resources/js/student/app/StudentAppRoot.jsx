@@ -112,11 +112,42 @@ import {
     withdrawAccountDeletionRequest,
 } from '../../services/student-api';
 
-const LazyCommunityPage = lazy(() => import('../routes/CommunityPage'));
-const LazyMockPage = lazy(() => import('../routes/MockPage'));
-const LazyPracticePage = lazy(() => import('../routes/PracticePage'));
-const LazyProfilePage = lazy(() => import('../routes/ProfilePage'));
-const LazyRevisionPage = lazy(() => import('../routes/RevisionPage'));
+function lazyImportWithRefresh(importer, key) {
+    return lazy(async () => {
+        try {
+            const module = await importer();
+
+            if (typeof window !== 'undefined') {
+                window.sessionStorage.removeItem(`vertexexam.lazy-retry.${key}`);
+            }
+
+            return module;
+        } catch (error) {
+            const message = String(error?.message || '');
+            const isChunkLoadFailure = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(message);
+
+            if (isChunkLoadFailure && typeof window !== 'undefined') {
+                const storageKey = `vertexexam.lazy-retry.${key}`;
+                const alreadyRetried = window.sessionStorage.getItem(storageKey) === '1';
+
+                if (!alreadyRetried) {
+                    window.sessionStorage.setItem(storageKey, '1');
+                    window.location.reload();
+
+                    return new Promise(() => {});
+                }
+            }
+
+            throw error;
+        }
+    });
+}
+
+const LazyCommunityPage = lazyImportWithRefresh(() => import('../routes/CommunityPage'), 'community');
+const LazyMockPage = lazyImportWithRefresh(() => import('../routes/MockPage'), 'mock');
+const LazyPracticePage = lazyImportWithRefresh(() => import('../routes/PracticePage'), 'practice');
+const LazyProfilePage = lazyImportWithRefresh(() => import('../routes/ProfilePage'), 'profile');
+const LazyRevisionPage = lazyImportWithRefresh(() => import('../routes/RevisionPage'), 'revision');
 
 const navItems = [
     { path: '/', label: 'Home', icon: Home },
@@ -9217,6 +9248,7 @@ export {
     countUnreadNotifications,
     formatRelativeTime,
     getActionErrorMessage,
+    getAttemptScorePercent,
     getAttemptStatusLabel,
     getBackendAttemptStatusLabel,
     getCommunityStatus,

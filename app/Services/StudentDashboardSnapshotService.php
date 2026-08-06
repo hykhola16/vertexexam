@@ -52,9 +52,21 @@ class StudentDashboardSnapshotService
             ],
         ];
 
+        $cachedSupplement = is_array($readySnapshot?->supplement) ? $readySnapshot->supplement : [];
+        $needsLiveSupplement = empty($cachedSupplement)
+            || ! is_array(data_get($cachedSupplement, 'ui.home'))
+            || ! is_array(data_get($cachedSupplement, 'ui.mentor'));
+
+        $resolvedSupplement = $needsLiveSupplement
+            ? array_replace_recursive(
+                $cachedSupplement,
+                $this->dashboardService->homeSummarySupplement($user, $basePayload)
+            )
+            : $cachedSupplement;
+
         return array_replace_recursive(
             $basePayload,
-            is_array($readySnapshot?->supplement) ? $readySnapshot->supplement : []
+            $resolvedSupplement
         );
     }
 
