@@ -604,8 +604,6 @@ const pyqData = [];
 
 const homeBannerData = [];
 
-const homeExamCategories = [];
-
 const communityTagGroups = {
   SUBJECT: ['English', 'Physics', 'Chemistry', 'History', 'Polity', 'Geography', 'Haryana GK', 'Mathematics', 'Reasoning', 'Computer', 'Hindi', 'Biology'],
   TYPE: ['PYQ', 'Concept', 'Doubt'],
@@ -3744,6 +3742,26 @@ export default function App() {
         // Keep already-loaded sections available even when one follow-up section fails.
       }
     }));
+
+    const missingHomeUi = !hasBootstrapSectionData(merged?.ui?.home);
+    const missingMentorUi = !hasBootstrapSectionData(merged?.ui?.mentor);
+    const missingOverview = !hasBootstrapSectionData(merged?.overview);
+
+    if (missingHomeUi || missingMentorUi || missingOverview) {
+      try {
+        const legacyBootstrap = await fetchJson('/api/student/bootstrap', { timeoutMs: 20000 }, authToken);
+        merged = mergeBootstrapFallback(merged, legacyBootstrap);
+        setBootstrap(merged);
+        if (merged?.platform?.branding) {
+          setPublicBranding((current) => ({
+            ...current,
+            ...merged.platform.branding,
+          }));
+        }
+      } catch {
+        // Keep segmented bootstrap data when the full bootstrap fallback is unavailable.
+      }
+    }
 
     return merged;
   }
@@ -7515,10 +7533,13 @@ function AppBody({
   const freeMockExperience = freeModeExperience?.mock || {};
   const freeHomeBanner = freeModeExperience?.home_banner || null;
   const billingPricingPlans = Array.isArray(bootstrap?.pricing) ? bootstrap.pricing : [];
+  const fallbackExamCategories = buildHomeExamCategoryFallback(catalog, bootstrap?.user || {});
   const resolvedHomeBanners = Array.isArray(homeUi.banners) && homeUi.banners.length
     ? homeUi.banners
     : (freeModeEnabled && freeHomeBanner ? [freeHomeBanner] : homeBannerData);
-  const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length ? homeUi.exam_categories : homeExamCategories;
+  const resolvedExamCategories = Array.isArray(homeUi.exam_categories) && homeUi.exam_categories.length
+    ? homeUi.exam_categories
+    : fallbackExamCategories;
   const resolvedMentorHero = mentorUi.hero || {};
   const resolvedMentorMiniCards = Array.isArray(mentorUi.mini_cards) && mentorUi.mini_cards.length ? mentorUi.mini_cards : mentorMiniCards;
   const resolvedMentorSubjectCards = Array.isArray(mentorUi.subject_cards) && mentorUi.subject_cards.length ? mentorUi.subject_cards : mentorSubjectCards;
@@ -16208,6 +16229,65 @@ function getMobileProfileExamOptions(bootstrap) {
   }];
 }
 
+function buildHomeExamCategoryFallback(catalog = {}, user = {}) {
+  const exams = Array.isArray(catalog?.exams) ? catalog.exams : [];
+  const selectedExamId = String(catalog?.exam_id || user?.selected_exam_id || '').trim();
+  const selectedExamName = user?.selected_exam && typeof user.selected_exam === 'object'
+    ? `${user.selected_exam.name || ''}`.trim()
+    : `${user?.selected_exam || ''}`.trim();
+  const fallbackSource = exams.length > 0
+    ? exams
+    : (selectedExamId || selectedExamName
+      ? [{
+          id: selectedExamId || 'selected-exam',
+          name: selectedExamName || 'Current Exam',
+        }]
+      : []);
+
+  return fallbackSource
+    .map((exam, index) => {
+      const examId = String(exam?.id || exam?.exam_id || '').trim();
+      const title = `${exam?.name || exam?.title || exam?.exam_name || ''}`.trim();
+
+      if (!title) {
+        return null;
+      }
+
+      const subjectCount = Number(exam?.subjects_count || exam?.subject_count || exam?.subjects?.length || 0);
+      const questionCount = Number(exam?.questions_count || exam?.question_count || 0);
+      const isCurrent = selectedExamId
+        ? examId === selectedExamId
+        : title.toLowerCase() === selectedExamName.toLowerCase();
+      const subtitleParts = [];
+
+      if (subjectCount > 0) {
+        subtitleParts.push(`${subjectCount} subject${subjectCount === 1 ? '' : 's'}`);
+      }
+      if (questionCount > 0) {
+        subtitleParts.push(`${questionCount} question${questionCount === 1 ? '' : 's'}`);
+      }
+
+      return {
+        id: `catalog-exam-${examId || index}`,
+        title,
+        subtitle: subtitleParts.join(' • '),
+        description: isCurrent ? 'Your current preparation track' : 'Switch your preparation track instantly.',
+        status: isCurrent ? 'Current Exam' : 'Active Exam',
+        tone: isCurrent ? 'current' : 'active',
+        active: true,
+        is_current: isCurrent,
+        exam_id: examId,
+        exam_name: title,
+        exam_slug: `${exam?.slug || exam?.exam_slug || ''}`.trim(),
+        action_type: isCurrent ? 'none' : 'switch_exam',
+        cta_label: isCurrent ? 'Current Exam' : 'Switch Exam',
+        payload: examId ? { exam_id: examId, exam_name: title } : null,
+        logo_url: exam?.logo_url || exam?.image_url || '',
+      };
+    })
+    .filter(Boolean);
+}
+
 function validateMobileProfilePassword(passwordForm) {
   const errors = {};
   const password = passwordForm.new_password || '';
@@ -18439,11 +18519,58 @@ function getSubjectIconName(title = '') {
 }
 
 function getMentorQuestionCount(payload, meta, fallback = 0) {
-  const direct = Number(payload?.question_count || payload?.question_ids?.length || 0);
+  const direct = Number(payload?.question_count || payload?.taxonomy_question_ids?.length || payload?.question_ids?.length || 0);
   if (direct > 0) return direct;
 
   const matched = `${meta || ''}`.match(/(\d+)/);
   return matched ? Number(matched[1]) : fallback;
+}
+
+function hasBootstrapSectionData(value) {
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.keys(value).length > 0;
+  }
+
+  return Boolean(value);
+}
+
+function mergeBootstrapFallback(current = {}, fallback = {}) {
+  const currentUi = current?.ui || {};
+  const fallbackUi = fallback?.ui || {};
+
+  return {
+    ...fallback,
+    ...current,
+    user: {
+      ...(fallback?.user || {}),
+      ...(current?.user || {}),
+    },
+    auth: {
+      ...(fallback?.auth || {}),
+      ...(current?.auth || {}),
+    },
+    catalog: {
+      ...(fallback?.catalog || {}),
+      ...(current?.catalog || {}),
+    },
+    platform: {
+      ...(fallback?.platform || {}),
+      ...(current?.platform || {}),
+    },
+    ui: {
+      ...fallbackUi,
+      ...currentUi,
+      home: hasBootstrapSectionData(currentUi?.home) ? currentUi.home : (fallbackUi?.home || {}),
+      mentor: hasBootstrapSectionData(currentUi?.mentor) ? currentUi.mentor : (fallbackUi?.mentor || {}),
+      trial_experience: hasBootstrapSectionData(currentUi?.trial_experience) ? currentUi.trial_experience : (fallbackUi?.trial_experience || {}),
+      free_mode_experience: hasBootstrapSectionData(currentUi?.free_mode_experience) ? currentUi.free_mode_experience : (fallbackUi?.free_mode_experience || {}),
+      mock_center: hasBootstrapSectionData(currentUi?.mock_center) ? currentUi.mock_center : (fallbackUi?.mock_center || {}),
+    },
+  };
 }
 
 function getMentorTopicPreview(payload, mode) {

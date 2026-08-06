@@ -787,7 +787,7 @@ function MentorSubjectGlyphWeb({ title }) {
 }
 
 function mentorQuestionCount(payload, meta, fallback = 0) {
-    const direct = Number(payload?.question_count || payload?.question_ids?.length || 0);
+    const direct = Number(payload?.question_count || payload?.taxonomy_question_ids?.length || payload?.question_ids?.length || 0);
     if (direct > 0) return direct;
 
     const matched = String(meta || '').match(/(\d+)/);
