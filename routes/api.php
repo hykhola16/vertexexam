@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\StudentApiController;
 use App\Http\Controllers\Api\StudentPlanHistoryController;
 use App\Http\Controllers\Api\TaxonomyQuestionReportController;
 use App\Http\Controllers\Api\UpgradeAccessController;
+use App\Http\Controllers\Api\ViniResponseReportController;
 use App\Http\Controllers\ViniChatController;
 use App\Http\Controllers\ViniChatStatusController;
 use App\Http\Controllers\ViniChatSyncController;
@@ -73,6 +74,7 @@ Route::middleware(['auth:sanctum', 'touch-last-seen', 'single.student.session'])
     Route::post('/student/profile/delete-request/withdraw', [StudentApiController::class, 'withdrawDeletionRequest'])->middleware('throttle:6,1');
     Route::put('/student/password', [StudentApiController::class, 'updatePassword']);
     Route::get('/doubts', [CommunityController::class, 'index']);
+    Route::post('/community/terms/accept', [CommunityController::class, 'acceptTerms'])->middleware('throttle:6,1');
     Route::post('/doubt', [CommunityController::class, 'store'])->middleware('throttle:12,1');
     Route::get('/doubt/{doubt}', [CommunityController::class, 'show']);
     Route::put('/doubt/{doubt}', [CommunityController::class, 'updateDoubt']);
@@ -125,4 +127,8 @@ Route::middleware(['auth:sanctum', 'touch-last-seen', 'single.student.session'])
         Route::get('/vini/chat/status/{id}', [ViniChatStatusController::class, 'show'])->name('api.vini.chat.status');
         Route::get('/vini/chat/sync', [ViniChatSyncController::class, 'show'])->name('api.vini.chat.sync');
     });
+    Route::post('/vini/responses/{requestId}/report', [ViniResponseReportController::class, 'store'])
+        ->whereUuid('requestId')
+        ->middleware('throttle:10,1')
+        ->name('api.vini.responses.report');
 });

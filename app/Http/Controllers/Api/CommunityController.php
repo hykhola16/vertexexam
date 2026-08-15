@@ -35,6 +35,8 @@ class CommunityController extends Controller
 
     public function store(Request $request, CommunityService $communityService): JsonResponse
     {
+        $this->ensureCurrentTermsAccepted($request);
+
         $allowedTags = array_merge(CommunityService::SUBJECT_TAGS, CommunityService::TYPE_TAGS);
 
         $data = $request->validate([
@@ -59,6 +61,8 @@ class CommunityController extends Controller
 
     public function reply(Request $request, CommunityService $communityService): JsonResponse
     {
+        $this->ensureCurrentTermsAccepted($request);
+
         $data = $request->validate([
             'doubt_id' => ['required', 'exists:doubts,id'],
             'text' => ['required', 'string', 'max:3000'],
@@ -193,5 +197,36 @@ class CommunityController extends Controller
             'blocked' => false,
             'result' => $communityService->unblockUser($request->user(), $user),
         ]);
+    }
+
+    public function acceptTerms(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'accepted' => ['required', 'accepted'],
+            'version' => ['required', 'string', Rule::in([(string) config('community.terms_version')])],
+        ]);
+
+        $request->user()->forceFill([
+            'community_terms_version' => $data['version'],
+            'community_terms_accepted_at' => now(),
+        ])->save();
+
+        return response()->json([
+            'accepted' => true,
+            'version' => $data['version'],
+            'accepted_at' => $request->user()->community_terms_accepted_at?->toIso8601String(),
+        ]);
+    }
+
+    protected function ensureCurrentTermsAccepted(Request $request): void
+    {
+        $user = $request->user();
+        $currentVersion = (string) config('community.terms_version');
+
+        abort_unless(
+            $user->community_terms_accepted_at && hash_equals($currentVersion, (string) $user->community_terms_version),
+            428,
+            'Accept the current Community Guidelines before posting.'
+        );
     }
 }

@@ -19,6 +19,7 @@ class AccountDeletionRequest extends Model
         'scheduled_for',
         'withdrawn_at',
         'processed_at',
+        'purge_after',
         'meta',
     ];
 
@@ -29,6 +30,7 @@ class AccountDeletionRequest extends Model
             'scheduled_for' => 'datetime',
             'withdrawn_at' => 'datetime',
             'processed_at' => 'datetime',
+            'purge_after' => 'datetime',
             'meta' => 'array',
         ];
     }

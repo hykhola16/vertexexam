@@ -30,8 +30,7 @@ class CommunityService
         protected CommunityImageService $communityImageService,
         protected ModerationDecisionService $moderationDecisionService,
         protected UserReputationService $userReputationService,
-    ) {
-    }
+    ) {}
 
     public const SUBJECT_FILTER_MAP = [
         'english' => 'English',
@@ -106,6 +105,12 @@ class CommunityService
         return [
             'data' => $paginator->getCollection()->map(fn (Doubt $doubt) => $this->formatDoubt($doubt, $user, $upvotedIds, $downvotedIds))->values(),
             'pagination' => $this->paginationPayload($paginator),
+            'community_terms' => [
+                'version' => (string) config('community.terms_version'),
+                'accepted' => $user->community_terms_accepted_at !== null
+                    && hash_equals((string) config('community.terms_version'), (string) $user->community_terms_version),
+                'accepted_at' => $user->community_terms_accepted_at?->toIso8601String(),
+            ],
         ];
     }
 
@@ -934,11 +939,13 @@ class CommunityService
     {
         if ($filter === 'solved') {
             $query->where('is_solved', true);
+
             return;
         }
 
         if ($filter === 'unsolved') {
             $query->where('is_solved', false);
+
             return;
         }
 

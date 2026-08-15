@@ -7,6 +7,19 @@ on:
 jobs:
   php-quality:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: vertexexamai_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
 
     steps:
       - name: Checkout
@@ -96,6 +109,12 @@ jobs:
       - name: Clean install mobile dependencies
         run: npm ci
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Run mobile unit tests
         run: npm test
 
@@ -104,6 +123,12 @@ jobs:
 
       - name: Validate Expo config
         run: npm run validate:expo
+
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Compile Android release Kotlin
+        run: ./android/gradlew -p android :app:compileReleaseKotlin --no-daemon
 
   secret-scan:
     runs-on: ubuntu-latest

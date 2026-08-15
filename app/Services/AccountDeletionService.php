@@ -102,6 +102,14 @@ class AccountDeletionService
                 $lockedRequest->forceFill([
                     'status' => 'processed',
                     'processed_at' => now(),
+                    'purge_after' => now()->addDays(90),
+                    'user_name' => 'Deleted user',
+                    'user_email' => 'deleted-'.$lockedRequest->id.'@privacy.invalid',
+                    'user_phone' => null,
+                    'meta' => [
+                        'source' => $lockedRequest->source,
+                        'request_proof' => data_get($lockedRequest->meta, 'request_fingerprint'),
+                    ],
                 ])->save();
 
                 if ($lockedRequest->user) {
@@ -122,6 +130,11 @@ class AccountDeletionService
         return [
             'processed' => $processed,
             'skipped' => $skipped,
+            'purged' => AccountDeletionRequest::query()
+                ->where('status', 'processed')
+                ->whereNotNull('purge_after')
+                ->where('purge_after', '<=', now())
+                ->delete(),
         ];
     }
 }

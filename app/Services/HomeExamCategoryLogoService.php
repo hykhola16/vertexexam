@@ -63,7 +63,13 @@ class HomeExamCategoryLogoService
         imagedestroy($sourceImage);
 
         $relativePath = $this->buildStoragePath($category, 'webp');
-        Storage::disk('public')->put($relativePath, $optimized);
+        $stored = Storage::disk('public')->put($relativePath, $optimized);
+
+        if (! $stored || ! Storage::disk('public')->exists($relativePath)) {
+            throw ValidationException::withMessages([
+                'logo_image' => 'Logo could not be saved to public storage. Check storage permissions and public storage configuration.',
+            ]);
+        }
 
         return $relativePath;
     }
@@ -79,7 +85,13 @@ class HomeExamCategoryLogoService
         }
 
         $relativePath = $this->buildStoragePath($category, 'webp');
-        Storage::disk('public')->put($relativePath, $optimized);
+        $stored = Storage::disk('public')->put($relativePath, $optimized);
+
+        if (! $stored || ! Storage::disk('public')->exists($relativePath)) {
+            throw ValidationException::withMessages([
+                'logo_image' => 'Logo could not be saved to public storage. Check storage permissions and public storage configuration.',
+            ]);
+        }
 
         return $relativePath;
     }
@@ -358,3 +370,4 @@ class HomeExamCategoryLogoService
         return strtolower((string) $file->getMimeType());
     }
 }
+

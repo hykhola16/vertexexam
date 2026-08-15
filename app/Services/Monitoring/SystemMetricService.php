@@ -2,15 +2,16 @@
 
 namespace App\Services\Monitoring;
 
+use App\Models\ExternalTransactionReport;
 use App\Models\PaymentOrder;
 use App\Models\RegistrationVerification;
-use App\Models\ExternalTransactionReport;
-use App\Models\Subscription;
 use App\Models\ViniLog;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Queue\RedisQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
 
@@ -172,25 +173,10 @@ class SystemMetricService
                 ? DB::table('failed_jobs')->where('failed_at', '>=', $checkedAt->copy()->subMinutes(15))->count()
                 : 0;
 
-            $pendingJobs = 0;
-            $stalePendingJobs = 0;
-            $oldestPendingMinutes = null;
-
-            if (Schema::hasTable('jobs')) {
-                $pendingJobs = DB::table('jobs')->count();
-                $staleThreshold = $checkedAt->copy()->subMinutes(5)->timestamp;
-                $stalePendingJobs = DB::table('jobs')
-                    ->where('available_at', '<=', $staleThreshold)
-                    ->count();
-
-                $oldestPendingTimestamp = DB::table('jobs')->min('available_at');
-                if ($oldestPendingTimestamp) {
-                    $oldestPendingMinutes = max(
-                        0,
-                        (int) floor(($checkedAt->timestamp - (int) $oldestPendingTimestamp) / 60)
-                    );
-                }
-            }
+            $backlog = $this->queueBacklog($checkedAt);
+            $pendingJobs = (int) $backlog['pending_jobs'];
+            $stalePendingJobs = (int) $backlog['stale_pending_jobs'];
+            $oldestPendingMinutes = $backlog['oldest_pending_minutes'];
 
             $status = 'healthy';
             if ($recentFailed > 0 || $stalePendingJobs > 0) {
@@ -205,6 +191,8 @@ class SystemMetricService
                 'pending_jobs' => (int) $pendingJobs,
                 'stale_pending_jobs' => (int) $stalePendingJobs,
                 'oldest_pending_minutes' => $oldestPendingMinutes,
+                'driver' => $backlog['driver'],
+                'queues' => $backlog['queues'],
             ];
         } catch (Throwable $exception) {
             Log::warning('System monitoring queue status check failed.', [
@@ -218,8 +206,124 @@ class SystemMetricService
                 'pending_jobs' => 0,
                 'stale_pending_jobs' => 0,
                 'oldest_pending_minutes' => null,
+                'driver' => (string) config('queue.default'),
+                'queues' => [],
             ];
         }
+    }
+
+    protected function queueBacklog(CarbonInterface $checkedAt): array
+    {
+        $connectionName = (string) config('queue.default', 'sync');
+        $driver = (string) config("queue.connections.{$connectionName}.driver", $connectionName);
+        $queues = collect((array) config('production_infrastructure.queue_rescue.queues', ['default']))
+            ->map(fn ($queue) => trim((string) $queue))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($driver === 'database') {
+            return $this->databaseQueueBacklog($checkedAt, $driver, $queues);
+        }
+
+        if (in_array($driver, ['sync', 'null', 'deferred', 'background'], true)) {
+            return $this->emptyQueueBacklog($driver, $queues);
+        }
+
+        $connection = Queue::connection($connectionName);
+        if ($driver === 'redis' && $connection instanceof RedisQueue) {
+            return $this->redisQueueBacklog($connection, $checkedAt, $driver, $queues);
+        }
+
+        $pending = collect($queues)->sum(fn (string $queue) => (int) $connection->size($queue));
+
+        return [
+            'pending_jobs' => $pending,
+            'stale_pending_jobs' => 0,
+            'oldest_pending_minutes' => null,
+            'driver' => $driver,
+            'queues' => $queues,
+        ];
+    }
+
+    protected function databaseQueueBacklog(CarbonInterface $checkedAt, string $driver, array $queues): array
+    {
+        if (! Schema::hasTable('jobs')) {
+            return $this->emptyQueueBacklog($driver, $queues);
+        }
+
+        $staleThreshold = $checkedAt->copy()->subMinutes(
+            max(1, (int) config('production_infrastructure.queue_rescue.stale_after_minutes', 5))
+        )->timestamp;
+        $oldestPendingTimestamp = DB::table('jobs')->min('available_at');
+
+        return [
+            'pending_jobs' => (int) DB::table('jobs')->count(),
+            'stale_pending_jobs' => (int) DB::table('jobs')->where('available_at', '<=', $staleThreshold)->count(),
+            'oldest_pending_minutes' => $oldestPendingTimestamp
+                ? max(0, (int) floor(($checkedAt->timestamp - (int) $oldestPendingTimestamp) / 60))
+                : null,
+            'driver' => $driver,
+            'queues' => $queues,
+        ];
+    }
+
+    protected function redisQueueBacklog(
+        RedisQueue $connection,
+        CarbonInterface $checkedAt,
+        string $driver,
+        array $queues
+    ): array {
+        $redis = $connection->getConnection();
+        $staleThreshold = $checkedAt->copy()->subMinutes(
+            max(1, (int) config('production_infrastructure.queue_rescue.stale_after_minutes', 5))
+        )->timestamp;
+        $pending = 0;
+        $stale = 0;
+        $oldestTimestamp = null;
+
+        foreach ($queues as $queue) {
+            $pending += (int) $connection->size($queue);
+            $queueKey = $connection->getQueue($queue);
+
+            foreach ((array) $redis->lrange($queueKey, 0, -1) as $payload) {
+                $decoded = json_decode((string) $payload, true);
+                $pushedAt = (int) floor((float) ($decoded['pushedAt'] ?? 0));
+                if ($pushedAt <= 0) {
+                    continue;
+                }
+
+                $oldestTimestamp = $oldestTimestamp === null ? $pushedAt : min($oldestTimestamp, $pushedAt);
+                if ($pushedAt <= $staleThreshold) {
+                    $stale++;
+                }
+            }
+
+            $stale += (int) $redis->zcount($queueKey.':delayed', '-inf', $staleThreshold);
+            $stale += (int) $redis->zcount($queueKey.':reserved', '-inf', $staleThreshold);
+        }
+
+        return [
+            'pending_jobs' => $pending,
+            'stale_pending_jobs' => min($pending, $stale),
+            'oldest_pending_minutes' => $oldestTimestamp
+                ? max(0, (int) floor(($checkedAt->timestamp - $oldestTimestamp) / 60))
+                : null,
+            'driver' => $driver,
+            'queues' => $queues,
+        ];
+    }
+
+    protected function emptyQueueBacklog(string $driver, array $queues): array
+    {
+        return [
+            'pending_jobs' => 0,
+            'stale_pending_jobs' => 0,
+            'oldest_pending_minutes' => null,
+            'driver' => $driver,
+            'queues' => $queues,
+        ];
     }
 
     public function recentApplicationErrors(?CarbonInterface $checkedAt = null): int

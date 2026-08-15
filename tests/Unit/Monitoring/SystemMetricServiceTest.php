@@ -7,6 +7,18 @@ use Tests\TestCase;
 
 class SystemMetricServiceTest extends TestCase
 {
+    public function test_sync_queue_driver_is_reported_as_healthy_without_phantom_backlog(): void
+    {
+        config()->set('queue.default', 'sync');
+
+        $status = app(SystemMetricService::class)->queueStatus(now());
+
+        $this->assertSame('healthy', $status['status']);
+        $this->assertSame('sync', $status['driver']);
+        $this->assertSame(0, $status['pending_jobs']);
+        $this->assertSame(0, $status['stale_pending_jobs']);
+    }
+
     public function test_cpu_metrics_use_proc_stat_delta_and_expose_load_average(): void
     {
         $service = new class extends SystemMetricService
@@ -26,9 +38,7 @@ class SystemMetricServiceTest extends TestCase
                 return array_shift($this->samples);
             }
 
-            protected function pauseForCpuSample(): void
-            {
-            }
+            protected function pauseForCpuSample(): void {}
 
             protected function loadAverageOneMinute(): ?float
             {

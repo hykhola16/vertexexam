@@ -26,7 +26,7 @@ return [
         'enabled' => env('QUEUE_RESCUE_ENABLED', true),
         'stale_after_minutes' => (int) env('QUEUE_RESCUE_STALE_AFTER_MINUTES', 5),
         'lock_seconds' => (int) env('QUEUE_RESCUE_LOCK_SECONDS', 600),
-        'tries' => (int) env('QUEUE_RESCUE_TRIES', 1),
+        'tries' => (int) env('QUEUE_RESCUE_TRIES', 3),
         'timeout' => (int) env('QUEUE_RESCUE_TIMEOUT', 300),
         'queues' => [
             'otp',

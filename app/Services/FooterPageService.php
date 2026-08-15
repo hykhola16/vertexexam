@@ -28,7 +28,7 @@ class FooterPageService
                 'nav_label' => 'Privacy Policy',
                 'footer_section' => 'legal',
                 'sort_order' => 20,
-                'html_content' => '',
+                'html_content' => $this->defaultPrivacyHtml(),
             ],
             [
                 'key' => 'contact_us',
@@ -102,6 +102,10 @@ class FooterPageService
 
             if ($record->sort_order === null) {
                 $updates['sort_order'] = $page['sort_order'];
+            }
+
+            if (! filled($record->html_content) && filled($page['html_content'])) {
+                $updates['html_content'] = $page['html_content'];
             }
 
             if ($updates !== []) {
@@ -232,6 +236,37 @@ class FooterPageService
             </p>
         </article>
     </section>
+</main>
+HTML;
+    }
+
+    protected function defaultPrivacyHtml(): string
+    {
+        return <<<'HTML'
+<main style="max-width:960px;margin:0 auto;padding:32px 20px 64px;font-family:Arial,sans-serif;color:#0f172a;line-height:1.7;background:#ffffff;">
+    <h1 style="font-size:32px;line-height:1.2;margin:0 0 8px;">VertexExam Privacy Policy</h1>
+    <p style="color:#475569;margin:0 0 28px;">Effective 7 August 2026. This policy describes how VertexExam handles personal data in its website and Android app.</p>
+
+    <h2 style="font-size:21px;margin-top:26px;">Data we collect</h2>
+    <p>We collect account and verification details such as name, email, mobile number, password hash, selected exam, optional profile information, device/session identifiers, and support messages. We also process study activity including practice answers, mock attempts, scores, AI Mentor prompts and responses, community posts, reports, and moderation records.</p>
+
+    <h2 style="font-size:21px;margin-top:26px;">Payments and subscriptions</h2>
+    <p>Google Play processes auto-renewing Android subscriptions. Cashfree processes eligible prepaid alternative-billing orders. We receive transaction identifiers, product, amount, payment status, renewal or cancellation state, and fraud/compliance signals. We do not store full card, bank, or UPI credentials.</p>
+
+    <h2 style="font-size:21px;margin-top:26px;">How data is used and shared</h2>
+    <p>We use data to authenticate users, personalize preparation, score assessments, operate Vini AI, moderate community content, deliver notifications, prevent abuse, provide support, verify payments, and meet legal obligations. Data is shared only as needed with infrastructure, analytics, communication, AI, payment, fraud-prevention, and legal/compliance service providers acting under applicable terms.</p>
+
+    <h2 style="font-size:21px;margin-top:26px;">AI and community safety</h2>
+    <p>Vini AI responses may be generated using third-party AI services and can be inaccurate. Avoid entering sensitive personal information. Reported AI responses and community content may be reviewed by authorized moderators. Automated and manual controls may restrict unsafe, abusive, deceptive, or unlawful activity.</p>
+
+    <h2 style="font-size:21px;margin-top:26px;">Retention and security</h2>
+    <p>We retain account and learning data while your account is active and only as long as needed afterward for service, security, dispute, tax, payment, and legal purposes. Deletion-request identity snapshots are anonymized when deletion is processed, and the remaining proof record is scheduled for purge after 90 days. Transaction records may be retained longer where law requires. We use access controls, encryption in transit, hashed passwords, audit logs, and operational monitoring, but no system can guarantee absolute security.</p>
+
+    <h2 style="font-size:21px;margin-top:26px;">Your choices and rights</h2>
+    <p>You can update profile data, manage communication permissions, report or delete your community content, and request account deletion. To schedule deletion without signing in, use <a href="/delete-account">Delete Account</a>. A 7-day withdrawal window applies before processing. You may contact <a href="mailto:support@vertexexam.in">support@vertexexam.in</a> for access, correction, deletion, or privacy questions.</p>
+
+    <h2 style="font-size:21px;margin-top:26px;">Children and policy updates</h2>
+    <p>VertexExam is not intended for children below the minimum age permitted to consent to online services under applicable law without parent or guardian authorization. We may update this policy as the product or legal requirements change; the effective date above will be revised for material changes.</p>
 </main>
 HTML;
     }

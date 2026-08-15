@@ -13,6 +13,51 @@ class AccountDeletionRequestTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_public_page_can_schedule_deletion_with_valid_credentials(): void
+    {
+        $user = User::factory()->create([
+            'role' => 'student',
+            'phone' => '8059175514',
+            'password' => 'Password@123',
+        ]);
+
+        $response = $this->post('/delete-account', [
+            'identifier' => '8059175514',
+            'password' => 'Password@123',
+            'confirmation' => '1',
+        ]);
+
+        $response
+            ->assertRedirect('/delete-account')
+            ->assertSessionHas('status');
+
+        $this->assertDatabaseHas('account_deletion_requests', [
+            'user_id' => $user->id,
+            'status' => 'pending',
+            'source' => 'public_web',
+        ]);
+    }
+
+    public function test_public_page_rejects_invalid_credentials_without_revealing_account(): void
+    {
+        User::factory()->create([
+            'role' => 'student',
+            'email' => 'student@example.com',
+        ]);
+
+        $response = $this->from('/delete-account')->post('/delete-account', [
+            'identifier' => 'student@example.com',
+            'password' => 'wrong-password',
+            'confirmation' => '1',
+        ]);
+
+        $response
+            ->assertRedirect('/delete-account')
+            ->assertSessionHasErrors('identifier');
+
+        $this->assertDatabaseCount('account_deletion_requests', 0);
+    }
+
     public function test_mobile_api_schedules_account_deletion_without_removing_access_immediately(): void
     {
         $user = User::factory()->create([
@@ -98,10 +143,13 @@ class AccountDeletionRequestTest extends TestCase
         $this->assertDatabaseMissing('users', [
             'id' => $user->id,
         ]);
+        $deletionRequest = AccountDeletionRequest::query()->where('status', 'processed')->firstOrFail();
+
         $this->assertDatabaseHas('account_deletion_requests', [
-            'user_email' => $user->email,
+            'user_email' => 'deleted-'.$deletionRequest->id.'@privacy.invalid',
             'status' => 'processed',
         ]);
+        $this->assertDatabaseMissing('account_deletion_requests', ['user_email' => $user->email]);
 
         Carbon::setTestNow();
     }

@@ -7,7 +7,7 @@ Type=simple
 User=www-data
 Group=www-data
 WorkingDirectory=/var/www/vertexexam/current
-ExecStart=/usr/bin/php artisan queue:work --queue=otp,billing,high,default,analytics,notifications,notifications-web,notifications-mobile,moderation,ai-questions,backups --sleep=1 --tries=1 --timeout=300 --max-time=3600
+ExecStart=/usr/bin/php artisan queue:work --queue=otp,billing,high,default,analytics,notifications,notifications-web,notifications-mobile,moderation,ai-questions,backups --sleep=1 --tries=3 --timeout=300 --max-time=3600
 Restart=always
 RestartSec=5
 KillSignal=SIGTERM

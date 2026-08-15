@@ -25,9 +25,10 @@ class ProcessAccountDeletionRequestsCommand extends Command
             $result = $accountDeletionService->processDueRequests((int) $this->option('limit'));
 
             $this->info(sprintf(
-                'Account deletion requests processed: %d | skipped: %d',
+                'Account deletion requests processed: %d | skipped: %d | expired proofs purged: %d',
                 (int) ($result['processed'] ?? 0),
-                (int) ($result['skipped'] ?? 0)
+                (int) ($result['skipped'] ?? 0),
+                (int) ($result['purged'] ?? 0)
             ));
 
             return self::SUCCESS;

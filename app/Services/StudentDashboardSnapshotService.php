@@ -14,8 +14,7 @@ class StudentDashboardSnapshotService
     public function __construct(
         protected ExamCatalogBridgeService $examCatalogBridge,
         protected StudentDashboardService $dashboardService,
-    ) {
-    }
+    ) {}
 
     public function summaryPayload(User $user): array
     {
@@ -59,8 +58,8 @@ class StudentDashboardSnapshotService
 
         $resolvedSupplement = $needsLiveSupplement
             ? array_replace_recursive(
-                $cachedSupplement,
-                $this->dashboardService->homeSummarySupplement($user, $basePayload)
+                $this->dashboardService->homeSummarySupplement($user, $basePayload),
+                $cachedSupplement
             )
             : $cachedSupplement;
 
