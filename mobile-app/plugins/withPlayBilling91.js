@@ -31,12 +31,23 @@ function upsertDependency(contents, language, artifact) {
   return `${updated.slice(0, insertAt)}\n${dependencyLine}${updated.slice(insertAt)}`;
 }
 
+function enableForwardKotlinMetadata(contents) {
+  const marker = '// VertexExam: Billing 9.1 metadata compatibility';
+
+  if (contents.includes(marker)) {
+    return contents;
+  }
+
+  return `${contents.trimEnd()}\n\n${marker}\ntasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {\n    compilerOptions {\n        freeCompilerArgs.add(\"-Xskip-metadata-version-check\")\n    }\n}\n`;
+}
+
 const withPlayBilling91 = (config) => withAppBuildGradle(config, (mod) => {
   const language = mod.modResults.language || 'groovy';
   let contents = mod.modResults.contents;
 
   contents = stripDependency(contents, 'billing-ktx');
   contents = upsertDependency(contents, language, 'billing');
+  contents = enableForwardKotlinMetadata(contents);
 
   mod.modResults.contents = contents;
   return mod;

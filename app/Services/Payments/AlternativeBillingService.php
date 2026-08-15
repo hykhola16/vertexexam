@@ -67,7 +67,7 @@ class AlternativeBillingService
             'external_transaction_token' => $token,
             'external_transaction_token_hash' => $tokenHash,
             'external_transaction_id' => $this->generateExternalTransactionId(),
-            'program' => (string) config('alternative_billing.program', 'USER_CHOICE_BILLING'),
+            'program' => (string) config('alternative_billing.program', 'BILLING_CHOICE'),
             'country_code' => $countryCode,
             'currency' => $currency,
             'expected_amount' => $tax['amount'],
@@ -819,18 +819,47 @@ class AlternativeBillingService
 
     protected function assertEligiblePlanSelection(array $productConfig, array $payload): void
     {
+        if (($productConfig['type'] ?? null) !== 'subscription') {
+            return;
+        }
+
         $basePlanId = $this->nullableString($payload['base_plan_id'] ?? null);
         $offerId = $this->nullableString($payload['offer_id'] ?? null);
-        $allowedBasePlans = array_values(array_filter((array) ($productConfig['allowed_base_plan_ids'] ?? [])));
-        $allowedOffers = array_values(array_filter((array) ($productConfig['allowed_offer_ids'] ?? [])));
 
-        if ($allowedBasePlans !== [] && ! in_array($basePlanId, $allowedBasePlans, true)) {
+        $allowedBasePlans = array_values(array_filter(
+            (array) ($productConfig['allowed_base_plan_ids'] ?? []),
+            fn ($value) => trim((string) $value) !== ''
+        ));
+
+        $allowedOffers = array_values(array_filter(
+            (array) ($productConfig['allowed_offer_ids'] ?? []),
+            fn ($value) => trim((string) $value) !== ''
+        ));
+
+        /*
+         * Alternative-billing subscriptions are fail-closed.
+         *
+         * Every subscription product must explicitly declare at least one
+         * approved Google Play base plan. A missing base-plan ID from the
+         * client is rejected instead of silently accepting the product.
+         */
+        if ($allowedBasePlans === []) {
+            throw ValidationException::withMessages([
+                'base_plan_id' => 'Alternative billing is not configured for this Google Play base plan.',
+            ]);
+        }
+
+        if ($basePlanId === null || ! in_array($basePlanId, $allowedBasePlans, true)) {
             throw ValidationException::withMessages([
                 'base_plan_id' => 'This Google Play base plan is not enabled for alternative billing.',
             ]);
         }
 
-        if ($allowedOffers !== [] && $offerId !== null && ! in_array($offerId, $allowedOffers, true)) {
+        /*
+         * An empty allowed_offer_ids list means this product permits only its
+         * normal base-plan purchase with no Google Play offer attached.
+         */
+        if ($offerId !== null && ! in_array($offerId, $allowedOffers, true)) {
             throw ValidationException::withMessages([
                 'offer_id' => 'This Google Play offer is not enabled for alternative billing.',
             ]);

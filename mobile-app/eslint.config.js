@@ -12,6 +12,31 @@ module.exports = [
   },
   {
     ...js.configs.recommended,
+    files: ['App.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      parserOptions: {
+        ecmaFeatures: { jsx: true },
+      },
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+        __DEV__: 'readonly',
+      },
+    },
+    rules: {
+      ...js.configs.recommended.rules,
+      'no-unused-vars': 'off',
+      'no-useless-assignment': 'off',
+      'no-useless-escape': 'off',
+      'no-extra-boolean-cast': 'off',
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'no-console': 'off',
+    },
+  },
+  {
+    ...js.configs.recommended,
     files: ['src/features/**/*.js'],
     languageOptions: {
       ecmaVersion: 'latest',
@@ -34,6 +59,9 @@ module.exports = [
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
+      parserOptions: {
+        ecmaFeatures: { jsx: true },
+      },
       globals: {
         ...globals.browser,
         ...globals.node,

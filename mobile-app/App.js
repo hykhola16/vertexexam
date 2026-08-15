@@ -1,4 +1,4 @@
-﻿import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -124,6 +124,7 @@ import {
   registerCashfreePaymentCallback,
   startCashfreeWebCheckout,
 } from './src/billing/cashfreeCheckout';
+import BillingChoiceModal from './src/billing/BillingChoiceModal';
 import { disconnectViniRealtime, subscribeToStudentSessionUpdates, subscribeToViniRealtime } from './viniRealtime';
 
 const SUPPORT_EMAIL = 'support@vertexexam.in';
@@ -211,19 +212,18 @@ const expoIapNativeModule = (() => {
 
 let ResolvedErrorCode = { UserCancelled: 'user-cancelled' };
 let resolvedUseIAP = null;
-let resolvedUserChoiceBillingListenerAndroid = null;
+let resolvedDeepLinkToSubscriptions = null;
 
 if (expoIapNativeModule) {
   try {
     const expoIap = require('expo-iap');
     ResolvedErrorCode = expoIap?.ErrorCode || ResolvedErrorCode;
     resolvedUseIAP = typeof expoIap?.useIAP === 'function' ? expoIap.useIAP : null;
-    resolvedUserChoiceBillingListenerAndroid = typeof expoIap?.userChoiceBillingListenerAndroid === 'function'
-      ? expoIap.userChoiceBillingListenerAndroid
+    resolvedDeepLinkToSubscriptions = typeof expoIap?.deepLinkToSubscriptions === 'function'
+      ? expoIap.deepLinkToSubscriptions
       : null;
   } catch {
     resolvedUseIAP = null;
-    resolvedUserChoiceBillingListenerAndroid = null;
   }
 }
 
@@ -240,7 +240,14 @@ function useFallbackIAP() {
     finishTransaction: async () => null,
     getAvailablePurchases: async () => [],
     reconnect: async () => false,
-    checkAlternativeBillingAvailabilityAndroid: async () => false,
+    getBillingChoiceInfoAndroid: async () => null,
+    isBillingProgramAvailableAndroid: async () => ({
+      billingProgram: 'billing-choice',
+      choiceScreenType: null,
+      isAvailable: false,
+    }),
+    createBillingProgramReportingDetailsAndroid: async () => null,
+    showBillingProgramInformationDialogAndroid: async () => ({ responseCode: 1 }),
   };
 }
 
@@ -1123,7 +1130,6 @@ function getAttemptScore(attempt) {
       ?? attempt?.instruction_snapshot?.question_count
       ?? 0
     ))
-    ?? 0
   );
 
   if (Number.isFinite(rawScore) && Number.isFinite(totalMarks) && totalMarks > 0) {
@@ -1515,6 +1521,7 @@ function toViniAssistantMessage(response) {
     role: 'assistant',
     text: response?.message || 'Vini could not answer right now.',
     requestId,
+    reportable: Boolean(response?.request_id),
   };
 }
 
@@ -2491,6 +2498,9 @@ export default function App() {
   const [communityComposerVisible, setCommunityComposerVisible] = useState(false);
   const [communityComposerBusy, setCommunityComposerBusy] = useState(false);
   const [communityGuidelinesVisible, setCommunityGuidelinesVisible] = useState(false);
+  const [communityTerms, setCommunityTerms] = useState({ accepted: false, version: '' });
+  const [communityTermsBusy, setCommunityTermsBusy] = useState(false);
+  const [billingModalVisible, setBillingModalVisible] = useState(false);
   const [communityBlockedUsers, setCommunityBlockedUsers] = useState([]);
   const emptyCommunityComposer = {
     title: '',
@@ -3686,15 +3696,31 @@ export default function App() {
   }
 
   async function fetchStudentBootstrapBundle(authToken = token) {
-    const shell = await fetchJson('/api/v2/student/bootstrap-shell', { timeoutMs: 15000 }, authToken);
-
     const sections = {
-      shell,
+      shell: {},
       home: {},
       catalog: {},
       mockCenter: {},
       pricing: {},
     };
+
+    // Shell and Home are independent critical requests.
+    // Start both immediately instead of waiting for shell first.
+    const [shellResult, homeResult] = await Promise.allSettled([
+      fetchJson('/api/v2/student/bootstrap-shell', { timeoutMs: 15000 }, authToken),
+      fetchJson('/api/v2/student/home-summary', { timeoutMs: 15000 }, authToken),
+    ]);
+
+    if (shellResult.status !== 'fulfilled') {
+      throw shellResult.reason;
+    }
+
+    sections.shell = shellResult.value;
+
+    if (homeResult.status === 'fulfilled') {
+      sections.home = homeResult.value;
+    }
+
     let merged = mergeStudentBootstrapBundle(
       sections.shell,
       sections.home,
@@ -3703,8 +3729,11 @@ export default function App() {
       sections.pricing
     );
 
+    // First useful paint now contains both shell + Home data.
+    // This prevents Home cards from appearing several moments later.
     setBootstrap(merged);
     setBootstrapError('');
+
     if (merged?.platform?.branding) {
       setPublicBranding((current) => ({
         ...current,
@@ -3714,44 +3743,55 @@ export default function App() {
 
     setBusy(false);
 
-    const sectionLoaders = [
-      ['home', () => fetchJson('/api/v2/student/home-summary', { timeoutMs: 15000 }, authToken)],
+    // Non-critical sections hydrate after the Home screen is usable.
+    // Home summary normally warms the catalog cache, so catalog/mock-center
+    // can reuse it instead of triggering duplicate expensive work at startup.
+    const secondaryLoaders = [
       ['catalog', () => fetchJson('/api/v2/student/catalog', { timeoutMs: 15000 }, authToken)],
       ['mockCenter', () => fetchJson('/api/v2/student/mock-center', { timeoutMs: 15000 }, authToken)],
       ['pricing', () => fetchJson('/api/v2/student/pricing', { timeoutMs: 15000 }, authToken)],
     ];
 
-    await Promise.all(sectionLoaders.map(async ([sectionName, loader]) => {
-      try {
-        sections[sectionName] = await loader();
-        merged = mergeStudentBootstrapBundle(
-          sections.shell,
-          sections.home,
-          sections.catalog,
-          sections.mockCenter,
-          sections.pricing
-        );
-        setBootstrap(merged);
-        if (merged?.platform?.branding) {
-          setPublicBranding((current) => ({
-            ...current,
-            ...merged.platform.branding,
-          }));
+    await Promise.all(
+      secondaryLoaders.map(async ([sectionName, loader]) => {
+        try {
+          sections[sectionName] = await loader();
+
+          merged = mergeStudentBootstrapBundle(
+            sections.shell,
+            sections.home,
+            sections.catalog,
+            sections.mockCenter,
+            sections.pricing
+          );
+
+          setBootstrap(merged);
+
+          if (merged?.platform?.branding) {
+            setPublicBranding((current) => ({
+              ...current,
+              ...merged.platform.branding,
+            }));
+          }
+        } catch {
+          // Keep the already-loaded Home usable if a secondary section fails.
         }
-      } catch {
-        // Keep already-loaded sections available even when one follow-up section fails.
-      }
-    }));
+      })
+    );
 
-    const missingHomeUi = !hasBootstrapSectionData(merged?.ui?.home);
-    const missingMentorUi = !hasBootstrapSectionData(merged?.ui?.mentor);
-    const missingOverview = !hasBootstrapSectionData(merged?.overview);
-
-    if (missingHomeUi || missingMentorUi || missingOverview) {
+    // Legacy full bootstrap is expensive.
+    // Only use it when the dedicated Home endpoint actually failed.
+    if (homeResult.status !== 'fulfilled') {
       try {
-        const legacyBootstrap = await fetchJson('/api/student/bootstrap', { timeoutMs: 20000 }, authToken);
+        const legacyBootstrap = await fetchJson(
+          '/api/student/bootstrap',
+          { timeoutMs: 20000 },
+          authToken
+        );
+
         merged = mergeBootstrapFallback(merged, legacyBootstrap);
         setBootstrap(merged);
+
         if (merged?.platform?.branding) {
           setPublicBranding((current) => ({
             ...current,
@@ -3759,7 +3799,7 @@ export default function App() {
           }));
         }
       } catch {
-        // Keep segmented bootstrap data when the full bootstrap fallback is unavailable.
+        // Keep segmented data if legacy fallback is unavailable.
       }
     }
 
@@ -5005,7 +5045,8 @@ export default function App() {
   );
 
   async function openCommunityPlanManager(notice = 'Upgrade your plan and review support details from the app.') {
-    openUpgrade(notice);
+    setMessage(notice);
+    setBillingModalVisible(true);
   }
 
   function requestCommunityWriteAccess() {
@@ -5989,8 +6030,6 @@ export default function App() {
       setMessage(data?.message || 'OTP sent to your WhatsApp number. Verify it to save phone number changes.');
 
       return data;
-    } catch (error) {
-      throw error;
     } finally {
       setBusy(false);
     }
@@ -6045,8 +6084,6 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       return data;
-    } catch (error) {
-      throw error;
     } finally {
       setBusy(false);
     }
@@ -6208,6 +6245,37 @@ export default function App() {
     }
   }
 
+  function reportViniMessage(item) {
+    if (!item?.reportable || !item?.requestId || item?.reported) return;
+
+    const submit = async (reason) => {
+      try {
+        const data = await fetchJson(`/api/vini/responses/${encodeURIComponent(item.requestId)}/report`, {
+          method: 'POST',
+          body: JSON.stringify({
+            reason,
+            assistant_message: item.text,
+          }),
+        });
+
+        setViniMessages((current) => current.map((message) => (
+          message.id === item.id ? { ...message, reported: true } : message
+        )));
+        Alert.alert('Report received', data?.message || 'This response has been sent for review.');
+      } catch (error) {
+        Alert.alert('Could not report response', error.message || 'Please try again.');
+      }
+    };
+
+    Alert.alert('Report Vini response', 'What is wrong with this answer?', [
+      { text: 'Incorrect', onPress: () => submit('incorrect') },
+      { text: 'Harmful', onPress: () => submit('harmful') },
+      { text: 'Outdated', onPress: () => submit('outdated') },
+      { text: 'Other', onPress: () => submit('other') },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
   function updateCommunityItem(doubtId, mutator) {
     setCommunityItems((current) => current.map((item) => item.id === String(doubtId) ? mutator(item) : item));
   }
@@ -6285,6 +6353,9 @@ export default function App() {
       const data = await fetchJson(`/api/doubts?${params.toString()}`);
       setCommunityItems((current) => append ? [...current, ...data.data] : data.data);
       setCommunityPagination(data.pagination);
+      if (data?.community_terms) {
+        setCommunityTerms(data.community_terms);
+      }
     } catch (error) {
       setCommunityError(error.message);
     } finally {
@@ -6517,6 +6588,11 @@ export default function App() {
       requestCommunityWriteAccess();
       return;
     }
+    if (!communityEditingDoubtId && !communityTerms.accepted) {
+      setCommunityGuidelinesVisible(true);
+      setMessage('Accept the Community Guidelines before posting.');
+      return;
+    }
     if (communityEditingDoubtId) {
       setCommunityComposerBusy(true);
 
@@ -6731,6 +6807,11 @@ export default function App() {
       requestCommunityWriteAccess();
       return;
     }
+    if (!communityEditingReplyId && !communityTerms.accepted) {
+      setCommunityGuidelinesVisible(true);
+      setMessage('Accept the Community Guidelines before replying.');
+      return;
+    }
     if (!communityThread) return;
 
     if (communityEditingReplyId) {
@@ -6788,6 +6869,28 @@ export default function App() {
       setMessage(error.message);
     } finally {
       setCommunityReplyBusy(false);
+    }
+  }
+
+  async function acceptCommunityTerms() {
+    if (!communityTerms.version || communityTermsBusy) return;
+
+    setCommunityTermsBusy(true);
+    try {
+      const data = await fetchJson('/api/community/terms/accept', {
+        method: 'POST',
+        body: JSON.stringify({
+          accepted: true,
+          version: communityTerms.version,
+        }),
+      });
+      setCommunityTerms((current) => ({ ...current, ...data, accepted: true }));
+      setCommunityGuidelinesVisible(false);
+      setMessage('Community Guidelines accepted. You can now post and reply.');
+    } catch (error) {
+      setMessage(error.message || 'Unable to accept the guidelines right now.');
+    } finally {
+      setCommunityTermsBusy(false);
     }
   }
 
@@ -6914,6 +7017,9 @@ export default function App() {
     setPasswordResetForm,
     registrationVerification,
     setRegistrationVerification,
+    registrationStatusPollTimedOut,
+    registrationStatusChecking,
+    checkRegistrationDeliveryStatus,
     passwordResetVerification,
     setPasswordResetVerification,
     showLoginPassword,
@@ -6958,6 +7064,10 @@ export default function App() {
     communityComposerBusy,
     communityGuidelinesVisible,
     setCommunityGuidelinesVisible,
+    communityTerms,
+    communityTermsBusy,
+    billingModalVisible,
+    setBillingModalVisible,
     communityBlockedUsers,
     communityThread,
     setCommunityThread,
@@ -7009,6 +7119,9 @@ export default function App() {
     deleteNotificationItem,
     clearNotificationFeed,
     sendViniMessage,
+    reportViniMessage,
+    answerSync,
+    clearAuthenticatedLocalState,
     fetchCommunityFeed,
     loadMoreCommunity,
     openCommunityThread,
@@ -7025,6 +7138,7 @@ export default function App() {
     toggleCommunityVote,
     toggleCommunitySolved,
     submitCommunityReply,
+    acceptCommunityTerms,
     communityEditingDoubtId,
     communityEditingReplyId,
     communityWriteLocked,
@@ -7127,6 +7241,9 @@ function AppBody({
   setPasswordResetForm,
   registrationVerification,
   setRegistrationVerification,
+  registrationStatusPollTimedOut,
+  registrationStatusChecking,
+  checkRegistrationDeliveryStatus,
   passwordResetVerification,
   setPasswordResetVerification,
   showLoginPassword,
@@ -7173,6 +7290,10 @@ function AppBody({
   communityComposerBusy,
   communityGuidelinesVisible,
   setCommunityGuidelinesVisible,
+  communityTerms,
+  communityTermsBusy,
+  billingModalVisible,
+  setBillingModalVisible,
   communityBlockedUsers,
   communityThread,
   setCommunityThread,
@@ -7224,6 +7345,9 @@ function AppBody({
   deleteNotificationItem,
   clearNotificationFeed,
   sendViniMessage,
+  reportViniMessage,
+  answerSync,
+  clearAuthenticatedLocalState,
   fetchCommunityFeed,
   loadMoreCommunity,
   openCommunityThread,
@@ -7240,6 +7364,7 @@ function AppBody({
   toggleCommunityVote,
   toggleCommunitySolved,
   submitCommunityReply,
+  acceptCommunityTerms,
   communityEditingDoubtId,
   communityEditingReplyId,
   communityWriteLocked,
@@ -7328,8 +7453,8 @@ function AppBody({
   const alternativeBillingProgramStateRef = useRef(false);
   const alternativeBillingAvailabilityProbeRef = useRef(null);
   const billingProcessingProductIdRef = useRef('');
-  const [billingModalVisible, setBillingModalVisible] = useState(false);
   const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
+  const [billingChoiceState, setBillingChoiceState] = useState(null);
   const [billingSyncing, setBillingSyncing] = useState(false);
   const [billingRestoreLoading, setBillingRestoreLoading] = useState(false);
   const [alternativeBillingAvailabilityChecked, setAlternativeBillingAvailabilityChecked] = useState(false);
@@ -7349,7 +7474,6 @@ function AppBody({
   const alternativeBillingProgramRequested = Platform.OS === 'android'
     && expoIapNativeModule
     && alternativeBillingCheckoutSupported
-    && Boolean(resolvedUserChoiceBillingListenerAndroid)
     && alternativeBillingServerConfigured
     && alternativeBillingCountryEligible;
 
@@ -7394,9 +7518,10 @@ function AppBody({
     finishTransaction: finishGooglePlayTransaction,
     getAvailablePurchases: getGooglePlayAvailablePurchases,
     reconnect: reconnectGooglePlay,
-    checkAlternativeBillingAvailabilityAndroid,
-    showAlternativeBillingDialogAndroid,
-    createAlternativeBillingTokenAndroid,
+    getBillingChoiceInfoAndroid,
+    isBillingProgramAvailableAndroid,
+    createBillingProgramReportingDetailsAndroid,
+    showBillingProgramInformationDialogAndroid,
   } = useSafeIAP({
     onPurchaseSuccess(purchase) {
       handleGooglePlayPurchaseSuccess(purchase);
@@ -7408,11 +7533,15 @@ function AppBody({
       setMessage(resolveGooglePlayUserFacingMessage(error));
     },
     ...(alternativeBillingProgramRequested ? {
-      enableBillingProgramAndroid: 'user-choice-billing',
+      enableBillingProgramAndroid: 'billing-choice',
+      billingChoiceScreenTypeAndroid: 'developer-rendered',
     } : {}),
   });
   const alternativeBillingClientEnabled = alternativeBillingProgramRequested
-    && typeof checkAlternativeBillingAvailabilityAndroid === 'function'
+    && typeof getBillingChoiceInfoAndroid === 'function'
+    && typeof isBillingProgramAvailableAndroid === 'function'
+    && typeof createBillingProgramReportingDetailsAndroid === 'function'
+    && typeof showBillingProgramInformationDialogAndroid === 'function'
     && alternativeBillingAvailabilityChecked
     && alternativeBillingRuntimeAvailable;
   const user = bootstrap?.user || {};
@@ -7454,7 +7583,7 @@ function AppBody({
       return false;
     }
 
-    if (typeof checkAlternativeBillingAvailabilityAndroid !== 'function') {
+    if (typeof isBillingProgramAvailableAndroid !== 'function') {
       setAlternativeBillingAvailabilityChecked(true);
       setAlternativeBillingRuntimeAvailable(false);
       return false;
@@ -7480,8 +7609,11 @@ function AppBody({
 
     const task = (async () => {
       try {
-        const available = await checkAlternativeBillingAvailabilityAndroid();
-        const resolved = Boolean(available);
+        const availability = await isBillingProgramAvailableAndroid('billing-choice');
+        const resolved = Boolean(
+          availability?.isAvailable
+          && availability?.choiceScreenType === 'developer-rendered',
+        );
 
         setAlternativeBillingAvailabilityChecked(true);
         setAlternativeBillingRuntimeAvailable(resolved);
@@ -7619,9 +7751,13 @@ function AppBody({
   const lockedMockViews = freeMockExperience?.locked_views || [];
   const isLockedFreeMockView = freeModeEnabled && lockedMockViews.includes(mockView);
   const revisionIds = revisionQueue.map((item) => item.question_id);
-  const currentQuestion = practiceSession?.session_questions?.find((item) => item.id === practiceQuestionId)
-    || practiceSession?.session_questions?.find((item) => item.selected_option_id === null && !item.is_skipped)
-    || practiceSession?.session_questions?.[0];
+  const practiceQuestions = Array.isArray(practiceSession?.session_questions)
+    ? practiceSession.session_questions.filter((item) => item && typeof item === 'object' && item.id)
+    : [];
+  const currentQuestion = practiceQuestions.find((item) => item.id === practiceQuestionId)
+    || practiceQuestions.find((item) => item.selected_option_id === null && !item.is_skipped)
+    || practiceQuestions[0]
+    || null;
   const practiceSyncState = practiceSession?.id
     ? answerSync.getResourceSyncState(ANSWER_SYNC_KINDS.PRACTICE_ANSWER, practiceSession.id)
     : {
@@ -7631,12 +7767,24 @@ function AppBody({
         blocking: false,
       };
   const practiceAiExplainTone = getAiExplainToneNative(palette);
+  const currentPracticeQuestionData = currentQuestion?.question || {};
+  const currentPracticeQuestionIndex = currentQuestion
+    ? practiceQuestions.findIndex((item) => item.id === currentQuestion.id)
+    : -1;
+  const practiceQuestionCount = practiceQuestions.length;
+  const practiceQuestionMeta = [
+    currentPracticeQuestionData.subject?.name,
+    currentPracticeQuestionData.topic?.name,
+  ].filter(Boolean).join(' • ');
   const practiceQuestionLanguage = String(currentQuestion?.question?.language || '').trim().toLowerCase();
   const practiceQuestionHasEnglish = Boolean(String(currentQuestion?.question?.question_text_en || currentQuestion?.question?.explanation_en || '').trim());
   const practiceQuestionHasHindi = Boolean(String(currentQuestion?.question?.question_text_hi || currentQuestion?.question?.explanation_hi || '').trim());
   const practiceQuestionIsBilingual = practiceQuestionLanguage === 'bilingual'
     || (!practiceQuestionLanguage && practiceQuestionHasEnglish && practiceQuestionHasHindi);
-  const currentMockQuestion = mockAttempt?.answers?.find((item) => item.selected_option_id === null && !item.is_marked_for_review) || mockAttempt?.answers?.[0];
+  const mockLiveAnswers = Array.isArray(mockAttempt?.answers)
+    ? mockAttempt.answers.filter((item) => item && typeof item === 'object' && item.id)
+    : [];
+  const currentMockQuestion = mockLiveAnswers.find((item) => item.selected_option_id === null && !item.is_marked_for_review) || mockLiveAnswers[0] || null;
   const mockSyncState = mockAttempt?.id && mockModalMode === 'live' && mockAttempt?.status !== 'submitted'
     ? answerSync.getResourceSyncState(ANSWER_SYNC_KINDS.MOCK_ANSWER, mockAttempt.id)
     : {
@@ -8591,89 +8739,136 @@ function AppBody({
       return;
     }
 
-    if (productMeta?.type !== 'subs' || !alternativeBillingProgramRequested) {
+    if (productMeta.type !== 'subs' || !alternativeBillingProgramRequested) {
       await startGooglePlayProductPurchase(productId);
       return;
     }
 
+    setBillingSyncing(true);
+
     try {
-      setBillingSyncing(true);
       const available = await probeAlternativeBillingAvailability({
         reconnectIfNeeded: true,
         silent: false,
       });
 
       if (!available) {
+        setBillingSyncing(false);
         await startGooglePlayProductPurchase(productId);
         return;
       }
 
-      Alert.alert(
-        'Choose Payment Method',
-        'Select Google Play auto-renew or Cashfree prepaid for this premium plan.',
-        [
-          {
-            text: 'Google Play',
-            onPress: () => {
-              startGooglePlayProductPurchase(productId).catch((error) => {
-                setToastMessage(resolveGooglePlayUserFacingMessage(error));
-              });
-            },
-          },
-          {
-            text: 'Cashfree',
-            onPress: () => {
-              (async () => {
-                setBillingProcessingProductId(productId);
-                billingProcessingProductIdRef.current = productId;
+      // Google requires this asset to be fetched fresh for every
+      // developer-rendered Billing Choice purchase flow.
+      const choiceInfo = await getBillingChoiceInfoAndroid({
+        billingProgram: 'billing-choice',
+        playBillingChoiceImageLayout: 'rectangular-four-by-one',
+      });
 
-                try {
-                  const accepted = typeof showAlternativeBillingDialogAndroid === 'function'
-                    ? await showAlternativeBillingDialogAndroid()
-                    : false;
+      const playBillingChoiceImageUrl =
+        `${choiceInfo?.playBillingChoiceImageUrl || ''}`.trim();
 
-                  if (!accepted) {
-                    setBillingProcessingProductId('');
-                    billingProcessingProductIdRef.current = '';
-                    setToastMessage('Cashfree payment dialog was cancelled.');
-                    return;
-                  }
+      if (!playBillingChoiceImageUrl) {
+        setBillingSyncing(false);
+        setToastMessage(
+          'Google Play payment information could not be loaded. Continuing with Google Play.',
+        );
+        await startGooglePlayProductPurchase(productId);
+        return;
+      }
 
-                  const externalTransactionToken = typeof createAlternativeBillingTokenAndroid === 'function'
-                    ? await createAlternativeBillingTokenAndroid(productId)
-                    : null;
+      // Scenario 1B requires a fresh external transaction token
+      // before the mandatory Google information dialog.
+      const reportingDetails =
+        await createBillingProgramReportingDetailsAndroid({
+          program: 'billing-choice',
+          developerBillingType: 'in-app',
+        });
 
-                  if (!externalTransactionToken) {
-                    throw new Error('Google Play did not provide an external transaction token.');
-                  }
+      const externalTransactionToken =
+        `${reportingDetails?.externalTransactionToken || ''}`.trim();
 
-                  await startAlternativeBillingFlow({
-                    products: [productId],
-                    externalTransactionToken,
-                  });
-                } catch (error) {
-                  setBillingProcessingProductId('');
-                  billingProcessingProductIdRef.current = '';
-                  setToastMessage(error?.message || 'Cashfree checkout could not be started.');
-                }
-              })().catch((error) => {
-                setBillingProcessingProductId('');
-                billingProcessingProductIdRef.current = '';
-                setToastMessage(error?.message || 'Cashfree checkout could not be started.');
-              });
-            },
-          },
-          {
-            text: 'Cancel',
-            style: 'cancel',
-          },
-        ],
-      );
+      if (!externalTransactionToken) {
+        throw new Error(
+          'Google Play did not provide an external transaction token.',
+        );
+      }
+
+      // Mandatory Google information dialog. Our own billing choice UI
+      // must not be displayed unless this returns OK.
+      const dialogResult =
+        await showBillingProgramInformationDialogAndroid({
+          billingProgram: 'billing-choice',
+          externalTransactionToken,
+        });
+
+      if (Number(dialogResult?.responseCode) !== 0) {
+        setToastMessage('Payment selection was cancelled.');
+        return;
+      }
+
+      setBillingModalVisible(false);
+      setBillingChoiceState({
+        productId,
+        externalTransactionToken,
+        playBillingChoiceImageUrl,
+        playBillingLoyaltyInfo:
+          `${choiceInfo?.playBillingLoyaltyInfo || ''}`.trim(),
+      });
     } catch (error) {
-      setToastMessage(resolveGooglePlayUserFacingMessage(error));
+      setToastMessage(
+        error?.message
+          || 'Payment options could not be prepared. Please try again.',
+      );
     } finally {
       setBillingSyncing(false);
     }
+  }
+
+  async function handleBillingChoiceGooglePlay() {
+    const productId = `${billingChoiceState?.productId || ''}`.trim();
+
+    setBillingChoiceState(null);
+
+    if (!productId) {
+      return;
+    }
+
+    await startGooglePlayProductPurchase(productId);
+  }
+
+  async function handleBillingChoiceCashfree() {
+    const productId = `${billingChoiceState?.productId || ''}`.trim();
+    const externalTransactionToken =
+      `${billingChoiceState?.externalTransactionToken || ''}`.trim();
+
+    setBillingChoiceState(null);
+
+    if (!productId || !externalTransactionToken) {
+      setToastMessage(
+        'Cashfree payment could not be started securely. Please try again.',
+      );
+      return;
+    }
+
+    setBillingProcessingProductId(productId);
+    billingProcessingProductIdRef.current = productId;
+
+    await startAlternativeBillingFlow({
+      products: [productId],
+      externalTransactionToken,
+    });
+  }
+
+  function cancelBillingChoice() {
+    if (billingSyncing) {
+      return;
+    }
+
+    setBillingChoiceState(null);
+    setBillingProcessingProductId('');
+    billingProcessingProductIdRef.current = '';
+    setBillingModalVisible(true);
   }
 
   async function restoreGooglePlayPurchases(options = {}) {
@@ -8726,6 +8921,30 @@ function AppBody({
       }
     } finally {
       setBillingRestoreLoading(false);
+    }
+  }
+
+  async function manageGooglePlaySubscription() {
+    const activePurchase = (Array.isArray(googlePlayAvailablePurchases) ? googlePlayAvailablePurchases : [])
+      .find((purchase) => GOOGLE_PLAY_SUBSCRIPTION_IDS.includes(getGooglePlayCatalogProductId(purchase)));
+    const productId = getGooglePlayCatalogProductId(activePurchase)
+      || getGooglePlayCatalogProductId(googlePlaySubscriptions?.[0])
+      || `${billingPricingPlans.find((plan) => plan?.google_play_product_id)?.google_play_product_id || ''}`.trim();
+
+    try {
+      if (resolvedDeepLinkToSubscriptions && productId) {
+        await resolvedDeepLinkToSubscriptions({
+          skuAndroid: productId,
+          packageNameAndroid: GOOGLE_PLAY_PACKAGE_NAME,
+        });
+        return;
+      }
+
+      const query = new URLSearchParams({ package: GOOGLE_PLAY_PACKAGE_NAME });
+      if (productId) query.set('sku', productId);
+      await Linking.openURL(`https://play.google.com/store/account/subscriptions?${query.toString()}`);
+    } catch (error) {
+      setToastMessage(error?.message || 'Google Play subscription management could not be opened.');
     }
   }
 
@@ -8847,7 +9066,7 @@ function AppBody({
     return () => {
       active = false;
     };
-  }, [alternativeBillingProgramRequested, billingConnected, checkAlternativeBillingAvailabilityAndroid]);
+  }, [alternativeBillingProgramRequested, billingConnected, isBillingProgramAvailableAndroid]);
 
   useEffect(() => {
     if (!billingConnected) {
@@ -8897,15 +9116,10 @@ function AppBody({
   }, [googlePlayAvailablePurchases, token]);
 
   useEffect(() => {
-    if (!alternativeBillingProgramRequested || !resolvedUserChoiceBillingListenerAndroid) {
+    if (!alternativeBillingProgramRequested) {
       return undefined;
     }
 
-    const userChoiceSubscription = resolvedUserChoiceBillingListenerAndroid((details) => {
-      startAlternativeBillingFlow(details).catch((error) => {
-        setToastMessage(error?.message || 'Cashfree checkout could not be started.');
-      });
-    });
     const removeCashfreeCallback = registerCashfreePaymentCallback({
       onVerify(orderId) {
         handleCashfreeCheckoutVerification(orderId).catch(() => null);
@@ -8916,10 +9130,9 @@ function AppBody({
     });
 
     return () => {
-      userChoiceSubscription?.remove?.();
       removeCashfreeCallback?.();
     };
-  }, [alternativeBillingProgramRequested, token, billingPricingPlans, googlePlaySubscriptions]);
+  }, [alternativeBillingProgramRequested, token]);
 
   useEffect(() => {
     if (!token) {
@@ -9524,20 +9737,20 @@ function AppBody({
   ]);
 
   useEffect(() => {
-    if (!practiceSession?.session_questions?.length) {
+    if (!practiceQuestions.length) {
       setPracticeQuestionId(null);
       return;
     }
 
     setPracticeQuestionId((current) => {
-      if (current && practiceSession.session_questions.some((item) => item.id === current)) {
+      if (current && practiceQuestions.some((item) => item.id === current)) {
         return current;
       }
 
-      const firstPending = practiceSession.session_questions.find((item) => item.selected_option_id === null && !item.is_skipped);
-      return firstPending?.id || practiceSession.session_questions[0]?.id || null;
+      const firstPending = practiceQuestions.find((item) => item.selected_option_id === null && !item.is_skipped);
+      return firstPending?.id || practiceQuestions[0]?.id || null;
     });
-  }, [practiceSession]);
+  }, [practiceQuestions]);
 
   useEffect(() => {
     if (practiceAiTypingTimerRef.current) {
@@ -9554,11 +9767,11 @@ function AppBody({
   }, [practiceSession?.id, currentQuestion?.id]);
 
   useEffect(() => {
-    if (!practiceSession?.session_questions?.length || !currentQuestion?.id) return;
-    const index = practiceSession.session_questions.findIndex((item) => item.id === currentQuestion.id);
+    if (!practiceQuestions.length || !currentQuestion?.id) return;
+    const index = practiceQuestions.findIndex((item) => item.id === currentQuestion.id);
     if (index < 0) return;
 
-    const totalQuestions = practiceSession.session_questions.length;
+    const totalQuestions = practiceQuestions.length;
     const viewportWidth = practiceStripViewportWidthRef.current;
     const contentWidth = practiceStripContentWidthRef.current;
     const maxOffset = Math.max(0, contentWidth - viewportWidth);
@@ -9576,7 +9789,7 @@ function AppBody({
     }
 
     practiceStripRef.current?.scrollTo({ x: targetOffset, animated: true });
-  }, [practiceSession, currentQuestion]);
+  }, [practiceQuestions, currentQuestion]);
 
   useEffect(() => () => {
     if (practiceAiTypingTimerRef.current) {
@@ -10287,6 +10500,10 @@ function AppBody({
             blockedUsers={communityBlockedUsers}
             guidelinesVisible={communityGuidelinesVisible}
             setGuidelinesVisible={setCommunityGuidelinesVisible}
+            termsAccepted={communityTerms.accepted}
+            termsVersion={communityTerms.version}
+            termsAcceptBusy={communityTermsBusy}
+            onAcceptTerms={acceptCommunityTerms}
             onBlockUser={confirmBlockCommunityUser}
             onUnblockUser={unblockCommunityUser}
             onSubmitReply={submitCommunityReply}
@@ -11410,12 +11627,12 @@ function AppBody({
                         numberOfLines={2}
                         style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 0, fontSize: 11.5, lineHeight: 16 }]}
                       >
-                        {currentQuestion.question.subject?.name} {' • '} {currentQuestion.question.topic?.name}
+                        {practiceQuestionMeta || 'Practice question'}
                       </Text>
                     </View>
                     <View style={{ alignItems: 'flex-end', gap: 4 }}>
                       <Text style={[styles.queueMeta, themeStyles.queueMeta, { marginTop: 2, fontSize: 11.5, textAlign: 'right' }]}>
-                        Question {(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) + 1} of {(practiceSession?.session_questions || []).length}
+                        Question {currentPracticeQuestionIndex + 1} of {practiceQuestionCount}
                       </Text>
                       <Pressable
                         disabled={!practiceSyncState.retryable}
@@ -11514,16 +11731,16 @@ function AppBody({
                   <ScrollView ref={practiceScrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
                     <View style={{ gap: 0 }}>
                     {getBilingualTextLines(
-                      currentQuestion.question.question_text,
-                      currentQuestion.question.question_text_en,
-                      currentQuestion.question.question_text_hi,
+                      currentPracticeQuestionData.question_text,
+                      currentPracticeQuestionData.question_text_en,
+                      currentPracticeQuestionData.question_text_hi,
                     ).map((line, lineIndex) => (
                       <Text key={`practice-question-line-${lineIndex}`} style={[styles.questionText, themeStyles.questionText, lineIndex > 0 ? { fontSize: 16, lineHeight: 24, color: palette.textSoft, marginTop: 0 } : { marginTop: 0 }]}>{line}</Text>
                     ))}
                   </View>
-                  {renderQuestionDiagramNative(currentQuestion.question.diagram, palette, 'practice-question-diagram')}
+                  {renderQuestionDiagramNative(currentPracticeQuestionData.diagram, palette, 'practice-question-diagram')}
                   <View style={{ marginTop: 2, gap: 2 }}>
-                    {(currentQuestion.question.options || []).map((option) => {
+                    {(currentPracticeQuestionData.options || []).map((option) => {
                         const tone = getPracticeOptionToneNative(currentQuestion, option, palette);
                         return (
                           <Pressable
@@ -11626,19 +11843,17 @@ function AppBody({
                 <View style={{ marginTop: 0, paddingTop: 12, paddingBottom: 0, borderTopWidth: 1, borderTopColor: palette.borderStrong, backgroundColor: palette.overlay }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pressable
-                      style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: ((practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) <= 0) ? 0.45 : 1 }, getButtonPressState(pressed)]}
-                      disabled={(practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) <= 0}
+                      style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: currentPracticeQuestionIndex <= 0 ? 0.45 : 1 }, getButtonPressState(pressed)]}
+                      disabled={currentPracticeQuestionIndex <= 0}
                       onPress={() => {
-                        const currentIndex = (practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id);
-                        setPracticeQuestionId(practiceSession?.session_questions?.[Math.max(0, currentIndex - 1)]?.id || currentQuestion.id);
+                        setPracticeQuestionId(practiceQuestions[Math.max(0, currentPracticeQuestionIndex - 1)]?.id || currentQuestion.id);
                       }}
                     >
                       <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '700' }}>Previous</Text>
                     </Pressable>
                     <Pressable
                       style={({ pressed }) => {
-                        const currentIndex = (practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id);
-                        const isLastQuestion = currentIndex >= (practiceSession?.session_questions || []).length - 1;
+                        const isLastQuestion = currentPracticeQuestionIndex >= practiceQuestionCount - 1;
                         const canFinishPractice = isLastQuestion && currentQuestion.selected_option_id !== null;
                         return [{
                           flex: 1,
@@ -11653,8 +11868,7 @@ function AppBody({
                         }, getButtonPressState(pressed)];
                       }}
                       disabled={(() => {
-                        const currentIndex = (practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id);
-                        const isLastQuestion = currentIndex >= (practiceSession?.session_questions || []).length - 1;
+                        const isLastQuestion = currentPracticeQuestionIndex >= practiceQuestionCount - 1;
                         if (isLastQuestion) {
                           return currentQuestion.selected_option_id === null || busy;
                         }
@@ -11662,18 +11876,17 @@ function AppBody({
                         return false;
                       })()}
                       onPress={() => {
-                        const currentIndex = (practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id);
-                        const isLastQuestion = currentIndex >= (practiceSession?.session_questions || []).length - 1;
+                        const isLastQuestion = currentPracticeQuestionIndex >= practiceQuestionCount - 1;
                         if (isLastQuestion) {
                           finishPractice();
                           return;
                         }
 
-                        setPracticeQuestionId(practiceSession?.session_questions?.[Math.min((practiceSession?.session_questions || []).length - 1, currentIndex + 1)]?.id || currentQuestion.id);
+                        setPracticeQuestionId(practiceQuestions[Math.min(practiceQuestionCount - 1, currentPracticeQuestionIndex + 1)]?.id || currentQuestion.id);
                       }}
                     >
                       <Text style={{ color: palette.inverse, fontSize: 14, fontWeight: '700' }}>
-                        {((practiceSession?.session_questions || []).findIndex((item) => item.id === currentQuestion.id) >= (practiceSession?.session_questions || []).length - 1) ? (busy ? 'Finishing...' : 'Finish Practice') : 'Next Question'}
+                        {(currentPracticeQuestionIndex >= practiceQuestionCount - 1) ? (busy ? 'Finishing...' : 'Finish Practice') : 'Next Question'}
                       </Text>
                     </Pressable>
                   </View>
@@ -11690,7 +11903,7 @@ function AppBody({
                     }}
                     contentContainerStyle={{ gap: 8, paddingTop: 14, paddingBottom: 0 }}
                   >
-                    {(practiceSession?.session_questions || []).map((item, questionIndex) => {
+                    {practiceQuestions.map((item, questionIndex) => {
                       const state = getPracticeQuestionStateNative(item);
                       const isCurrent = item.id === currentQuestion.id;
                       const backgroundColor = getPaletteBackgroundColorNative(state, palette);
@@ -11917,6 +12130,14 @@ function AppBody({
         }}
       />
 
+      <BillingChoiceModal
+        visible={Boolean(billingChoiceState)}
+        playBillingChoiceImageUrl={billingChoiceState?.playBillingChoiceImageUrl || ''}
+        busy={billingSyncing}
+        onGooglePlay={handleBillingChoiceGooglePlay}
+        onCashfree={handleBillingChoiceCashfree}
+        onCancel={cancelBillingChoice}
+      />
       <GooglePlayBillingModal
         visible={billingModalVisible}
         pricingPlans={billingPricingPlans}
@@ -11930,6 +12151,7 @@ function AppBody({
         onClose={() => setBillingModalVisible(false)}
         onBuy={requestBillingChoicePurchase}
         onRestore={restoreGooglePlayPurchases}
+        onManageSubscription={manageGooglePlaySubscription}
       />
 
       <PlanHistoryModalNative
@@ -11984,6 +12206,7 @@ function AppBody({
           onDraftChange={setViniDraft}
           onClose={() => setViniVisible(false)}
           onSend={sendViniMessage}
+          onReport={reportViniMessage}
           sending={viniSending}
         />
       ) : null}
@@ -12004,6 +12227,7 @@ function GooglePlayBillingModal({
   onClose,
   onBuy,
   onRestore,
+  onManageSubscription,
 }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -12258,6 +12482,17 @@ function GooglePlayBillingModal({
                 {restoreLoading ? 'Checking purchases...' : 'Restore Purchases'}
               </Text>
             </Pressable>
+
+            {premiumActive ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Manage Google Play subscription"
+                style={({ pressed }) => [styles.billingRestoreButton, getButtonPressState(pressed)]}
+                onPress={onManageSubscription}
+              >
+                <Text style={styles.billingRestoreButtonText}>Manage Google Play Subscription</Text>
+              </Pressable>
+            ) : null}
 
             <View style={styles.billingSupportHintRow}>
               <Ionicons name="headset-outline" size={16} color="#64748B" />
@@ -12740,6 +12975,10 @@ function CommunityScreen({
   blockedUsers = [],
   guidelinesVisible = false,
   setGuidelinesVisible,
+  termsAccepted = false,
+  termsVersion = '',
+  termsAcceptBusy = false,
+  onAcceptTerms,
   onBlockUser,
   onUnblockUser,
   onSubmitReply,
@@ -13156,7 +13395,7 @@ function CommunityScreen({
                 bottom: communityFabBottom,
               },
             ]}
-            onPress={writeLocked ? onRequestWriteAccess : () => setComposerVisible(true)}
+            onPress={writeLocked ? onRequestWriteAccess : (termsAccepted ? () => setComposerVisible(true) : openCommunityGuidelines)}
           >
             <Ionicons name="add" size={24} color={palette.inverse} />
           </Pressable>
@@ -13300,6 +13539,27 @@ function CommunityScreen({
                   </View>
                 ))}
 
+                {!termsAccepted ? (
+                  <View style={[styles.communityTermsConsent, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }]}>
+                    <Text style={[styles.communityTermsConsentTitle, { color: palette.textStrong }]}>Your agreement is required</Text>
+                    <Text style={[styles.communityTermsConsentCopy, { color: palette.textSoft }]}>By continuing, you agree to follow these rules and understand that unsafe content can be removed and accounts may be restricted. Policy version: {termsVersion || 'current'}.</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={termsAcceptBusy}
+                      onPress={onAcceptTerms}
+                      style={[styles.communityTermsAcceptButton, { backgroundColor: palette.accent, opacity: termsAcceptBusy ? 0.65 : 1 }]}
+                    >
+                      {termsAcceptBusy ? <ActivityIndicator size="small" color={palette.inverse} /> : null}
+                      <Text style={[styles.communityTermsAcceptText, { color: palette.inverse }]}>{termsAcceptBusy ? 'Saving...' : 'Accept & Continue'}</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={[styles.communityTermsAccepted, { borderColor: palette.borderStrong }]}>
+                    <Ionicons name="checkmark-circle" size={18} color={palette.accent} />
+                    <Text style={[styles.communityTermsAcceptedText, { color: palette.textSoft }]}>Guidelines accepted</Text>
+                  </View>
+                )}
+
                 <View style={[styles.communityMutedSection, { backgroundColor: palette.panelSoft, borderColor: palette.borderStrong }]}>
                   <Text style={[styles.communityMutedSectionTitle, { color: palette.textStrong }]}>Muted users</Text>
                   <Text style={[styles.communityMutedSectionCopy, { color: palette.textSoft }]}>Blocked users' posts and replies stay hidden until you unblock them.</Text>
@@ -13349,7 +13609,7 @@ function CommunityScreen({
   );
 }
 
-function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coinsBalance = 0, messages, draft, onDraftChange, onClose, onSend, sending }) {
+function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coinsBalance = 0, messages, draft, onDraftChange, onClose, onSend, onReport, sending }) {
   const insets = useSafeAreaInsets();
   const [inputHeight, setInputHeight] = useState(48);
   const [composerHeight, setComposerHeight] = useState(88);
@@ -13678,6 +13938,18 @@ function ViniChatModalNative({ visible, palette, themeStyles, coachPrompt, coins
                       : [styles.viniBubbleAssistant, { backgroundColor: palette.accentSoft, borderColor: palette.borderStrong }],
                   ]}>
                     <Text style={[styles.viniBubbleText, { color: item.role === 'user' ? '#ffffff' : palette.textStrong }]}>{item.text}</Text>
+                    {item.role === 'assistant' && item.reportable ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Report this Vini response"
+                        disabled={item.reported}
+                        onPress={() => onReport?.(item)}
+                        style={styles.viniReportButton}
+                      >
+                        <Ionicons name={item.reported ? 'checkmark-circle-outline' : 'flag-outline'} size={14} color={palette.textSoft} />
+                        <Text style={[styles.viniReportText, { color: palette.textSoft }]}>{item.reported ? 'Reported' : 'Report'}</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 </View>
               ))}
@@ -13991,7 +14263,7 @@ function renderRemoteLogoAsset(uri, size) {
     return null;
   }
 
-  if (/\.svg(\?|$)/i.test(resolvedUri)) {
+  if (/\.svg(?:[?#]|$)/i.test(resolvedUri)) {
     return <SvgUri uri={resolvedUri} width={size} height={size} />;
   }
 
@@ -18772,70 +19044,6 @@ function buildSubjectMentorHeroCardsNative(detail = {}) {
     };
   });
 
-  const primary = buildSubjectMentorHeroConfigNative(detail);
-  const improvementMeta = detail?.improvement_payload?.smart_practice || {};
-  const subjectName = `${detail?.title || 'Recommended Practice'}`.trim() || 'Recommended Practice';
-  const discoveryQuestionCount = getMentorQuestionCount(detail?.discovery_payload, detail?.discovery_meta, 0);
-  const coverageQuestionCount = getMentorQuestionCount(detail?.coverage_payload, detail?.coverage_meta, 0);
-  const improvementQuestionCount = getMentorQuestionCount(detail?.improvement_payload, detail?.fullMeta || improvementMeta?.display_meta, 0);
-
-  const cards = [
-    {
-      id: 'weak_focus',
-      eyebrow: 'AI Recommended',
-      ...primary,
-    },
-    detail?.improvement_payload ? {
-      id: 'improvement_mix',
-      eyebrow: 'Recovery Mix',
-      title: subjectName,
-      subtitle: improvementMeta?.variant ? 'Smart Practice Set' : 'Improvement mix',
-      tag: 'Improvement mix',
-      questionLabel: improvementQuestionCount > 0 ? `${improvementQuestionCount} Questions` : `${detail?.fullMeta || improvementMeta?.display_meta || ''}`.trim(),
-      description: `${improvementMeta?.description || detail?.fullMeta || 'Focused practice on what matters most right now.'}`.trim(),
-      progressValue: primary.progressValue,
-      progressDisplay: primary.progressDisplay,
-      progressCaption: primary.progressCaption,
-      trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
-      studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
-      cta: `${improvementMeta?.cta || 'Start Practice'}`.trim() || 'Start Practice',
-      payload: detail.improvement_payload,
-    } : null,
-    detail?.discovery_payload ? {
-      id: 'new_coverage',
-      eyebrow: 'Coverage Boost',
-      title: subjectName,
-      subtitle: `${detail?.discovery_label || 'New coverage'}`.trim(),
-      tag: 'New coverage',
-      questionLabel: discoveryQuestionCount > 0 ? `${discoveryQuestionCount} Questions` : `${detail?.discovery_meta || ''}`.trim(),
-      description: `${detail?.discoverySystem || 'Start with the topics you have not covered enough yet.'}`.trim(),
-      progressValue: primary.progressValue,
-      progressDisplay: primary.progressDisplay,
-      progressCaption: primary.progressCaption,
-      trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
-      studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
-      cta: 'Start New Topics',
-      payload: detail.discovery_payload,
-    } : null,
-    detail?.coverage_payload ? {
-      id: 'coverage_gap',
-      eyebrow: 'Gap Review',
-      title: subjectName,
-      subtitle: formatRevisionGapLabel(detail?.coverage_label, 'Revision Gaps'),
-      tag: 'Revision Gaps',
-      questionLabel: coverageQuestionCount > 0 ? `${coverageQuestionCount} Questions` : `${detail?.coverage_meta || ''}`.trim(),
-      description: `${detail?.coverageSystem || 'Review the topics where your coverage is still incomplete.'}`.trim(),
-      progressValue: primary.progressValue,
-      progressDisplay: primary.progressDisplay,
-      progressCaption: primary.progressCaption,
-      trendLabel: `${detail?.trendLabel || 'Building'}`.trim() || 'Building',
-      studyTime: `${detail?.studyTime || '0 hrs'}`.trim() || '0 hrs',
-      cta: 'Revision Gaps',
-      payload: detail.coverage_payload,
-    } : null,
-  ].filter(Boolean);
-
-  return cards.length ? cards : [{ id: 'fallback', eyebrow: 'AI Recommended', ...primary }];
 }
 
 function findResumeHeroCardIndexNative(cards = []) {
@@ -20050,7 +20258,9 @@ function getRunnerIndexTextColorNative(state, palette) {
 }
 
 function buildMockSummaryNative(attempt, draftSelections) {
-  const answers = attempt?.answers || [];
+  const answers = Array.isArray(attempt?.answers)
+    ? attempt.answers.filter((answer) => answer && typeof answer === 'object' && answer.id)
+    : [];
   const attempted = answers.filter((answer) => {
     const selected = draftSelections[answer.id] ?? answer.selected_option_id ?? null;
     return hasMockSelectionNative(selected) && !isSkipSelectionNative(answer, selected);
@@ -20107,7 +20317,10 @@ function buildMockResultSummaryNative(attempt) {
   const incorrect = Number(attempt?.wrong_count ?? 0);
   const unattempted = Number(attempt?.skipped_count ?? 0);
   const attempted = correct + incorrect;
-  const questionCount = Number(attempt?.answers?.length || attempt?.mock_test?.question_count || attempt?.instruction_snapshot?.question_count || 0);
+  const safeAnswers = Array.isArray(attempt?.answers)
+    ? attempt.answers.filter((answer) => answer && typeof answer === 'object' && answer.id)
+    : [];
+  const questionCount = Number(safeAnswers.length || attempt?.mock_test?.question_count || attempt?.instruction_snapshot?.question_count || 0);
   const marksPerQuestion = Number(attempt?.instruction_snapshot?.mark_per_question || attempt?.mock_test?.meta?.mark_per_question || 1);
   const totalMarks = Math.max(questionCount * marksPerQuestion, questionCount || safeScore || 1);
   const analysisUi = attempt?.analysis?.ui || {};
@@ -20842,10 +21055,16 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
   const reviewStripContentWidthRef = useRef(0);
   const visitedAnswerIdsRef = useRef(new Set());
   const aiExplainTone = getAiExplainToneNative(palette);
+  const attemptAnswers = Array.isArray(attempt?.answers)
+    ? attempt.answers.filter((item) => item && typeof item === 'object' && item.id)
+    : [];
+  const safeAttempt = attempt
+    ? { ...attempt, answers: attemptAnswers }
+    : attempt;
 
   useEffect(() => {
     if (!visible || !attempt) return;
-    const answers = attempt.answers || [];
+    const answers = attemptAnswers;
     const firstPending = answers.find((item) => item.selected_option_id === null && !item.is_marked_for_review);
 
     setCurrentAnswerId((current) => current && answers.some((item) => item.id === current) ? current : (firstPending?.id || answers?.[0]?.id || null));
@@ -20879,7 +21098,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
     setSmartInsightsAnimating(false);
     setShowAllResultSections(false);
     visitedAnswerIdsRef.current = new Set();
-  }, [attempt?.id, visible, submittedView]);
+  }, [attempt?.id, visible, submittedView, attemptAnswers]);
 
   useEffect(() => {
     if (!visible || !attempt) return;
@@ -20978,10 +21197,10 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
   }, []);
 
   useEffect(() => {
-    if (!attempt?.answers?.length || !currentAnswerId) return;
-    const index = attempt.answers.findIndex((item) => item.id === currentAnswerId);
+    if (!attemptAnswers.length || !currentAnswerId) return;
+    const index = attemptAnswers.findIndex((item) => item.id === currentAnswerId);
     if (index >= 0) {
-      const totalQuestions = attempt.answers.length;
+      const totalQuestions = attemptAnswers.length;
       const viewportWidth = stripViewportWidthRef.current;
       const contentWidth = stripContentWidthRef.current;
       const maxOffset = Math.max(0, contentWidth - viewportWidth);
@@ -21000,14 +21219,14 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
 
       stripRef.current?.scrollTo({ x: targetOffset, animated: true });
     }
-  }, [attempt, currentAnswerId]);
+  }, [attemptAnswers, currentAnswerId]);
 
   useEffect(() => {
-    if (!attempt?.answers?.length || !reviewAnswerId) return;
-    const index = attempt.answers.findIndex((item) => item.id === reviewAnswerId);
+    if (!attemptAnswers.length || !reviewAnswerId) return;
+    const index = attemptAnswers.findIndex((item) => item.id === reviewAnswerId);
     if (index < 0) return;
 
-    const totalQuestions = attempt.answers.length;
+    const totalQuestions = attemptAnswers.length;
     const viewportWidth = reviewStripViewportWidthRef.current;
     const contentWidth = reviewStripContentWidthRef.current;
     const maxOffset = Math.max(0, contentWidth - viewportWidth);
@@ -21025,9 +21244,9 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
     }
 
     reviewStripRef.current?.scrollTo({ x: targetOffset, animated: true });
-  }, [attempt, reviewAnswerId]);
+  }, [attemptAnswers, reviewAnswerId]);
 
-  const resultSummary = attempt ? buildMockResultSummaryNative(attempt) : {
+  const resultSummary = safeAttempt ? buildMockResultSummaryNative(safeAttempt) : {
     smartInsights: [],
     smartInsightsEligible: false,
   };
@@ -21148,11 +21367,12 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
     );
   }
 
-  const current = attempt.answers?.find((item) => item.id === currentAnswerId) || attempt.answers?.[0];
-  const index = attempt.answers?.findIndex((item) => item.id === current?.id) ?? 0;
-  const totalQuestions = attempt.answers?.length || 0;
-  const isLastQuestion = index === totalQuestions - 1;
-  const summary = buildMockSummaryNative(attempt, draftSelections);
+  const current = attemptAnswers.find((item) => item.id === currentAnswerId) || attemptAnswers[0] || null;
+  const currentQuestionData = current?.question || {};
+  const index = current ? attemptAnswers.findIndex((item) => item.id === current.id) : -1;
+  const totalQuestions = attemptAnswers.length || 0;
+  const isLastQuestion = totalQuestions > 0 && index === totalQuestions - 1;
+  const summary = buildMockSummaryNative(safeAttempt, draftSelections);
   const questionSeconds = current ? (Number(current.time_spent_seconds || 0) + Math.floor((Date.now() - questionEnteredAtRef.current) / 1000)) : 0;
   const timerColor = remainingSeconds <= 60 ? '#ef4444' : '#22c55e';
   const requiresAllAnswers = Boolean(attempt?.mock_test?.meta?.force_all_answered || attempt?.mock_test?.meta?.diagnostic);
@@ -21169,7 +21389,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
   const submitButtonLabel = submitLocked ? `Submit in ${formatMockClockNative(submitUnlockRemaining)}` : 'Submit Test';
 
   const getProjectedUnattemptedCount = (currentSelectionOverride = undefined) => {
-    return (attempt.answers || []).filter((answer) => {
+    return attemptAnswers.filter((answer) => {
       const selected = answer.id === current?.id && typeof currentSelectionOverride !== 'undefined'
         ? currentSelectionOverride
         : (draftSelections[answer.id] ?? answer.selected_option_id ?? null);
@@ -21206,7 +21426,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
     if (shouldOpenSummary) {
       const projectedUnattempted = getProjectedUnattemptedCount(selectedOptionId);
       if (requiresAllAnswers && projectedUnattempted > 0) {
-        const nextUnanswered = (attempt.answers || []).find((answer) => {
+        const nextUnanswered = attemptAnswers.find((answer) => {
           const selected = answer.id === current.id
             ? selectedOptionId
             : (draftSelections[answer.id] ?? answer.selected_option_id ?? null);
@@ -21248,24 +21468,25 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
     }
   };
 
-  const reviewCurrent = attempt.answers?.find((item) => item.id === reviewAnswerId) || attempt.answers?.[0] || null;
-  const reviewIndex = attempt.answers?.findIndex((item) => item.id === reviewCurrent?.id) ?? 0;
-  const reviewQuestionLanguage = String(reviewCurrent?.question?.language || '').trim().toLowerCase();
-  const reviewQuestionHasEnglish = Boolean(String(reviewCurrent?.question?.question_text_en || reviewCurrent?.question?.explanation_en || '').trim());
-  const reviewQuestionHasHindi = Boolean(String(reviewCurrent?.question?.question_text_hi || reviewCurrent?.question?.explanation_hi || '').trim());
+  const reviewCurrent = attemptAnswers.find((item) => item.id === reviewAnswerId) || attemptAnswers[0] || null;
+  const reviewQuestionData = reviewCurrent?.question || {};
+  const reviewIndex = attemptAnswers.findIndex((item) => item.id === reviewCurrent?.id);
+  const reviewQuestionLanguage = String(reviewQuestionData.language || '').trim().toLowerCase();
+  const reviewQuestionHasEnglish = Boolean(String(reviewQuestionData.question_text_en || reviewQuestionData.explanation_en || '').trim());
+  const reviewQuestionHasHindi = Boolean(String(reviewQuestionData.question_text_hi || reviewQuestionData.explanation_hi || '').trim());
   const reviewQuestionIsBilingual = reviewQuestionLanguage === 'bilingual'
     || (!reviewQuestionLanguage && reviewQuestionHasEnglish && reviewQuestionHasHindi);
   const triggerAiExplain = (language = 'auto') => {
-    const englishText = String(reviewCurrent?.question?.explanation_en || reviewCurrent?.question?.explanation || reviewCurrent?.question?.explanation_hi || '').trim();
-    const hindiText = String(reviewCurrent?.question?.explanation_hi || reviewCurrent?.question?.explanation || reviewCurrent?.question?.explanation_en || '').trim();
+    const englishText = String(reviewQuestionData.explanation_en || reviewQuestionData.explanation || reviewQuestionData.explanation_hi || '').trim();
+    const hindiText = String(reviewQuestionData.explanation_hi || reviewQuestionData.explanation || reviewQuestionData.explanation_en || '').trim();
     const explanation = language === 'en'
       ? (englishText || 'Stored English explanation is not available for this question yet.')
       : language === 'hi'
         ? (hindiText || 'इस प्रश्न के लिए stored Hindi explanation अभी उपलब्ध नहीं है।')
         : buildBilingualExplanationText(
-          reviewCurrent?.question?.explanation,
-          reviewCurrent?.question?.explanation_en,
-          reviewCurrent?.question?.explanation_hi,
+          reviewQuestionData.explanation,
+          reviewQuestionData.explanation_en,
+          reviewQuestionData.explanation_hi,
           'Stored explanation is not available for this question yet.',
         );
 
@@ -21680,7 +21901,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
               <View style={{ borderRadius: 24, paddingHorizontal: 18, paddingTop: 3, paddingBottom: 13, backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.borderStrong, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: palette.textSoft, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.4 }}>Explanation Review</Text>
-                  <Text style={{ color: palette.textStrong, fontSize: 22, fontWeight: '800', marginTop: 3 }}>Question {reviewIndex + 1} of {attempt.answers.length}</Text>
+                  <Text style={{ color: palette.textStrong, fontSize: 22, fontWeight: '800', marginTop: 3 }}>Question {reviewIndex + 1} of {attemptAnswers.length}</Text>
                   <Text style={{ color: palette.textSoft, fontSize: 11.5, fontWeight: '600', marginTop: 4 }}>
                     {[attempt?.attempt_label || null, `Time Spent ${formatMockClockNative(reviewCurrent?.time_spent_seconds || 0)}`].filter(Boolean).join(' • ')}
                   </Text>
@@ -21716,16 +21937,16 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                 <ScrollView ref={reviewScrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
                   <View style={{ gap: 4, marginTop: -2 }}>
                     {getBilingualTextLines(
-                      reviewCurrent.question.question_text,
-                      reviewCurrent.question.question_text_en,
-                      reviewCurrent.question.question_text_hi,
+                      reviewQuestionData.question_text,
+                      reviewQuestionData.question_text_en,
+                      reviewQuestionData.question_text_hi,
                     ).map((line, lineIndex) => (
                       <Text key={`review-question-line-${lineIndex}`} style={{ color: lineIndex === 0 ? palette.textStrong : palette.textSoft, fontSize: lineIndex === 0 ? 18 : 16, lineHeight: lineIndex === 0 ? 28 : 24, fontWeight: lineIndex === 0 ? '700' : '500' }}>{line}</Text>
                     ))}
                   </View>
-                  {renderQuestionDiagramNative(reviewCurrent.question.diagram, palette, 'review-question-diagram')}
+                  {renderQuestionDiagramNative(reviewQuestionData.diagram, palette, 'review-question-diagram')}
                   <View style={{ marginTop: 16, gap: 12 }}>
-                    {(reviewCurrent.question.options || []).map((option) => {
+                    {(reviewQuestionData.options || []).map((option) => {
                       const tone = getReviewOptionToneNative(option, reviewCurrent, palette);
                       return (
                         <View key={option.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: tone.backgroundColor }}>
@@ -21773,10 +21994,10 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
 
               <View style={{ marginTop: 12, paddingTop: 12, paddingBottom: 0, borderTopWidth: 1, borderTopColor: palette.borderStrong, backgroundColor: palette.overlay }}>
                 <View style={{ flexDirection: 'row', gap: 12 }}>
-                  <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: reviewIndex <= 0 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={reviewIndex <= 0} onPress={() => { setReviewAnswerId(attempt.answers[Math.max(0, reviewIndex - 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }}>
+                  <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong, opacity: reviewIndex <= 0 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={reviewIndex <= 0} onPress={() => { setReviewAnswerId(attemptAnswers[Math.max(0, reviewIndex - 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }}>
                     <Text style={{ color: palette.textStrong, fontSize: 14, fontWeight: '700' }}>Previous</Text>
                   </Pressable>
-                  <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent, opacity: reviewIndex >= attempt.answers.length - 1 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={reviewIndex >= attempt.answers.length - 1} onPress={() => { setReviewAnswerId(attempt.answers[Math.min(attempt.answers.length - 1, reviewIndex + 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }}>
+                  <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent, opacity: reviewIndex >= attemptAnswers.length - 1 ? 0.45 : 1 }, getButtonPressState(pressed)]} disabled={reviewIndex >= attemptAnswers.length - 1} onPress={() => { setReviewAnswerId(attemptAnswers[Math.min(attemptAnswers.length - 1, reviewIndex + 1)]?.id || reviewCurrent.id); setAiTypedText(''); setAiThinking(false); }}>
                     <Text style={{ color: palette.inverse, fontSize: 14, fontWeight: '700' }}>Next Question</Text>
                   </Pressable>
                 </View>
@@ -21793,7 +22014,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                   }}
                   contentContainerStyle={{ gap: 8, paddingTop: 14, paddingBottom: 0 }}
                 >
-                  {(attempt.answers || []).map((answer, answerIndex) => {
+                  {attemptAnswers.map((answer, answerIndex) => {
                     const state = getCompletedReviewStateNative(answer);
                     const isCurrent = answer.id === reviewCurrent.id;
                     const backgroundColor = state === 'correct'
@@ -22450,16 +22671,16 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
               <ScrollView style={{ flex: 1, marginTop: 0 }} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
                 <View style={{ gap: 4 }}>
                   {getBilingualTextLines(
-                    current?.question?.question_text,
-                    current?.question?.question_text_en,
-                    current?.question?.question_text_hi,
+                    currentQuestionData.question_text,
+                    currentQuestionData.question_text_en,
+                    currentQuestionData.question_text_hi,
                   ).map((line, lineIndex) => (
                     <Text key={`mock-question-line-${lineIndex}`} style={{ color: lineIndex === 0 ? palette.textStrong : palette.textSoft, fontSize: lineIndex === 0 ? 18 : 16, lineHeight: lineIndex === 0 ? 28 : 24, fontWeight: lineIndex === 0 ? '700' : '500' }}>{line}</Text>
                   ))}
                 </View>
-                {renderQuestionDiagramNative(current?.question?.diagram, palette, 'mock-question-diagram')}
+                {renderQuestionDiagramNative(currentQuestionData.diagram, palette, 'mock-question-diagram')}
                 <View style={{ marginTop: 16, gap: 12 }}>
-                  {(current?.question?.options || []).map((option) => {
+                  {(currentQuestionData.options || []).map((option) => {
                     const selected = isMockOptionSelectedNative(draftSelections[current?.id] ?? current?.selected_option_id ?? null, option.id);
                     return (
                       <Pressable key={option.id} style={({ pressed }) => [{
@@ -22496,13 +22717,13 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
               backgroundColor: palette.overlay,
             }}>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent }, getButtonPressState(pressed)]} disabled={busy} onPress={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, markForReview: true, openSummary: isLastQuestion })}>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.accent }, getButtonPressState(pressed)]} disabled={busy} onPress={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attemptAnswers[index + 1]?.id, markForReview: true, openSummary: isLastQuestion })}>
                   <Text style={{ color: palette.inverse, fontSize: 13, fontWeight: '700' }}>Mark & Next</Text>
                 </Pressable>
                 <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.panelAlt, borderWidth: 1, borderColor: palette.borderStrong }, getButtonPressState(pressed)]} disabled={busy} onPress={() => persistCurrent({ clearSelection: true })}>
                   <Text style={{ color: palette.textStrong, fontSize: 13, fontWeight: '700' }}>Clear</Text>
                 </Pressable>
-                <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#38bdf8', borderWidth: 1, borderColor: 'rgba(56,189,248,0.48)' }, getButtonPressState(pressed)]} disabled={busy} onPress={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attempt.answers[index + 1]?.id, openSummary: isLastQuestion })}>
+                <Pressable style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#38bdf8', borderWidth: 1, borderColor: 'rgba(56,189,248,0.48)' }, getButtonPressState(pressed)]} disabled={busy} onPress={() => persistCurrent({ nextAnswerId: isLastQuestion ? null : attemptAnswers[index + 1]?.id, openSummary: isLastQuestion })}>
                   <Text style={{ color: '#082f49', fontSize: 13, fontWeight: '700' }}>{isLastQuestion ? 'Submit' : 'Save & Next'}</Text>
                 </Pressable>
               </View>
@@ -22519,7 +22740,7 @@ function MockExamModalNative({ visible, attempt, loading = false, errorMessage =
                 }}
                 contentContainerStyle={{ gap: 8, paddingTop: 14, paddingBottom: 0 }}
               >
-                {(attempt.answers || []).map((answer, answerIndex) => {
+                {attemptAnswers.map((answer, answerIndex) => {
                   const state = getMockAttemptStateNative(answer, draftSelections);
                   const isCurrent = answer.id === current?.id;
                   const backgroundColor = state === 'attempted' ? '#38bdf8' : state === 'review' ? '#fb923c' : '#64748b';
@@ -29198,6 +29419,46 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 19,
   },
+  communityTermsConsent: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+  },
+  communityTermsConsentTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  communityTermsConsentCopy: {
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 5,
+  },
+  communityTermsAcceptButton: {
+    alignItems: 'center',
+    borderRadius: 12,
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'center',
+    marginTop: 12,
+    minHeight: 44,
+    paddingHorizontal: 14,
+  },
+  communityTermsAcceptText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  communityTermsAccepted: {
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 8,
+    padding: 12,
+  },
+  communityTermsAcceptedText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   communityMutedSection: {
     marginTop: 8,
     borderRadius: 18,
@@ -29846,6 +30107,18 @@ const styles = StyleSheet.create({
   viniBubbleText: {
     fontSize: 14,
     lineHeight: 20,
+  },
+  viniReportButton: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    gap: 5,
+    marginTop: 8,
+    paddingVertical: 2,
+  },
+  viniReportText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   viniSourceBadge: {
     marginTop: 10,

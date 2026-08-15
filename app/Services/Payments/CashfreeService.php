@@ -4,6 +4,7 @@ namespace App\Services\Payments;
 
 use App\Models\PaymentOrder;
 use App\Models\User;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -83,7 +84,7 @@ class CashfreeService
             ->post($this->baseUrl().'/orders', $payload);
 
         if ($response->failed()) {
-            throw new RuntimeException('Cashfree create order failed: '.$response->body());
+            throw new RuntimeException($this->failureMessage('create order', $response));
         }
 
         return $response->json();
@@ -99,7 +100,7 @@ class CashfreeService
             ->get($this->baseUrl().'/orders/'.$orderId);
 
         if ($response->failed()) {
-            throw new RuntimeException('Cashfree fetch order failed: '.$response->body());
+            throw new RuntimeException($this->failureMessage('fetch order', $response));
         }
 
         return $response->json();
@@ -115,7 +116,7 @@ class CashfreeService
             ->get($this->baseUrl().'/orders/'.$orderId.'/payments');
 
         if ($response->failed()) {
-            throw new RuntimeException('Cashfree fetch payments failed: '.$response->body());
+            throw new RuntimeException($this->failureMessage('fetch payments', $response));
         }
 
         $payload = $response->json();
@@ -195,6 +196,23 @@ class CashfreeService
     protected function isLive(): bool
     {
         return config('services.cashfree.environment') === 'live';
+    }
+
+    protected function failureMessage(string $operation, Response $response): string
+    {
+        $payload = $response->json();
+        $gatewayCode = is_array($payload)
+            ? (string) ($payload['code'] ?? $payload['type'] ?? '')
+            : '';
+        $requestId = (string) ($response->header('x-request-id') ?: $response->header('x-cf-request-id'));
+
+        $context = array_filter([
+            'HTTP '.$response->status(),
+            $gatewayCode !== '' ? 'code '.Str::limit($gatewayCode, 80, '') : null,
+            $requestId !== '' ? 'request '.Str::limit($requestId, 100, '') : null,
+        ]);
+
+        return sprintf('Cashfree %s failed (%s).', $operation, implode(', ', $context));
     }
 
     protected function normalizePhone(?string $phone, ?string $countryCode = null): ?string

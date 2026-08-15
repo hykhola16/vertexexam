@@ -223,7 +223,7 @@ class StudentDashboardService
         $platformSettings = app(PlatformSettingsService::class);
         $accountDeletionService = app(AccountDeletionService::class);
         $profileUpdateVerificationService = app(ProfileUpdateVerificationService::class);
-        $context = $this->buildCatalogContext($user);
+        $context = $this->buildCatalogShellContext($user);
         $plan = $planService->syncUserPlan($user);
 
         return [
@@ -462,56 +462,38 @@ class StudentDashboardService
         ];
     }
 
-    protected function buildCatalogContext(User $user): array
+    protected function buildCatalogShellContext(User $user): array
     {
         $taxonomyExams = TaxonomyExam::query()
             ->where('is_active', true)
             ->withCount('subjects')
             ->orderBy('name')
             ->get();
+
         $examQuestionCounts = $this->questionCountMapForExams($taxonomyExams);
         $selectedExam = $this->resolveSelectedExam($user, $taxonomyExams);
-
-        $selectedExam?->load([
-            'subjects' => fn ($query) => $query
-                ->where('is_active', true)
-                ->with([
-                    'masterTopics' => fn ($masterQuery) => $masterQuery
-                        ->where('is_active', true)
-                        ->withCount(['categoryTopics', 'categoryTopics as questions_count' => fn ($categoryQuery) => $categoryQuery
-                            ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
-                            ->where('taxonomy_questions.is_active', true)])
-                        ->orderBy('sort_order')
-                        ->orderBy('name'),
-                ])
-                ->withCount(['masterTopics', 'masterTopics as questions_count' => fn ($masterQuery) => $masterQuery
-                    ->join('taxonomy_category_topics', 'taxonomy_category_topics.taxonomy_master_topic_id', '=', 'taxonomy_master_topics.id')
-                    ->join('taxonomy_questions', 'taxonomy_questions.taxonomy_category_topic_id', '=', 'taxonomy_category_topics.id')
-                    ->where('taxonomy_master_topics.is_active', true)
-                    ->where('taxonomy_category_topics.is_active', true)
-                    ->where('taxonomy_questions.is_active', true)])
-                ->orderBy('name'),
-        ]);
-
-        $catalogSubjects = collect($selectedExam?->subjects ?? [])
-            ->map(fn ($subject) => [
-                'id' => $subject->id,
-                'name' => $subject->name,
-                'icon' => $this->subjectIcon($subject->name),
-                'topics_count' => (int) ($subject->master_topics_count ?? 0),
-                'questions_count' => (int) ($subject->questions_count ?? 0),
-                'topics' => collect($subject->masterTopics)->map(fn ($topic) => [
-                    'id' => $topic->id,
-                    'name' => $topic->name,
-                    'questions_count' => (int) ($topic->questions_count ?? 0),
-                ])->values()->all(),
-            ])
-            ->values();
 
         return [
             'exams' => $taxonomyExams,
             'exam_question_counts' => $examQuestionCounts,
             'selected_exam' => $selectedExam,
+        ];
+    }
+
+    protected function buildCatalogContext(User $user): array
+    {
+        $context = $this->buildCatalogShellContext($user);
+        $selectedExam = $context['selected_exam'];
+
+        $catalogSubjects = $selectedExam
+            ? collect($this->dashboardCache->rememberCatalogSubjects(
+                $selectedExam->id,
+                fn () => $this->buildCatalogSubjectsForExam($selectedExam)
+            ))->values()
+            : collect();
+
+        return [
+            ...$context,
             'subjects' => $catalogSubjects,
         ];
     }
@@ -1686,7 +1668,7 @@ class StudentDashboardService
                         'subtitle' => trim(sprintf(
                             '%s%s',
                             $subjectCount > 0 ? sprintf('%d subjects', $subjectCount) : 'Exam available',
-                            $questionCount > 0 ? sprintf(' • %d questions', $questionCount) : ''
+                            $questionCount > 0 ? sprintf(' â€¢ %d questions', $questionCount) : ''
                         )),
                         'description' => '',
                         'status' => $isCurrent ? 'Current Exam' : 'Active Exam',
@@ -1705,7 +1687,9 @@ class StudentDashboardService
                         ],
                         'subject_count' => $subjectCount,
                         'question_count' => $questionCount,
-                        'logo_url' => null,
+                        'logo_url' => filled($exam->logo_path ?? null)
+                            ? $this->assetUrl('storage/'.ltrim((string) $exam->logo_path, '/'))
+                            : null,
                         '_sort_priority' => $isCurrent ? 0 : 1,
                         '_index' => $index,
                     ];
@@ -1760,7 +1744,12 @@ class StudentDashboardService
                     'payload' => null,
                     'subject_count' => 0,
                     'question_count' => 0,
-                    'logo_url' => $this->assetUrl($category->logoUrl()),
+                    'logo_url' => $this->assetUrl($category->logoUrl())
+                        ?: (
+                            filled($linkedExam?->logo_path)
+                                ? $this->assetUrl('storage/'.ltrim((string) $linkedExam->logo_path, '/'))
+                                : null
+                        ),
                 ];
             })
             ->values();
@@ -2437,7 +2426,7 @@ class StudentDashboardService
             return 'No topics available right now';
         }
 
-        return $masters->take(2)->implode(' • ');
+        return $masters->take(2)->implode(' â€¢ ');
     }
 
     protected function compactMasterLaneLabel(Collection $items): string
@@ -2448,11 +2437,11 @@ class StudentDashboardService
         }
 
         if ($masters->count() <= 2) {
-            return $masters->implode(' • ');
+            return $masters->implode(' â€¢ ');
         }
 
         return sprintf(
-            '%s • %s +%d more',
+            '%s â€¢ %s +%d more',
             $masters->get(0),
             $masters->get(1),
             $masters->count() - 2

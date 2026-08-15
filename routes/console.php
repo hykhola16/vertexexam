@@ -1,25 +1,26 @@
 <?php
 
-use App\Models\User;
-use App\Models\WhatsAppLog;
+use App\Console\Commands\AggregateJobNotificationAnalyticsCommand;
 use App\Console\Commands\BuildViniWeeklyInsightsCommand;
+use App\Console\Commands\CheckSystemHealthCommand;
 use App\Console\Commands\CleanupJobNotificationAnalyticsCommand;
 use App\Console\Commands\DispatchScheduledJobNotificationCampaignsCommand;
 use App\Console\Commands\EvaluateJobNotificationHealthCommand;
 use App\Console\Commands\ExpirePartnerReferralsCommand;
-use App\Console\Commands\AggregateJobNotificationAnalyticsCommand;
-use App\Console\Commands\CreateFullSystemBackupCommand;
 use App\Console\Commands\ProcessAccountDeletionRequestsCommand;
 use App\Console\Commands\ReconcileAlternativeBillingReportsCommand;
 use App\Console\Commands\ReconcileJobNotificationCampaignsCommand;
 use App\Console\Commands\RefillViniCreditsCommand;
+use App\Console\Commands\RescueStaleQueueCommand;
 use App\Console\Commands\RetryJobNotificationDeliveriesCommand;
 use App\Console\Commands\SyncPartnerPlayBillingRefundsCommand;
+use App\Models\User;
+use App\Models\WhatsAppLog;
 use App\Services\CoverageGapService;
 use App\Services\GlobalWeaknessService;
+use App\Services\WeaknessMaintenanceService;
 use App\Services\WhatsApp\WhatsAppDiagnosticsService;
 use App\Services\WhatsApp\WhatsAppManager;
-use App\Services\WeaknessMaintenanceService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -202,12 +203,14 @@ Artisan::command('whatsapp:reminders {--dry-run}', function () {
 
         if ($alreadySent) {
             $skipped++;
+
             continue;
         }
 
         if ($dryRun) {
             $this->line(sprintf('[DRY RUN] Trial reminder -> %s (%d day(s) left)', $user->email, $daysLeft));
             $sent++;
+
             continue;
         }
 
@@ -237,12 +240,14 @@ Artisan::command('whatsapp:reminders {--dry-run}', function () {
 
         if ($alreadySent) {
             $skipped++;
+
             continue;
         }
 
         if ($dryRun) {
             $this->line(sprintf('[DRY RUN] Plan expiry reminder -> %s (%d day(s) left)', $user->email, $daysLeft));
             $sent++;
+
             continue;
         }
 
@@ -350,15 +355,18 @@ Artisan::command('whatsapp:cleanup-otp-logs {--days=}', function () {
     $this->info(sprintf('Deleted %d OTP WhatsApp log(s) older than %d day(s).', $deleted, $days));
 })->purpose('Delete old OTP-related WhatsApp logs after the configured retention window');
 
-Schedule::command(\App\Console\Commands\CheckSystemHealthCommand::class)->everyMinute();
-Schedule::command(\App\Console\Commands\RescueStaleQueueCommand::class)->everyMinute()->withoutOverlapping();
+Schedule::command(CheckSystemHealthCommand::class)->everyMinute();
+Schedule::command(RescueStaleQueueCommand::class)->everyMinute()->withoutOverlapping();
 Schedule::command(ProcessAccountDeletionRequestsCommand::class)->hourly();
 Schedule::command(ExpirePartnerReferralsCommand::class)->dailyAt('01:30');
 Schedule::command(SyncPartnerPlayBillingRefundsCommand::class)->dailyAt('02:15');
 Schedule::command('backups:create-full-system --scheduled --label="Daily automated backup"')->dailyAt('02:00');
 Schedule::command(DispatchScheduledJobNotificationCampaignsCommand::class)->everyFiveMinutes();
 Schedule::command(RetryJobNotificationDeliveriesCommand::class)->everyTenMinutes();
-Schedule::command(ReconcileAlternativeBillingReportsCommand::class)->everyTenMinutes();
+Schedule::command(ReconcileAlternativeBillingReportsCommand::class)
+    ->everyTenMinutes()
+    ->withoutOverlapping(15)
+    ->onOneServer();
 Schedule::command(ReconcileJobNotificationCampaignsCommand::class)->everyFiveMinutes();
 Schedule::command(AggregateJobNotificationAnalyticsCommand::class)->hourly();
 Schedule::command(EvaluateJobNotificationHealthCommand::class)->everyFiveMinutes();

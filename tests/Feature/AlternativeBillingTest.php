@@ -77,7 +77,7 @@ class AlternativeBillingTest extends TestCase
             ->assertOk()
             ->assertJsonPath('platform.billing.alternative_billing.server_configured', true)
             ->assertJsonPath('platform.billing.alternative_billing.enabled', true)
-            ->assertJsonPath('platform.billing.alternative_billing.requested_program', 'USER_CHOICE_BILLING')
+            ->assertJsonPath('platform.billing.alternative_billing.requested_program', 'BILLING_CHOICE')
             ->assertJsonPath('platform.billing.alternative_billing.package_name', 'in.vertexexam.app');
     }
 
@@ -97,7 +97,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-create-1',
-            'base_plan_id' => 'halfyear-prepaid',
+            'base_plan_id' => 'half-yearly-auto',
         ]);
 
         $response
@@ -137,6 +137,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-create-without-state',
+            'base_plan_id' => 'half-yearly-auto',
         ])
             ->assertOk()
             ->assertJsonPath('result.intent.country_code', 'IN')
@@ -159,6 +160,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-duplicate',
+            'base_plan_id' => 'half-yearly-auto',
         ];
 
         $this->postJson('/api/mobile/alternative-billing/intents', $payload)->assertOk();
@@ -170,7 +172,7 @@ class AlternativeBillingTest extends TestCase
 
     public function test_configured_base_plan_id_must_match_allowed_product_configuration(): void
     {
-        config()->set('google_play.products.premium_half_yearly.allowed_base_plan_ids', ['halfyear-prepaid']);
+        config()->set('google_play.products.premium_half_yearly.allowed_base_plan_ids', ['half-yearly-auto']);
         config()->set('google_play.products.premium_half_yearly.allowed_offer_ids', ['launch-offer']);
 
         Http::fake([
@@ -197,7 +199,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-invalid-offer',
-            'base_plan_id' => 'halfyear-prepaid',
+            'base_plan_id' => 'half-yearly-auto',
             'offer_id' => 'wrong-offer',
         ])
             ->assertStatus(422)
@@ -233,6 +235,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-success-1',
+            'base_plan_id' => 'half-yearly-auto',
         ])->assertOk();
 
         $order = PaymentOrder::query()->firstOrFail();
@@ -355,6 +358,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-success-2',
+            'base_plan_id' => 'half-yearly-auto',
         ])->assertOk();
 
         $order = PaymentOrder::query()->firstOrFail();
@@ -450,6 +454,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-success-2b',
+            'base_plan_id' => 'half-yearly-auto',
         ])->assertOk();
 
         $order = PaymentOrder::query()->firstOrFail();
@@ -528,6 +533,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-success-2d',
+            'base_plan_id' => 'half-yearly-auto',
         ])->assertOk();
 
         $order = PaymentOrder::query()->firstOrFail();
@@ -606,6 +612,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-success-2c',
+            'base_plan_id' => 'half-yearly-auto',
         ])->assertOk();
 
         $order = PaymentOrder::query()->firstOrFail();
@@ -669,6 +676,7 @@ class AlternativeBillingTest extends TestCase
             'product_id' => 'premium_half_yearly',
             'package_name' => 'in.vertexexam.app',
             'external_transaction_token' => 'ext-token-status-owner',
+            'base_plan_id' => 'half-yearly-auto',
         ])->assertOk();
 
         $publicId = (string) $response->json('result.order.public_id');
@@ -683,6 +691,35 @@ class AlternativeBillingTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_subscription_alternative_billing_rejects_missing_base_plan_id(): void
+    {
+        $user = $this->makeStudent();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/alternative-billing/intents', [
+            'product_id' => 'premium_half_yearly',
+            'package_name' => 'in.vertexexam.app',
+            'external_transaction_token' => 'ext-token-missing-base-plan',
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['base_plan_id']);
+    }
+
+    public function test_subscription_alternative_billing_rejects_offer_when_product_allows_no_offers(): void
+    {
+        $user = $this->makeStudent();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/mobile/alternative-billing/intents', [
+            'product_id' => 'premium_half_yearly',
+            'package_name' => 'in.vertexexam.app',
+            'external_transaction_token' => 'ext-token-unexpected-offer',
+            'base_plan_id' => 'half-yearly-auto',
+            'offer_id' => 'unexpected-offer',
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['offer_id']);
+    }
     public function test_external_transaction_report_job_uses_unique_lock_key(): void
     {
         $job = new ProcessExternalTransactionReportJob(42);

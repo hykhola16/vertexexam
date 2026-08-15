@@ -9,7 +9,7 @@
     "web": "expo start --lan --web",
     "android:export-release-artifacts": "node ./scripts/export-android-release-artifacts.js",
     "eas-build-on-success": "node ./scripts/export-android-release-artifacts.js",
-    "lint": "eslint src tests scripts eslint.config.js",
+    "lint": "eslint App.js src tests scripts eslint.config.js",
     "test": "node --test tests/assessment-sync.test.cjs tests/mobile-architecture-modules.test.cjs",
     "validate:expo": "npx expo config --json"
   },
