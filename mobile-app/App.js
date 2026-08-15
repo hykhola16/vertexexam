@@ -7450,7 +7450,6 @@ function AppBody({
   const pendingAlternativeBillingOrdersRef = useRef([]);
   const processingGooglePlayTokensRef = useRef(new Set());
   const googlePlayBootstrapSyncRef = useRef(false);
-  const alternativeBillingProgramStateRef = useRef(false);
   const alternativeBillingAvailabilityProbeRef = useRef(null);
   const billingProcessingProductIdRef = useRef('');
   const [billingProcessingProductId, setBillingProcessingProductId] = useState('');
@@ -7471,9 +7470,10 @@ function AppBody({
     : [];
   const alternativeBillingCountryEligible = alternativeBillingCountries.length === 0
     || alternativeBillingCountries.includes('IN');
-  const alternativeBillingProgramRequested = Platform.OS === 'android'
+  const billingChoiceConnectionEnabled = Platform.OS === 'android'
     && expoIapNativeModule
-    && alternativeBillingCheckoutSupported
+    && alternativeBillingCheckoutSupported;
+  const alternativeBillingProgramRequested = billingChoiceConnectionEnabled
     && alternativeBillingServerConfigured
     && alternativeBillingCountryEligible;
 
@@ -7532,7 +7532,7 @@ function AppBody({
     onError(error) {
       setMessage(resolveGooglePlayUserFacingMessage(error));
     },
-    ...(alternativeBillingProgramRequested ? {
+    ...(billingChoiceConnectionEnabled ? {
       enableBillingProgramAndroid: 'billing-choice',
       billingChoiceScreenTypeAndroid: 'developer-rendered',
     } : {}),
@@ -9021,20 +9021,6 @@ function AppBody({
   useEffect(() => {
     googlePlayBootstrapSyncRef.current = false;
   }, [token]);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android' || !expoIapNativeModule) {
-      return;
-    }
-
-    const requestedProgramState = alternativeBillingProgramRequested;
-    if (alternativeBillingProgramStateRef.current === requestedProgramState) {
-      return;
-    }
-
-    alternativeBillingProgramStateRef.current = requestedProgramState;
-    reconnectGooglePlay().catch(() => false);
-  }, [alternativeBillingProgramRequested, reconnectGooglePlay]);
 
   useEffect(() => {
     let active = true;
