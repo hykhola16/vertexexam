@@ -11,22 +11,31 @@ use Illuminate\Validation\ValidationException;
 final class StudentAccountController extends Controller {
     public function __construct(private readonly AuditWriter $audit) {}
     public function index(Request $request): JsonResponse {
-        $d=$request->validate(['status'=>'sometimes|in:active,suspended','search'=>'sometimes|string|min:2|max:160']);
+        $d=$request->validate(['status'=>'sometimes|in:active,suspended,deletion_requested','search'=>'sometimes|string|min:2|max:160']);
         $query=User::query()->whereDoesntHave('roles')->select(['id','name','phone_e164','email','status','locale','phone_verified_at','created_at']);
         if(isset($d['status'])) $query->where('status',$d['status']);
         if(!empty($d['search'])) {$search=addcslashes($d['search'],'%_\\');$query->where(function($q)use($search){$q->where('name','like','%'.$search.'%')->orWhere('phone_e164','like','%'.$search.'%');});}
-        return response()->json($query->latest('id')->paginate(30));
+        $rows=$query->latest('id')->paginate(30);
+        $rows->getCollection()->transform(static function(User $u):array {
+            return ['id'=>$u->id,'name'=>$u->name,
+                'phone_e164'=>StudentDirectoryController::maskPhone($u->phone_e164),
+                'email'=>StudentDirectoryController::maskEmail($u->email),'status'=>$u->status,
+                'locale'=>$u->locale,'phone_verified'=>(bool)$u->phone_verified_at,
+                'created_at'=>$u->created_at];
+        });
+        return response()->json($rows)->header('Cache-Control','private, no-store');
     }
     public function show(User $user): JsonResponse {
         abort_if($user->roles()->exists(),403,'Staff accounts are managed only through staff administration.');
         return response()->json(['data'=>[
-            'id'=>$user->id,'name'=>$user->name,'phone_e164'=>$user->phone_e164,'email'=>$user->email,
+            'id'=>$user->id,'name'=>$user->name,'phone_e164'=>StudentDirectoryController::maskPhone($user->phone_e164),
+            'email'=>StudentDirectoryController::maskEmail($user->email),
             'locale'=>$user->locale,'status'=>$user->status,'phone_verified_at'=>$user->phone_verified_at,
             'created_at'=>$user->created_at,'active_session_count'=>AuthDeviceSession::where('user_id',$user->id)->count(),
         ]]);
     }
     public function updateStatus(Request $request,User $user): JsonResponse {
-        $d=$request->validate(['status'=>'required|in:active,suspended','reason'=>'required|string|min:5|max:250']);
+        $d=$request->validate(['status'=>'required|in:active,suspended','reason'=>'required|string|min:8|max:250']);
         DB::transaction(function()use($request,$user,$d){
             $locked=User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             if($locked->roles()->exists() || $locked->id === $request->user()->id) throw ValidationException::withMessages(['status'=>'Staff accounts cannot be changed through student administration.']);
@@ -40,12 +49,13 @@ final class StudentAccountController extends Controller {
         return response()->json(['ok'=>true,'data'=>['id'=>$user->id,'status'=>$user->fresh()->status]]);
     }
     public function revokeSessions(Request $request,User $user): JsonResponse {
-        DB::transaction(function()use($request,$user){
+        $data=$request->validate(['reason'=>'required|string|min:8|max:250']);
+        DB::transaction(function()use($request,$user,$data){
             $locked=User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             if($locked->roles()->exists() || $locked->id === $request->user()->id)
                 throw ValidationException::withMessages(['user'=>'Staff sessions are managed only through staff administration.']);
             $locked->tokens()->delete();AuthDeviceSession::where('user_id',$locked->id)->delete();
-            $this->audit->record($request->user()->id,'student.sessions_revoked','user',(string)$user->id,[],$request->attributes->get('request_id'));
+            $this->audit->record($request->user()->id,'student.sessions_revoked','user',(string)$user->id,['reason'=>$data['reason']],$request->attributes->get('request_id'));
         });
         return response()->json(['ok'=>true]);
     }
