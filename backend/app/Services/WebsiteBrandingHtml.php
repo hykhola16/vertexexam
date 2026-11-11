@@ -44,8 +44,11 @@ final class WebsiteBrandingHtml
             '<span class="ve-header-brand-name">' . $name . '</span>',
             '<strong>' . $name . '</strong>',
         ], $html);
-        $html = preg_replace('~(<p class="ve-footer-desc">).*?(</p>)~us',
-            '$1' . $e($data['website_description']) . '$2', $html) ?? $html;
+        $html = preg_replace_callback('~(<p class="ve-footer-desc">).*?(</p>)~us',
+            static fn ($m) => $m[1] . $e($data['website_description']) . $m[2], $html) ?? $html;
+        $html = preg_replace_callback('~(<div class="ve-footer-brand">.*?</a><p>).*?(</p>)~us',
+            static fn ($m) => $m[1] . $e($data['website_tagline']) . $m[2], $html) ?? $html;
+        $html = str_replace('</head>', '<meta name="application-name" content="' . $e($data['website_title']) . '"></head>', $html);
 
         $primary = $data['primary_color'];
         $accent = $data['accent_color'];
