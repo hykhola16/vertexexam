@@ -73,7 +73,7 @@ final class WebsiteCms
 
     private static function length(string $value): int
     {
-        return function_exists('mb_strlen') ? mb_strlen($value,'UTF-8') : strlen($value);
+        return function_exists('mb_strlen') ? mb_strlen($value,'UTF-8') : (preg_match_all('/./us',$value) ?: 0);
     }
     private function link(string $value): void
     {
@@ -109,9 +109,9 @@ final class WebsiteCms
             if (!is_array($item)||array_keys($item)!==['id','visible','title','description','cta_label','cta_url','image_url']
                 || !in_array($item['id'],$ids,true)||in_array($item['id'],$seen,true)
                 || !is_bool($item['visible'])
-                || !is_string($item['title'])||self::length($item['title'])<2||mb_strlen($item['title'])>170
-                || !is_string($item['description'])||mb_strlen($item['description'])>500
-                || !is_string($item['cta_label'])||mb_strlen($item['cta_label'])>75
+                || !is_string($item['title'])||self::length($item['title'])<2||self::length($item['title'])>170
+                || !is_string($item['description'])||self::length($item['description'])>500
+                || !is_string($item['cta_label'])||self::length($item['cta_label'])>75
                 || !is_string($item['cta_url'])||!is_string($item['image_url'])) {
                 throw ValidationException::withMessages(['homepage'=>'Invalid homepage section settings.']);
             }
@@ -136,8 +136,8 @@ final class WebsiteCms
         foreach($home['feature_cards'] as $card){
             if(!is_array($card)||array_keys($card)!==['id','visible','title','description','url']
               || !is_bool($card['visible']) || !is_string($card['title'])
-              || trim($card['title'])===''||mb_strlen($card['title'])>80
-              || !is_string($card['description'])||mb_strlen($card['description'])>240
+              || trim($card['title'])===''||self::length($card['title'])>80
+              || !is_string($card['description'])||self::length($card['description'])>240
               || !is_string($card['url']))
                 throw ValidationException::withMessages(['homepage'=>'Invalid feature card settings.']);
             $this->link($card['url']);
@@ -145,7 +145,7 @@ final class WebsiteCms
         if(!is_array($home['why_points'])||count($home['why_points'])<3||count($home['why_points'])>8)
             throw ValidationException::withMessages(['homepage'=>'Use between 3 and 8 Why Vertex Exam benefit points.']);
         foreach($home['why_points'] as $point)
-            if(!is_string($point)||trim($point)===''||mb_strlen($point)>200)
+            if(!is_string($point)||trim($point)===''||self::length($point)>200)
                 throw ValidationException::withMessages(['homepage'=>'Invalid benefit text.']);
         $nav=$doc['navigation'];$required=['home'=>'/','exams'=>'/exams','plans'=>'/pricing'];
         if(!is_array($nav)||count($nav)<3||count($nav)>12)throw ValidationException::withMessages(['navigation'=>'Navigation needs 3–12 links.']);
@@ -154,7 +154,7 @@ final class WebsiteCms
             if(!is_array($link)||array_keys($link)!==['id','label','url','visible'] ||
                !is_string($link['id'])||!preg_match('/^[a-z][a-z0-9_-]{1,30}$/',$link['id'])
                ||in_array($link['id'],$navSeen,true)||!is_string($link['label'])||
-               trim($link['label'])===''||mb_strlen($link['label'])>40||
+               trim($link['label'])===''||self::length($link['label'])>40||
                !is_bool($link['visible'])||!is_string($link['url'])) {
                throw ValidationException::withMessages(['navigation'=>'Invalid menu entry or duplicate menu ID.']);
             }
@@ -172,14 +172,14 @@ final class WebsiteCms
             if(!is_array($group)||array_keys($group)!==['id','title','links']
                 ||!is_string($group['id'])||!preg_match('/^[a-z][a-z0-9_-]{1,30}$/',$group['id'])
                 ||in_array($group['id'],$footerSeen,true)
-                ||!is_string($group['title'])||trim($group['title'])===''||mb_strlen($group['title'])>60
+                ||!is_string($group['title'])||trim($group['title'])===''||self::length($group['title'])>60
                 ||!is_array($group['links'])||count($group['links'])>12) {
                 throw ValidationException::withMessages(['footer'=>'Invalid footer column.']);
             }
             $footerSeen[]=$group['id'];
             foreach($group['links'] as $link) {
                 if(!is_array($link)||array_keys($link)!==['label','url']||
-                    !is_string($link['label'])||trim($link['label'])===''||mb_strlen($link['label'])>60
+                    !is_string($link['label'])||trim($link['label'])===''||self::length($link['label'])>60
                     ||!is_string($link['url']))throw ValidationException::withMessages(['footer'=>'Invalid footer link.']);
                 $this->link($link['url']);$allPaths[]=$link['url'];
             }
@@ -197,9 +197,9 @@ final class WebsiteCms
             if(!is_array($banner)||array_keys($banner)!==['id','title','subtitle','desktop_image','mobile_image','cta_label','cta_url','active','priority','start_at','end_at']
                 ||!is_string($banner['id'])||!preg_match('/^banner-[a-z0-9]{8,24}$/',$banner['id'])
                 ||in_array($banner['id'],$bannerSeen,true)||!is_string($banner['title'])
-                ||trim($banner['title'])===''||mb_strlen($banner['title'])>150
-                ||!is_string($banner['subtitle'])||mb_strlen($banner['subtitle'])>400
-                ||!is_string($banner['cta_label'])||mb_strlen($banner['cta_label'])>65
+                ||trim($banner['title'])===''||self::length($banner['title'])>150
+                ||!is_string($banner['subtitle'])||self::length($banner['subtitle'])>400
+                ||!is_string($banner['cta_label'])||self::length($banner['cta_label'])>65
                 ||!is_string($banner['cta_url'])||!is_bool($banner['active'])
                 ||!is_int($banner['priority'])||abs($banner['priority'])>100
                 ||!is_string($banner['desktop_image'])||!is_string($banner['mobile_image'])) {
@@ -231,9 +231,9 @@ final class WebsiteCms
             throw ValidationException::withMessages(['pages'=>'Only About, Features and Help pages may be visually edited here.']);
         foreach($pages as $page) {
             if(!is_array($page)||array_keys($page)!==['slug','enabled','heading','intro','body']
-                ||!is_bool($page['enabled']) || !is_string($page['heading'])||mb_strlen($page['heading'])>150
-                ||!is_string($page['intro'])||mb_strlen($page['intro'])>500
-                ||!is_string($page['body'])||mb_strlen($page['body'])>6000)
+                ||!is_bool($page['enabled']) || !is_string($page['heading'])||self::length($page['heading'])>150
+                ||!is_string($page['intro'])||self::length($page['intro'])>500
+                ||!is_string($page['body'])||self::length($page['body'])>6000)
                 throw ValidationException::withMessages(['pages'=>'Invalid informational page content.']);
             if($page['enabled'] && (trim($page['heading'])==='' || trim($page['intro'])===''))
                 throw ValidationException::withMessages(['pages'=>'Enabled pages need heading and intro.']);
@@ -267,8 +267,8 @@ final class WebsiteCms
         }
         foreach($doc['faqs'] as $faq){
             if(!is_array($faq)||array_keys($faq)!==['question','answer','visible']
-                ||!is_string($faq['question'])||trim($faq['question'])===''||mb_strlen($faq['question'])>240
-                ||!is_string($faq['answer'])||trim($faq['answer'])===''||mb_strlen($faq['answer'])>2500
+                ||!is_string($faq['question'])||trim($faq['question'])===''||self::length($faq['question'])>240
+                ||!is_string($faq['answer'])||trim($faq['answer'])===''||self::length($faq['answer'])>2500
                 ||!is_bool($faq['visible']))throw ValidationException::withMessages(['faqs'=>'Invalid FAQ entry.']);
         }
     }
