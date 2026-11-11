@@ -72,6 +72,9 @@ final class WebsiteCmsHtml
                 $fragment=preg_replace_callback('~(<div class="dashboard-frame"><img src=")[^"]*(")~s',
                     fn($m)=>$m[1].self::e($value['image_url']).$m[2],$fragment,1)??$fragment;
         }elseif($id==='gsm'){
+            if($value['image_url'])
+                $fragment=preg_replace_callback('~<div class="gsm-scene"[^>]*>.*?</div>~s',
+                    fn()=>'<div class="gsm-scene"><img src="'.self::e($value['image_url']).'" alt="Gram Shiksha Mission promotion"></div>',$fragment,1)??$fragment;
             $fragment=preg_replace_callback('~(<div class="gsm-message"><h2>).*?(</h2><p>).*?(</p>)~s',
                 fn($m)=>$m[1].self::e($value['title']).$m[2].self::e($value['description']).$m[3],$fragment,1)??$fragment;
             if($value['cta_label']!=='')
@@ -90,7 +93,8 @@ final class WebsiteCmsHtml
                 // Exact capture avoids requiring database exam IDs or re-creating billing claims.
             }elseif($id==='features'){
                 $cards=[];foreach($home['feature_cards'] as $item)$cards[$item['id']]=$item;
-                $icons=['mock'=>'▤','weak'=>'▥','coverage'=>'◈','revision'=>'⟳'];
+                $icons=['mock'=>'▤','weak'=>'▥','coverage'=>'◈','revision'=>'⟳',
+                    'star'=>'★','book'=>'▤','target'=>'◎','clock'=>'◷'];
                 $fragment=preg_replace_callback('~<a href="[^"]*" class="feature-card (mock|weak|coverage|revision)">.*?</a>~s',
                     function($m)use($cards,$icons){
                         $item=$cards[$m[1]]??null;
@@ -102,13 +106,16 @@ final class WebsiteCmsHtml
                 $featureHtml='';
                 foreach($home['feature_cards'] as $item) {
                     if(!$item['visible'])continue;
-                    $icon=$icons[$item['id']];
+                    $icon=$icons[$item['icon']];
                     $featureHtml.='<a href="'.self::e($item['url']).'" class="feature-card '.$item['id'].'"><span class="feature-icon">'.$icon.'</span><span><strong>'.
                         self::e($item['title']).'</strong><small>'.self::e($item['description']).'</small></span></a>';
                 }
                 $fragment=preg_replace_callback('~(<div class="feature-grid">).*?(</div></section>)~s',
                     fn($m)=>$m[1].$featureHtml.$m[2],$fragment,1)??$fragment;
             }elseif($id==='why'){
+                if($value['image_url'])
+                    $fragment=preg_replace_callback('~(<div class="why-art"><img src=")[^"]*(")~s',
+                        fn($m)=>$m[1].self::e($value['image_url']).$m[2],$fragment,1)??$fragment;
                 $list='<ul class="why-list">';
                 foreach($home['why_points'] as $point)$list.='<li>'.self::e($point).'</li>';
                 $list.='</ul>';
