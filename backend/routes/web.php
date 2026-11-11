@@ -1,16 +1,11 @@
 <?php
 use Illuminate\Support\Facades\Route;
+use App\Services\WebsiteBrandingHtml;
 
 // Part 13: public SEO website and private student SPA, served on the SAME origin as /api/v1.
 // Static assets live in backend/public/assets and are synced from /web by scripts/sync_part13_web.py.
 // No student identity or result data is server-rendered to anonymous visitors.
-Route::get('/', function () {
-    return response()->file(public_path('index.html'), [
-        'Content-Type'=>'text/html; charset=UTF-8',
-        'Cache-Control'=>'public, max-age=300',
-        'X-Content-Type-Options'=>'nosniff',
-    ]);
-});
+Route::get('/', fn() => app(WebsiteBrandingHtml::class)->render(public_path('index.html'), true));
 Route::redirect('/index', '/', 301);
 Route::get('/student', function () {
     return response()->file(public_path('student.html'), [
@@ -22,7 +17,7 @@ Route::get('/student', function () {
 });
 
 // GSM is a public website module. Android does not contain these landing/checkout screens.
-Route::get('/gsm',fn()=>response()->file(public_path('gsm/index.html'),['Content-Type'=>'text/html; charset=UTF-8','Cache-Control'=>'public, max-age=300','X-Content-Type-Options'=>'nosniff']));
+Route::get('/gsm',fn()=>app(WebsiteBrandingHtml::class)->render(public_path('gsm/index.html')));
 Route::redirect('/gsm/index', '/gsm', 301);
 Route::get('/gsm/register',fn()=>response()->file(public_path('gsm/register.html'),['Content-Type'=>'text/html; charset=UTF-8','Cache-Control'=>'no-store, private','X-Content-Type-Options'=>'nosniff']));
 Route::get('/gsm/dashboard',fn()=>response()->file(public_path('gsm/register.html'),['Content-Type'=>'text/html; charset=UTF-8','Cache-Control'=>'no-store, private','X-Robots-Tag'=>'noindex, nofollow','X-Content-Type-Options'=>'nosniff']));
@@ -36,12 +31,14 @@ Route::get('/{page}', function (string $page) {
         'foundation-preview', 'grievance', 'gsm-admin', 'help',
         'mock-builder-admin', 'practice-admin', 'practice-center-dev', 'pricing',
         'privacy', 'question-bank-admin', 'recovery-admin', 'recovery-revision',
-        'refunds', 'result-analytics-admin', 'terms', 'weakness-admin',
+        'refunds', 'result-analytics-admin', 'terms', 'weakness-admin', 'website-branding-admin',
     ];
 
     abort_unless(in_array($page, $pages, true), 404);
 
     $private = $page === 'admin' || str_ends_with($page, '-admin') || str_contains($page, '-dev');
+
+    if (!$private) return app(WebsiteBrandingHtml::class)->render(public_path($page.'.html'));
 
     return response()->file(public_path($page.'.html'), [
         'Content-Type'=>'text/html; charset=UTF-8',
