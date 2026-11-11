@@ -57,64 +57,69 @@ final class TaxonomyImportController
                 if(!isset($headers[$required]))
                     throw ValidationException::withMessages(['file'=>'Missing Excel column '.$required.'. Use 445 Categories or compatible sheet.']);
             $nodes=['subjects'=>[],'masters'=>[],'categories'=>[],'concepts'=>[]];
-            $errors=[];$warnings=[];$translationPending=0;$rows=0;
+            $errors=[];$warnings=[];$rows=0;
             for($line=2;$line<=$last;$line++){
                 $cells=$sheet->rangeToArray('A'.$line.':AF'.$line,null,false,false)[0];
                 $cell=static function(array $keys)use($headers,$cells):string{
-                    foreach($keys as $name)if(isset($headers[$name]))
-                        return trim((string)($cells[$headers[$name]]??''));
+                    foreach($keys as $name)if(isset($headers[$name])){
+                        $value=trim((string)($cells[$headers[$name]]??''));
+                        if($value!=='')return $value;
+                    }
                     return '';
                 };
                 if($cell(['subject'])==='' && $cell(['category_code'])==='')continue;
                 $rows++;$rowErrors=[];
                 try {
+                    // One source-language name per node. No transliteration or English/Hindi pairing.
                     $subject=self::name($cell(['subject']));
-                    $subjectCode=self::cleanCode((string)Str::slug($subject));
+                    $suggested=Str::slug($subject);
+                    $subjectCode=self::cleanCode($cell(['subject_code']) ?: (
+                        preg_match('/^[a-z][a-z0-9_-]{1,79}$/D',(string)$suggested)
+                          ? $suggested : 'subject-'.substr(hash('sha256',$subject),0,16)
+                    ));
                     $masterCode=self::cleanCode($cell(['master_code']));
                     $categoryCode=self::cleanCode($cell(['category_code']));
-                    $masterHi=self::name($cell(['master_topic_hi','master_topic']));
-                    $categoryHi=self::name($cell(['diagnostic_category_hi','diagnostic_category']));
-                    $masterEn=trim($cell(['master_topic_en','master_topic_english']));
-                    $categoryEn=trim($cell(['diagnostic_category_en','diagnostic_category_english']));
-                    if($masterEn===''){$masterEn=$masterHi;$translationPending++;}
-                    if($categoryEn===''){$categoryEn=$categoryHi;$translationPending++;}
-                    $subjectHi=$cell(['subject_hi','subject_hindi'])?:$subject;
-                    $base=[
-                        'subject_code'=>$subjectCode,'master_code'=>$masterCode,'category_code'=>$categoryCode,
-                    ];
+                    $masterName=self::name($cell(['master_topic','master_topic_hi','master_topic_en','master_topic_english']));
+                    $categoryName=self::name($cell(['diagnostic_category','diagnostic_category_hi',
+                        'diagnostic_category_en','diagnostic_category_english']));
                     $defs=[
-                        ['subjects',$subjectCode, null,$subject,$subjectHi],
-                        ['masters',$masterCode,$subjectCode,self::name($masterEn),$masterHi],
-                        ['categories',$categoryCode,$masterCode,self::name($categoryEn),$categoryHi],
+                        ['subjects',$subjectCode,null,$subject],
+                        ['masters',$masterCode,$subjectCode,$masterName],
+                        ['categories',$categoryCode,$masterCode,$categoryName],
                     ];
-                    foreach($defs as [$level,$code,$parent,$nameEn,$nameHi]){
+                    foreach($defs as [$level,$code,$parent,$originalName]){
                         if(isset($nodes[$level][$code])){
                             $old=$nodes[$level][$code];
-                            if($old['parent']!==$parent || $old['name_hi']!==$nameHi || $old['name_en']!==$nameEn)
-                                throw new DomainException('Conflicting duplicate stable code '.$code);
-                        }else{
-                            $nodes[$level][$code]=['code'=>$code,'source_code'=>($level==='subjects'?$subject:($level==='masters'?$cell(['master_code']):$cell(['category_code']))),
-                                'parent'=>$parent,'name_en'=>$nameEn,'name_hi'=>$nameHi,'row'=>$line];
+                            if($old['parent']!==$parent || $old['name']!==$originalName)
+                                throw new DomainException('Conflicting source name or parent for stable code '.$code);
+                        }else {
+                            $nodes[$level][$code]=[
+                                'code'=>$code,
+                                'source_code'=>$level==='subjects'
+                                    ? ($cell(['subject_code']) ?: $subject)
+                                    : ($level==='masters' ? $cell(['master_code']) : $cell(['category_code'])),
+                                'parent'=>$parent,'name'=>$originalName,'row'=>$line,
+                            ];
                         }
                     }
                     for($n=1;$n<=6;$n++){
                         $code=$cell(["micro_{$n}_code","micro_{$n}_stable_code"]);
-                        $name=$cell(["micro_{$n}_name","micro_{$n}_name_hi"]);
+                        $name=$cell(["micro_{$n}_name","micro_{$n}_name_hi",
+                            "micro_{$n}_name_en","micro_{$n}_english_name"]);
                         if($code==='' && $name==='')continue;
                         if($code==='' || $name==='')throw new DomainException("Micro {$n} requires both Code and Name.");
                         $code=self::cleanCode($code);
-                        $nameHi=self::name($name);
-                        $nameEn=$cell(["micro_{$n}_name_en","micro_{$n}_english_name"]);
-                        if($nameEn===''){$nameEn=$nameHi;$translationPending++;}
+                        $originalName=self::name($name);
                         if(isset($nodes['concepts'][$code])){
                             $old=$nodes['concepts'][$code];
-                            if($old['parent']!==$categoryCode || $old['name_hi']!==$nameHi)
-                                throw new DomainException('Conflicting micro concept code '.$code);
-                        }else $nodes['concepts'][$code]=[
-                            'code'=>$code,'source_code'=>$cell(["micro_{$n}_code"]),
-                            'parent'=>$categoryCode,'name_en'=>self::name($nameEn),
-                            'name_hi'=>$nameHi,'row'=>$line,
-                        ];
+                            if($old['parent']!==$categoryCode || $old['name']!==$originalName)
+                                throw new DomainException('Conflicting original-language micro concept name or code '.$code);
+                        }else {
+                            $nodes['concepts'][$code]=[
+                                'code'=>$code,'source_code'=>$cell(["micro_{$n}_code","micro_{$n}_stable_code"]),
+                                'parent'=>$categoryCode,'name'=>$originalName,'row'=>$line,
+                            ];
+                        }
                     }
                     $expected=$cell(['micro_count']);
                     if($expected!=='' && is_numeric($expected)) {
@@ -137,12 +142,13 @@ final class TaxonomyImportController
                     $errors[]=['row'=>$nodes[$level][$code]['row'],
                         'errors'=>['Code '.$code.' is already used under multiple parents. Manual review required.']];
                 $existing[$level]=DB::table($table)->where('exam_id',$examId)
-                    ->get(['code','name_hi'])->keyBy('code')->toArray();
+                    ->get(['code','name_en','name_hi'])->keyBy('code')->toArray();
                 foreach($nodes[$level] as $code=>$node){
                     if(!isset($existing[$level][$code]))continue;
-                    if((string)$existing[$level][$code]->name_hi!==$node['name_hi'])
+                    $previous=$existing[$level][$code];
+                    if($previous->name_hi!==$node['name'] && $previous->name_en!==$node['name'])
                         $errors[]=['row'=>$node['row'],'errors'=>[
-                            'Existing '.$level.' code '.$code.' has a different Hindi name. Review before importing.']];
+                            'Existing '.$level.' code '.$code.' has a different name. Manual review required.']];
                 }
             }
             $counts=[];
@@ -157,13 +163,13 @@ final class TaxonomyImportController
                 'sheet'=>$selected,'source_rows'=>$rows,'nodes'=>$nodes,'counts'=>$counts,
                 'sample_nodes'=>$sample,
                 'errors'=>$errors,'warnings'=>array_slice($warnings,0,250),
-                'translation_pending_fields'=>$translationPending,
                 'notes'=>[
-                    'No machine translation is performed. Hindi labels from the source sheet are preserved exactly.',
-                    'When no English translation exists, name_en initially contains the identical Hindi source label (not a claimed translation). Editors may update it later.',
-                    'Source category codes are case-normalized to lowercase; source_code remains visible in this staged preview.',
-                    'New nodes have zero weight in the draft and require percentage allocation before syllabus publication.',
-                    'Questions and their options/explanations remain independently bilingual; this importer does not change questions.',
+                    'Each Subject, Topic, Category and Micro Concept has one original Name, in the source language.',
+                    'No translation or second language is required. Mixed Hindi and English XLSX names are preserved.',
+                    'Legacy required database columns store the identical original literal for compatibility.',
+                    'Stable technical codes are normalized separately; names are not transliterated.',
+                    'Imported nodes remain draft-only with 0% weight until syllabus validation and publishing.',
+                    'Questions, options and explanations remain under the existing Hindi + English question-bank rules.',
                 ],
             ];
         }finally{$book->disconnectWorksheets();unset($book);}
@@ -225,12 +231,15 @@ final class TaxonomyImportController
                     if($level!=='subjects'&&!$parentId)throw ValidationException::withMessages(['batch'=>'Missing parent in staged data: '.$parent]);
                     if($existing){
                         $actual=$level==='masters'?$existing->exam_subject_id:($level==='categories'?$existing->master_topic_id:($level==='concepts'?$existing->category_topic_id:null));
-                        if(($parentId!==null && (int)$actual!==(int)$parentId)||$existing->name_hi!==$node['name_hi'])
+                        if(($parentId!==null && (int)$actual!==(int)$parentId)
+                            ||($existing->name_hi!==$node['name'] && $existing->name_en!==$node['name']))
                             throw ValidationException::withMessages(['batch'=>'Existing node conflict: '.$code]);
                         $ids[$level][$code]=(int)$existing->id;continue;
                     }
-                    $row=['exam_id'=>$exam->id,'code'=>$code,'name_en'=>$node['name_en'],
-                        'name_hi'=>$node['name_hi'],'weight_bps'=>0,'sort_order'=>count($ids[$level])*10,
+                    // Existing NOT-NULL legacy columns receive the same original literal.
+                    // This is storage compatibility, not a translated second name.
+                    $row=['exam_id'=>$exam->id,'code'=>$code,'name_en'=>$node['name'],
+                        'name_hi'=>$node['name'],'weight_bps'=>0,'sort_order'=>count($ids[$level])*10,
                         'is_active'=>true,'revision'=>1,'created_at'=>now(),'updated_at'=>now()];
                     if($level==='subjects')$row+=['easy_pct'=>20,'medium_pct'=>50,'hard_pct'=>30];
                     if($level==='masters')$row['exam_subject_id']=$parentId;
