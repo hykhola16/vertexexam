@@ -9,6 +9,18 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schedule;
 use App\Domain\Auth\PhoneNormalizer;
 
+// Website CMS uses immutable, separately approved scheduled snapshots.
+Schedule::call(function():void {
+    try {app(\App\Services\WebsiteCms::class)->releaseDue();}
+    catch(\Throwable $e) {\Illuminate\Support\Facades\Log::error('WEBSITE_CMS_SCHEDULE_FAILED',['type'=>get_class($e)]);}
+})->name('website-cms:publish-scheduled')->everyMinute()->withoutOverlapping(3);
+Artisan::command('website-cms:publish-due',function():int {
+    $count=app(\App\Services\WebsiteCms::class)->releaseDue();
+    $this->info('Website CMS snapshots published: '.$count);
+    return 0;
+})->purpose('Publish an authorized scheduled Website CMS snapshot safely');
+
+
 Schedule::call(function (): void {
     Cache::put('foundation:scheduler-heartbeat',now()->toIso8601String(),180);
 })->name('foundation:scheduler-heartbeat')->everyMinute()->withoutOverlapping(2);
