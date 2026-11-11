@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers\Api\V1\Admin;
 use App\Models\{Exam,CentralQuestionImportBatch,CentralQuestionImportRow};
+use Illuminate\Support\Facades\DB;
 use App\Services\Questions\CentralQuestionImportService;
 use DomainException;
 use Illuminate\Http\{Request,JsonResponse};
@@ -22,6 +23,82 @@ final class CentralQuestionImportController extends Controller {
         abort_unless((int)$batch->created_by===(int)$request->user()->id,403);
         return response()->json(['ok'=>true,'data'=>$batch,'rows'=>$batch->rows()->orderBy('row_no')->paginate(100)]);
     }
+    private function batchForUser(Request $request,Exam $exam,CentralQuestionImportBatch $batch):void
+    {
+        abort_unless((int)$batch->source_exam_id===(int)$exam->id,404);
+        abort_unless((int)$batch->created_by===(int)$request->user()->id,403);
+    }
+
+    public function summary(Request $request,Exam $exam,CentralQuestionImportBatch $batch):JsonResponse
+    {
+        $this->batchForUser($request,$exam,$batch);
+        $statuses=$batch->rows()->select('status',DB::raw('COUNT(*) as amount'))
+            ->groupBy('status')->pluck('amount','status')->all();
+        $previewCounts=[];$diff=['easy'=>0,'medium'=>0,'hard'=>0];
+        $categoryStats=[];
+        foreach($batch->rows()->orderBy('id')->cursor() as $row){
+            if($row->status!=='ready')continue;
+            $source=(array)$row->source;
+            $difficulty=strtolower((string)($source['effective_difficulty']??$source['difficulty']??'medium'));
+            if(isset($diff[$difficulty]))$diff[$difficulty]++;
+            $category=(string)($source['category_code']??$source['category_topic_code']??'unmapped');
+            $categoryStats[$category][$difficulty]=($categoryStats[$category][$difficulty]??0)+1;
+            foreach((array)($row->resolved??[]) as $resolved){
+                $key=(string)($resolved['preview']??'unknown');
+                $previewCounts[$key]=($previewCounts[$key]??0)+1;
+            }
+        }
+        $mixWarnings=[];
+        foreach($categoryStats as $code=>$distribution) {
+            $total=array_sum($distribution);
+            if($total!==100)continue; // The 100-question category target is an editorial rule.
+            foreach(['easy'=>20,'medium'=>50,'hard'=>30] as $difficulty=>$target)
+                if(($distribution[$difficulty]??0)!==$target){
+                    $mixWarnings[]=['category'=>$code,'actual'=>$distribution,'target'=>[
+                        'easy'=>20,'medium'=>50,'hard'=>30]];
+                    break;
+                }
+        }
+        $counts=[
+            'ready'=>(int)($statuses['ready']??0),
+            'invalid'=>(int)($statuses['invalid']??0),
+            'skipped'=>(int)($statuses['skipped']??0),
+            'processed'=>(int)($statuses['processed']??0),
+        ];
+        return response()->json(['ok'=>true,'data'=>[
+            'batch_id'=>$batch->id,'status'=>$batch->status,'total_rows'=>$batch->total_rows,
+            'counts'=>$counts,'processing_percent'=>$batch->total_rows>0
+                ?round(($counts['processed']+$counts['skipped']+$counts['invalid'])/$batch->total_rows*100,1):0,
+            'preview_decisions'=>$previewCounts,'ready_difficulty'=>$diff,
+            'difficulty_target'=>['easy'=>20,'medium'=>50,'hard'=>30],
+            'category_mix_warnings'=>array_slice($mixWarnings,0,100),
+            'production_submit'=>(bool)($batch->settings['production_submit']??false),
+            'production_label'=>'Batch Approved — Automatic Checks Only (not independently verified)',
+            'new_questions'=>$batch->new_questions,'shared_assignments'=>$batch->shared_assignments,
+            'skipped_assignments'=>$batch->skipped_assignments,
+            'guidance'=>'Technical validation is not factual verification. Student Question Reports remain available for corrections.'
+        ]])->header('Cache-Control','private, no-store');
+    }
+
+    public function errorsCsv(Request $request,Exam $exam,CentralQuestionImportBatch $batch)
+    {
+        $this->batchForUser($request,$exam,$batch);
+        return response()->streamDownload(static function()use($batch):void {
+            $fp=fopen('php://output','w');fwrite($fp,"\xEF\xBB\xBF");
+            fputcsv($fp,['Excel Row','Status','Issue']);
+            foreach($batch->rows()->where('status','invalid')->orderBy('row_no')->cursor() as $row){
+                $error=implode('; ',array_map('strval',(array)($row->errors??[])));
+                // Avoid spreadsheet formula execution if imported data appears in an error.
+                if(preg_match('/^[\s]*[=+\-@]/u',$error))$error="'".$error;
+                fputcsv($fp,[(int)$row->row_no,'invalid',$error]);
+            }
+            fclose($fp);
+        },'vertexexam-import-errors-'.$batch->id.'.csv',[
+            'Content-Type'=>'text/csv; charset=UTF-8','Cache-Control'=>'private, no-store',
+            'X-Content-Type-Options'=>'nosniff'
+        ]);
+    }
+
     public function edit(Request $request,Exam $exam,CentralQuestionImportBatch $batch,CentralQuestionImportRow $row):JsonResponse {
         abort_unless((int)$batch->source_exam_id===(int)$exam->id,404);
         $d=$request->validate(['source'=>'required|array']);
