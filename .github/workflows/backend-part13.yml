@@ -23,6 +23,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_*.py' -q
       - name: Portable admin/PHP contract checks
         run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_admin_v2.php
+      - name: Website CMS portable behavior and validation contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_website_cms.php
       - name: PHP syntax
         run: find backend -type f -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: JavaScript syntax
