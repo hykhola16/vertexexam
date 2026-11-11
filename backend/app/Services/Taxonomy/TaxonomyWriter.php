@@ -68,6 +68,14 @@ final class TaxonomyWriter {
     private function attributes(array $p,string $level,bool $creating=true):array {
         $allowed=['code','name_en','name_hi','weight_bps','sort_order','is_active'];
         if($level==='subjects')$allowed=array_merge($allowed,['catalog_subject_id','easy_pct','medium_pct','hard_pct','expected_time_seconds']);
+        if(array_key_exists('name',$p)){
+            // Legacy schema requires both columns. Reuse the EXACT original string;
+            // duplicating for compatibility is not language translation.
+            $original=$p['name'];
+            $p['name_en']=$original;
+            $p['name_hi']=$original;
+            unset($p['name']);
+        }
         if($level==='subjects'){
             $p['easy_pct']=20;$p['medium_pct']=50;$p['hard_pct']=30;
         }
