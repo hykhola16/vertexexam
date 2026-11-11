@@ -87,6 +87,30 @@ final class CentralQuestionImportService {
         if($chosen->isEmpty())throw new DomainException('ROW_HAS_NO_ELIGIBLE_TARGET_EXAM');
         return $chosen;
     }
+    /**
+     * Preview-only deterministic checks. Publication repeats the guards against
+     * the saved immutable question revision to avoid preview/submit drift.
+     */
+    private static function batchProductionChecks(array $content):void {
+        if(!trim((string)($content['stem_hi']??''))||!trim((string)($content['stem_en']??'')))
+            throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_QUESTIONS');
+        if(!trim((string)($content['explanation_hi']??''))||!trim((string)($content['explanation_en']??'')))
+            throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_EXPLANATIONS');
+        foreach(['hi','en'] as $lang){
+            $seen=[];
+            foreach($content['options'] as $option){
+                $text=trim((string)($option['text_'.$lang]??''));
+                if($text===''&&empty($option['media_asset_id']))
+                    throw new DomainException('BATCH_PRODUCTION_REQUIRES_BILINGUAL_OPTIONS');
+                if($text!==''){
+                    $hash=hash('sha256',function_exists('mb_strtolower')
+                        ?mb_strtolower($text,'UTF-8'):strtolower($text));
+                    if(isset($seen[$hash]))throw new DomainException('DUPLICATE_QUESTION_OPTION_'.$lang);
+                    $seen[$hash]=true;
+                }
+            }
+        }
+    }
     private function prepare(Exam $source,array $input,$targets,array $settings,array &$seen):array {
         $errors=[];$resolved=[];
         try{
@@ -107,6 +131,7 @@ final class CentralQuestionImportService {
                 $pattern=$this->patterns->current($exam);
                 if(!$pattern)throw new DomainException('TARGET_PATTERN_NOT_PUBLISHED');
                 $content=QuestionPayload::normalize($payload,$pattern->fifth_option_mode,(int)$pattern->answer_choice_count);
+                if(!empty($settings['production_submit']))self::batchProductionChecks($content);
                 $identity=QuestionFingerprint::identity($content);
                 $resolved[$exam->id]=['pattern_version_id'=>(int)$pattern->id,'identity'=>$identity,
                     'content_sha256'=>QuestionPayload::digest($content),'content'=>$content];
