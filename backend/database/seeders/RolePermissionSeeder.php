@@ -37,6 +37,7 @@ final class RolePermissionSeeder extends Seeder
             'questions.read' => 'View question bank and patterns',
             'questions.review' => 'Approve and reject questions and publish marking patterns',
             'questions.import' => 'Stage and commit validated question imports',
+            'questions.batch_publish' => 'Publish structurally valid imported questions in bulk (not independently verified)',
             'tests.manage' => 'Create and publish exam-scoped mock tests and live schedules',
             'tests.read' => 'Read mock versions and validated paper previews',
             'results.read' => 'Read finalized scores and result analytics',
