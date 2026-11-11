@@ -13,7 +13,8 @@ final class SyllabusRules {
     }
     public static function validateDifficulty(int $easy,int $medium,int $hard,string $path):void {
         foreach([$easy,$medium,$hard] as $n){if($n<0 || $n>100)throw new DomainException("{$path}: invalid difficulty percentage.");}
-        if($easy+$medium+$hard!==100)throw new DomainException("{$path}: difficulty mix must total 100%.");
+        if($easy!==20||$medium!==50||$hard!==30)
+            throw new DomainException("{$path}: fixed difficulty policy requires Easy 20%, Medium 50%, Hard 30%. Apply the preset to legacy subjects before publishing.");
     }
     public static function validateExamTree(array $subjects):void {
         self::validateBpsGroup(array_column($subjects,'weight_bps'),'Exam subjects');
