@@ -19,6 +19,7 @@ final class AdminSections
         ['id'=>'billing','title'=>'Plans & Billing','icon'=>'credit-card','permission'=>'billing.read','kind'=>'api','status'=>'active'],
         ['id'=>'gsm','title'=>'GSM Villages','icon'=>'map-pin','permission'=>'gsm.manage','kind'=>'editor','page'=>'gsm-admin','status'=>'active'],
         ['id'=>'communications','title'=>'Communications','icon'=>'bell','permission'=>'communications.read','kind'=>'native','status'=>'internal_only'],
+        ['id'=>'branding','title'=>'Website Branding','icon'=>'palette','permission'=>'settings.read','kind'=>'editor','page'=>'website-branding-admin','status'=>'active'],
         ['id'=>'content','title'=>'Website & Content','icon'=>'files','permission'=>'content.read','kind'=>'native','status'=>'active'],
         ['id'=>'support','title'=>'Support & Security','icon'=>'shield-check','permission'=>'support.read','kind'=>'native','status'=>'active'],
         ['id'=>'operations','title'=>'System Operations','icon'=>'server','permission'=>'system.read','kind'=>'native','status'=>'active'],
@@ -32,7 +33,7 @@ final class AdminSections
                 'mocks'=>'tests.manage','weakness','practice','recovery'=>'learning.manage',
                 'results'=>'results.correct','content'=>'content.manage','support'=>'support.manage',
                 'communications'=>'communications.manage','operations'=>null,
-                'billing'=>'billing.manage','gsm'=>'gsm.manage',default=>null
+                'billing'=>'billing.manage','gsm'=>'gsm.manage','branding'=>'settings.write',default=>null
             };
             $section['can_manage'] = $managePermission !== null && $user->hasPermission($managePermission);
             return $section;
