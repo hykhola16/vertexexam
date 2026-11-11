@@ -22,8 +22,7 @@
         <label class="field">Payment Provider<select name="provider"><option value="">All</option><option value="cashfree">Cashfree</option><option value="google_play">Google Play</option></select></label>
         <label class="field">GSM Address<select name="gsm"><option value="">All</option><option value="verified">Verified</option><option value="pending">Pending verification</option><option value="none">Not submitted</option></select></label>
         <label class="field">Recent Activity<select name="activity"><option value="">Any</option><option value="active_7d">Seen last 7 days</option><option value="inactive_30d">Not seen last 30 days</option></select><small>आखिरी recorded device session पर आधारित।</small></label>
-        <label class="field">Exam Slug<input name="exam" id="exam-filter" list="exam-slugs" maxlength="80" placeholder="Optional exam"></label>
-        <datalist id="exam-slugs"></datalist>
+        <label class="field">Selected Exam<select name="exam" id="exam-filter"><option value="">All Exams</option></select><small>Exam names में से चुनें; technical slug नहीं भरना होगा।</small></label>
         <label class="field">Registered From<input type="date" name="from"></label>
         <label class="field">Registered To<input type="date" name="to"></label>
         <div class="actions wide"><button class="primary" type="submit">Apply Filters</button><button type="button" id="clear-filter" class="ghost">Clear</button><button type="button" class="ghost" id="export">Export Masked CSV</button></div>
