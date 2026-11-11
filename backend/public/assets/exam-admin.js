@@ -41,7 +41,7 @@ const levels=['subjects','masters','categories','concepts'];
 const labels={subjects:'Subjects',masters:'Master Topics',categories:'Category Topics',concepts:'Micro Concepts',prerequisites:'Prerequisites',tree:'Visual Syllabus Tree',readiness:'Coverage & Readiness',imports:'Bulk XLSX Import',impact:'Dependency Impact',versions:'Published Versions',compare:'Compare Exams'};
 const parents={masters:'subjects',categories:'masters',concepts:'categories'};
 function parentName(level,row){const key={masters:'exam_subject_id',categories:'master_topic_id',concepts:'category_topic_id'}[level];
- if(!key)return '';return state.tax[parents[level]].find(p=>p.id===row[key])?.name_en||'Unknown parent';}
+ if(!key)return '';return taxonomyName(state.tax[parents[level]].find(p=>p.id===row[key]))||'Unknown parent';}
 function renderTab(){const level=state.tab;$('tab-title').textContent=labels[level];
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===level));
  $('add-node').hidden=!levels.includes(level);$('add-node').disabled=state.selected?.status==='archived';
@@ -49,9 +49,18 @@ function renderTab(){const level=state.tab;$('tab-title').textContent=labels[lev
  $('tab-help').textContent=h[level];
  if(levels.includes(level))renderRows(level);else if(level==='prerequisites')renderPrereq();else if(level==='tree')renderWorkingTree();else if(level==='readiness')renderReadiness();else if(level==='imports')renderImports();else if(level==='impact')renderImpact();else if(level==='versions')renderVersions();else renderCompare();
 }
+// Taxonomy has one original-language label. Legacy bilingual columns stay behind the API.
+function taxonomyName(row){
+ if(!row)return '';
+ if(row.name!==undefined && row.name!==null)return String(row.name);
+ const hi=String(row.name_hi??'').trim(),en=String(row.name_en??'').trim();
+ // Existing historical two-language records are not modified by viewing.
+ // Prefer the Hindi original where a distinct Hindi label exists.
+ return hi && /[\u0900-\u097F]/u.test(hi) ? hi : en || hi;
+}
 function renderRows(level){const list=state.tax[level];
  $('tab-content').innerHTML='<div class="panel-note">Working draft · changes stay private until Publish Version. Unpublishing a node in the working draft does not erase historical published snapshots.</div><div class="row-list" style="margin-top:12px">'+
- (list.map(x=>`<div class="data-row"><div><strong>${esc(x.name_en)} <small lang="hi">${esc(x.name_hi)}</small></strong><small>${esc(x.code)} · Weight ${(x.weight_bps/100).toFixed(2)}% · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
+ (list.map(x=>`<div class="data-row"><div><strong>${esc(taxonomyName(x))}</strong><small>${esc(x.code)} · Weight ${(x.weight_bps/100).toFixed(2)}% · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
  $('tab-content').querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openNodeEditor(level,Number(b.dataset.edit))));
 }
 function field(name,label,value='',type='text',extras=''){return `<label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extras}/></label>`;}
@@ -77,12 +86,12 @@ function openExamEditor(edit=false){const e=state.selected;
 }
 function openNodeEditor(level,id=0){const e=state.selected;const row=state.tax[level].find(x=>x.id===id),creating=!row;
  let html=creating?field('code','Unique code', '', 'text','required pattern="[a-z][a-z0-9_-]{1,79}"'):'';
- html+=field('name_en','English Name',row?.name_en||'','text','required maxlength="160"')+
- field('name_hi','Hindi Name',row?.name_hi||'','text','required maxlength="160"')+
+ html+=field('name','Name (Hindi OR English, as entered)',row?taxonomyName(row):'','text','required maxlength="160"')+
+ '<p class="fine full">एक ही Name भरें। Hindi या English—जो लिखेंगे वही सुरक्षित होगा; translation नहीं होगी।</p>'+ 
  field('weight_pct','Weight (%) · total sibling group must equal 100%',((row?.weight_bps??0)/100).toFixed(2),'number','required min="0" max="100" step="0.01"')+
  field('sort_order','Display order',row?.sort_order??0,'number','min="0"');
  if(creating&&level!=='subjects'){
-  const options=state.tax[parents[level]].filter(x=>x.is_active).map(x=>`<option value="${x.id}">${esc(x.name_en)} · ${esc(x.name_hi)}</option>`).join('');
+  const options=state.tax[parents[level]].filter(x=>x.is_active).map(x=>`<option value="${x.id}">${esc(taxonomyName(x))}</option>`).join('');
   if(!options){setNotice('First create an active parent '+labels[parents[level]]+'.',true);return;}
   html+=`<label class="full">Parent (${labels[parents[level]]})<select name="parent_id" required>${options}</select></label>`;
  }
@@ -120,14 +129,14 @@ async function saveEditor(evt){evt.preventDefault();
 function renderPrereq(){const cs=state.tax.concepts.filter(x=>x.is_active),options=cs.map(x=>`<option value="${x.id}">${esc(x.name_en)} · ${esc(x.name_hi)}</option>`).join('');
  $('tab-content').innerHTML='<div class="panel-note">A prerequisite can only connect active micro concepts within '+esc(state.selected.name_en)+'. Cycles and cross-exam links are prohibited.</div>'+
  `<form id="prereq-form" class="prereq-grid"><label>Concept<select name="concept_id" required>${options}</select></label><label>Requires first<select name="prerequisite_concept_id" required>${options}</select></label><button class="btn primary" type="submit">Add prerequisite</button></form>`+
- '<div class="row-list">'+(state.prerequisites.map(e=>{const a=cs.find(x=>x.id===e.concept_id)?.name_en||e.concept_id;
- const b=cs.find(x=>x.id===e.prerequisite_concept_id)?.name_en||e.prerequisite_concept_id;
+ '<div class="row-list">'+(state.prerequisites.map(e=>{const a=taxonomyName(cs.find(x=>x.id===e.concept_id))||e.concept_id;
+ const b=taxonomyName(cs.find(x=>x.id===e.prerequisite_concept_id))||e.prerequisite_concept_id;
  return `<div class="data-row"><span><b>${esc(a)}</b> requires <b>${esc(b)}</b></span><button class="btn ghost small" data-remove="${e.id}">Remove</button></div>`;}).join('')||'<p class="fine">No prerequisite edges yet.</p>')+'</div>';
  $('prereq-form')?.addEventListener('submit',async e=>{e.preventDefault();try{const form=new FormData(e.target);await api('admin/exams/'+state.selected.slug+'/prerequisites','POST',{concept_id:Number(form.get('concept_id')),prerequisite_concept_id:Number(form.get('prerequisite_concept_id'))});await selectExam(state.selected.slug);setNotice('Prerequisite added.');}catch(err){showError(err);}});
  $('tab-content').querySelectorAll('[data-remove]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Remove this prerequisite from the working draft?'))return;try{await api('admin/exams/'+state.selected.slug+'/prerequisites/'+b.dataset.remove,'DELETE');await selectExam(state.selected.slug);}catch(err){showError(err);}}));
 }
 function snapshotCounts(value,counts={objects:0,subjects:0,masters:0,categories:0,concepts:0}){if(Array.isArray(value)){for(const item of value)snapshotCounts(item,counts);return counts;}if(!value||typeof value!=='object')return counts;counts.objects++;for(const key of ['subjects','masters','categories','concepts'])if(Array.isArray(value[key]))counts[key]+=value[key].length;for(const child of Object.values(value))snapshotCounts(child,counts);return counts;}
-function snapshotTree(value,label='Syllabus'){const details=document.createElement('details');details.className='snapshot-node';details.open=label==='Syllabus';const summary=document.createElement('summary');summary.textContent=label;details.append(summary);const entries=Array.isArray(value)?value.map((v,i)=>[String(i+1),v]):Object.entries(value||{}).filter(([key])=>!/(sha|hash)/i.test(key));for(const [key,item]of entries){if(item&&typeof item==='object'){const title=Array.isArray(item)?`${key.replaceAll('_',' ')} (${item.length})`:(item.name_en||item.name_hi||item.code||key);details.append(snapshotTree(item,title));}else{const row=document.createElement('div');row.className='snapshot-field';row.textContent=key.replaceAll('_',' ')+': '+String(item??'—');details.append(row);}}return details;}
+function snapshotTree(value,label='Syllabus'){const details=document.createElement('details');details.className='snapshot-node';details.open=label==='Syllabus';const summary=document.createElement('summary');summary.textContent=label;details.append(summary);const entries=Array.isArray(value)?value.map((v,i)=>[String(i+1),v]):Object.entries(value||{}).filter(([key])=>!/(sha|hash)/i.test(key));for(const [key,item]of entries){if(item&&typeof item==='object'){const title=Array.isArray(item)?`${key.replaceAll('_',' ')} (${item.length})`:(taxonomyName(item)||item.code||key);details.append(snapshotTree(item,title));}else{const row=document.createElement('div');row.className='snapshot-field';row.textContent=key.replaceAll('_',' ')+': '+String(item??'—');details.append(row);}}return details;}
 function renderSnapshot(target,payload){target.replaceChildren();const counts=snapshotCounts(payload.syllabus),metrics=document.createElement('div');metrics.className='snapshot-metrics';for(const [label,value]of [['Subjects',counts.subjects],['Master topics',counts.masters],['Categories',counts.categories],['Micro concepts',counts.concepts]]){const card=document.createElement('div');card.innerHTML=`<span>${label}</span><strong>${value}</strong>`;metrics.append(card);}target.append(metrics,snapshotTree(payload.syllabus));const technical=document.createElement('details');technical.className='technical-details';technical.innerHTML='<summary>Technical integrity details</summary>';const code=document.createElement('code');code.textContent='SHA-256: '+payload.sha256;technical.append(code);target.append(technical);}
 function renderVersions(){ $('tab-content').innerHTML='<div class="panel-note">Published versions are immutable. A new publish creates a new version if the working tree changed.</div><div class="row-list" style="margin-top:12px">'+
  (state.versions.map(v=>`<details class="data-row"><summary><b>Version ${v.version}</b> · ${esc(v.state)} · ${esc(v.published_at)}</summary><button class="btn ghost small" data-version="${v.version}">View visual snapshot</button><div data-display="${v.version}" class="snapshot-view"></div><details class="technical-details"><summary>Technical details</summary><code>SHA-256: ${esc(v.snapshot_sha256)}</code></details></details>`).join('')||'<p class="fine">No published versions.</p>')+'</div>';
@@ -139,7 +148,7 @@ function renderCompare(){const options=state.exams.filter(e=>e.slug!==state.sele
  const slug=$('compare-select').value;
  const x=await api('admin/exams/'+slug+'/working');const list=x.working_tree.subjects;
  const a=state.tax.subjects.filter(s=>s.is_active),right=new Map(list.map(s=>[s.code,s]));
- $('compare-result').innerHTML=`<div class="compare-grid" style="margin-top:14px"><div class="card"><h3>${esc(state.selected.name_en)}</h3><ul>${a.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div><div class="card"><h3>${esc(x.exam.name_en)}</h3><ul>${list.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div></div><p class="panel-note" style="margin-top:12px">Same subject codes: ${[...right.keys()].filter(c=>a.some(s=>s.code===c)).map(esc).join(', ')||'None'}. Matching codes do NOT share questions automatically.</p>`;
+ $('compare-result').innerHTML=`<div class="compare-grid" style="margin-top:14px"><div class="card"><h3>${esc(state.selected.name_en)}</h3><ul>${a.map(s=>`<li>${esc(taxonomyName(s))} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div><div class="card"><h3>${esc(x.exam.name_en)}</h3><ul>${list.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div></div><p class="panel-note" style="margin-top:12px">Same subject codes: ${[...right.keys()].filter(c=>a.some(s=>s.code===c)).map(esc).join(', ')||'None'}. Matching codes do NOT share questions automatically.</p>`;
  }catch(err){showError(err);}});
 }
 
@@ -163,14 +172,14 @@ async function renderWorkingTree(){
  try {
   const source=await api('admin/exams/'+state.selected.slug+'/working');
   const tree=source.working_tree;
-  target.innerHTML='<div class="panel-note">The original <strong>name_en</strong> and <strong>name_hi</strong> remain separate for Subject, Master Topic, Category and Micro Concept. Existing published snapshots stay immutable.</div><div class="snapshot-view" id="working-tree"></div>';
+  target.innerHTML='<div class="panel-note">Each node has one original Name—Hindi or English as typed. No translation; existing published snapshots stay immutable.</div><div class="snapshot-view" id="working-tree"></div>';
   const container=$('working-tree');
   const title=document.createElement('h3');title.textContent=source.exam.name_en+' · Working draft';container.append(title);
-  const levels=tree.subjects.map(s=>({name_en:s.name_en,name_hi:s.name_hi,code:s.code,
+  const levels=tree.subjects.map(s=>({name:taxonomyName(s),code:s.code,
     weight_pct:(s.weight_bps/100).toFixed(2),difficulty:'Easy '+s.easy_pct+'% / Medium '+s.medium_pct+'% / Hard '+s.hard_pct+'%',
-    masters:s.masters.map(m=>({name_en:m.name_en,name_hi:m.name_hi,code:m.code,weight_pct:(m.weight_bps/100).toFixed(2),
-      categories:m.categories.map(c=>({name_en:c.name_en,name_hi:c.name_hi,code:c.code,weight_pct:(c.weight_bps/100).toFixed(2),
-      concepts:c.concepts.map(k=>({name_en:k.name_en,name_hi:k.name_hi,code:k.code,weight_pct:(k.weight_bps/100).toFixed(2)}))}))}))
+    masters:s.masters.map(m=>({name:taxonomyName(m),code:m.code,weight_pct:(m.weight_bps/100).toFixed(2),
+      categories:m.categories.map(c=>({name:taxonomyName(c),code:c.code,weight_pct:(c.weight_bps/100).toFixed(2),
+      concepts:c.concepts.map(k=>({name:taxonomyName(k),code:k.code,weight_pct:(k.weight_bps/100).toFixed(2)}))}))}))
   }));
   container.append(snapshotTree({subjects:levels}));
  }catch(e){showError(e);target.innerHTML='<p class="fine">Could not load tree. Check backend connection and permissions.</p>';}
@@ -191,7 +200,7 @@ async function renderReadiness(){
     statusCard('Approved difficulty E/M/H',diff.easy+' / '+diff.medium+' / '+diff.hard,'Target allocation is always 20/50/30; actual supply may differ')+'</div>'+
     '<h3 style="margin-top:20px">First 100 Concepts with Question Shortages</h3>'+
     (c.shortages_first_100.length?'<div class="row-list">'+c.shortages_first_100.map(x=>
-      '<div class="data-row"><div><strong>'+esc(x.name_en)+'</strong><small lang="hi">'+esc(x.name_hi)+'</small><small>'+
+      '<div class="data-row"><div><strong>'+esc(taxonomyName(x))+'</strong><small>'+
       esc(x.subject)+' → '+esc(x.master)+' → '+esc(x.category)+'</small></div>'+
       '<strong>'+x.approved+' approved</strong></div>').join('')+'</div>':'<p class="fine">No concepts below 10 approved questions.</p>');
  }catch(e){showError(e);target.innerHTML='<p class="fine">Unable to calculate readiness.</p>';}
@@ -199,7 +208,7 @@ async function renderReadiness(){
 function renderImports(){
  const t=$('tab-content');const b=state.stagedImport;
  t.innerHTML='<div class="panel-note"><strong>Safe Gold Standard XLSX Import</strong><p>'+
-    'Required source columns include Subject, Master Code, Master Topic, Category Code and Diagnostic Category. Hindi category names are preserved; no automatic English translation occurs. New nodes have 0% weight until reviewed.</p></div>'+
+    'Required source columns include Subject, Master Code, Master Topic, Category Code and Diagnostic Category. Names stay exactly in their source language. Hindi or English, no translation. New nodes have 0% weight until reviewed.</p></div>'+
     '<form id="bulk-stage-form" class="form-grid" style="margin:14px 0">'+
     '<label class="full">XLSX file (10 MB maximum)<input type="file" id="bulk-xlsx" required accept=".xlsx"></label>'+
     '<button class="btn primary" type="submit" '+(state.selected.status==='archived'?'disabled':'')+'>Upload & Validate Draft Preview</button></form>'+
@@ -221,12 +230,12 @@ function showImportPreview(result){
  el.innerHTML='<div class="panel-note"><b>Staged Batch '+esc(result.batch_id)+'</b> · '+p.source_rows+' rows · '+
    (invalid?'NEEDS CORRECTIONS':'READY FOR DRAFT COMMIT')+'</div><div class="compare-grid">'+
    Object.entries(p.counts||{}).map(([key,v])=>statusCard(key,v.new+' new / '+v.existing+' existing')).join('')+
-   statusCard('Untranslated bilingual labels',p.translation_pending_fields,'Hindi source text retained in both name fields when English translation is unavailable')+
+   statusCard('Names preserved in source language',p.source_rows,'No translation or second name required')+
    statusCard('Blocked conflict rows',invalid)+'</div>'+
-   '<h3 style="margin-top:16px">Bilingual Source Mapping Preview (sample)</h3>'+
+   '<h3 style="margin-top:16px">Original-language Names (sample)</h3>'+ 
    '<div class="row-list">'+(p.sample_nodes||[]).map(x=>
      '<div class="data-row"><div><strong>'+esc(x.level)+' · '+esc(x.source_code)+' → '+esc(x.code)+'</strong>'+
-     '<small>Hindi: '+esc(x.name_hi)+'</small><small>English/storage value: '+esc(x.name_en)+'</small></div></div>').join('')+'</div>'+
+     '<small>Original Name: '+esc(x.name)+'</small></div></div>').join('')+'</div>'+
    '<div class="panel-note"><b>Source integrity notes</b><ul>'+p.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'+
    (invalid?'<div class="row-list">'+p.errors.slice(0,30).map(x=>'<div class="data-row">Row '+x.row+': '+esc(x.errors.join('; '))+'</div>').join('')+'</div>':'')+
    (p.warnings?.length?'<details><summary>Source completeness warnings ('+p.warnings.length+')</summary><div class="row-list">'+
