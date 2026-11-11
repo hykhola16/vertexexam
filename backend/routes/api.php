@@ -415,6 +415,8 @@ Route::prefix('v1')->group(function():void {
         // Central canonical import: upload once, resolve taxonomy, share drafts to many exams.
         Route::post('exams/{exam:slug}/central-question-imports',[CentralQuestionImportController::class,'stage'])->middleware('permission:questions.import');
         Route::get('exams/{exam:slug}/central-question-imports/{batch}',[CentralQuestionImportController::class,'show'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/central-question-imports/{batch}/summary',[CentralQuestionImportController::class,'summary'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/central-question-imports/{batch}/errors.csv',[CentralQuestionImportController::class,'errorsCsv'])->middleware('permission:questions.import');
         Route::put('exams/{exam:slug}/central-question-imports/{batch}/rows/{row}',[CentralQuestionImportController::class,'edit'])->middleware('permission:questions.import');
         Route::post('exams/{exam:slug}/central-question-imports/{batch}/rows/{row}/skip',[CentralQuestionImportController::class,'skip'])->middleware('permission:questions.import');
         Route::post('exams/{exam:slug}/central-question-imports/{batch}/commit',[CentralQuestionImportController::class,'commit'])->middleware('permission:questions.import');
