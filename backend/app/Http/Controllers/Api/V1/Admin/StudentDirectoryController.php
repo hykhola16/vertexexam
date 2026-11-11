@@ -75,6 +75,14 @@ final class StudentDirectoryController
         elseif(!empty($d['provider']))$q->whereExists($active);
         return $q;
     }
+    public function exams():JsonResponse
+    {
+        return response()->json(['ok'=>true,'data'=>DB::table('exams')
+            ->where('status','published')
+            ->orderBy('sort_order')->limit(300)
+            ->get(['slug','name_en','name_hi'])])
+            ->header('Cache-Control','no-store');
+    }
     public function overview():JsonResponse
     {
         $student=User::query()->whereDoesntHave('roles');
