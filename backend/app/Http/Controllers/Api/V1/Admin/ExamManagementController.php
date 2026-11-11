@@ -28,8 +28,11 @@ final class ExamManagementController extends Controller {
     public function store(Request $request):JsonResponse {
         $d=$request->validate([
             'slug'=>['required','string','max:80','regex:/^[a-z][a-z0-9_-]{2,79}$/',Rule::unique('exams','slug')],
-            'name_en'=>'required|string|max:160','name_hi'=>'required|string|max:160',
-            'description_en'=>'nullable|string|max:8000','description_hi'=>'nullable|string|max:8000',
+            'name_en'=>['required','string','max:160','regex:/^[\\x20-\\x7E]+$/'],
+            'description_en'=>'nullable|string|max:8000',
+            'syllabus_source_url'=>'nullable|url|starts_with:https://|max:1000',
+            'syllabus_source_reference'=>'nullable|string|max:255',
+            'syllabus_effective_date'=>'nullable|date_format:Y-m-d',
             'scope'=>'sometimes|in:state,national,other','state_code'=>'nullable|alpha|max:12','sort_order'=>'sometimes|integer|min:0|max:100000',
             'marking_policy'=>'sometimes|required|array',
             'marking_policy.fifth_option_mode'=>'required_with:marking_policy|in:none,decline,answer',
@@ -42,6 +45,7 @@ final class ExamManagementController extends Controller {
         ]);
         try{$created=DB::transaction(function()use($request,$d){
             $policy=$d['marking_policy']??null;unset($d['marking_policy']);
+            $d['name_hi']=$d['name_en'];$d['description_hi']=$d['description_en']??null;
             $exam=Exam::create($d+['status'=>'draft']);
             if($policy){
                 $policy['answer_choice_count']=$policy['fifth_option_mode']==='answer'?5:4;
@@ -54,15 +58,20 @@ final class ExamManagementController extends Controller {
     }
     public function show(Exam $exam):JsonResponse{return response()->json(['ok'=>true,'data'=>$exam]);}
     public function update(Request $request,Exam $exam):JsonResponse {
-        $d=$request->validate(['revision'=>'required|integer|min:1','name_en'=>'sometimes|required|string|max:160',
-            'name_hi'=>'sometimes|required|string|max:160','description_en'=>'nullable|string|max:8000',
-            'description_hi'=>'nullable|string|max:8000','sort_order'=>'sometimes|integer|min:0|max:100000',
+        $d=$request->validate(['revision'=>'required|integer|min:1','name_en'=>['sometimes','required','string','max:160','regex:/^[\\x20-\\x7E]+$/'],
+            'description_en'=>'nullable|string|max:8000',
+            'syllabus_source_url'=>'nullable|url|starts_with:https://|max:1000',
+            'syllabus_source_reference'=>'nullable|string|max:255',
+            'syllabus_effective_date'=>'nullable|date_format:Y-m-d','sort_order'=>'sometimes|integer|min:0|max:100000',
             'scope'=>'sometimes|in:state,national,other','state_code'=>'nullable|alpha|max:12']);
         try{$updated=DB::transaction(function()use($request,$exam,$d){
             $row=Exam::whereKey($exam->id)->lockForUpdate()->firstOrFail();
             if($row->status==='archived')throw new DomainException('Archived exam is read-only.');
             if((int)$row->revision!==(int)$d['revision'])throw new DomainException('STALE_REVISION');
-            unset($d['revision']);$row->fill($d);$row->revision++;$row->save();
+            unset($d['revision']);
+            if(isset($d['name_en']))$d['name_hi']=$d['name_en'];
+            if(array_key_exists('description_en',$d))$d['description_hi']=$d['description_en'];
+            $row->fill($d);$row->revision++;$row->save();
             $this->audit->record($request->user()->id,'exam.update','exam',(string)$row->id);
             return $row;
         },3);}catch(DomainException $e){return $this->domainError($e);}
@@ -103,7 +112,8 @@ final class ExamManagementController extends Controller {
     }
     public function addCatalog(Request $request):JsonResponse {
         $d=$request->validate(['code'=>['required','regex:/^[a-z][a-z0-9_-]{1,79}$/',Rule::unique('subject_catalog','code')],
-            'name_en'=>'required|string|max:160','name_hi'=>'required|string|max:160']);
+            'name_en'=>['required','string','max:160','regex:/^[\\x20-\\x7E]+$/']]);
+        $d['name_hi']=$d['name_en'];
         $catalog=SubjectCatalog::create($d);
         $this->audit->record($request->user()->id,'subject_catalog.create','subject_catalog',(string)$catalog->id,['code'=>$catalog->code]);
         return response()->json(['ok'=>true,'data'=>$catalog],201);
