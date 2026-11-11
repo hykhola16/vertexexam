@@ -134,8 +134,10 @@ final class WebsiteCms
             || count(array_unique(array_column($home['feature_cards'],'id')))!==4)
             throw ValidationException::withMessages(['homepage'=>'Four fixed feature cards are required.']);
         foreach($home['feature_cards'] as $card){
-            if(!is_array($card)||array_keys($card)!==['id','visible','title','description','url']
-              || !is_bool($card['visible']) || !is_string($card['title'])
+            if(!is_array($card)||array_keys($card)!==['id','visible','icon','title','description','url']
+              || !is_bool($card['visible']) || !is_string($card['icon'])
+              || !in_array($card['icon'],['mock','weak','coverage','revision','star','book','target','clock'],true)
+              || !is_string($card['title'])
               || trim($card['title'])===''||self::length($card['title'])>80
               || !is_string($card['description'])||self::length($card['description'])>240
               || !is_string($card['url']))
