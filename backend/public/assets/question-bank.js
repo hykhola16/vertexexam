@@ -46,8 +46,66 @@ $('view').querySelectorAll('[data-remap]').forEach(b=>b.addEventListener('click'
  try{await api(base()+`/questions/${x.id}/mapping`,'PATCH',{});await refresh();msg('Draft pinned to current exam syllabus/policy. Submit for review.');}catch(e){fail(e);}
 }));
 $('view').querySelectorAll('[data-submit]').forEach(b=>b.addEventListener('click',async()=>{try{await api(base()+`/questions/${b.dataset.submit}/submit`,'POST',{});await refresh();msg('Submitted for independent review.');}catch(e){fail(e);}}));
-$('view').querySelectorAll('[data-review]').forEach(b=>b.addEventListener('click',async()=>{const a=b.dataset.action,reason=a==='reject'?prompt('Rejection reason required'):null;if(a==='reject'&&!reason)return;try{await api(base()+`/questions/${b.dataset.review}/review`,'POST',{action:a,reason});await refresh();msg('Review saved.');}catch(e){fail(e);}}));
-$('view').querySelectorAll('[data-share]').forEach(b=>b.addEventListener('click',async()=>{const target=prompt('Target EXAM numeric ID (never auto-share)');const subject=prompt('Target exam SUBJECT numeric ID');const concept=prompt('Target exam MICRO CONCEPT numeric ID (required for approval)');if(!target||!subject||!concept)return;const difficulty=prompt('Target effective difficulty: easy, medium or hard','medium');try{await api(base()+`/questions/${b.dataset.share}/share`,'POST',{target_exam_id:Number(target),exam_subject_id:Number(subject),exam_micro_concept_id:Number(concept),effective_difficulty:difficulty});msg('Sharing request created as DRAFT. Target exam reviewer must approve.');}catch(e){fail(e);}}));}
+ $('view').querySelectorAll('[data-review]').forEach(b=>b.addEventListener('click',async()=>{const action=b.dataset.action,reason=action==='reject'?await reasonDialog('Reject Question'):null;if(action==='reject'&&!reason)return;try{await api(base()+'/questions/'+b.dataset.review+'/review','POST',{action,reason});await refresh();msg('Review saved.')}catch(err){fail(err)}}));
+ $('view').querySelectorAll('[data-share]').forEach(b=>b.addEventListener('click',async()=>{const selected=list.find(x=>x.id===Number(b.dataset.share));if(selected)await shareWizard(selected);}));}
+function reasonDialog(title){
+ return new Promise(resolve=>{
+  const dlg=document.createElement('dialog');dlg.className='qb-dialog';
+  const f=document.createElement('form');f.className='form-grid';
+  const h=document.createElement('h2');h.textContent=title;
+  const label=document.createElement('label');label.textContent='Reason / Resolution';
+  const t=document.createElement('textarea');t.required=true;t.minLength=10;t.maxLength=4000;t.rows=4;
+  label.append(t);
+  const actions=document.createElement('div');actions.className='dialog-actions';
+  const cancel=document.createElement('button');cancel.type='button';cancel.className='btn ghost';cancel.textContent='Cancel';
+  const save=document.createElement('button');save.type='submit';save.className='btn primary';save.textContent='Confirm';
+  actions.append(cancel,save);f.append(h,label,actions);dlg.append(f);document.body.append(dlg);
+  let done=false;cancel.onclick=()=>dlg.close();
+  f.onsubmit=e=>{e.preventDefault();const value=t.value.trim();if(value.length<10)return;done=true;resolve(value);dlg.close()};
+  dlg.addEventListener('close',()=>{if(!done)resolve(null);dlg.remove()},{once:true});dlg.showModal();
+ });
+}
+async function shareWizard(assignment){
+ const targets=S.exams.filter(e=>e.id!==S.exam.id);
+ if(!targets.length){msg('No other published Exam available.',true);return}
+ const dlg=document.createElement('dialog');dlg.className='qb-dialog';
+ const f=document.createElement('form');f.className='form-grid';
+ const h=document.createElement('h2');h.textContent='Share Question — choose names, not numeric IDs';f.append(h);
+ function select(label,items){const wrapper=document.createElement('label');wrapper.textContent=label;
+  const sel=document.createElement('select');for(const item of items)sel.append(new Option(item[1],item[0]));
+  wrapper.append(sel);f.append(wrapper);return sel;}
+ const target=select('Target Exam',targets.map(e=>[e.slug,e.name_en]));
+ const subject=select('Subject',[]),concept=select('Micro Concept',[]);
+ const difficulty=select('Difficulty',[['easy','Easy'],['medium','Medium'],['hard','Hard']]);difficulty.value='medium';
+ const actions=document.createElement('div');actions.className='dialog-actions';
+ const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';cancel.className='btn ghost';
+ const submit=document.createElement('button');submit.type='submit';submit.textContent='Create Draft Share';submit.className='btn primary';
+ actions.append(cancel,submit);f.append(actions);dlg.append(f);document.body.append(dlg);
+ cancel.onclick=()=>dlg.close();dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+ let concepts=[];
+ async function load(){subject.replaceChildren(new Option('Loading…',''));concept.replaceChildren();
+  try{const [subs,cons]=await Promise.all([
+   api('admin/exams/'+encodeURIComponent(target.value)+'/taxonomy/subjects'),
+   api('admin/exams/'+encodeURIComponent(target.value)+'/taxonomy/concepts')]);
+   concepts=cons;subject.replaceChildren();
+   for(const x of subs)subject.append(new Option(x.name_hi||x.name_en,String(x.id)));filterConcepts();
+  }catch(e){subject.replaceChildren();fail(e)}}
+ function filterConcepts(){concept.replaceChildren();
+  for(const x of concepts.filter(c=>c.exam_subject_id===Number(subject.value)))
+   concept.append(new Option(x.name_hi||x.name_en,String(x.id)));}
+ target.onchange=load;subject.onchange=filterConcepts;
+ f.onsubmit=async e=>{e.preventDefault();
+  const chosen=targets.find(x=>x.slug===target.value);
+  if(!chosen||!Number(subject.value)||!Number(concept.value)){msg('Select Exam, Subject, Micro Concept.',true);return}
+  submit.disabled=true;
+  try{await api(base()+'/questions/'+assignment.id+'/share','POST',{
+    target_exam_id:chosen.id,exam_subject_id:Number(subject.value),
+    exam_micro_concept_id:Number(concept.value),effective_difficulty:difficulty.value
+  });dlg.close();msg('Draft share request created; no automatic cross-exam publication.')}
+  catch(err){fail(err)}finally{submit.disabled=false}
+ };
+ dlg.showModal();await load();
+}
 function optionRows(count,previous=[]){return Array.from({length:count},(_,i)=>{const label='ABCDE'[i],o=previous[i]||{};return `<div class="qb-card qb-grid"><strong>${label}</strong><span class="qb-mini">Answer choice (not E skip unless 5 actual answers)</span><label>Hindi<textarea data-opt="${label}" data-lang="hi">${esc(o.text_hi||'')}</textarea></label><label>English (optional)<textarea data-opt="${label}" data-lang="en">${esc(o.text_en||'')}</textarea></label><label class="qb-full">Option image (optional)<input type="file" accept="image/png,image/jpeg,image/webp" data-option-file="${label}"><input type="hidden" data-option-media="${label}" value="${esc(o.media_asset_id||'')}"></label></div>`;}).join('');}
 function openEditor(x=null){if(!S.pattern){msg('First publish this exam\'s response policy.',true);S.tab='pattern';render();return;}if(!S.subjects.length){msg('Create exam subjects first.',true);return;}
 S.editing=x;$('editor-title').textContent=x?'Revise Question #'+x.id:'New Exam-scoped Question';const rev=x?.revision;
@@ -222,7 +280,7 @@ async function renderReports(){
    const reports=raw.data||[];
    $('reports-results').innerHTML=reports.map(x=>`<div class="qb-panel"><div class="qb-line"><strong>Report #${x.id} · Assignment ${x.assignment_id}</strong><span class="qb-tag">${esc(x.status)}</span></div><p>${esc(x.reason)}: ${esc(x.description||'No details')}</p><p class="qb-mini">Reported by ${esc(x.reported_by||'unknown')}</p><div class="qb-controls"><button class="btn ghost small" data-report="${x.id}" data-status="in_review">In Review</button><button class="btn primary small" data-report="${x.id}" data-status="resolved">Resolve</button><button class="btn ghost small" data-report="${x.id}" data-status="dismissed">Dismiss</button></div></div>`).join('')||'<div class="empty">No reports.</div>';
    $('reports-results').querySelectorAll('[data-report]').forEach(b=>b.addEventListener('click',async()=>{
-     const resolution=prompt('Reason / resolution required');if(!resolution?.trim())return;
+     const resolution=await reasonDialog('Resolve Student Question Report');if(!resolution)return;
      try{await api(base()+`/question-reports/${b.dataset.report}`,'PATCH',{status:b.dataset.status,resolution});msg('Report updated.');await renderReports();}catch(e){fail(e);}
    }));
  }catch(e){fail(e);$('reports-results').textContent='Reports unavailable for this role.';}
