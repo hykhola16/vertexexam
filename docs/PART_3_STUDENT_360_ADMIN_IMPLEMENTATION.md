@@ -6,7 +6,7 @@
 ## Admin functions implemented
 
 - **Students Dashboard:** total, active/suspended, recently registered, deletion requested, verified paid Premium, paid expiry, GSM address pending. Real DB aggregates only; no invented counts.
-- **Student Directory:** name, phone/email or ID search; status; verified paid plan and provider; selected exam dropdown; GSM address verification; last-device activity; registered date range; pagination. Telephone and email values masked by default. A separately permissioned (users.export), reason-audited, 1,000-row **masked CSV export** protects against CSV formula injection.
+- **Student Directory:** name, phone/email or ID search; status; verified paid plan and provider; selected exam dropdown; Haryana District dropdown; GSM address verification; last-device activity; learning status (recent practice, weakness evidence, recovery due); registered date range; pagination; up to 15 per-staff persistent Saved Filter Views (search text intentionally not stored). Telephone and email values masked by default. A separately permissioned (users.export), reason-audited, 1,000-row **masked CSV export** protects against CSV formula injection.
 - **Student 360° Overview:** safe profile, selected exam, **verified** paid/GSM access, expiry and activity summary. Not an editable source of Premium eligibility.
 - **Exam Preferences:** student-selected exams and exam-level attempt counts, no direct profile edits.
 - **Mock Tests:** named exam/mocks, session lifecycle; score/accuracy only after result release. Unreleased scores and keys are not exposed.
