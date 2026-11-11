@@ -7,6 +7,9 @@ use App\Services\WebsiteBrandingHtml;
 // No student identity or result data is server-rendered to anonymous visitors.
 Route::get('/', fn() => app(WebsiteBrandingHtml::class)->render(public_path('index.html'), true));
 Route::redirect('/index', '/', 301);
+// Only separately published, sanitized informational pages are routable.
+Route::get('/pages/{slug}', \App\Http\Controllers\Api\V1\PublicCmsPageController::class)
+    ->where('slug','[a-z][a-z0-9-]{2,59}');
 Route::get('/student', function () {
     return response()->file(public_path('student.html'), [
         'Content-Type'=>'text/html; charset=UTF-8',
