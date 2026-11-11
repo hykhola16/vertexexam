@@ -146,8 +146,8 @@ async function metrics(){
 }
 async function loadExamChoices(){
   try{const out=await api('admin/student-management/exams');
-    const list=$('exam-slugs');list.replaceChildren();
-    for(const exam of out){const o=document.createElement('option');o.value=exam.slug;o.label=exam.name_hi||exam.name_en;list.append(o)}
+    const list=$('exam-filter');list.replaceChildren(new Option('All Exams',''));
+    for(const exam of out)list.append(new Option((exam.name_hi||exam.name_en)+' · '+exam.slug,exam.slug));
   }catch{/* Exams dropdown remains optional if catalog unavailable. */}
 }
 async function directory(){
