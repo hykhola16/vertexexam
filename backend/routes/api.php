@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\V1\VersionController;
 use App\Http\Controllers\Api\V1\ExamCatalogController;
 use App\Http\Controllers\Api\V1\Admin\ExamManagementController;
 use App\Http\Controllers\Api\V1\Admin\ExamSyllabusAdminController;
+use App\Http\Controllers\Api\V1\Admin\TaxonomyImportController;
 use App\Http\Controllers\Api\V1\Admin\TaxonomyController;
 use App\Http\Controllers\Api\V1\Admin\QuestionPatternController;
 use App\Http\Controllers\Api\V1\Admin\QuestionBankController;
@@ -302,6 +303,9 @@ Route::prefix('v1')->group(function():void {
         Route::controller(ExamManagementController::class)->group(function():void {
             Route::get('exams/admin-summary',[ExamSyllabusAdminController::class,'summary'])->middleware('permission:exams.read');
             Route::get('exams/{exam:slug}/readiness',[ExamSyllabusAdminController::class,'readiness'])->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/taxonomy-imports',[TaxonomyImportController::class,'stage'])->middleware('permission:exams.manage');
+            Route::get('exams/{exam:slug}/taxonomy-imports/{batch}',[TaxonomyImportController::class,'show'])->whereNumber('batch')->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/taxonomy-imports/{batch}/commit',[TaxonomyImportController::class,'commit'])->whereNumber('batch')->middleware('permission:exams.manage');
             Route::get('exams/{exam:slug}/dependencies',[ExamSyllabusAdminController::class,'dependencies'])->middleware('permission:exams.read');
             Route::post('exams/{exam:slug}/apply-fixed-difficulty',[ExamSyllabusAdminController::class,'applyDifficulty'])->middleware('permission:exams.manage');
             Route::get('exams','index')->middleware('permission:exams.read');
