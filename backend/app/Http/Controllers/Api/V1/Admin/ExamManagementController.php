@@ -29,7 +29,7 @@ final class ExamManagementController extends Controller {
         $d=$request->validate([
             'slug'=>['required','string','max:80','regex:/^[a-z][a-z0-9_-]{2,79}$/',Rule::unique('exams','slug')],
             'name_en'=>['required','string','max:160','regex:/^[\\x20-\\x7E]+$/'],
-            'description_en'=>'nullable|string|max:8000',
+            'description_en'=>['nullable','string','max:8000','regex:/^[\\x09\\x0A\\x0D\\x20-\\x7E]*$/D'],
             'syllabus_source_url'=>'nullable|url|starts_with:https://|max:1000',
             'syllabus_source_reference'=>'nullable|string|max:255',
             'syllabus_effective_date'=>'nullable|date_format:Y-m-d',
@@ -59,7 +59,7 @@ final class ExamManagementController extends Controller {
     public function show(Exam $exam):JsonResponse{return response()->json(['ok'=>true,'data'=>$exam]);}
     public function update(Request $request,Exam $exam):JsonResponse {
         $d=$request->validate(['revision'=>'required|integer|min:1','name_en'=>['sometimes','required','string','max:160','regex:/^[\\x20-\\x7E]+$/'],
-            'description_en'=>'nullable|string|max:8000',
+            'description_en'=>['nullable','string','max:8000','regex:/^[\\x09\\x0A\\x0D\\x20-\\x7E]*$/D'],
             'syllabus_source_url'=>'nullable|url|starts_with:https://|max:1000',
             'syllabus_source_reference'=>'nullable|string|max:255',
             'syllabus_effective_date'=>'nullable|date_format:Y-m-d','sort_order'=>'sometimes|integer|min:0|max:100000',
