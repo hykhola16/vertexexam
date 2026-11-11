@@ -281,8 +281,18 @@ $('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const
 $('logout').addEventListener('click',async()=>{try{await api('auth/logout','POST');}catch{} state.token='';$('login-panel').hidden=false;$('admin').hidden=true;$('logout').hidden=true;setNotice('Signed out.');});
 $('exam-search').addEventListener('input',renderExamList);$('reload').addEventListener('click',()=>refresh().catch(showError));
 $('new-exam').addEventListener('click',()=>openExamEditor(false));$('edit-exam').addEventListener('click',()=>openExamEditor(true));
-$('archive-exam').addEventListener('click',async()=>{if(!confirm('Archive this exam? Existing published versions remain for historical records.'))return;
- try{await api('admin/exams/'+state.selected.slug+'/archive','POST',{revision:state.selected.revision});await refresh();setNotice('Exam archived.');}catch(err){showError(err);}});
+$('archive-exam').addEventListener('click',async()=>{
+ try{
+  const impact=await api('admin/exams/'+state.selected.slug+'/dependencies');
+  const x=impact.counts;
+  const message='Archive this Exam? Existing published versions and student results remain historical.\n\n'+
+    'Approved questions: '+x.approved_questions+'\nMock versions: '+x.published_mocks+
+    '\nStudent attempts: '+x.attempts+'\n\nReview the Dependencies tab before proceeding.';
+  if(!confirm(message))return;
+  await api('admin/exams/'+state.selected.slug+'/archive','POST',{revision:state.selected.revision});
+  await refresh();setNotice('Exam archived. Existing published results and history are retained.');
+ }catch(err){showError(err)}
+});
 $('publish').addEventListener('click',async()=>{if(!confirm('Publish the current working syllabus as a new immutable version?'))return;
  try{const r=await api('admin/exams/'+state.selected.slug+'/publish','POST',{expected_revision:state.selected.revision});await refresh();setNotice('Published syllabus version '+r.version+'. Integrity hash is available in Technical details.');}catch(err){showError(err);}});
 $('tabs').querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{state.tab=b.dataset.tab;renderTab();}));
