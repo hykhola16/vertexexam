@@ -1,6 +1,6 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const S={api:'',token:'',exams:[],exam:null,pattern:null,patterns:[],subjects:[],concepts:[],questions:[],paging:{current_page:1,last_page:1},tab:'questions',editing:null,batch:null};
+const S={api:'',token:'',exams:[],exam:null,pattern:null,patterns:[],subjects:[],concepts:[],questions:[],paging:{current_page:1,last_page:1},tab:'questions',editing:null,batch:null,perms:new Set()};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const msg=(t,bad=false)=>{$('notice').textContent=t;$('notice').className='alert '+(bad?'error':'success');};
 const fail=e=>msg(e.message||'Action failed',true);
@@ -77,15 +77,19 @@ try{
  const isVerifiedPyq=e.target.elements.verified_pyq.checked;const updateSource=!!(body.source_type||body.year||body.shift||isVerifiedPyq);body.source_metadata={source_type:body.source_type||'original',year:body.year||null,shift:body.shift||null,verified_pyq:isVerifiedPyq};
  delete body.source_type;delete body.year;delete body.shift;delete body.verified_pyq;
  try{const x=S.editing;if(!x){body.exam_subject_id=Number(body.exam_subject_id);body.exam_micro_concept_id=Number(body.exam_micro_concept_id);await api(base()+'/questions','POST',body);}else{delete body.exam_subject_id;delete body.exam_micro_concept_id;delete body.effective_difficulty;const newSource=body.source_metadata;delete body.source_metadata;await api(base()+`/questions/${x.id}/revision`,'PUT',body);if(updateSource)await api(base()+`/questions/${x.id}/mapping`,'PATCH',{source_metadata:newSource});} $('editor').close();await refresh();msg('Question saved as draft. Submit for independent review.');}catch(ex){fail(ex);}}
+function mayBatchPublish(){return S.perms.has('questions.batch_publish')}
 function renderImport(){
  const targets=S.exams.map(e=>`<label class="qb-target"><input type="checkbox" name="target_exam_ids[]" value="${e.id}" ${e.id===S.exam.id?'checked disabled':''}> ${esc(e.name_en)} · ${esc(e.slug)}</label>`).join('');
  $('view').innerHTML=`<div class="qb-panel"><h3>Central Question Bank — Smart Bulk Import</h3>
- <p class="qb-info">One canonical question reused across exams. New taxonomy is created in the working draft; publish each affected exam syllabus before committing. All imported assignments remain draft pending independent approval. Optional per-row columns: <code>target_exam_codes</code> (only selected exams) and <code>exclude_exam_codes</code> (e.g. haryana-police); separate exam slugs by comma. A blocked row will not create a target assignment.</p>
+ <p class="qb-info">One canonical question reused across exams. New taxonomy is created in the working draft; publish each affected exam syllabus before committing. Normal imports stay Draft. Super Admin can explicitly select one-click Batch Production (automatic checks only, not independent verification). Optional per-row columns: <code>target_exam_codes</code> (only selected exams) and <code>exclude_exam_codes</code> (e.g. haryana-police); separate exam slugs by comma. A blocked row will not create a target assignment.</p>
  <form id="central-import-form" class="form-grid">
  <label class="qb-full">Share with Exams (source exam always included)<div class="qb-targets" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:8px 0">${targets}</div></label>
- <label>Source Exam Subject (for legacy 23-column files)<select name="default_subject_id"><option value="">Use XLSX taxonomy codes</option>${S.subjects.map(s=>`<option value="${s.id}">${esc(s.name_en)} · ${esc(s.name_hi)}</option>`).join('')}</select></label>
+ <label>Source Exam Subject (for legacy 23-column files)<select name="default_subject_id"><option value="">Use XLSX taxonomy codes</option>${S.subjects.map(s=>`<option value="${s.id}">${esc(s.name_hi||s.name_en)}</option>`).join('')}</select></label>
  <label>File (up to 10 MB, 5,000 rows)<input name="file" type="file" accept=".xlsx,.csv,.json" required></label>
- <label class="qb-full"><input type="checkbox" name="partial_import" value="1" checked style="width:auto"> Import valid rows only; keep invalid/conflicting rows for correction (required for >500 rows)</label>
+ <label class="qb-full"><input type="checkbox" name="partial_import" value="1" checked style="width:auto"> Import only clean rows; invalid and conflict rows stay blocked (required for >500 rows)</label>
+ <label class="qb-full"><input type="checkbox" name="production_submit" value="1" ${mayBatchPublish()?'checked':'disabled'} style="width:auto"> <strong>One-Click Production Batch</strong> — approved automatically after strict structural checks; NOT independently fact-verified. ${mayBatchPublish()?'':'Only privileged Super Admin can enable this.'}</label>
+ <label class="qb-full">Production Approval Reason (only for batch mode)<textarea name="production_reason" minlength="10" maxlength="250" placeholder="I reviewed the source file and accept batch publication under automatic checks only."></textarea></label>
+ <p class="qb-info qb-full">Question Reports remain enabled. Wrong answers or explanations can be reported by students; Admin will correct them through the audited revision process.</p>
  <button class="btn primary qb-full" type="submit">Upload → Validate → Central Match Preview</button></form><div id="batch-result"></div></div>`;
  $('central-import-form').addEventListener('submit',async e=>{e.preventDefault();try{
     const form=new FormData(e.target);form.append('target_exam_ids[]',String(S.exam.id));
@@ -93,8 +97,10 @@ function renderImport(){
     form.delete('target_exam_ids[]');selected.forEach(id=>form.append('target_exam_ids[]',String(id)));
     if(!form.get('default_subject_id'))form.delete('default_subject_id');
     if(!form.get('partial_import'))form.append('partial_import','0');
+    if(!form.get('production_submit')){form.append('production_submit','0');form.delete('production_reason');}
+    else if(String(form.get('production_reason')||'').trim().length<10)throw Error('Production batch requires a reason (minimum 10 characters).');
     const batch=await api(base()+'/central-question-imports','POST',form,true);
-    S.batch=batch;await renderBatch();msg('Staged. Review the rows and publish any new taxonomy before commit.');
+    S.batch=batch;await renderBatch();msg('Preview staged. Review errors/conflicts, then submit eligible rows.');
  }catch(err){fail(err);}});
 }
 function importRowEditor(){
@@ -144,13 +150,25 @@ async function renderBatch(page=1){
  if(!S.batch)return;
  const raw=await api(base()+`/central-question-imports/${S.batch.id}?page=${page}`,'GET',undefined,false,true);
  const b=raw.data,r=raw.rows?.data||[],last=raw.rows?.last_page||1;
+ const summary=await api(base()+`/central-question-imports/${b.id}/summary`);
+ const prod=summary.production_submit;
  $('batch-result').innerHTML=`<div class="qb-panel"><h3>Central Import Batch #${b.id} — ${esc(b.status)}</h3>
- <p>${b.total_rows} rows · Ready ${b.ready_rows} · Errors ${b.error_rows} · Processed ${b.processed_rows} · New ${b.new_questions} · Shared ${b.shared_assignments} · Skipped ${b.skipped_assignments}</p>
+ <p>${b.total_rows} rows · Ready ${summary.counts.ready} · Errors ${summary.counts.invalid} · Processed ${summary.counts.processed} · Skipped ${summary.counts.skipped}</p>
+ <div class="qb-grid"><div class="qb-panel"><small>Completion</small><strong>${summary.processing_percent}%</strong><progress value="${summary.processing_percent}" max="100" style="width:100%"></progress></div><div class="qb-panel"><small>Ready Difficulty</small><strong>E ${summary.ready_difficulty.easy} / M ${summary.ready_difficulty.medium} / H ${summary.ready_difficulty.hard}</strong><p class="qb-mini">Category target 20 / 50 / 30</p></div></div>
+ ${summary.category_mix_warnings.length?`<p class="qb-warning">${summary.category_mix_warnings.length} category batch(es) with exactly 100 questions deviate from the target 20/50/30. Please review the mix.</p>`:''}
+ <p class="qb-info">${prod?'Production Mode: Batch Approved — Automatic Checks Only. Independent factual verification is NOT claimed.':'Standard Mode: Draft Assignments, independent review required.'} ${esc(summary.guidance)}</p>
  <p class="qb-warning">New subject / master topic / category / concept nodes need a reviewed and published syllabus (including valid weights) before commit. Marking policy must be published too.</p>
  <div class="qb-import-rows" style="overflow:auto"><table><thead><tr><th>Row</th><th>Status</th><th>Per-exam Preview</th><th>Errors</th><th>Action</th></tr></thead>
  <tbody>${r.map(x=>`<tr><td>${x.row_no}</td><td>${esc(x.status)}</td><td>${esc(Object.entries(x.resolved||{}).map(([id,d])=>id+': '+d.preview).join(' | '))}</td><td>${esc((x.errors||[]).join(', '))}</td><td>${b.status==='staged'?`<button class="btn ghost small" data-edit-row="${x.id}">Edit JSON</button> <button class="btn ghost small" data-skip-row="${x.id}">Skip</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>
  <div class="qb-controls"><button class="btn ghost small" id="batch-prev" ${page<=1?'disabled':''}>Previous</button><span>Page ${page} / ${last}</span><button class="btn ghost small" id="batch-next" ${page>=last?'disabled':''}>Next</button><button class="btn ghost small" id="batch-reload">Refresh</button>
- <button class="btn primary" id="commit-batch" ${b.status!=='staged'?'disabled':''}>Commit / Queue Draft Assignments</button></div></div>`;
+ <button class="btn ghost small" id="download-errors" ${summary.counts.invalid===0?'disabled':''}>Download Error CSV</button>
+ <button class="btn primary" id="commit-batch" ${b.status!=='staged'||summary.counts.ready===0?'disabled':''}>${prod?'Submit Eligible Questions → Production Active':'Submit Valid Questions → Draft'}</button></div></div>`;
+ $('download-errors').addEventListener('click',async()=>{
+   try{const response=await fetch(S.api+'/api/v1/'+base()+`/central-question-imports/${b.id}/errors.csv`,{headers:{Authorization:'Bearer '+S.token},credentials:'omit'});
+    if(!response.ok)throw Error('Error download failed');const blob=await response.blob(),url=URL.createObjectURL(blob);
+    const link=document.createElement('a');link.href=url;link.download='question-import-errors-'+b.id+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+   }catch(e){fail(e)}
+ });
  $('batch-prev').addEventListener('click',()=>renderBatch(page-1).catch(fail));
  $('batch-next').addEventListener('click',()=>renderBatch(page+1).catch(fail));
  $('batch-reload').addEventListener('click',()=>renderBatch(page).catch(fail));
@@ -164,8 +182,11 @@ async function renderBatch(page=1){
      await renderBatch(page);msg('Row skipped.');}catch(e){fail(e);}
  }));
  $('commit-batch').addEventListener('click',async()=>{
-   if(!confirm('Create or reuse canonical questions and create DRAFT exam assignments? Review all conflicts and publish affected syllabus first.'))return;
-   try{const result=await api(base()+`/central-question-imports/${b.id}/commit`,'POST',{});msg('Import status: '+result.status+'. Independently approve draft assignments before use.');await renderBatch(page);}catch(e){fail(e);}
+   if(!confirm(prod?'One-click publish all CLEAN rows as Batch Approved — Automatic Checks Only? These questions become available to students and are NOT independently fact-verified.':'Import eligible rows as DRAFT for independent review?'))return;
+   try{const result=await api(base()+`/central-question-imports/${b.id}/commit`,'POST',{confirm_production:prod});
+     msg('Batch '+result.status+'. '+(prod?'Eligible questions will enter Production Active after background processing.':'Eligible questions imported as Draft.'));
+     await renderBatch(page);
+   }catch(e){fail(e);}
  });
 }
 async function renderReports(){
@@ -180,7 +201,8 @@ async function renderReports(){
    }));
  }catch(e){fail(e);$('reports-results').textContent='Reports unavailable for this role.';}
 }
-$('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const f=new FormData(e.target);S.api=String(f.get('api')).replace(/\/$/,'');const host=new URL(S.api);if(!['http:','https:'].includes(host.protocol)||(host.protocol==='http:'&&!['127.0.0.1','localhost',window.location.hostname].includes(host.hostname)))throw Error('HTTPS required outside local development');const login=await api('auth/login/password','POST',{identifier:f.get('identifier'),password:f.get('password'),device_name:'web-admin-part05'});S.token=login.access_token;e.target.querySelector('[name=password]').value='';await loadExams();$('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=false;msg('Authenticated. Laravel roles and permissions enforced.');}catch(ex){S.token='';fail(ex);}});
+$('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const f=new FormData(e.target);S.api=String(f.get('api')).replace(/\/$/,'');const host=new URL(S.api);if(!['http:','https:'].includes(host.protocol)||(host.protocol==='http:'&&!['127.0.0.1','localhost',window.location.hostname].includes(host.hostname)))throw Error('HTTPS required outside local development');const login=await api('auth/login/password','POST',{identifier:f.get('identifier'),password:f.get('password'),device_name:'web-admin-part05'});S.token=login.access_token;e.target.querySelector('[name=password]').value='';
+ S.perms=new Set((await api('admin/me')).permissions||[]);await loadExams();$('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=false;msg('Authenticated. Laravel roles and permissions enforced.');}catch(ex){S.token='';fail(ex);}});
 $('exam-select').addEventListener('change',e=>selectExam(e.target.value).catch(fail));$('tabs').querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{S.tab=b.dataset.tab;render();}));
 $('reload').addEventListener('click',()=>refresh().catch(fail));$('new-question').addEventListener('click',()=>openEditor());
 $('editor-form').addEventListener('submit',saveQuestion);$('cancel-editor').addEventListener('click',()=>$('editor').close());$('close-editor').addEventListener('click',()=>$('editor').close());
@@ -195,7 +217,7 @@ window.addEventListener('message',async event=>{
  try{
   const url=new URL(d.base);
   if(!(url.protocol==='https:'||(url.protocol==='http:'&&['localhost','127.0.0.1',window.location.hostname].includes(url.hostname))))throw Error('HTTPS required for module session.');
-  S.api=d.base;S.token=d.token;await loadExams();
+  S.api=d.base;S.token=d.token;S.perms=new Set((await api('admin/me')).permissions||[]);await loadExams();
   $('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=true;msg('Connected through the central Admin Console.');
  }catch(e){fail(e);}
 });
