@@ -219,18 +219,30 @@ final class QuestionManager {
             if((int)$revision->choice_count!==(int)$pattern->answer_choice_count)
                 throw new DomainException('QUESTION_PATTERN_INCOMPATIBLE');
             ResponsePolicy::validate($pattern->fifth_option_mode,(int)$pattern->answer_choice_count);
-            if(!$revision->stem_hi&&!$revision->stem_en)
-                throw new DomainException('QUESTION_STEM_REQUIRED');
-            if(!$revision->explanation_hi&&!$revision->explanation_en)
-                throw new DomainException('EXPLANATION_REQUIRED_FOR_APPROVAL');
+            if(!trim((string)$revision->stem_hi)||!trim((string)$revision->stem_en))
+                throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_QUESTIONS');
+            if(!trim((string)$revision->explanation_hi)||!trim((string)$revision->explanation_en))
+                throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_EXPLANATIONS');
             $options=QuestionRevisionOption::where('revision_id',$revision->id)->get();
             if($options->count()!==(int)$revision->choice_count
                 ||$options->pluck('label')->unique()->count()!==$options->count()
                 ||!$options->contains('label',$revision->correct_label))
                 throw new DomainException('QUESTION_OPTIONS_INCOMPLETE');
-            foreach($options as $option)if(!trim((string)$option->text_hi)
-                &&!trim((string)$option->text_en)&&!$option->media_asset_id)
-                throw new DomainException('QUESTION_OPTION_EMPTY');
+            $seenOptions=['en'=>[],'hi'=>[]];
+            foreach($options as $option){
+                if(!$option->media_asset_id && (!trim((string)$option->text_hi)
+                    ||!trim((string)$option->text_en)))
+                    throw new DomainException('BATCH_PRODUCTION_REQUIRES_BILINGUAL_OPTIONS');
+                foreach(['hi','en'] as $lang){
+                    $text=trim((string)$option->{'text_'.$lang});
+                    if($text==='')continue;
+                    $fingerprint=hash('sha256',function_exists('mb_strtolower')
+                        ?mb_strtolower($text,'UTF-8'):strtolower($text));
+                    if(isset($seenOptions[$lang][$fingerprint]))
+                        throw new DomainException('DUPLICATE_QUESTION_OPTION_'.$lang);
+                    $seenOptions[$lang][$fingerprint]=true;
+                }
+            }
             $metadata=(array)($row->source_metadata??[]);
             $metadata['approval_mode']='batch_automatic_checks';
             $metadata['independently_verified']=false;
