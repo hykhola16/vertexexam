@@ -33,6 +33,16 @@ class SmartBatchProductionContracts(unittest.TestCase):
         self.assertIn("if(!empty($settings['production_submit']))self::batchProductionChecks($content)",code)
         self.assertIn("$row->status='processed'",code)
         self.assertIn("'status'=>'invalid'",code)
+    def test_only_failed_rows_can_retry_after_partial_batch(self):
+        service=read("backend/app/Services/Questions/CentralQuestionImportService.php")
+        self.assertIn("['staged','completed_with_errors']",service)
+        self.assertIn("ONLY_FAILED_ROWS_CAN_BE_RETRIED",service)
+        self.assertIn("ONLY_FAILED_ROWS_CAN_BE_SKIPPED",service)
+        self.assertIn("$b->status='staged'",service)
+        self.assertIn("if($row->status!=='ready')return",service)
+        ui=read("web/assets/question-bank.js")
+        self.assertIn("Edit & Recheck",ui)
+        self.assertIn("Successfully processed questions will not be replayed",ui)
     def test_question_provenance_is_not_independently_verified(self):
         manager=read("backend/app/Services/Questions/QuestionManager.php")
         for marker in ["publishImportedBatchAssignment","BATCH_PUBLISH_DRAFT_ONLY",
