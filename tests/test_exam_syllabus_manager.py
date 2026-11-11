@@ -1,4 +1,4 @@
-"""Part 4 source-level checks: maintain bilingual taxonomy/questions while restricting exam identity."""
+"""Part 4 source-level checks: single original-language taxonomy and bilingual questions."""
 from pathlib import Path
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
