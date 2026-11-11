@@ -5,6 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.kapt")
     id("com.google.dagger.hilt.android")
 }
+
+val debugApiBaseUrl = (project.findProperty("vertexDebugApiBaseUrl") as? String)
+    ?: "http://127.0.0.1:8000/api/v1/"
+val releaseApiBaseUrl = (project.findProperty("vertexReleaseApiBaseUrl") as? String)
+    ?: "https://vertexexam.in/api/v1/"
+
 android {
     namespace = "in.vertexexam.app"
     compileSdk = 35
@@ -15,14 +21,21 @@ android {
         versionCode = 36
         versionName = "2.0.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Override using -PvertexApiBaseUrl=https://staging.example.com/api/v1/
-        val baseUrl = (project.findProperty("vertexApiBaseUrl") as? String)
-            ?: "https://vertexexam.in/api/v1/"
-        require(baseUrl.startsWith("https://") && baseUrl.endsWith("/")) { "HTTPS API URL ending in / required" }
-        buildConfigField("String", "API_BASE_URL", "\"$baseUrl\"")
     }
     buildTypes {
+        getByName("debug") {
+            val allowedLocalUrl = debugApiBaseUrl.startsWith("http://127.0.0.1:") ||
+                debugApiBaseUrl.startsWith("http://localhost:")
+            require(debugApiBaseUrl.endsWith("/") && (debugApiBaseUrl.startsWith("https://") || allowedLocalUrl)) {
+                "Debug API URL must be HTTPS or loopback HTTP and end in /"
+            }
+            buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
+        }
         release {
+            require(releaseApiBaseUrl.startsWith("https://") && releaseApiBaseUrl.endsWith("/")) {
+                "Release API URL must use HTTPS and end in /"
+            }
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

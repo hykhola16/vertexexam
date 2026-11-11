@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** Read-only review, never reuses the active mock player's answer-saving controls. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun UpgradedReviewScreen(s:NativeUiState,vm:NativeViewModel) {
     val item=s.review.array("questions").optJSONObject(0) ?: s.review.obj("question")
     val scroll=rememberScrollState()
