@@ -16,20 +16,32 @@ final class StudentAccountController extends Controller {
         if(isset($d['status'])) $query->where('status',$d['status']);
         if(!empty($d['search'])) {$search=addcslashes($d['search'],'%_\\');$query->where(function($q)use($search){$q->where('name','like','%'.$search.'%')->orWhere('phone_e164','like','%'.$search.'%');});}
         $rows=$query->latest('id')->paginate(30);
-        $rows->getCollection()->transform(static function(User $u):array {
+        $canViewContact=$request->user()->hasPermission('users.contact.read');
+        $rows->getCollection()->transform(static function(User $u)use($canViewContact):array {
             return ['id'=>$u->id,'name'=>$u->name,
-                'phone_e164'=>StudentDirectoryController::maskPhone($u->phone_e164),
-                'email'=>StudentDirectoryController::maskEmail($u->email),'status'=>$u->status,
+                'phone_e164'=>$canViewContact ? $u->phone_e164 : StudentDirectoryController::maskPhone($u->phone_e164),
+                'email'=>$canViewContact ? $u->email : StudentDirectoryController::maskEmail($u->email),
+                'contact_visibility'=>$canViewContact ? 'full' : 'masked','status'=>$u->status,
                 'locale'=>$u->locale,'phone_verified'=>(bool)$u->phone_verified_at,
                 'created_at'=>$u->created_at];
         });
+        if($canViewContact)$this->audit->record((int)$request->user()->id,
+            'student.contacts_directory_viewed','student_directory','legacy_page',
+            ['count'=>$rows->count(),'page'=>$rows->currentPage()],
+            $request->attributes->get('request_id'));
         return response()->json($rows)->header('Cache-Control','private, no-store');
     }
-    public function show(User $user): JsonResponse {
+    public function show(Request $request,User $user): JsonResponse {
         abort_if($user->roles()->exists(),403,'Staff accounts are managed only through staff administration.');
+        $canViewContact=$request->user()->hasPermission('users.contact.read');
+        if($canViewContact)$this->audit->record((int)$request->user()->id,
+            'student.contact_profile_viewed','user',(string)$user->id,
+            ['contact_visibility'=>'full','source'=>'legacy'], $request->attributes->get('request_id'));
         return response()->json(['data'=>[
-            'id'=>$user->id,'name'=>$user->name,'phone_e164'=>StudentDirectoryController::maskPhone($user->phone_e164),
-            'email'=>StudentDirectoryController::maskEmail($user->email),
+            'id'=>$user->id,'name'=>$user->name,
+            'phone_e164'=>$canViewContact ? $user->phone_e164 : StudentDirectoryController::maskPhone($user->phone_e164),
+            'email'=>$canViewContact ? $user->email : StudentDirectoryController::maskEmail($user->email),
+            'contact_visibility'=>$canViewContact ? 'full' : 'masked',
             'locale'=>$user->locale,'status'=>$user->status,'phone_verified_at'=>$user->phone_verified_at,
             'created_at'=>$user->created_at,'active_session_count'=>AuthDeviceSession::where('user_id',$user->id)->count(),
         ]]);
