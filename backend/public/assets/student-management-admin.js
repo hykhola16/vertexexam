@@ -147,7 +147,7 @@ async function metrics(){
 async function loadExamChoices(){
   try{const out=await api('admin/student-management/exams');
     const list=$('exam-filter');list.replaceChildren(new Option('All Exams',''));
-    for(const exam of out)list.append(new Option((exam.name_hi||exam.name_en)+' · '+exam.slug,exam.slug));
+    for(const exam of out)list.append(new Option(exam.name_hi||exam.name_en,exam.slug));
   }catch{/* Exams dropdown remains optional if catalog unavailable. */}
 }
 async function directory(){
@@ -401,7 +401,7 @@ $('export').onclick=()=>{
       if(!r.ok)throw Error('Export failed (HTTP '+r.status+').');
       const blob=await r.blob();const url=URL.createObjectURL(blob);
       const a=document.createElement('a');a.href=url;a.download='vertexexam-students-masked.csv';a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
     }});
 };
 window.addEventListener('message',async event=>{
