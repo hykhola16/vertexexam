@@ -61,6 +61,8 @@ final class WebsiteBrandingHtml
         // Preserve the separately configured social preview image when the logo changes.
         $html = $meta($html, 'property', 'og:image', $ogImage);
         $html = str_replace('</head>', $style . '</head>', $html);
+        // CMS modifies only published website content, after the independent brand pass.
+        $html = app(WebsiteCmsHtml::class)->apply($html, $file, $isHomepage);
         return response($html, 200, [
             'Content-Type' => 'text/html; charset=UTF-8',
             'Cache-Control' => 'public, max-age=60',
