@@ -47,11 +47,11 @@ final class StudentInsightController
             'phone_verified'=>(bool)$u->phone_verified_at,'registered_at'=>$u->created_at],
           'primary_exam'=>$exam ? (array)$exam:null,
           'access'=>[
-            'tier'=>$paid||$coverage?'premium':'free',
+            'tier'=>$u->status!=='active'?'restricted':($paid||$coverage?'premium':'free'),
             'provider'=>$paid? $paid->provider : ($coverage?'gsm':null),
             'plan_name'=>$paid? $paid->plan_name : ($coverage?'GSM Coverage':null),
             'expires_at'=>$paid? $paid->expires_at : ($coverage?$coverage->expires_at:null),
-            'note'=>'This is a read-only summary of verified paid/GSM access, not an editable entitlement.'
+            'note'=>'Verified purchase/GSM entitlement summary. Suspended or deletion-requested accounts remain restricted regardless of provider purchase.'
           ],
           'gsm'=>['address_completed'=>(bool)$gsm,'address_verified'=>(bool)($gsm?->verified_at),
             'eligible'=>(bool)$coverage],
