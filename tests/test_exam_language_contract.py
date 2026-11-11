@@ -12,15 +12,17 @@ class ExamLanguageRules(unittest.TestCase):
         self.assertNotIn("field('name_hi','Hindi name',edit?e.name_hi",js)
         self.assertIn("Exam Description (English only)",js)
         self.assertNotIn("Conducting Authority",js)
-    def test_taxonomy_keeps_both_language_fields(self):
+    def test_taxonomy_uses_one_original_name(self):
         controller=file("backend/app/Http/Controllers/Api/V1/Admin/TaxonomyController.php")
         writer=file("backend/app/Services/Taxonomy/TaxonomyWriter.php")
-        self.assertIn("'name_en'=>[$req,'string','max:160']",controller)
-        self.assertIn("'name_hi'=>[$req,'string','max:160']",controller)
-        self.assertNotIn("$p['name_hi']=$p['name_en']",writer)
-        js=file("web/assets/exam-admin.js")
-        self.assertIn("field('name_en','English Name'",js)
-        self.assertIn("field('name_hi','Hindi Name'",js)
+        self.assertIn("'name'=>[$req,'string','max:160']",controller)
+        self.assertNotIn("'name_en'=>[$req,'string','max:160']",controller)
+        self.assertIn("$p['name_en']=$original",writer)
+        self.assertIn("$p['name_hi']=$original",writer)
+        ui=file("web/assets/exam-admin.js")
+        self.assertIn("field('name','Name (Hindi OR English, as entered)'",ui)
+        self.assertNotIn("field('name_en','English Name',row?.name_en",ui)
+        self.assertNotIn("field('name_hi','Hindi Name',row?.name_hi",ui)
     def test_question_bank_bilingual_unchanged(self):
         schema=file("backend/database/migrations/2026_11_05_000010_create_exam_question_bank.php")
         for k in ["stem_en","stem_hi","explanation_en","explanation_hi","text_en","text_hi"]:
