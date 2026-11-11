@@ -7,7 +7,6 @@ use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -72,10 +71,14 @@ final class TaxonomyImportController
                 try {
                     // One source-language name per node. No transliteration or English/Hindi pairing.
                     $subject=self::name($cell(['subject']));
-                    $suggested=Str::slug($subject);
+                    // Never transliterate a Hindi source Name to invent an English label or code.
+                    // Only ASCII subject names get readable codes; non-ASCII names use a stable hash.
+                    $ascii=preg_match('/^[\\x20-\\x7E]+$/D',$subject)
+                        ? strtolower(trim((string)preg_replace('/[^a-z0-9]+/i','-',$subject),'-'))
+                        : '';
                     $subjectCode=self::cleanCode($cell(['subject_code']) ?: (
-                        preg_match('/^[a-z][a-z0-9_-]{1,79}$/D',(string)$suggested)
-                          ? $suggested : 'subject-'.substr(hash('sha256',$subject),0,16)
+                        preg_match('/^[a-z][a-z0-9_-]{1,79}$/D',$ascii)
+                            ? $ascii : 'subject-'.substr(hash('sha256',$subject),0,16)
                     ));
                     $masterCode=self::cleanCode($cell(['master_code']));
                     $categoryCode=self::cleanCode($cell(['category_code']));
