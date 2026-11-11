@@ -7,6 +7,8 @@ use App\Http\Controllers\Api\V1\Admin\WebsiteBrandingController;
 use App\Http\Controllers\Api\V1\Admin\WebsiteCmsController;
 use App\Http\Controllers\Api\V1\Admin\AuthAuditController;
 use App\Http\Controllers\Api\V1\Admin\StudentAccountController;
+use App\Http\Controllers\Api\V1\Admin\StudentDirectoryController;
+use App\Http\Controllers\Api\V1\Admin\StudentInsightController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\StudentQuestionReportController;
 use App\Http\Controllers\Api\V1\StudentPlayerUtilityController;
@@ -415,6 +417,15 @@ Route::prefix('v1')->group(function():void {
         Route::get('audit-logs',[AuditController::class,'index'])->middleware('permission:audit.read');
         Route::get('auth/otp-logs',[AuthAuditController::class,'index'])->middleware('permission:audit.read');
         Route::get('auth/msg91/status',[AuthAuditController::class,'providerStatus'])->middleware('permission:settings.read');
+        // Student 360: section permissions enforced again inside StudentInsightController.
+        Route::get('student-management/dashboard',[StudentDirectoryController::class,'overview'])->middleware('permission:users.read');
+        Route::get('student-management/directory',[StudentDirectoryController::class,'directory'])->middleware('permission:users.read');
+        Route::get('student-management/export',[StudentDirectoryController::class,'export'])->middleware('permission:users.export');
+        Route::get('student-management/deletions',[StudentInsightController::class,'deletionQueue'])->middleware('permission:users.privacy.review');
+        Route::post('student-management/deletions/{deletion}/review',[StudentInsightController::class,'reviewDeletion'])->whereNumber('deletion')->middleware('permission:users.privacy.review');
+        Route::get('students/{user}/360',[StudentInsightController::class,'profile'])->whereNumber('user')->middleware('permission:users.read');
+        Route::get('students/{user}/360/{section}',[StudentInsightController::class,'section'])->whereNumber('user')->whereIn('section',['exams','mocks','weakness','coverage','practice','recovery','billing','gsm','security','support','privacy','audit'])->middleware('permission:users.read');
+        Route::post('students/{user}/private-notes',[StudentInsightController::class,'addNote'])->whereNumber('user')->middleware('permission:users.notes.manage');
         Route::get('students',[StudentAccountController::class,'index'])->middleware('permission:users.read');
         Route::get('students/{user}',[StudentAccountController::class,'show'])->middleware('permission:users.read');
         Route::patch('students/{user}/status',[StudentAccountController::class,'updateStatus'])->middleware('permission:users.manage');
