@@ -223,6 +223,10 @@ function showImportPreview(result){
    Object.entries(p.counts||{}).map(([key,v])=>statusCard(key,v.new+' new / '+v.existing+' existing')).join('')+
    statusCard('Untranslated bilingual labels',p.translation_pending_fields,'Hindi source text retained in both name fields when English translation is unavailable')+
    statusCard('Blocked conflict rows',invalid)+'</div>'+
+   '<h3 style="margin-top:16px">Bilingual Source Mapping Preview (sample)</h3>'+
+   '<div class="row-list">'+(p.sample_nodes||[]).map(x=>
+     '<div class="data-row"><div><strong>'+esc(x.level)+' · '+esc(x.source_code)+' → '+esc(x.code)+'</strong>'+
+     '<small>Hindi: '+esc(x.name_hi)+'</small><small>English/storage value: '+esc(x.name_en)+'</small></div></div>').join('')+'</div>'+
    '<div class="panel-note"><b>Source integrity notes</b><ul>'+p.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'+
    (invalid?'<div class="row-list">'+p.errors.slice(0,30).map(x=>'<div class="data-row">Row '+x.row+': '+esc(x.errors.join('; '))+'</div>').join('')+'</div>':'')+
    (p.warnings?.length?'<details><summary>Source completeness warnings ('+p.warnings.length+')</summary><div class="row-list">'+
