@@ -23,10 +23,16 @@
         <label class="field">GSM Address<select name="gsm"><option value="">All</option><option value="verified">Verified</option><option value="pending">Pending verification</option><option value="none">Not submitted</option></select></label>
         <label class="field">Recent Activity<select name="activity"><option value="">Any</option><option value="active_7d">Seen last 7 days</option><option value="inactive_30d">Not seen last 30 days</option></select><small>आखिरी recorded device session पर आधारित।</small></label>
         <label class="field">Selected Exam<select name="exam" id="exam-filter"><option value="">All Exams</option></select><small>Exam names में से चुनें; technical slug नहीं भरना होगा।</small></label>
+        <label class="field">Haryana District<select name="district_id" id="district-filter"><option value="">All Districts</option></select><small>केवल selected student GSM address के जिला पर आधारित।</small></label>
+        <label class="field">Learning Status<select name="learning"><option value="">All Learning States</option><option value="practice_7d">Practice in last 7 days</option><option value="weakness_available">Weakness evidence available</option><option value="recovery_due">Revision due</option></select><small>Actual student evidence और revision schedules से filter।</small></label>
         <label class="field">Registered From<input type="date" name="from"></label>
         <label class="field">Registered To<input type="date" name="to"></label>
         <div class="actions wide"><button class="primary" type="submit">Apply Filters</button><button type="button" id="clear-filter" class="ghost">Clear</button><button type="button" class="ghost" id="export">Export Masked CSV</button></div>
       </form>
+      <div class="saved-view-panel"><label class="field">Saved Filter Views<select id="saved-view"><option value="">Select Saved View</option></select></label>
+        <label class="field">New / Existing View Name<input id="view-name" maxlength="60" placeholder="Example: GSM Verification Pending"></label>
+        <div class="actions"><button type="button" id="load-view" class="ghost">Apply View</button><button type="button" id="save-view" class="ghost">Save Current Filters</button><button type="button" id="delete-view" class="ghost">Delete View</button></div>
+        <small class="muted">Saved filters केवल आपके Admin account में उपलब्ध होंगे।</small></div>
       <div id="directory-loading" class="muted" aria-live="polite"></div>
       <div id="students" class="student-list"></div>
       <div class="pager"><button type="button" id="prev" class="ghost">← Prev</button><span id="page-number">Page 1</span><button type="button" id="next" class="ghost">Next →</button></div>
