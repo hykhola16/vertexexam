@@ -62,4 +62,5 @@ return [
     ['slug'=>'help','enabled'=>false,'heading'=>'','intro'=>'','body'=>''],
   ],
   'faqs'=>[],
+  'custom_pages'=>[],
 ];
