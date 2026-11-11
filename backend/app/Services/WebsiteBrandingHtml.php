@@ -12,6 +12,12 @@ final class WebsiteBrandingHtml
     {
         $html = file_get_contents($file);
         if ($html === false) abort(404);
+        return $this->renderMarkup($html, $file, $isHomepage);
+    }
+
+    // Used for vetted, safely-rendered custom informational pages.
+    public function renderMarkup(string $html,string $source,bool $isHomepage=false): Response
+    {
         $data = $this->branding->live()['settings'];
         $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $logo = $e($data['logo_url']);
@@ -62,7 +68,7 @@ final class WebsiteBrandingHtml
         $html = $meta($html, 'property', 'og:image', $ogImage);
         $html = str_replace('</head>', $style . '</head>', $html);
         // CMS modifies only published website content, after the independent brand pass.
-        $html = app(WebsiteCmsHtml::class)->apply($html, $file, $isHomepage);
+        $html = app(WebsiteCmsHtml::class)->apply($html, $source, $isHomepage);
         return response($html, 200, [
             'Content-Type' => 'text/html; charset=UTF-8',
             'Cache-Control' => 'public, max-age=60',
