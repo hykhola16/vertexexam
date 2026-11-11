@@ -6,7 +6,7 @@ return [
       ['id'=>'hero','visible'=>true,'title'=>'Sirf Practice nahi, Selection ki Smart Taiyari','description'=>'Mock Tests, Topic Practice, Weakness Analysis, Coverage Gap aur Smart Revision ke saath apni tayari ko banaiye focused.','cta_label'=>'Free Test Start Karein','cta_url'=>'/student#/register','image_url'=>'/assets/home/dashboard-reference.webp'],
       ['id'=>'exams','visible'=>true,'title'=>'Popular Exams','description'=>'Top competitive exams for Haryana & India, all in one place.','cta_label'=>'View All Exams','cta_url'=>'/exams','image_url'=>''],
       ['id'=>'features','visible'=>true,'title'=>'Smart Preparation System','description'=>'A complete, data-driven system to make your preparation more effective and result-oriented.','cta_label'=>'','cta_url'=>'','image_url'=>''],
-      ['id'=>'why','visible'=>true,'title'=>'Why Vertex Exam?','description'=>'Focused preparation, clear analysis aur smarter study tools ke saath apni selection journey ko banaiye aur bhi strong.','cta_label'=>'','cta_url'=>'','image_url'=>''],
+      ['id'=>'why','visible'=>true,'title'=>'Why Vertex Exam?','description'=>'Focused preparation, clear analysis aur smarter study tools ke saath apni selection journey ko banaiye aur bhi strong.','cta_label'=>'','cta_url'=>'','image_url'=>'/assets/home/analytics-reference.webp'],
       ['id'=>'plans','visible'=>true,'title'=>'Free vs Premium','description'=>'Choose the plan that fits your preparation needs.','cta_label'=>'','cta_url'=>'','image_url'=>''],
       ['id'=>'gsm','visible'=>true,'title'=>'Gram Shiksha Mission','description'=>'Gaon tak gunvatta-purn digital shiksha pahunchane ki ek pahal.','cta_label'=>'Explore GSM','cta_url'=>'/gsm','image_url'=>''],
     ],
@@ -17,10 +17,10 @@ return [
       ['id'=>'railway','visible'=>true],
     ],
     'feature_cards'=>[
-      ['id'=>'mock','visible'=>true,'title'=>'Mock Tests','description'=>'Real exam pattern par based full-length aur sectional mock tests.','url'=>'/student#/test-center'],
-      ['id'=>'weak','visible'=>true,'title'=>'Weakness Analysis','description'=>'Apne weak topics ko identify karein aur focused practice karein.','url'=>'/student#/weakness'],
-      ['id'=>'coverage','visible'=>true,'title'=>'Coverage Gap','description'=>'Pata karein ki syllabus ka kaunsa part abhi cover nahi hua.','url'=>'/student#/weakness'],
-      ['id'=>'revision','visible'=>true,'title'=>'Smart Revision','description'=>'Spaced repetition aur short notes ke saath quick revision karein.','url'=>'/student#/revision'],
+      ['id'=>'mock','visible'=>true,'icon'=>'mock','title'=>'Mock Tests','description'=>'Real exam pattern par based full-length aur sectional mock tests.','url'=>'/student#/test-center'],
+      ['id'=>'weak','visible'=>true,'icon'=>'weak','title'=>'Weakness Analysis','description'=>'Apne weak topics ko identify karein aur focused practice karein.','url'=>'/student#/weakness'],
+      ['id'=>'coverage','visible'=>true,'icon'=>'coverage','title'=>'Coverage Gap','description'=>'Pata karein ki syllabus ka kaunsa part abhi cover nahi hua.','url'=>'/student#/weakness'],
+      ['id'=>'revision','visible'=>true,'icon'=>'revision','title'=>'Smart Revision','description'=>'Spaced repetition aur short notes ke saath quick revision karein.','url'=>'/student#/revision'],
     ],
     'why_points'=>[
        'Exam-focused practice (CET, Police, Group D, SSC, Railway, etc.)',
