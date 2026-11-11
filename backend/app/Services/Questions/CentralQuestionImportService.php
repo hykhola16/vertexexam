@@ -4,6 +4,8 @@ namespace App\Services\Questions;
 use App\Domain\QuestionBank\{QuestionPayload,QuestionFingerprint};
 use App\Models\{Exam,ExamQuestionPatternVersion,ExamSyllabusVersionItem,QuestionRevision,QuestionExamAssignment,CentralQuestionImportBatch,CentralQuestionImportRow,QuestionReviewEvent};
 use App\Jobs\ProcessCentralQuestionImport;
+use App\Models\User;
+use App\Services\AuditWriter;
 use DomainException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +15,7 @@ final class CentralQuestionImportService {
     public function __construct(private readonly ImportFileReader $reader,
         private readonly QuestionImportManager $legacy,private readonly QuestionManager $questions,
         private readonly PatternManager $patterns,private readonly CentralTaxonomyResolver $taxonomy,
-        private readonly CentralQuestionRegistry $identities){}
+        private readonly CentralQuestionRegistry $identities,private readonly AuditWriter $audit){}
 
     public function stage(Exam $source,UploadedFile $file,array $ids,int $actor,array $settings=[]):CentralQuestionImportBatch {
         $targets=Exam::whereIn('id',array_unique(array_map('intval',$ids)))->orderBy('id')->get();
@@ -22,7 +24,19 @@ final class CentralQuestionImportService {
         if(!$targets->contains('id',$source->id))throw new DomainException('SOURCE_EXAM_MUST_BE_SELECTED');
         $sourceRows=$this->reader->read($file,ImportFileReader::CENTRAL_MAX_ROWS,10*1024*1024);
         if(!$sourceRows)throw new DomainException('EMPTY_IMPORT');
-        $settings=['partial_import'=>!empty($settings['partial_import']),'default_subject_id'=>isset($settings['default_subject_id'])?(int)$settings['default_subject_id']:null];
+        $production=!empty($settings['production_submit']);
+        if($production){
+            if(!User::findOrFail($actor)->hasPermission('questions.batch_publish'))
+                throw new DomainException('BATCH_PUBLISH_PERMISSION_REQUIRED');
+            if(mb_strlen(trim((string)($settings['production_reason']??'')))<10)
+                throw new DomainException('PRODUCTION_REASON_REQUIRED');
+        }
+        $settings=[
+            'partial_import'=>!empty($settings['partial_import']),
+            'default_subject_id'=>isset($settings['default_subject_id'])?(int)$settings['default_subject_id']:null,
+            'production_submit'=>$production,
+            'production_reason'=>$production?trim((string)$settings['production_reason']):null,
+        ];
         return DB::transaction(function()use($source,$file,$actor,$sourceRows,$targets,$settings){
             // Serialize imports in stable exam order; schema uniqueness protects parent code too.
             foreach($targets as $target){
@@ -41,7 +55,12 @@ final class CentralQuestionImportService {
                     'status'=>$checked['errors']?'invalid':'ready','source'=>$input,
                     'resolved'=>$checked['resolved'],'errors'=>$checked['errors']]);
             }
-            $this->counts($batch);return $batch->refresh();
+            $this->counts($batch);
+            $this->audit->record($actor,'question.import_staged','central_question_import_batch',(string)$batch->id,[
+                'total'=>$batch->total_rows,'ready'=>$batch->ready_rows,
+                'invalid'=>$batch->error_rows,'production_submit'=>$settings['production_submit']
+            ]);
+            return $batch->refresh();
         },3);
     }
     /** Per-row XLSX/CSV JSON allow/exclude controls never widen the admin-selected exam list. */
@@ -103,6 +122,14 @@ final class CentralQuestionImportService {
                     $resolved[$exam->id]['preview']=$this->previewDecision($exam,$resolved[$exam->id]);
                 }
             },3);
+            // Conflicting canonical answers, explanations, or mappings need manual correction.
+            // Only clean "new"/"share" and already-linked (skip) rows can be batch-approved.
+            foreach($resolved as $info){
+                $decision=$info['preview']??'';
+                if(in_array($decision,['answer_conflict','explanation_conflict',
+                    'canonical_duplicate_review','mapping_change_review'],true))
+                    throw new DomainException('CANONICAL_CONFLICT_'.strtoupper($decision));
+            }
             foreach($resolved as $examId=>$info)$seen[$examId.':'.$info['identity']]=true;
         } catch(\Throwable $e){$errors[]=$e instanceof DomainException?$e->getMessage():'ROW_VALIDATION_FAILED';}
         return ['errors'=>$errors,'resolved'=>$errors?null:$resolved];
@@ -193,6 +220,12 @@ final class CentralQuestionImportService {
             if(empty($b->settings['partial_import']) && $b->error_rows>0)
                 throw new DomainException('FIX_INVALID_ROWS_BEFORE_COMMIT');
             if($b->ready_rows<1)throw new DomainException('NO_READY_ROWS');
+            if(!empty($b->settings['production_submit'])){
+                if(!User::findOrFail($actor)->hasPermission('questions.batch_publish'))
+                    throw new DomainException('BATCH_PUBLISH_PERMISSION_REQUIRED');
+                if(mb_strlen(trim((string)($b->settings['production_reason']??'')))<10)
+                    throw new DomainException('PRODUCTION_REASON_REQUIRED');
+            }
             $this->preflight($b);
             if($b->total_rows>500){
                 if(empty($b->settings['partial_import']))throw new DomainException('LARGE_BATCH_REQUIRES_PARTIAL_MODE');
@@ -221,6 +254,9 @@ final class CentralQuestionImportService {
             $locked->status='processing';$locked->save();return $locked;
         },3);
         if(!$batch)return;
+        if(!empty($batch->settings['production_submit']) &&
+            !User::findOrFail($actor)->hasPermission('questions.batch_publish'))
+            throw new DomainException('BATCH_PUBLISH_PERMISSION_REQUIRED');
         $allOrNothing=empty($batch->settings['partial_import']);
         $apply=function()use($batch,$actor,$allOrNothing){
             foreach(CentralQuestionImportRow::where('batch_id',$batch->id)->where('status','ready')->orderBy('id')->cursor() as $pending){
@@ -254,9 +290,15 @@ final class CentralQuestionImportService {
         $batch->shared_assignments=$rows->sum(fn($r)=>collect($r->outcome)->where('action','shared')->count());
         $batch->skipped_assignments=$rows->sum(fn($r)=>collect($r->outcome)->where('action','skipped')->count());
         $batch->save();
+        $this->audit->record($actor,'question.import_completed','central_question_import_batch',
+            (string)$batch->id,['status'=>$batch->status,'processed'=>$batch->processed_rows,
+                'errors'=>$batch->error_rows,'batch_publish'=>!empty($batch->settings['production_submit'])]);
     }
     private function processRow(CentralQuestionImportRow $row,int $actor):array {
         $out=[];$contents=[];
+        $batch=CentralQuestionImportBatch::whereKey($row->batch_id)->firstOrFail();
+        $publish=!empty($batch->settings['production_submit']);
+        $reason=(string)($batch->settings['production_reason']??'');
         foreach($row->resolved as $examId=>$info){
             $exam=Exam::whereKey((int)$examId)->lockForUpdate()->firstOrFail();
             $pattern=$this->patterns->current($exam);
@@ -285,11 +327,15 @@ final class CentralQuestionImportService {
                 ]);
                 QuestionReviewEvent::create(['assignment_id'=>$assignment->id,'actor_id'=>$actor,'action'=>'share_requested',
                     'details'=>['central_import_row_id'=>$row->id,'revision_id'=>$revision->id]]);
+                if($publish)$this->questions->publishImportedBatchAssignment(
+                    $exam,$assignment,$actor,(int)$batch->id,(int)$row->id,$reason);
                 $out[]=['exam_id'=>$exam->id,'action'=>'shared','question_id'=>$revision->question_id];
             }else{
                 $payload=$this->legacy->rowToPayload($row->source,(int)$map['exam_subject_id']);
                 $payload['exam_micro_concept_id']=$map['exam_micro_concept_id'];
                 $created=$this->questions->create($exam,$payload,$actor);
+                if($publish)$this->questions->publishImportedBatchAssignment(
+                    $exam,$created,$actor,(int)$batch->id,(int)$row->id,$reason);
                 $out[]=['exam_id'=>$exam->id,'action'=>'created','question_id'=>$created->question_id];
             }
         }
