@@ -22,6 +22,16 @@ class StudentManagementSourceTests(unittest.TestCase):
             self.assertIn('permission:'+permission,api)
         self.assertIn("'kind'=>'editor','page'=>'student-management-admin'",read('backend/app/Services/Admin/AdminSections.php'))
         self.assertIn("'student-management-admin'",read('backend/routes/web.php'))
+    def test_saved_filter_privacy(self):
+        src=read('backend/app/Http/Controllers/Api/V1/Admin/StudentDirectoryController.php')
+        self.assertIn('student_directory_saved_views',src)
+        self.assertIn("unset($filters['search'])",src)
+        self.assertIn("'learning'=>'nullable|in:practice_7d,weakness_available,recovery_due'",src)
+        self.assertIn("'district_id'=>'nullable|integer|min:1'",src)
+        ui=read('web/assets/student-management-admin.js')
+        for required in ['loadSavedViews','loadDistrictChoices','save-view','load-view','delete-view']:
+            self.assertIn(required,ui)
+        self.assertIn("Route::",read('backend/routes/api.php'))
     def test_account_and_provider_safety(self):
         insight=read('backend/app/Http/Controllers/Api/V1/Admin/StudentInsightController.php')
         for item in ['GsmPolicy::studentCoverage','result_releases_at','where(\'a.user_id\'',
