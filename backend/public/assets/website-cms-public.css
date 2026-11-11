@@ -1,0 +1,24 @@
+/* Published Website CMS only. The original static public design is unchanged before first publish. */
+.ve-cms-home{display:flex;flex-wrap:wrap;align-items:flex-start;width:100%}
+.ve-cms-block{flex:0 0 100%;min-width:0}
+.ve-cms-block.ve-cms-half{flex-basis:50%;width:50%}
+.ve-cms-half .why-plans{display:block;grid-template-columns:1fr;width:min(100% - 24px,650px);padding-top:10px}
+.ve-cms-why .why-plans{margin-left:auto;margin-right:12px}
+.ve-cms-plans .why-plans{margin-right:auto;margin-left:12px}
+.ve-cms-home .home-section{min-width:0}
+.ve-cms-banners{display:flex;gap:12px;padding-top:16px;padding-bottom:5px;overflow-x:auto;scroll-snap-type:x mandatory}
+.ve-cms-banner{display:grid;grid-template-columns:45% 55%;position:relative;flex:0 0 min(600px,88%);min-height:150px;overflow:hidden;background:#eaf3ff;border:1px solid #c9dcf2;border-radius:14px;scroll-snap-align:start}
+.ve-cms-banner picture{height:100%;min-height:150px}
+.ve-cms-banner img{width:100%;height:100%;object-fit:cover;display:block}
+.ve-cms-banner-copy{padding:18px;min-width:0;overflow-wrap:anywhere}
+.ve-cms-banner-copy h2{font-size:20px;margin:0 0 7px;color:#10294a}
+.ve-cms-banner-copy p{font-size:13px;line-height:1.5;color:#304a6b}
+.ve-cms-banner-copy a{display:inline-flex;background:#ff7511;color:#fff;border-radius:8px;padding:8px 13px;font-size:12px;font-weight:700;text-decoration:none}
+.ve-cms-page{padding:25px 0 35px;max-width:1060px}
+.ve-cms-page h2{font-size:24px;color:#102d54}
+.ve-cms-page p{font-size:15px;line-height:1.8;white-space:normal;overflow-wrap:anywhere}
+.ve-cms-page details{border:1px solid #d8e2f2;border-radius:12px;padding:14px 17px;margin:10px 0;background:#f8fbff}
+.ve-cms-page summary{font-size:15px;font-weight:750;cursor:pointer}
+.ve-cms-page details p{margin:12px 0 0}
+@media(max-width:800px){.ve-cms-block.ve-cms-half{flex-basis:100%;width:100%}.ve-cms-half .why-plans{width:calc(100% - 36px);max-width:none;margin:auto;padding-top:17px}}
+@media(max-width:560px){.ve-cms-banners{gap:9px}.ve-cms-banner{grid-template-columns:1fr;flex-basis:92%;min-height:auto}.ve-cms-banner picture{height:140px;min-height:0}.ve-cms-banner-copy{padding:12px}.ve-cms-banner-copy h2{font-size:16px}.ve-cms-banner-copy p{font-size:12px}.ve-cms-page{padding:19px 0 25px}}
