@@ -2,7 +2,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const state={token:'',base:'',perms:new Set(),student:null,profile:null,tab:'overview',
-  page:1,lastPage:1,loading:false,action:null,selected:null,sections:new Map(),overview:null,examByTab:{}};
+  page:1,lastPage:1,loading:false,action:null,selected:null,sections:new Map(),overview:null,examByTab:{},savedViews:[]};
 const tabs=[
  ['overview','Overview','users.read'],['exams','Exams','users.read'],
  ['mocks','Mock Tests','results.read'],['weakness','Weakness','learning.read'],
@@ -150,6 +150,60 @@ async function loadExamChoices(){
     for(const exam of out)list.append(new Option(exam.name_hi||exam.name_en,exam.slug));
   }catch{/* Exams dropdown remains optional if catalog unavailable. */}
 }
+
+async function loadDistrictChoices(){
+  const districts=await api('admin/student-management/districts');
+  const list=$('district-filter');list.replaceChildren(new Option('All Haryana Districts',''));
+  for(const item of districts)list.append(new Option(item.name,String(item.id)));
+}
+async function loadSavedViews(){
+  state.savedViews=await api('admin/student-management/saved-views');
+  const pick=$('saved-view');const selected=pick.value;
+  pick.replaceChildren(new Option('Select Saved View',''));
+  for(const row of state.savedViews)pick.append(new Option(row.name,String(row.id)));
+  if(selected&&state.savedViews.some(v=>String(v.id)===selected))pick.value=selected;
+}
+function selectedSavedView(){
+  return state.savedViews.find(x=>String(x.id)===$('saved-view').value);
+}
+$('load-view').onclick=()=>{
+  const view=selectedSavedView();
+  if(!view){notify('पहले Saved View चुनें।','error');return}
+  let params;try{params=typeof view.filters_json==='string'?JSON.parse(view.filters_json):view.filters_json}
+  catch{notify('Saved View data invalid है; इसे delete करके दोबारा save करें।','error');return}
+  const f=$('filter-form');f.reset();
+  for(const [key,value] of Object.entries(params||{})){
+    const control=f.elements.namedItem(key);
+    if(control&&value!==null&&value!==undefined)control.value=String(value);
+  }
+  $('view-name').value=view.name;
+  state.page=1;directory().catch(e=>notify(e.message,'error'));
+  notify('Saved View applied: '+view.name,'success');
+};
+$('save-view').onclick=async()=>{
+  const name=$('view-name').value.trim();
+  if(name.length<2){notify('Saved View का नाम कम से कम 2 characters लिखें।','error');return}
+  const existing=state.savedViews.find(v=>v.name===name);
+  if(existing&&!confirm('यह View पहले से मौजूद है। Filters बदलकर overwrite करें?'))return;
+  const btn=$('save-view');btn.disabled=true;
+  try{
+    await api('admin/student-management/saved-views','POST',{name,filters:filters()});
+    await loadSavedViews();
+    const row=state.savedViews.find(v=>v.name===name);if(row)$('saved-view').value=String(row.id);
+    notify('Saved Filters केवल इस Admin account के लिए save हुए।','success');
+  }catch(e){notify(e.message,'error')}finally{btn.disabled=false}
+};
+$('delete-view').onclick=async()=>{
+  const row=selectedSavedView();
+  if(!row){notify('किस Saved View को हटाना है, चुनें।','error');return}
+  if(!confirm('Delete saved filter view "'+row.name+'"? Student records नहीं बदलेंगे।'))return;
+  const btn=$('delete-view');btn.disabled=true;
+  try{
+    await api('admin/student-management/saved-views/'+row.id,'DELETE',{});
+    await loadSavedViews();$('view-name').value='';
+    notify('Saved View deleted. Student data unchanged.','success');
+  }catch(e){notify(e.message,'error')}finally{btn.disabled=false}
+};
 async function directory(){
   if(state.loading)return;state.loading=true;
   $('directory-loading').textContent='Loading students…';
@@ -415,7 +469,7 @@ window.addEventListener('message',async event=>{
     state.token=data.token;state.base=url.href.replace(/\/+$/,'');
     const me=await api('admin/me');state.perms=new Set(me.permissions||[]);
     if(!can('users.read'))throw Error('Student Management requires users.read permission.');
-    $('app').hidden=false;await Promise.all([metrics(),loadExamChoices()]);await directory();
+    $('app').hidden=false;await Promise.all([metrics(),loadExamChoices(),loadDistrictChoices(),loadSavedViews()]);await directory();
     $('export').hidden=!can('users.export');notify('Student Directory ready. Permissions enforced per section.');
   }catch(err){notify(err.message,'error')}
 });
