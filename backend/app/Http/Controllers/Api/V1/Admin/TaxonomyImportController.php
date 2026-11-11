@@ -121,7 +121,7 @@ final class TaxonomyImportController
                         $observed=0;
                         for($n=1;$n<=6;$n++)if($cell(["micro_{$n}_code"])!=='')$observed++;
                         if((int)$expected>$observed)
-                            $warnings[]=['row'=>$line,'message'=>'Source lists '.$expected.' Micro Concepts but only '.$observed.' are in readable columns. Provide remaining concept codes before production publishing.'];
+                            $errors[]=['row'=>$line,'errors'=>['Source lists '.$expected.' Micro Concepts but only '.$observed.' were supplied. Add all source codes before Draft Commit.']];
                     }
                 }catch(DomainException $e){$rowErrors[]=$e->getMessage();}
                 if($rowErrors)$errors[]=['row'=>$line,'errors'=>$rowErrors];
@@ -130,7 +130,13 @@ final class TaxonomyImportController
             $existing=[];
             foreach(['subjects'=>'exam_subjects','masters'=>'exam_master_topics',
                      'categories'=>'exam_category_topics','concepts'=>'exam_micro_concepts'] as $level=>$table) {
-                $existing[$level]=DB::table($table)->where('exam_id',$request->attributes->get('taxonomy_exam_id'))
+                $examId=$request->attributes->get('taxonomy_exam_id');
+                $ambiguous=DB::table($table)->where('exam_id',$examId)
+                    ->select('code')->groupBy('code')->havingRaw('COUNT(*) > 1')->pluck('code')->all();
+                foreach($ambiguous as $code)if(isset($nodes[$level][$code]))
+                    $errors[]=['row'=>$nodes[$level][$code]['row'],
+                        'errors'=>['Code '.$code.' is already used under multiple parents. Manual review required.']];
+                $existing[$level]=DB::table($table)->where('exam_id',$examId)
                     ->get(['code','name_hi'])->keyBy('code')->toArray();
                 foreach($nodes[$level] as $code=>$node){
                     if(!isset($existing[$level][$code]))continue;
