@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Website Branding | Vertex Exam Admin</title>
+<link rel="stylesheet" href="./assets/website-branding-admin.css"></head>
+<body>
+<main class="shell">
+  <header class="heading"><div><small>PLATFORM SETTINGS / WEBSITE ONLY</small><h1>Website Branding</h1><p>Website का नाम, लोगो, रंग और search preview बिना JSON या code के बदलें। Android App यहाँ से नहीं बदलेगा।</p></div><span id="version" class="chip">Not loaded</span></header>
+  <div id="notice" class="notice" role="status" aria-live="polite">मुख्य Admin Console से यह section खोलें।</div>
+  <nav class="tabs" aria-label="Branding subsections">
+    <a href="#identity">Website Identity</a><a href="#media">Logo & Favicon</a><a href="#colors">Brand Colors</a><a href="#seo">SEO & Social</a><a href="#publication">Preview & Publish</a>
+  </nav>
+  <form id="branding-form" hidden>
+  <div class="columns">
+    <div class="fields">
+      <section class="panel" id="identity"><h2>01 · Website Identity</h2><p class="hint">ये नाम और विवरण Website के Header, Footer और browser presentation में दिखाई देंगे।</p>
+        <div class="grid two"><label>Website Name<input name="website_name" required minlength="2" maxlength="80"><small>Recommended: Vertex Exam · 80 characters तक।</small></label>
+        <label>Website Title<input name="website_title" required minlength="3" maxlength="120"><small>Brand का descriptive title, 120 characters तक।</small></label></div>
+        <label>Tagline<input name="website_tagline" required minlength="2" maxlength="80"><small>Recommended: Selection ki Smart Taiyari · 80 characters तक।</small></label>
+        <label>Website Description<textarea name="website_description" required minlength="10" maxlength="255" rows="3"></textarea><small>Footer branding description के लिए। Hero layout और legal content नहीं बदलेगा।</small></label>
+      </section>
+      <section class="panel" id="media"><h2>02 · Logo & Favicon</h2><p class="hint">Official assets default हैं। Logo और Favicon square PNG/JPG/WebP में upload करें। Upload के बाद Save Draft और Publish भी जरूरी है।</p>
+        <div class="media-list">
+          <div class="media-item"><img id="logo-thumb" alt="Website logo"><div><strong>Website Logo</strong><small>64–2048 px, square · Recommended 512 × 512</small><input type="file" id="logo-file" accept=".png,.jpg,.jpeg,.webp"><div class="actions"><button type="button" data-upload="logo" class="secondary">Upload Logo</button><button type="button" data-reset="logo" class="ghost">Reset Official</button></div></div></div>
+          <div class="media-item"><img id="favicon-thumb" alt="Browser favicon"><div><strong>Browser Favicon</strong><small>64–2048 px, square · Recommended 512 × 512</small><input type="file" id="favicon-file" accept=".png,.jpg,.jpeg,.webp"><div class="actions"><button type="button" data-upload="favicon" class="secondary">Upload Favicon</button><button type="button" data-reset="favicon" class="ghost">Reset Official</button></div></div></div>
+          <div class="media-item"><img id="social-thumb" alt="Social sharing image"><div><strong>Social Sharing Image</strong><small>Landscape · Recommended 1200 × 630</small><input type="file" id="social-file" accept=".png,.jpg,.jpeg,.webp"><div class="actions"><button type="button" data-upload="social" class="secondary">Upload Social Image</button><button type="button" data-reset="social" class="ghost">Reset Official</button></div></div></div>
+        </div>
+        <p class="hint">सिर्फ पहले से approved assets या सुरक्षित upload path स्वीकार होगा। बाहरी image URL नहीं। Files public storage में रखी जाएँगी; server पर storage:link जरूरी है।</p>
+      </section>
+      <section class="panel" id="colors"><h2>03 · Brand Colors</h2><p class="hint">सुरक्षित color presets चुनें। इससे accents बदलेंगे; Website का layout, fonts और native app नहीं बदलेंगे।</p>
+        <div class="grid two"><label>Primary Blue<select name="primary_color" required><option value="#075bbd">Official Blue · #075BBD</option><option value="#0b4fa8">Deep Blue · #0B4FA8</option><option value="#164e63">Teal Blue · #164E63</option></select><small>Links, active navigation और selected branding accents।</small></label>
+        <label>Accent Orange<select name="accent_color" required><option value="#ff7511">Official Orange · #FF7511</option><option value="#e66a00">Warm Orange · #E66A00</option><option value="#e8590c">Deep Orange · #E8590C</option></select><small>Primary CTA/buttons के limited accent style।</small></label></div>
+      </section>
+      <section class="panel" id="seo"><h2>04 · SEO & Social Sharing</h2><p class="hint">Homepage के search और sharing metadata में publish के बाद बदलाव होंगे। बाकी pages की अलग-अलग SEO headings सुरक्षित रहेंगी।</p>
+        <label>Homepage SEO Title<input name="seo_title" required minlength="5" maxlength="120"><small>Recommended length: 45–60 characters; hard limit 120।</small></label>
+        <label>Homepage SEO Description<textarea name="seo_description" required minlength="30" maxlength="255" rows="3"></textarea><small>Recommended length: 140–160 characters; hard limit 255।</small></label>
+        <label>Social Sharing Title<input name="og_title" required minlength="5" maxlength="120"></label>
+        <label>Social Sharing Description<textarea name="og_description" required minlength="20" maxlength="255" rows="2"></textarea></label>
+      </section>
+      <section class="panel" id="publication"><h2>05 · Preview & Publish</h2><p class="hint">पहले Draft Save करें। Publish करने पर Website पर बदलाव लागू होंगे। पुराने published versions restore किए जा सकते हैं।</p>
+        <div class="actions"><button class="primary" id="save-draft" type="submit">Save Draft</button><button class="secondary" id="reset-draft" type="button">Reload Saved Draft</button></div>
+        <div class="release"><label>Publish Reason<input id="publish-reason" maxlength="250" minlength="8" placeholder="उदाहरण: Official website branding update"></label><button type="button" class="primary" id="publish">Publish Website Branding</button></div>
+        <div class="release"><label>Published Version Restore<select id="history"><option value="">Select previous version</option></select></label>
+          <label>Restore Reason<input id="restore-reason" maxlength="250" minlength="8" placeholder="Rollback reason"></label>
+          <button type="button" id="restore" class="secondary">Restore Selected Version</button></div>
+        <p class="hint">हर Save/Publish/Restore का permission-scoped audit log बनेगा। Concurrent edits होने पर Refresh करके पुनः review करना होगा।</p>
+      </section>
+    </div>
+    <aside class="preview-column">
+      <section class="panel sticky"><div class="preview-head"><h2>Live Draft Preview</h2><span class="chip">Not Published Yet</span></div>
+        <div id="brand-preview"><div class="preview-nav"><img id="preview-logo" alt=""><strong id="preview-name"></strong></div><div class="preview-hero"><small>Website preview</small><h3 id="preview-title"></h3><p id="preview-tagline"></p><button type="button" id="preview-cta" disabled>Start Free</button></div></div>
+        <div class="search-preview"><small>GOOGLE SEARCH PREVIEW</small><b id="preview-seo-title"></b><span>https://vertexexam.in/</span><p id="preview-seo-description"></p></div>
+        <div class="search-preview"><small>SOCIAL SHARE PREVIEW</small><img id="preview-social" alt=""><b id="preview-og-title"></b><p id="preview-og-description"></p></div>
+        <p class="hint">यह approximate preview है। Desktop/Mobile final verification published site पर करें।</p>
+      </section>
+    </aside>
+  </div>
+  </form>
+</main>
+<script src="./assets/website-branding-admin.js" defer></script>
+</body></html>
