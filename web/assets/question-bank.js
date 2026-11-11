@@ -1,6 +1,6 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const S={api:'',token:'',exams:[],exam:null,pattern:null,patterns:[],subjects:[],concepts:[],questions:[],paging:{current_page:1,last_page:1},tab:'questions',editing:null,batch:null,perms:new Set()};
+const S={api:'',token:'',exams:[],exam:null,pattern:null,patterns:[],subjects:[],concepts:[],questions:[],paging:{current_page:1,last_page:1},tab:'questions',editing:null,batch:null,perms:new Set(),poll:null};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const msg=(t,bad=false)=>{$('notice').textContent=t;$('notice').className='alert '+(bad?'error':'success');};
 const fail=e=>msg(e.message||'Action failed',true);
@@ -15,7 +15,7 @@ $('exam-card').textContent=`${S.exam.name_en} — ${S.pattern?'Pattern v'+S.patt
 render();}
 async function refresh(){if(S.exam)await selectExam(S.exam.slug);}
 function render(){document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===S.tab));
-const help={questions:'Exam-specific questions. No cross-exam auto-sharing.',pattern:'5th option E can be decline or an actual answer; patterns are versioned.',import:'Stage CSV / JSON / XLSX, review every error, then explicitly commit.',review:'Only a different authorized reviewer may approve content.',reports:'Review student reports and record resolution.'};
+const help={questions:'Exam-specific questions. No cross-exam auto-sharing.',pattern:'5th option E can be decline or an actual answer; patterns are versioned.',import:'Upload up to 5,000 questions, preview validation results and submit eligible questions in one action.',review:'Only a different authorized reviewer may approve content.',reports:'Review student reports and record resolution.'};
 $('tab-title').textContent={questions:'Question Bank',pattern:'Response & Marking Policy',import:'Bulk Import',review:'Review Queue',reports:'Question Reports'}[S.tab];$('tab-help').textContent=help[S.tab];$('new-question').hidden=S.tab!=='questions';
 if(S.tab==='pattern')renderPattern();else if(S.tab==='import')renderImport();else if(S.tab==='reports')renderReports();else if(S.tab==='review')loadQuestionPage(1,true).catch(fail);else renderQuestions(false);}
 function renderPattern(){const p=S.pattern;const versions=S.patterns;
@@ -30,7 +30,7 @@ async function loadQuestionPage(page=1,review=false){
  renderQuestions(review);
 }
 function renderQuestions(review=false){let list=review?S.questions.filter(x=>x.status==='in_review'):S.questions;
-$('view').innerHTML=`<div class="qb-panel qb-line"><p class="qb-mini">${list.length} entries loaded (page ${S.paging.current_page} of ${S.paging.last_page}). ${review?'Reviewer must differ from author.':'Create, submit, then approve by a second authorized reviewer.'}</p><button class="btn ghost small" id="qrefresh">Refresh</button></div><div class="qb-list">${list.map(x=>{const r=x.revision||{};return `<article class="qb-panel"><div class="qb-line"><strong>#${x.id} · ${esc(r.stem_hi||r.stem_en||'Question')}</strong><span class="qb-tag ${esc(x.status)}">${esc(x.status)}</span></div><p class="qb-mini">Exam ${x.exam_id} · Subject ${x.exam_subject_id} · ${esc(x.effective_difficulty)} · ${r.choice_count||'?'} answers · Revision ${r.revision_no||'?'}</p><div class="qb-controls"><button class="btn ghost small" data-show="${x.id}">Preview</button>${x.status==='draft'||x.status==='rejected'?`<button class="btn ghost small" data-edit="${x.id}">Edit</button><button class="btn ghost small" data-remap="${x.id}">Revalidate Policy</button><button class="btn primary small" data-submit="${x.id}">Submit for Review</button>`:''}${x.status==='in_review'?`<button class="btn primary small" data-review="${x.id}" data-action="approve">Approve</button><button class="btn ghost small" data-review="${x.id}" data-action="reject">Reject</button>`:''}${x.status==='approved'?`<button class="btn ghost small" data-share="${x.id}">Share to Another Exam</button>`:''}</div><div class="qb-preview" id="preview-${x.id}" hidden></div></article>`;}).join('')||'<div class="empty">No questions in this view.</div>'}</div><div class="qb-controls"><button id="prev-page" class="btn ghost small" ${S.paging.current_page<=1?'disabled':''}>Previous Page</button><span class="qb-mini">${S.paging.current_page} / ${S.paging.last_page}</span><button id="next-page" class="btn ghost small" ${S.paging.current_page>=S.paging.last_page?'disabled':''}>Next Page</button></div>`;
+$('view').innerHTML=`<div class="qb-panel qb-line"><p class="qb-mini">${list.length} entries loaded (page ${S.paging.current_page} of ${S.paging.last_page}). ${review?'Reviewer must differ from author.':'Create, submit, then approve by a second authorized reviewer.'}</p><button class="btn ghost small" id="qrefresh">Refresh</button></div><div class="qb-list">${list.map(x=>{const r=x.revision||{};return `<article class="qb-panel"><div class="qb-line"><strong>#${x.id} · ${esc(r.stem_hi||r.stem_en||'Question')}</strong><span class="qb-tag ${esc(x.status)}">${esc(x.status)}</span>${x.source_metadata?.approval_mode==='batch_automatic_checks'?'<span class="qb-tag">Batch Approved · Not Independently Verified</span>':''}</div><p class="qb-mini">Exam ${x.exam_id} · Subject ${x.exam_subject_id} · ${esc(x.effective_difficulty)} · ${r.choice_count||'?'} answers · Revision ${r.revision_no||'?'}</p><div class="qb-controls"><button class="btn ghost small" data-show="${x.id}">Preview</button>${x.status==='draft'||x.status==='rejected'?`<button class="btn ghost small" data-edit="${x.id}">Edit</button><button class="btn ghost small" data-remap="${x.id}">Revalidate Policy</button><button class="btn primary small" data-submit="${x.id}">Submit for Review</button>`:''}${x.status==='in_review'?`<button class="btn primary small" data-review="${x.id}" data-action="approve">Approve</button><button class="btn ghost small" data-review="${x.id}" data-action="reject">Reject</button>`:''}${x.status==='approved'?`<button class="btn ghost small" data-share="${x.id}">Share to Another Exam</button>`:''}</div><div class="qb-preview" id="preview-${x.id}" hidden></div></article>`;}).join('')||'<div class="empty">No questions in this view.</div>'}</div><div class="qb-controls"><button id="prev-page" class="btn ghost small" ${S.paging.current_page<=1?'disabled':''}>Previous Page</button><span class="qb-mini">${S.paging.current_page} / ${S.paging.last_page}</span><button id="next-page" class="btn ghost small" ${S.paging.current_page>=S.paging.last_page?'disabled':''}>Next Page</button></div>`;
 $('qrefresh').addEventListener('click',()=>loadQuestionPage(S.paging.current_page,review).catch(fail));
 $('prev-page').addEventListener('click',()=>loadQuestionPage(S.paging.current_page-1,review).catch(fail));
 $('next-page').addEventListener('click',()=>loadQuestionPage(S.paging.current_page+1,review).catch(fail));
@@ -147,6 +147,7 @@ async function editImportRow(row,save){
  try{await save(next);dialog.close();}catch(error){fail(error);}};dialog.showModal();
 }
 async function renderBatch(page=1){
+ if(S.poll){clearTimeout(S.poll);S.poll=null;}
  if(!S.batch)return;
  const raw=await api(base()+`/central-question-imports/${S.batch.id}?page=${page}`,'GET',undefined,false,true);
  const b=raw.data,r=raw.rows?.data||[],last=raw.rows?.last_page||1;
@@ -176,6 +177,9 @@ async function renderBatch(page=1){
    const old=r.find(v=>v.id===Number(button.dataset.editRow));
    await editImportRow(old,async source=>{await api(base()+`/central-question-imports/${b.id}/rows/${old.id}`,'PUT',{source});await renderBatch(page);msg('Row saved and revalidated.');});
  }));
+ if(['queued','processing'].includes(b.status))S.poll=setTimeout(()=>{
+   if(S.tab==='import'&&S.batch?.id===b.id)renderBatch(page).catch(fail);
+ },3000);
  $('batch-result').querySelectorAll('[data-skip-row]').forEach(button=>button.addEventListener('click',async()=>{
    if(!confirm('Skip this row? It will not create or link a question.'))return;
    try{await api(base()+`/central-question-imports/${b.id}/rows/${button.dataset.skipRow}/skip`,'POST',{});
