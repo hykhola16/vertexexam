@@ -6,7 +6,7 @@
 ## Admin functions implemented
 
 - **Students Dashboard:** total, active/suspended, recently registered, deletion requested, verified paid Premium, paid expiry, GSM address pending. Real DB aggregates only; no invented counts.
-- **Student Directory:** name, phone/email or ID search; status; verified paid plan and provider; selected exam dropdown; Haryana District dropdown; GSM address verification; last-device activity; learning status (recent practice, weakness evidence, recovery due); registered date range; pagination; up to 15 per-staff persistent Saved Filter Views (search text intentionally not stored). Telephone and email values masked by default. A separately permissioned (users.export), reason-audited, 1,000-row **masked CSV export** protects against CSV formula injection.
+- **Student Directory:** name, phone/email or ID search; status; verified paid plan and provider; selected exam dropdown; Haryana District dropdown; GSM address verification; last-device activity; learning status (recent practice, weakness evidence, recovery due); registered date range; pagination; up to 15 per-staff persistent Saved Filter Views (search text intentionally not stored). Authorized Admin users (Super Admin and Support by default) see full mobile and email through `users.contact.read`; other staff see masked contacts. Full-contact views are audited without logging PII. A separately permissioned (users.export), reason-audited, 1,000-row **masked CSV export** protects against CSV formula injection.
 - **Student 360° Overview:** safe profile, selected exam, **verified** paid/GSM access, expiry and activity summary. Not an editable source of Premium eligibility.
 - **Exam Preferences:** student-selected exams and exam-level attempt counts, no direct profile edits.
 - **Mock Tests:** named exam/mocks, session lifecycle; score/accuracy only after result release. Unreleased scores and keys are not exposed.
@@ -23,12 +23,12 @@
 
 ## New source
 
-- \`backend/app/Http/Controllers/Api/V1/Admin/StudentDirectoryController.php\`: directory filters, masked summary, CSV.
+- \`backend/app/Http/Controllers/Api/V1/Admin/StudentDirectoryController.php\`: directory filters, permission-based full/partially masked contacts, always-masked CSV.
 - \`backend/app/Http/Controllers/Api/V1/Admin/StudentInsightController.php\`: 360° sections, notes, deletion review.
 - \`backend/database/migrations/2026_11_11_000004_create_student_admin_management.php\`: private notes + deletion review records.
 - \`backend/database/seeders/RolePermissionSeeder.php\`: granular privacy/note/export permissions.
 - \`backend/routes/api.php\`: all endpoints under existing authenticated Admin token + student-scoped per-section permissions.
-- \`backend/app/Http/Controllers/Api/V1/Admin/StudentAccountController.php\`: masks legacy account PII, requires revocation reason.
+- \`backend/app/Http/Controllers/Api/V1/Admin/StudentAccountController.php\`: returns full contact details only with `users.contact.read`, masks for other staff, requires revocation reason.
 - \`backend/app/Services/Admin/AdminSections.php\`: existing Students nav item points to responsive editor.
 - \`web/student-management-admin.html\`, \`web/assets/student-management-admin.{js,css}\`, mirrored to \`backend/public\`.
 - \`tests/test_student_management_source.py\` and \`tests/contract_student_admin.php\`.
@@ -42,7 +42,7 @@ Every Student 360 section requires both \`users.read\` and its own sensitive per
 \`support.read\`, \`users.notes.read/manage\`, \`users.privacy.review\`, \`audit.read\`.
 Only super admin has \`users.export\` by default. Existing Staff users are excluded from every Student endpoint.
 
-- Masked Student list prevents casual exposure of full contact details. The existing legacy \`/admin/students\` and \`/admin/students/{user}\` endpoints are masked too.
+- Student Directory, Student 360 and legacy Student Admin APIs show **full Mobile and Email** to authorized `users.contact.read` staff (Super Admin and Support by default). Other staff see masked contact details. Full-contact access creates an audit event without including phone/email values. Exports remain masked under a separate `users.export` permission.
 - No arbitrary password reset, email/mobile verification bypass, score edit, manual Premium grant, manual GSM eligibility override, impersonation, or deletion execution.
 - Device/IP credentials and provider secrets are not included in section payloads.
 - High-risk account actions use confirmation forms and mandatory reasons, with audited backend mutations.
