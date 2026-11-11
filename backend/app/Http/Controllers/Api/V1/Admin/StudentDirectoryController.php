@@ -171,14 +171,24 @@ final class StudentDirectoryController
                 'users.locale','users.created_at'])
             ->withCount(['roles'])
             ->orderByDesc('users.id')->paginate($data['per_page']??25);
-        $rows->getCollection()->transform(static function($user){
+        // Full contacts are useful to authorized operators, not every staff role.
+        // Authorization is server-side; the same rule applies if the API is called directly.
+        $canViewContact=$request->user()->hasPermission('users.contact.read');
+        $rows->getCollection()->transform(static function($user) use($canViewContact){
             return [
                 'id'=>$user->id,'name'=>$user->name,
-                'phone'=>self::maskPhone($user->phone_e164),
-                'email'=>self::maskEmail($user->email),'status'=>$user->status,
-                'registered_at'=>$user->created_at,
+                'phone'=>$canViewContact ? $user->phone_e164 : self::maskPhone($user->phone_e164),
+                'email'=>$canViewContact ? $user->email : self::maskEmail($user->email),
+                'contact_visibility'=>$canViewContact ? 'full' : 'masked',
+                'status'=>$user->status,'registered_at'=>$user->created_at,
             ];
         });
+        if($canViewContact) {
+            $this->audit->record((int)$request->user()->id,'student.contacts_directory_viewed',
+                'student_directory','page',
+                ['count'=>$rows->count(),'page'=>$rows->currentPage()],
+                $request->attributes->get('request_id'));
+        }
         return response()->json(['ok'=>true,'data'=>$rows])->header('Cache-Control','no-store');
     }
     private static function csvSafe(mixed $raw):string
