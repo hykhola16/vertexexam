@@ -31,6 +31,8 @@ jobs:
         run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_exam_syllabus_rules.php
       - name: Single original-language taxonomy contract
         run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_taxonomy_original_language.php
+      - name: Batch production preview contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_batch_production_preview.php
       - name: PHP syntax
         run: find backend -type f -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: JavaScript syntax
