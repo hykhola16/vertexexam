@@ -395,9 +395,9 @@ $('export').onclick=()=>{
   actionDialog({title:'Export Masked Student Directory',description:'Up to 1,000 matching students. Phone numbers remain masked. Export is audited.',
     confirmLabel:'Export Masked CSV',
     onConfirm:async reason=>{
-      const params=new URLSearchParams({...filters(),reason});
-      const r=await fetch(state.base+'/api/v1/admin/student-management/export?'+params.toString(),{
-        headers:{Authorization:'Bearer '+state.token},credentials:'omit'});
+      const r=await fetch(state.base+'/api/v1/admin/student-management/export',{
+        method:'POST',headers:{Authorization:'Bearer '+state.token,'Content-Type':'application/json',Accept:'text/csv'},
+        credentials:'omit',body:JSON.stringify({...filters(),reason})});
       if(!r.ok)throw Error('Export failed (HTTP '+r.status+').');
       const blob=await r.blob();const url=URL.createObjectURL(blob);
       const a=document.createElement('a');a.href=url;a.download='vertexexam-students-masked.csv';a.click();
