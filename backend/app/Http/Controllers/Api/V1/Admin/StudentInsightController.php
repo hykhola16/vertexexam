@@ -78,11 +78,13 @@ final class StudentInsightController
         ];
         abort_unless(isset($permissions[$section]),404);
         $this->permitted($request,$permissions[$section]);
+        $filters=$request->validate(['exam'=>'sometimes|string|max:80']);
+        $exam=$filters['exam']??null;
         return $this->result(match($section){
           'exams'=>$this->exams($user->id),
           'mocks'=>$this->mocks($user->id),
-          'weakness'=>$this->weakness($user->id),
-          'coverage'=>$this->coverage($user->id),
+          'weakness'=>$this->weakness($user->id,$exam),
+          'coverage'=>$this->coverage($user->id,$exam),
           'practice'=>$this->practice($user->id),
           'recovery'=>$this->recovery($user->id),
           'billing'=>$this->billing($user->id),
@@ -107,12 +109,13 @@ final class StudentInsightController
     private function mocks(int $id):array
     {
         $data=self::records(DB::table('test_attempts as a')->join('exams as e','e.id','=','a.exam_id')
+          ->join('mock_test_versions as mv','mv.id','=','a.mock_test_version_id')
           ->leftJoin('test_results as r','r.attempt_id','=','a.id')
           ->leftJoin('test_result_revisions as rev','rev.id','=','r.current_revision_id')
           ->leftJoin('test_result_release_policies as policy','policy.mock_test_version_id','=','a.mock_test_version_id')
           ->where('a.user_id',$id)->orderByDesc('a.id')
           ->select('a.id','e.slug as exam_slug','e.name_en as exam_name','a.status','a.started_at','a.submitted_at',
-            'a.mock_test_version_id','r.id as result_id',
+            'mv.name_en as mock_name','mv.test_type','r.id as result_id',
             'policy.result_releases_at as released_at',
             'rev.total_score_milli','rev.maximum_score_milli','rev.accuracy_bps','rev.correct_count','rev.wrong_count'),40);
         foreach($data as &$row){
@@ -137,37 +140,48 @@ final class StudentInsightController
         foreach($runs as $run) if(!isset($unique[$run['exam_id']]))$unique[$run['exam_id']]=$run;
         return array_values($unique);
     }
-    private function weakness(int $id):array
+    private function weakness(int $id,?string $examSlug=null):array
     {
-        $runs=$this->latestWeakRun($id);$first=$runs[0]['id']??null;
+        $runs=$this->latestWeakRun($id);
+        $matched=$examSlug?array_values(array_filter($runs,fn($r)=>$r['exam_slug']===$examSlug)):$runs;
+        $first=$matched[0]['id']??null;
         return [
           'latest_exam_runs'=>$runs,
-          'priority_concepts'=>$first?self::records(DB::table('weakness_concept_scores')
-            ->where('run_id',$first)->orderByDesc('priority_bps')->select(
-              'id','concept_id','name_en','name_hi','severity','evidence_status','mastery_bps','confidence_bps',
-              'priority_bps','independent_questions','correct_count','wrong_count','trend'
+          'selected_exam'=>$matched[0]['exam_slug']??null,
+          'priority_concepts'=>$first?self::records(DB::table('weakness_concept_scores as s')
+            ->leftJoin('exam_micro_concepts as c','c.id','=','s.concept_id')
+            ->leftJoin('exam_category_topics as t','t.id','=','c.category_topic_id')
+            ->leftJoin('exam_subjects as sub','sub.id','=','c.exam_subject_id')
+            ->where('s.run_id',$first)->orderByDesc('s.priority_bps')->select(
+              's.concept_id','s.name_en','s.name_hi','sub.name_en as subject','t.name_en as category',
+              's.severity','s.evidence_status','s.mastery_bps','s.confidence_bps',
+              's.priority_bps','s.independent_questions','s.correct_count','s.wrong_count','s.trend'
             ),50):[],
           'note'=>'Weakness uses submitted evidence, not missing syllabus coverage. Select a run in the Weakness module for full details.',
         ];
     }
-    private function coverage(int $id):array
+    private function coverage(int $id,?string $examSlug=null):array
     {
         $runs=$this->latestWeakRun($id);
-        $latest=$runs[0]??null;
+        $matched=$examSlug?array_values(array_filter($runs,fn($r)=>$r['exam_slug']===$examSlug)):$runs;
+        $latest=$matched[0]??null;
         $gaps=[];
         if($latest){
             $gaps=self::records(DB::table('exam_micro_concepts as c')
+              ->leftJoin('exam_category_topics as t','t.id','=','c.category_topic_id')
+              ->leftJoin('exam_subjects as sub','sub.id','=','c.exam_subject_id')
               ->leftJoin('weakness_concept_scores as s',function($join)use($latest){
                   $join->on('s.concept_id','=','c.id')->where('s.run_id','=',$latest['id']);
               })
               ->where('c.exam_id',$latest['exam_id'])
               ->where(function($q){$q->whereNull('s.id')->orWhere('s.evidence_status','!=','sufficient');})
               ->orderBy('c.id')
-              ->select('c.id as concept_id','c.name_en','c.name_hi','c.exam_subject_id',
-                'c.category_topic_id','s.evidence_status','s.independent_questions'),100);
+              ->select('c.id as concept_id','c.name_en','c.name_hi','sub.name_en as subject',
+                't.name_en as category','s.evidence_status','s.independent_questions'),100);
         }
         return [
           'exam_coverage'=>$runs,
+          'selected_exam'=>$latest['exam_slug']??null,
           'concept_gaps_first_100'=>$gaps,
           'note'=>'Coverage gap = unassessed or insufficient-evidence concepts. Absence of attempts does not mean the student answered incorrectly.',
         ];
