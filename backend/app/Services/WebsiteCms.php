@@ -67,7 +67,7 @@ final class WebsiteCms
             || !DB::table('website_cms_media')->where('path',substr($value,strlen('/storage/')))
                 ->whereNull('archived_at')->exists()
             || !Storage::disk('public')->exists(substr($value,strlen('/storage/')))) {
-            throw ValidationException::withMessages(['image_url'=>'Image is unavailable. Upload or select a valid image.');
+            throw ValidationException::withMessages(['image_url'=>'Image is unavailable. Upload or select a valid image.']);
         }
     }
 

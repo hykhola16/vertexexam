@@ -4,6 +4,7 @@ use App\Models\{Role,User,UserExamPreference,TestAttempt,TestSubmissionReceipt,T
 use Carbon\Carbon;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -23,20 +24,27 @@ final class TestAttemptPart07Test extends TestCase {
     protected function tearDown():void{Carbon::setTestNow();parent::tearDown();}
     private function asEditor():void{Sanctum::actingAs($this->editor,['admin','student']);}
     private function asReviewer():void{Sanctum::actingAs($this->reviewer,['admin','student']);}
-    private function asStudent(?User $user=null):void{Sanctum::actingAs($user??$this->student,['student']);}
+    private function asStudent(?User $user=null):void{
+        $student=$user??$this->student;
+        DB::table('gsm_student_addresses')->insertOrIgnore([
+            'user_id'=>$student->id,'area'=>'other','other_state'=>'Delhi','other_district'=>'New Delhi',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        Sanctum::actingAs($student,['student']);
+    }
     private function fixture(string $slug='part7-police',string $mode='decline',bool $free=true,string $type='subject',int $questions=2):array {
         $examId=(int)$this->postJson('/api/v1/admin/exams',['slug'=>$slug,'name_en'=>$slug,'name_hi'=>'परीक्षा '.$slug])->assertCreated()->json('data.id');
         $subject=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/subjects",[
-            'code'=>'math','name_en'=>'Math','name_hi'=>'गणित','weight_bps'=>10000,
+            'code'=>'math','name'=>'Math','weight_bps'=>10000,
             'easy_pct'=>20,'medium_pct'=>50,'hard_pct'=>30])->assertCreated()->json('data.id');
         $master=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/masters",[
-            'code'=>'arith','name_en'=>'Arithmetic','name_hi'=>'अंकगणित','weight_bps'=>10000,
+            'code'=>'arith','name'=>'Arithmetic','weight_bps'=>10000,
             'parent_id'=>$subject])->assertCreated()->json('data.id');
         $category=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/categories",[
-            'code'=>'percent','name_en'=>'Percentage','name_hi'=>'प्रतिशत','weight_bps'=>10000,
+            'code'=>'percent','name'=>'Percentage','weight_bps'=>10000,
             'parent_id'=>$master])->assertCreated()->json('data.id');
         $concept=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/concepts",[
-            'code'=>'basic','name_en'=>'Basic','name_hi'=>'मूल','weight_bps'=>10000,
+            'code'=>'basic','name'=>'Basic','weight_bps'=>10000,
             'parent_id'=>$category])->assertCreated()->json('data.id');
         $revision=(int)$this->getJson("/api/v1/admin/exams/$slug")->assertOk()->json('data.revision');
         $this->postJson("/api/v1/admin/exams/$slug/publish",['expected_revision'=>$revision])->assertOk();
@@ -137,11 +145,11 @@ final class TestAttemptPart07Test extends TestCase {
             'idempotency_key'=>'4d12b422-b577-458e-9815-2e7eb62e13b2'])->assertOk()
             ->assertJsonPath('data.response_state','answered');
     }
-    public function test_premium_mock_fails_closed_without_entitlement_implementation():void {
+    public function test_premium_mock_requires_verified_entitlement():void {
         $this->asEditor();$f=$this->fixture('p7-paid','decline',false,'subject',1);
         $this->asStudent();
         $this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[])->assertForbidden()
-            ->assertJsonPath('error','ENTITLEMENT_VERIFICATION_NOT_CONFIGURED');
+            ->assertJsonPath('error','PREMIUM_REQUIRED_FOR_MOCK');
         $this->assertDatabaseCount('test_attempts',0);
     }
     public function test_live_schedule_blocks_early_join_and_allows_on_time_join_without_late_access():void {
@@ -191,7 +199,7 @@ final class TestAttemptPart07Test extends TestCase {
         $this->assertSame('not_visited',$receipt->responses_snapshot[1]['response_state']);
         \App\Domain\Attempts\AttemptEvidence::verify(
             $receipt->responses_snapshot,$receipt->snapshot_schema_version,$receipt->answers_sha256);
-        $this->getJson("/api/v1/attempts/$id/questions/1")->assertStatus(409);
+        $this->getJson("/api/v1/attempts/$id/questions/1")->assertGone();
     }
 
     public function test_question_request_after_expiry_commits_finalization_not_rollback():void {

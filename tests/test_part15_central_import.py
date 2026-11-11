@@ -61,7 +61,7 @@ class CentralQuestionImport(unittest.TestCase):
         imp=src('web/assets/question-bank.js')
         for v in ['policy_fifth_option_mode','policy_correct_marks','policy_wrong_marks','policy_blank_marks','policy_explicit_skip_marks']:
             self.assertIn(v,exam)
-        for v in ['target_exam_ids[]','partial_import','central-question-imports','data-edit-row','Upload → Validate']:
+        for v in ['target_exam_ids[]','partial_import','central-question-imports','data-edit-row','Upload → Automatic Checks → Preview']:
             self.assertIn(v,imp)
         self.assertEqual(exam,src('backend/public/assets/exam-admin.js'))
         self.assertEqual(imp,src('backend/public/assets/question-bank.js'))

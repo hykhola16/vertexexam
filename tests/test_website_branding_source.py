@@ -31,7 +31,7 @@ class WebsiteBrandingSourceTests(unittest.TestCase):
             ("'restore'", "settings.write"),
             ("'upload'", "settings.write"),
         ]:
-            self.assertIn("WebsiteBrandingController::class,"+method+"]->middleware('permission:"+permission+"')",routes)
+            self.assertIn("[WebsiteBrandingController::class,"+method+"])->middleware('permission:"+permission+"')",routes)
 
     def test_public_html_is_server_rendered(self):
         web = read("backend/routes/web.php")

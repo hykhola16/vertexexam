@@ -24,6 +24,7 @@ def run():
    aliases={'':'index.html','gsm':'gsm/index.html','gsm/register':'gsm/register.html','student':'student.html'}
    rel=aliases.get(rel,rel)
    if rel.endswith('/'):rel+='index.html'
+   elif not Path(rel).suffix and (R/(rel+'.html')).is_file():rel+='.html'
    tested+=1
    if not (R/rel).is_file():errors.append({'page':page,'href':href,'missing_target':rel})
  print(json.dumps({'public_pages':len(PAGES),'internal_links_checked':tested,'missing_targets':errors,'status':'PASS' if not errors else 'FAIL'},indent=2))

@@ -9,17 +9,25 @@ use Tests\TestCase;
 final class StudentWebPart13Test extends TestCase {
     use RefreshDatabase;
     private function student(string $phone):User {
-        return User::create(['name'=>'Student Web','phone_e164'=>$phone,'status'=>'active','phone_verified_at'=>now()]);
+        $user=User::create(['name'=>'Student Web','phone_e164'=>$phone,'status'=>'active','phone_verified_at'=>now()]);
+        DB::table('gsm_student_addresses')->insert([
+            'user_id'=>$user->id,'area'=>'other','other_state'=>'Delhi','other_district'=>'New Delhi',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        return $user;
     }
     public function test_public_site_and_student_page_are_served_from_same_laravel_origin():void {
         $this->get('/')->assertOk()->assertSee('Vertex Exam');
-        $this->get('/student')->assertOk()->assertSee('Student Workspace');
-        $this->get('/admin')->assertOk()->assertSee('Advanced Admin Console');
+        $this->get('/student')->assertOk()->assertHeader('X-Robots-Tag','noindex, nofollow');
+        $this->assertStringContainsString('Student Workspace',(string)file_get_contents(public_path('student.html')));
+        $this->get('/admin')->assertOk()->assertHeader('X-Robots-Tag','noindex, nofollow');
+        $this->assertStringContainsString('Advanced Admin Console',(string)file_get_contents(public_path('admin.html')));
         foreach(['/about','/features','/exams','/pricing','/contact','/help','/privacy','/terms',
             '/refunds','/cancellation','/delivery','/grievance','/data-rights','/gsm'] as $path){
             $this->get($path)->assertOk();
         }
-        $this->get('/gsm/register')->assertOk()->assertSee('gsmForm',false);
+        $this->get('/gsm/register')->assertOk();
+        $this->assertStringContainsString('id="gsmApp"',(string)file_get_contents(public_path('gsm/register.html')));
         $this->get('/not-a-real-page')->assertNotFound();
     }
     public function test_public_contact_requires_valid_fields_without_auth():void {

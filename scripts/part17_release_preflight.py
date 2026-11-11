@@ -56,7 +56,8 @@ def source_checks():
         files=['backend/app/Console/Commands/GsmImportLGDReference.php','backend/app/Services/Gsm/GsmDirectoryImport.php','backend/database/migrations/2026_11_08_000001_create_gsm_lgd_reference_tables.php','backend/database/migrations/2026_11_08_000101_add_legal_consent_evidence.php','scripts/publish_verified_legal.py','backend/app/Services/Gsm/GsmPayment.php','backend/app/Services/Gsm/GsmPolicy.php']
         assert all((ROOT/f).is_file() for f in files), 'Required merged LGD + Legal implementation missing'
         api=(ROOT/'backend/routes/api.php').read_text()
-        assert "Route::get('lgd-review'" in api and "Route::post('register'" in api
+        assert "Route::get('lgd-review'" in api
+        assert "Route::post('register/start'" in api and "Route::post('supporter/draft/complete'" in api
         assert 'SPONSORSHIP_RECONCILIATION_REQUIRED' in (ROOT/'backend/app/Http/Controllers/Api/V1/Gsm/GsmPublicController.php').read_text()
         return {'mandatory_components':len(files),'lgd_admin_review_api':True}
     verify('merged_backend_and_legal',code_requirements)
@@ -64,6 +65,8 @@ def source_checks():
         paths=[]
         for src in (ROOT/'web').rglob('*'):
             if not src.is_file():continue
+            # Static Apache and Laravel front-controller rules are intentionally different.
+            if src.relative_to(ROOT/'web').as_posix() in {'.htaccess','router.php'}:continue
             dst=ROOT/'backend/public'/src.relative_to(ROOT/'web')
             assert dst.is_file(), f'Missing deployed counterpart {src.relative_to(ROOT)}'
             assert hashlib.sha256(src.read_bytes()).digest()==hashlib.sha256(dst.read_bytes()).digest(),f'Deployed counterpart differs: {src.relative_to(ROOT)}'

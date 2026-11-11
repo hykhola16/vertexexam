@@ -86,7 +86,8 @@ class WebsitePart13Tests(unittest.TestCase):
         self.assertNotIn('svg\\+xml',src)
     def test_main_website_routes_are_served_by_laravel(self):
         src=(BASE/'backend/routes/web.php').read_text()
-        self.assertIn("Route::get('/', function",src)
+        self.assertIn("Route::get('/',",src)
+        self.assertIn('WebsiteBrandingHtml::class',src)
         self.assertIn("Route::get('/student'",src)
         self.assertIn('no-store',src)
     def test_project_release_manifest_tracks_part13_without_payment_claim(self):

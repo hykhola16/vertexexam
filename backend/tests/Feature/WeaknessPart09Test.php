@@ -4,8 +4,9 @@ namespace Tests\Feature;
 use App\Domain\Weakness\WeaknessEstimator;
 use App\Models\{Exam,ExamSyllabusVersion,Role,User,WeaknessAnalysisRun,WeaknessConceptScore};
 use App\Services\Weakness\WeaknessAnalysisService;
-use Database\Seeders\{RolePermissionSeeder,WeaknessEngineSeeder};
+use Database\Seeders\{BillingPlanSeeder,RolePermissionSeeder,WeaknessEngineSeeder};
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -16,11 +17,18 @@ final class WeaknessPart09Test extends TestCase {
     use RefreshDatabase;
     private User $student;private User $other;private User $admin;
     protected function setUp():void {
-        parent::setUp();$this->seed(RolePermissionSeeder::class);$this->seed(WeaknessEngineSeeder::class);
+        parent::setUp();$this->seed(RolePermissionSeeder::class);$this->seed(WeaknessEngineSeeder::class);$this->seed(BillingPlanSeeder::class);
         $this->student=User::create(['name'=>'Weakness Learner','phone_e164'=>'+919888880801',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->other=User::create(['name'=>'Other Learner','phone_e164'=>'+919888880802',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
+        $plan=DB::table('billing_plans')->value('id');
+        foreach([$this->student,$this->other] as $index=>$user)DB::table('billing_purchases')->insert([
+            'user_id'=>$user->id,'billing_plan_id'=>$plan,'provider'=>'test',
+            'provider_ref_hash'=>hash('sha256','weakness-part09-premium-'.$index),
+            'status'=>'active','expires_at'=>now()->addMonth(),'last_verified_at'=>now(),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
         $this->admin=User::create(['name'=>'Learning Admin','phone_e164'=>'+919888880803',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->admin->roles()->attach(Role::where('slug','content_manager')->firstOrFail()->id);
@@ -39,7 +47,13 @@ final class WeaknessPart09Test extends TestCase {
         $exam->status='published';$exam->published_syllabus_version_id=$syllabus->id;$exam->save();
         return $exam;
     }
-    private function student(User $u):void {Sanctum::actingAs($u,['student']);}
+    private function student(User $u):void {
+        DB::table('gsm_student_addresses')->insertOrIgnore([
+            'user_id'=>$u->id,'area'=>'other','other_state'=>'Delhi','other_district'=>'New Delhi',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        Sanctum::actingAs($u,['student']);
+    }
     private function admin():void {Sanctum::actingAs($this->admin,['admin','student']);}
     public function test_student_receives_unknown_not_a_fake_weakness_when_no_results():void {
         $exam=$this->exam('p9-no-evidence');$this->student($this->student);

@@ -16,6 +16,8 @@ jobs:
         tools: composer:v2
     - uses: actions/setup-node@v4
       with: {node-version: '22'}
+    - name: Install Python test dependencies
+      run: python3 -m pip install -r requirements-ci.txt
     - name: Static and domain checks
       run: |
         php backend/tools/taxonomy_contract_smoke.php

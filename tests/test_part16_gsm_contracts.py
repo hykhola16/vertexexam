@@ -68,7 +68,10 @@ class GSMPart16Contracts(unittest.TestCase):
  def test_digital_downloads_private(self):
   s=file('backend/app/Http/Controllers/Api/V1/Gsm/GsmPublicController.php')
   self.assertIn('X-GSM-Access-Secret',s);self.assertIn('hash_equals',s) if False else None
-  self.assertIn('gsm-certificate.svg',s);self.assertIn('gsm-banner.svg',s)
+  self.assertIn("'Content-Type'=>'image/svg+xml; charset=UTF-8'",s)
+  client=file('web/gsm/assets/gsm-register.js')
+  self.assertIn('canvas.toBlob(resolve, "image/jpeg", 0.96)',client)
+  self.assertIn('prefix: "gsm-samman-patra"',client);self.assertIn('prefix: "gsm-digital-banner"',client)
  def test_payments_do_not_claim_live(self):
   s=file('backend/app/Services/Gsm/GsmPayment.php')
   self.assertIn('order_amount',s);self.assertIn('payment_status',s);self.assertIn('refund_status',s)

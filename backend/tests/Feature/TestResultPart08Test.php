@@ -2,8 +2,9 @@
 namespace Tests\Feature;
 use App\Models\{Role,User,UserExamPreference,TestAttempt,TestResult,TestResultRevision,TestResultItem};
 use Carbon\Carbon;
-use Database\Seeders\RolePermissionSeeder;
+use Database\Seeders\{BillingPlanSeeder,RolePermissionSeeder};
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 /** Requires real Laravel + MySQL. Not counted as passed until a database run. */
@@ -11,10 +12,16 @@ final class TestResultPart08Test extends TestCase {
     use RefreshDatabase;
     private User $editor;private User $reviewer;private User $student;
     protected function setUp():void {
-        parent::setUp();$this->seed(RolePermissionSeeder::class);
+        parent::setUp();$this->seed(RolePermissionSeeder::class);$this->seed(BillingPlanSeeder::class);
         $this->editor=User::create(['name'=>'Part7 Editor','phone_e164'=>'+919887700001','status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->reviewer=User::create(['name'=>'Part7 Reviewer','phone_e164'=>'+919887700002','status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->student=User::create(['name'=>'Part7 Student','phone_e164'=>'+919887700003','status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
+        DB::table('billing_purchases')->insert([
+            'user_id'=>$this->student->id,'billing_plan_id'=>DB::table('billing_plans')->value('id'),
+            'provider'=>'test','provider_ref_hash'=>hash('sha256','result-part08-premium'),
+            'status'=>'active','expires_at'=>now()->addMonth(),'last_verified_at'=>now(),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
         $this->editor->roles()->attach(Role::where('slug','content_manager')->firstOrFail()->id);
         $this->reviewer->roles()->attach(Role::where('slug','question_reviewer')->firstOrFail()->id);
         $this->asEditor();
@@ -22,20 +29,27 @@ final class TestResultPart08Test extends TestCase {
     protected function tearDown():void{Carbon::setTestNow();parent::tearDown();}
     private function asEditor():void{Sanctum::actingAs($this->editor,['admin','student']);}
     private function asReviewer():void{Sanctum::actingAs($this->reviewer,['admin','student']);}
-    private function asStudent(?User $user=null):void{Sanctum::actingAs($user??$this->student,['student']);}
+    private function asStudent(?User $user=null):void{
+        $student=$user??$this->student;
+        DB::table('gsm_student_addresses')->insertOrIgnore([
+            'user_id'=>$student->id,'area'=>'other','other_state'=>'Delhi','other_district'=>'New Delhi',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        Sanctum::actingAs($student,['student']);
+    }
     private function fixture(string $slug='part7-police',string $mode='decline',bool $free=true,string $type='subject',int $questions=2,bool $immediate=true):array {
         $examId=(int)$this->postJson('/api/v1/admin/exams',['slug'=>$slug,'name_en'=>$slug,'name_hi'=>'परीक्षा '.$slug])->assertCreated()->json('data.id');
         $subject=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/subjects",[
-            'code'=>'math','name_en'=>'Math','name_hi'=>'गणित','weight_bps'=>10000,
+            'code'=>'math','name'=>'Math','weight_bps'=>10000,
             'easy_pct'=>20,'medium_pct'=>50,'hard_pct'=>30])->assertCreated()->json('data.id');
         $master=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/masters",[
-            'code'=>'arith','name_en'=>'Arithmetic','name_hi'=>'अंकगणित','weight_bps'=>10000,
+            'code'=>'arith','name'=>'Arithmetic','weight_bps'=>10000,
             'parent_id'=>$subject])->assertCreated()->json('data.id');
         $category=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/categories",[
-            'code'=>'percent','name_en'=>'Percentage','name_hi'=>'प्रतिशत','weight_bps'=>10000,
+            'code'=>'percent','name'=>'Percentage','weight_bps'=>10000,
             'parent_id'=>$master])->assertCreated()->json('data.id');
         $concept=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/concepts",[
-            'code'=>'basic','name_en'=>'Basic','name_hi'=>'मूल','weight_bps'=>10000,
+            'code'=>'basic','name'=>'Basic','weight_bps'=>10000,
             'parent_id'=>$category])->assertCreated()->json('data.id');
         $revision=(int)$this->getJson("/api/v1/admin/exams/$slug")->assertOk()->json('data.revision');
         $this->postJson("/api/v1/admin/exams/$slug/publish",['expected_revision'=>$revision])->assertOk();
@@ -76,8 +90,8 @@ final class TestResultPart08Test extends TestCase {
         UserExamPreference::create(['user_id'=>$this->student->id,'exam_slug'=>$slug,'is_primary'=>true]);
         return ['exam'=>$examId,'mock'=>$mockId,'slug'=>$slug];
     }
-    private function start(array $f):int {
-        $this->asStudent();
+    private function start(array $f,?User $student=null):int {
+        $this->asStudent($student);
         return (int)$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[])
             ->assertCreated()->assertJsonPath('data.status','active')->json('data.attempt_id');
     }
@@ -179,7 +193,7 @@ final class TestResultPart08Test extends TestCase {
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         UserExamPreference::create(['user_id'=>$other->id,'exam_slug'=>$f['slug'],'is_primary'=>true]);
         $this->asStudent($other);
-        $second=$this->start($f);
+        $second=$this->start($f,$other);
         $opts=$this->getJson("/api/v1/attempts/$second/questions/1")->assertOk()->json('data.options');
         $answerB=null;
         foreach($opts as $o)if(($o['text_hi']??null)==='दूसरा')$answerB=$o['label'];

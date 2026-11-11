@@ -5,7 +5,7 @@ use App\Models\{Exam,ExamSyllabusVersion,ExamQuestionPatternVersion,ExamSubject,
     ExamCategoryTopic,ExamMicroConcept,Question,QuestionRevision,QuestionRevisionOption,
     QuestionExamAssignment,PracticeRuleVersion,PracticeSession,PracticeSubmissionReceipt,
     Role,User,UserExamPreference};
-use Database\Seeders\{RolePermissionSeeder,WeaknessEngineSeeder,PracticeRuleSeeder};
+use Database\Seeders\{BillingPlanSeeder,RolePermissionSeeder,WeaknessEngineSeeder,PracticeRuleSeeder};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
@@ -17,11 +17,21 @@ final class PracticePart10Test extends TestCase {
     private User $student;private User $other;private User $admin;
     protected function setUp():void {
         parent::setUp();
-        $this->seed(RolePermissionSeeder::class);$this->seed(WeaknessEngineSeeder::class);$this->seed(PracticeRuleSeeder::class);
+        $this->seed(RolePermissionSeeder::class);$this->seed(WeaknessEngineSeeder::class);$this->seed(PracticeRuleSeeder::class);$this->seed(BillingPlanSeeder::class);
         $this->student=User::create(['name'=>'Practice Student','phone_e164'=>'+919988887001',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->other=User::create(['name'=>'Other Practice Student','phone_e164'=>'+919988887002',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
+        foreach([$this->student,$this->other] as $user)DB::table('gsm_student_addresses')->insert([
+            'user_id'=>$user->id,'area'=>'other','other_state'=>'Delhi','other_district'=>'New Delhi',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        DB::table('billing_purchases')->insert([
+            'user_id'=>$this->student->id,'billing_plan_id'=>DB::table('billing_plans')->value('id'),
+            'provider'=>'test','provider_ref_hash'=>hash('sha256','practice-part10-premium'),
+            'status'=>'active','expires_at'=>now()->addMonth(),'last_verified_at'=>now(),
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
         $this->admin=User::create(['name'=>'Practice Admin','phone_e164'=>'+919988887003',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->admin->roles()->attach(Role::where('slug','content_manager')->firstOrFail()->id);
@@ -48,7 +58,7 @@ final class PracticePart10Test extends TestCase {
             'name_en'=>'Math','name_hi'=>'गणित','weight_bps'=>10000,
             'masters'=>[['id'=>$master->id,'weight_bps'=>10000,'categories'=>[['id'=>$topic->id,
                 'weight_bps'=>10000,'name_en'=>'Percentage','concepts'=>[['id'=>$concept->id,
-                    'name_en'=>'Basic Percentage','weight_bps'=>10000]]]]]]]],
+                    'name_en'=>'Basic Percentage','name_hi'=>'मूल प्रतिशत','weight_bps'=>10000]]]]]]]],
             'prerequisites'=>[]];
         $json=json_encode($tree,JSON_THROW_ON_ERROR);
         $v=ExamSyllabusVersion::create(['exam_id'=>$e->id,'version'=>1,'state'=>'published',
@@ -84,20 +94,22 @@ final class PracticePart10Test extends TestCase {
             'question_count'=>1])->assertStatus(422)
             ->assertJsonPath('error','SUBJECT_OUTSIDE_PUBLISHED_SYLLABUS');
         $this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
-            'mode'=>'weakness','question_count'=>1])->assertStatus(409)
-            ->assertJsonPath('error','PRACTICE_WEAKNESS_REFRESH_REQUIRED');
-        $this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
-            'mode'=>'coverage_gap','question_count'=>1])->assertStatus(409);
+            'mode'=>'weakness','question_count'=>1])
+            ->assertJsonPath('error','PRACTICE_NO_ELIGIBLE_CONCEPTS')->assertUnprocessable();
+        $coverage=$this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
+            'mode'=>'coverage_gap','question_count'=>1])->assertCreated()->json('data.session.id');
+        $this->postJson('/api/v1/student/practice/sessions/'.$coverage.'/submit')->assertOk();
         $this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
             'mode'=>'subject','subject_id'=>$a['subject']->id,'question_count'=>1])->assertCreated()
             ->assertJsonPath('data.session.mode','subject');
-        $this->assertDatabaseCount('practice_sessions',1);
+        $this->assertDatabaseCount('practice_sessions',2);
     }
     public function test_topic_session_E_skip_autosave_receipt_and_private_review():void {
         $f=$this->fixture('p10-haryana-skip');
         $url='/api/v1/exams/p10-haryana-skip/practice/sessions';
         $body=['mode'=>'topic','subject_id'=>$f['subject']->id,'topic_id'=>$f['topic']->id,'question_count'=>1];
         $id=$this->postJson($url,$body)->assertCreated()->json('data.session.id');
+        $this->assertDatabaseHas('practice_sessions',['id'=>$id,'status'=>'active']);
         $this->postJson($url,$body)->assertOk()->assertJsonPath('data.resumed',true);
         $root="/api/v1/student/practice/sessions/$id";
         $question=$this->getJson("$root/questions/1")->assertOk()->assertJsonMissingPath('data.correct_label')

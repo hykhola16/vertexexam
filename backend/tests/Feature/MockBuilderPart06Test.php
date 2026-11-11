@@ -23,14 +23,14 @@ final class MockBuilderPart06Test extends TestCase {
     private function exam(string $slug):array {
         $id=$this->postJson('/api/v1/admin/exams',['slug'=>$slug,'name_en'=>$slug,'name_hi'=>'परीक्षा '.$slug])->assertCreated()->json('data.id');
         $subject=$this->postJson("/api/v1/admin/exams/$slug/taxonomy/subjects",[
-            'code'=>'math','name_en'=>'Mathematics','name_hi'=>'गणित','weight_bps'=>10000,
+            'code'=>'math','name'=>'Mathematics','weight_bps'=>10000,
             'easy_pct'=>20,'medium_pct'=>50,'hard_pct'=>30])->assertCreated()->json('data.id');
         $master=$this->postJson("/api/v1/admin/exams/$slug/taxonomy/masters",[
-            'code'=>'arit','name_en'=>'Arithmetic','name_hi'=>'अंकगणित','weight_bps'=>10000,'parent_id'=>$subject])->assertCreated()->json('data.id');
+            'code'=>'arit','name'=>'Arithmetic','weight_bps'=>10000,'parent_id'=>$subject])->assertCreated()->json('data.id');
         $category=$this->postJson("/api/v1/admin/exams/$slug/taxonomy/categories",[
-            'code'=>'pct','name_en'=>'Percentage','name_hi'=>'प्रतिशत','weight_bps'=>10000,'parent_id'=>$master])->assertCreated()->json('data.id');
+            'code'=>'pct','name'=>'Percentage','weight_bps'=>10000,'parent_id'=>$master])->assertCreated()->json('data.id');
         $concept=$this->postJson("/api/v1/admin/exams/$slug/taxonomy/concepts",[
-            'code'=>'pct1','name_en'=>'Basic Percentage','name_hi'=>'मूल प्रतिशत','weight_bps'=>10000,'parent_id'=>$category])->assertCreated()->json('data.id');
+            'code'=>'pct1','name'=>'Basic Percentage','weight_bps'=>10000,'parent_id'=>$category])->assertCreated()->json('data.id');
         $revision=$this->getJson("/api/v1/admin/exams/$slug")->assertOk()->json('data.revision');
         $this->postJson("/api/v1/admin/exams/$slug/publish",['expected_revision'=>$revision])->assertOk();
         $pattern=$this->postJson("/api/v1/admin/exams/$slug/question-patterns",[
@@ -52,7 +52,7 @@ final class MockBuilderPart06Test extends TestCase {
             'action'=>'approve'])->assertOk();$this->asEditor();
         return (int)$id;
     }
-    private function mock(string $slug,string $type='full'):int {
+    private function mockExam(string $slug,string $type='full'):int {
         return (int)$this->postJson("/api/v1/admin/exams/$slug/mocks",[
             'slug'=>'m-'.bin2hex(random_bytes(4)),'name_en'=>'Mock Test','test_type'=>$type])
             ->assertCreated()->json('data.id');
@@ -67,7 +67,7 @@ final class MockBuilderPart06Test extends TestCase {
     public function test_exam_isolation_and_shortages_are_blocking():void {
         $p=$this->exam('mock-police');$g=$this->exam('mock-cet');
         $this->question('mock-police',$p['subject'],$p['concept'],1);
-        $id=$this->mock('mock-cet');$this->configure('mock-cet',$id,$g['subject'],$g['concept']);
+        $id=$this->mockExam('mock-cet');$this->configure('mock-cet',$id,$g['subject'],$g['concept']);
         $this->postJson("/api/v1/admin/exams/mock-cet/mocks/$id/validate",[])->assertUnprocessable()
             ->assertJsonPath('error','INSUFFICIENT_APPROVED_QUESTION_POOL');
         $this->postJson("/api/v1/admin/exams/mock-cet/mocks/$id/publish",['expected_revision'=>2])
@@ -76,7 +76,7 @@ final class MockBuilderPart06Test extends TestCase {
     }
     public function test_frozen_question_answer_and_policy_are_never_in_student_catalog():void {
         $p=$this->exam('mock-e');$qid=$this->question('mock-e',$p['subject'],$p['concept'],7);
-        $id=$this->mock('mock-e');$this->configure('mock-e',$id,$p['subject'],$p['concept'],1,[$qid]);
+        $id=$this->mockExam('mock-e');$this->configure('mock-e',$id,$p['subject'],$p['concept'],1,[$qid]);
         $this->postJson("/api/v1/admin/exams/mock-e/mocks/$id/validate",[])->assertOk()->assertJsonPath('data.count',1);
         $version=$this->postJson("/api/v1/admin/exams/mock-e/mocks/$id/publish",['expected_revision'=>2])
             ->assertCreated()->json('data.id');
@@ -92,7 +92,7 @@ final class MockBuilderPart06Test extends TestCase {
     }
     public function test_stale_admin_revision_and_cross_exam_mock_are_rejected():void {
         $p=$this->exam('mock-pp');$this->exam('mock-gg');
-        $id=$this->mock('mock-pp');$this->configure('mock-pp',$id,$p['subject'],$p['concept']);
+        $id=$this->mockExam('mock-pp');$this->configure('mock-pp',$id,$p['subject'],$p['concept']);
         $this->putJson("/api/v1/admin/exams/mock-pp/mocks/$id/blueprint",[
             'expected_revision'=>1,'blueprint'=>['question_count'=>1,'duration_seconds'=>600,
                 'selection_mode'=>'auto','question_order_mode'=>'fixed'],
@@ -102,7 +102,7 @@ final class MockBuilderPart06Test extends TestCase {
         $this->assertDatabaseCount('mock_test_versions',0);
     }
     public function test_student_cannot_use_mock_admin_and_live_requires_paper():void {
-        $p=$this->exam('mock-live');$id=$this->mock('mock-live','live');
+        $p=$this->exam('mock-live');$id=$this->mockExam('mock-live','live');
         $student=User::create(['name'=>'Student','phone_e164'=>'+919900004013',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         Sanctum::actingAs($student,['student']);
@@ -117,7 +117,7 @@ final class MockBuilderPart06Test extends TestCase {
     public function test_manual_question_from_another_exam_is_rejected_before_save():void {
         $p=$this->exam('manual-police');$g=$this->exam('manual-cet');
         $foreign=$this->question('manual-police',$p['subject'],$p['concept'],19);
-        $id=$this->mock('manual-cet');
+        $id=$this->mockExam('manual-cet');
         $this->putJson("/api/v1/admin/exams/manual-cet/mocks/$id/blueprint",[
             'expected_revision'=>1,'blueprint'=>['question_count'=>1,'duration_seconds'=>600,
                 'selection_mode'=>'manual','question_order_mode'=>'fixed'],
@@ -129,7 +129,7 @@ final class MockBuilderPart06Test extends TestCase {
     public function test_live_schedule_is_future_timezone_aware_and_cancelled_in_audited_revisions():void {
         $p=$this->exam('live-schedule');
         $this->question('live-schedule',$p['subject'],$p['concept'],21);
-        $id=$this->mock('live-schedule','live');$this->configure('live-schedule',$id,$p['subject'],$p['concept']);
+        $id=$this->mockExam('live-schedule','live');$this->configure('live-schedule',$id,$p['subject'],$p['concept']);
         $this->postJson("/api/v1/admin/exams/live-schedule/mocks/$id/publish",['expected_revision'=>2])->assertCreated();
         $this->getJson('/api/v1/exams/live-schedule/mocks')->assertOk()->assertJsonCount(0,'data.data');
         $start=now()->addDays(3)->setTimezone('Asia/Kolkata')->startOfMinute();
@@ -150,7 +150,7 @@ final class MockBuilderPart06Test extends TestCase {
     }
     public function test_clone_is_new_draft_without_reusing_original_schedule_or_paper():void {
         $p=$this->exam('clone-police');$this->question('clone-police',$p['subject'],$p['concept'],25);
-        $id=$this->mock('clone-police');$this->configure('clone-police',$id,$p['subject'],$p['concept']);
+        $id=$this->mockExam('clone-police');$this->configure('clone-police',$id,$p['subject'],$p['concept']);
         $this->postJson("/api/v1/admin/exams/clone-police/mocks/$id/publish",['expected_revision'=>2])->assertCreated();
         $clone=$this->postJson("/api/v1/admin/exams/clone-police/mocks/$id/clone",[
             'slug'=>'clone-01','name_en'=>'Cloned Paper'])->assertCreated();
@@ -162,7 +162,7 @@ final class MockBuilderPart06Test extends TestCase {
 
     public function test_frozen_paper_integrity_and_snapshot_tampering_are_detected():void {
         $p=$this->exam('integrity-police');$this->question('integrity-police',$p['subject'],$p['concept'],51);
-        $id=$this->mock('integrity-police');$this->configure('integrity-police',$id,$p['subject'],$p['concept']);
+        $id=$this->mockExam('integrity-police');$this->configure('integrity-police',$id,$p['subject'],$p['concept']);
         $version=(int)$this->postJson("/api/v1/admin/exams/integrity-police/mocks/$id/publish",[
             'expected_revision'=>2])->assertCreated()->json('data.id');
         $published=MockTestVersion::findOrFail($version);
@@ -183,7 +183,7 @@ final class MockBuilderPart06Test extends TestCase {
 
     public function test_published_policy_tampering_is_detected():void {
         $p=$this->exam('policy-hash');$this->question('policy-hash',$p['subject'],$p['concept'],52);
-        $id=$this->mock('policy-hash');$this->configure('policy-hash',$id,$p['subject'],$p['concept']);
+        $id=$this->mockExam('policy-hash');$this->configure('policy-hash',$id,$p['subject'],$p['concept']);
         $version=(int)$this->postJson("/api/v1/admin/exams/policy-hash/mocks/$id/publish",[
             'expected_revision'=>2])->assertCreated()->json('data.id');
         \Illuminate\Support\Facades\DB::table('mock_test_versions')->where('id',$version)
@@ -193,7 +193,7 @@ final class MockBuilderPart06Test extends TestCase {
     }
 
     public function test_full_mock_rejects_incorrect_subject_difficulty_mix():void {
-        $p=$this->exam('full-diff');$id=$this->mock('full-diff');
+        $p=$this->exam('full-diff');$id=$this->mockExam('full-diff');
         $this->putJson("/api/v1/admin/exams/full-diff/mocks/$id/blueprint",[
             'expected_revision'=>1,'blueprint'=>['question_count'=>4,'duration_seconds'=>600,
                 'selection_mode'=>'auto','question_order_mode'=>'fixed'],
@@ -204,7 +204,7 @@ final class MockBuilderPart06Test extends TestCase {
 
     public function test_catalog_never_exposes_live_schedule_pinned_to_stale_paper_version():void {
         $p=$this->exam('live-paper-pin');$this->question('live-paper-pin',$p['subject'],$p['concept'],61);
-        $id=$this->mock('live-paper-pin','live');$this->configure('live-paper-pin',$id,$p['subject'],$p['concept']);
+        $id=$this->mockExam('live-paper-pin','live');$this->configure('live-paper-pin',$id,$p['subject'],$p['concept']);
         $first=(int)$this->postJson("/api/v1/admin/exams/live-paper-pin/mocks/$id/publish",[
             'expected_revision'=>2])->assertCreated()->json('data.id');
         $this->putJson("/api/v1/admin/exams/live-paper-pin/mocks/$id/blueprint",[
@@ -253,7 +253,7 @@ final class MockBuilderPart06Test extends TestCase {
         $this->asReviewer();
         $this->postJson("/api/v1/admin/exams/media-police/questions/$qid/review",['action'=>'approve'])->assertOk();
         $this->asEditor();
-        $id=$this->mock('media-police');$this->configure('media-police',$id,$p['subject'],$p['concept'],1,[$qid]);
+        $id=$this->mockExam('media-police');$this->configure('media-police',$id,$p['subject'],$p['concept'],1,[$qid]);
         $version=(int)$this->postJson("/api/v1/admin/exams/media-police/mocks/$id/publish",[
             'expected_revision'=>2])->assertCreated()->json('data.id');
         $frozen=MockTestQuestion::where('mock_test_version_id',$version)->firstOrFail()->question_snapshot;
@@ -263,7 +263,7 @@ final class MockBuilderPart06Test extends TestCase {
             ->assertOk();
         // No new paper may publish if the referenced immutable media blob has disappeared.
         \Illuminate\Support\Facades\Storage::disk('local')->delete($path);
-        $id2=$this->mock('media-police');$this->configure('media-police',$id2,$p['subject'],$p['concept'],1,[$qid]);
+        $id2=$this->mockExam('media-police');$this->configure('media-police',$id2,$p['subject'],$p['concept'],1,[$qid]);
         $this->postJson("/api/v1/admin/exams/media-police/mocks/$id2/publish",[
             'expected_revision'=>2])->assertStatus(422)->assertJsonPath('error','PAPER_MEDIA_BLOB_MISSING');
         $this->assertDatabaseCount('mock_test_versions',1);

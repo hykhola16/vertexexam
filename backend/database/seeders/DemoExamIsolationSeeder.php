@@ -13,14 +13,14 @@ final class DemoExamIsolationSeeder extends Seeder {
     public function run():void {
         if(!app()->environment(['local','testing']))throw new RuntimeException('Demo exam seeder forbidden outside local/testing.');
         foreach([
-            ['slug'=>'demo-haryana-police','title'=>'DEMO Haryana Police','easy'=>15,'medium'=>55,'hard'=>30],
-            ['slug'=>'demo-cet-group-d','title'=>'DEMO CET Group D','easy'=>65,'medium'=>30,'hard'=>5],
+            ['slug'=>'demo-haryana-police','title'=>'DEMO Haryana Police'],
+            ['slug'=>'demo-cet-group-d','title'=>'DEMO CET Group D'],
         ] as $p){
             DB::transaction(function()use($p){
                 $exam=Exam::firstOrCreate(['slug'=>$p['slug']],['name_en'=>$p['title'],'name_hi'=>'डेमो परीक्षा','status'=>'draft','scope'=>'state','state_code'=>'HR']);
                 $math=ExamSubject::firstOrCreate(['exam_id'=>$exam->id,'code'=>'maths'],[
                     'name_en'=>'Mathematics','name_hi'=>'गणित','weight_bps'=>10000,
-                    'easy_pct'=>$p['easy'],'medium_pct'=>$p['medium'],'hard_pct'=>$p['hard'],
+                    'easy_pct'=>20,'medium_pct'=>50,'hard_pct'=>30,
                     'expected_time_seconds'=>60,
                 ]);
                 $master=ExamMasterTopic::firstOrCreate(['exam_id'=>$exam->id,'exam_subject_id'=>$math->id,'code'=>'arithmetic'],

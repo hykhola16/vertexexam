@@ -25,10 +25,17 @@ final class Part12AdminConsoleTest extends TestCase
     private function account(string $name,string $phone):User {
         return User::create(['name'=>$name,'phone_e164'=>$phone,'status'=>'active','phone_verified_at'=>now()]);
     }
-    public function test_all_fifteen_sections_and_permissions_are_backend_driven():void {
+    private function completeAddress(User $user):void {
+        \Illuminate\Support\Facades\DB::table('gsm_student_addresses')->insert([
+            'user_id'=>$user->id,'area'=>'other','other_state'=>'Delhi','other_district'=>'New Delhi',
+            'created_at'=>now(),'updated_at'=>now(),
+        ]);
+    }
+    public function test_all_sixteen_sections_and_permissions_are_backend_driven():void {
         $r=$this->getJson('/api/v1/admin/navigation')->assertOk();
-        $this->assertCount(15,$r->json('data'));
-        $this->assertContains('part15',array_column($r->json('data'),'status'));
+        $this->assertCount(16,$r->json('data'));
+        $this->assertContains('branding',array_column($r->json('data'),'id'));
+        $this->assertContains('internal_only',array_column($r->json('data'),'status'));
         $this->getJson('/api/v1/admin/me')->assertOk()->assertJsonPath('data.name','Admin');
         $this->getJson('/api/v1/admin/dashboard')->assertOk()->assertJsonStructure(['data'=>['cards','generated_at']]);
     }
@@ -78,6 +85,7 @@ final class Part12AdminConsoleTest extends TestCase
     }
     public function test_ticket_transitions_and_student_privacy():void {
         $student=$this->account('Student','+919850000124');
+        $this->completeAddress($student);
         $ticket=$this->postJson('/api/v1/admin/support/tickets',[
             'user_id'=>$student->id,'subject'=>'Mock not opening','description'=>'The mock refuses to load after login',
         ])->assertCreated();
@@ -89,6 +97,7 @@ final class Part12AdminConsoleTest extends TestCase
         Sanctum::actingAs($student,['student']);
         $this->getJson('/api/v1/student/support/tickets')->assertOk()->assertJsonCount(1,'data.data');
         $another=$this->account('Other student','+919850000125');
+        $this->completeAddress($another);
         Sanctum::actingAs($another,['student']);
         $this->getJson('/api/v1/student/support/tickets')->assertOk()->assertJsonCount(0,'data.data');
     }

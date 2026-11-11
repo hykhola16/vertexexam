@@ -23,5 +23,6 @@ class VertexExamBrandingTests(unittest.TestCase):
   a=ROOT/'web/assets/approved/vertexexam-approved-wordmark.png'
   b=ROOT/'backend/public/assets/approved/vertexexam-approved-wordmark.png'
   self.assertEqual(a.read_bytes(),b.read_bytes())
-  self.assertEqual(Image.open(a).size,(478,116))
+  with Image.open(a) as image:
+   self.assertEqual(image.size,(478,116))
 if __name__=='__main__':unittest.main()

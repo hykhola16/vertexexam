@@ -13,9 +13,9 @@ class AppApprovedBrandContract(unittest.TestCase):
   self.assertIn('approved/vertexexam-official-logo.png',js)
   self.assertNotIn('src="./assets/vertexexam-logo.png"',js)
  def test_official_logo_is_actual_image(self):
-  img=Image.open(ASSETS/'vertexexam-official-logo.png')
-  self.assertEqual('RGB',img.mode)
-  self.assertEqual(img.size,(768,768))
+  with Image.open(ASSETS/'vertexexam-official-logo.png') as img:
+   self.assertEqual('RGB',img.mode)
+   self.assertEqual(img.size,(768,768))
  def test_user_supplied_logo_appears_in_public_header(self):
   for name in ['index','features','exams','pricing','about','contact','help','privacy','terms','refunds']:
    page=(WEB/f'{name}.html').read_text()

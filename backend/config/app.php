@@ -5,7 +5,9 @@ return [
     'env' => env('APP_ENV', 'production'),
     'debug' => (bool) env('APP_DEBUG', false),
     'url' => env('APP_URL', 'http://localhost'),
-    'timezone' => env('APP_TIMEZONE', 'Asia/Kolkata'),
+    // Persist and compare all server timestamps in UTC. User-facing India dates
+    // and quota boundaries opt into Asia/Kolkata at their presentation/policy edge.
+    'timezone' => env('APP_TIMEZONE', 'UTC'),
     'locale' => env('APP_LOCALE', 'en'),
     'fallback_locale' => 'en',
     'faker_locale' => 'en_IN',

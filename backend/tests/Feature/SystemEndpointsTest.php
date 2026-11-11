@@ -6,6 +6,7 @@ use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -38,6 +39,8 @@ final class SystemEndpointsTest extends TestCase
         $user = User::query()->create(['name'=>'Admin','phone_e164'=>'+919800000002','status'=>'active']);
         $user->roles()->attach(Role::query()->where('slug','super_admin')->firstOrFail());
         Sanctum::actingAs($user, ['admin']);
+        Cache::put('foundation:queue-heartbeat',now()->toIso8601String(),60);
+        Cache::put('foundation:scheduler-heartbeat',now()->toIso8601String(),60);
         $this->getJson('/api/v1/admin/system/readiness')->assertOk()
             ->assertJsonPath('data.checks.database','ok');
     }

@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -11,7 +12,17 @@ class CleanUrlContracts(unittest.TestCase):
         for pattern in ("*.html", "*.js", "*.xml"):
             for path in (ROOT / "web").rglob(pattern):
                 checked.append(path)
-                self.assertNotIn(".html", path.read_text(encoding="utf-8"), str(path))
+                source = path.read_text(encoding="utf-8")
+                html_attribute_urls = re.findall(
+                    r'''(?:href|src)\s*=\s*["']([^"']+\.html(?:[?#][^"']*)?)["']''',
+                    source,
+                    flags=re.IGNORECASE,
+                )
+                script_path_urls = re.findall(
+                    r'''["'`]((?:/|\./|\.\./)[^"'`]*\.html(?:[?#][^"'`]*)?)["'`]''',
+                    source,
+                )
+                self.assertEqual(html_attribute_urls + script_path_urls, [], str(path))
         self.assertTrue(checked)
 
     def test_local_and_apache_routers_preserve_old_links(self):

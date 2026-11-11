@@ -41,11 +41,10 @@ class PublicFooterAndLegalTests(unittest.TestCase):
    manifest=ROOT/'docs/LEGAL_PUBLICATION_MANIFEST.json'
    self.assertIn('index,follow' if manifest.exists() else 'noindex,follow', d.select_one('meta[name=robots]')['content'])
  def test_mandatory_public_consent_links_to_legal(self):
-  d=BeautifulSoup((WEB/'gsm/register.html').read_text(),'html.parser')
-  agree=d.find('input',{'name':'agree'});self.assertIsNotNone(agree)
-  self.assertTrue(agree.has_attr('required'))
+  source=(WEB/'gsm/assets/gsm-register.js').read_text(encoding='utf-8')
+  self.assertIn('name="agree" value="1" required',source)
   for path in ['/privacy','/terms','/refunds','/delivery']:
-   self.assertTrue(d.select_one(f'a[href="{path}"]'),path)
+   self.assertIn(f'href="{path}"',source,path)
  def test_student_signup_and_billing_have_disclosures(self):
   source=(WEB/'assets/student-app.js').read_text()
   for k in ['accepted_terms','/refunds','/privacy','/cancellation']:

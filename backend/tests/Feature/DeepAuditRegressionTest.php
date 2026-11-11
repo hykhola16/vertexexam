@@ -49,8 +49,7 @@ final class DeepAuditRegressionTest extends TestCase {
             'name_hi'=>'परीक्षा'])->assertCreated();
         $before=$this->getJson('/api/v1/admin/exams/concurrency-test')->assertOk()->json('data.revision');
         $this->postJson('/api/v1/admin/exams/concurrency-test/taxonomy/subjects',[
-            'code'=>'maths','name_en'=>'Mathematics','name_hi'=>'गणित','weight_bps'=>10000,
-            'easy_pct'=>30,'medium_pct'=>50,'hard_pct'=>20
+            'code'=>'maths','name'=>'Mathematics','weight_bps'=>10000
         ])->assertCreated();
         $after=$this->getJson('/api/v1/admin/exams/concurrency-test')->assertOk()->json('data.revision');
         $this->assertGreaterThan($before,$after);
