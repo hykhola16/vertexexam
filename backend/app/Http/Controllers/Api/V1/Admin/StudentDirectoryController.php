@@ -118,6 +118,8 @@ final class StudentDirectoryController
         $name=trim($d['name']);
         if($name==='')throw ValidationException::withMessages(['name'=>'Enter a view name.']);
         $filters=Validator::make($d['filters'],self::rules())->validate();
+        // Saved views preserve reusable segments, never persistent student phone/email search terms.
+        unset($filters['search']);
         $uid=(int)$request->user()->id;
         DB::transaction(function()use($request,$name,$filters,$uid):void {
             $existing=DB::table('student_directory_saved_views')->where('staff_id',$uid)->where('name',$name)->first();
