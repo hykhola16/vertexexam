@@ -15,7 +15,7 @@ Branch: \`feature/website-branding-admin-20261111\` / Draft PR #1. Source implem
    - immutable \`question_review_events\` action \`batch_approved\`;
    - audited \`question.batch_publish\` action;
    - batch-level audit and owner-only progress/status history.
-8. Errors remain blocked, with a CSV of original row numbers and errors. The Admin may correct and reimport failed rows. Existing Student **Report Question** and the audited question revision/correction workflow remain in place.
+8. Errors remain blocked, with a CSV of original row numbers and errors. After a partially successful batch, the Admin can edit/revalidate **only failed rows** and submit the same batch again. Already processed rows remain immutable and are not duplicated. Existing Student **Report Question** and audited question revision/correction workflow remain in place.
 
 **Important:** Automatic checks do NOT establish factual accuracy. \`Batch Approved — Automatic Checks Only\` is not \`Independently Verified\`. Editors should prepare and source-check the XLSX before upload and conduct periodic sampling. Other question-management operations retain their existing reviewer-separation rule.
 
