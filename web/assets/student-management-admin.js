@@ -2,7 +2,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const state={token:'',base:'',perms:new Set(),student:null,profile:null,tab:'overview',
-  page:1,lastPage:1,loading:false,action:null,selected:null,sections:new Map(),overview:null};
+  page:1,lastPage:1,loading:false,action:null,selected:null,sections:new Map(),overview:null,examByTab:{}};
 const tabs=[
  ['overview','Overview','users.read'],['exams','Exams','users.read'],
  ['mocks','Mock Tests','results.read'],['weakness','Weakness','learning.read'],
@@ -172,7 +172,7 @@ async function directory(){
 }
 async function openStudent(id){
   try{
-    state.student=Number(id);state.tab='overview';state.sections.clear();
+    state.student=Number(id);state.tab='overview';state.sections.clear();state.examByTab={};
     state.profile=await api('admin/students/'+id+'/360');
     $('empty-student').hidden=true;$('student-profile').hidden=false;
     $('student-name').textContent=state.profile.student.name;
@@ -207,10 +207,12 @@ async function selectSection(key){
   if(needed&&!can(needed)){box.append(mk('p','locked','Your role cannot view this sensitive section.'));return}
   box.append(mk('p','muted','Loading '+key+'…'));
   try{
-    if(!state.sections.has(key))state.sections.set(key,await api('admin/students/'+state.student+'/360/'+key));
+    const exam=['weakness','coverage'].includes(key)?(state.examByTab[key]||''):'';
+    const cacheKey=key+'::'+exam;
+    if(!state.sections.has(cacheKey))state.sections.set(cacheKey,await api('admin/students/'+state.student+'/360/'+key+(exam?'?exam='+encodeURIComponent(exam):'')));
     if(state.tab!==key)return;
     box.replaceChildren();box.append(mk('h2','pane-title',(tabs.find(t=>t[0]===key)||[])[1]||key));
-    renderSection(box,key,state.sections.get(key));
+    renderSection(box,key,state.sections.get(cacheKey));
   }catch(e){box.replaceChildren();box.append(mk('p','locked',e.message))}
 }
 function renderOverview(root){
@@ -252,6 +254,17 @@ function renderOverviewFresh(){const id=state.student;if(!id)return;const s=stat
   selectSection('overview');
 }
 function renderSection(root,key,data){
+  if(['weakness','coverage'].includes(key)){
+    const runs=key==='weakness'?data.latest_exam_runs:data.exam_coverage;
+    if(Array.isArray(runs)&&runs.length){
+      const f=mk('label','field','Exam-wise Report');const select=document.createElement('select');
+      for(const run of runs)select.append(new Option((run.name_en||run.exam_slug)+' · '+run.exam_slug,run.exam_slug));
+      if(data.selected_exam)select.value=data.selected_exam;
+      select.addEventListener('change',()=>{state.examByTab[key]=select.value;selectSection(key)});
+      f.append(select,mk('small','','Weakness और Coverage Gap अलग evidence-based reports हैं।'));
+      root.append(f);
+    }
+  }
   if(data.note)help(root,data.note);
   if(key==='exams'){
     records(root,data.preferences,'Selected Exams');
