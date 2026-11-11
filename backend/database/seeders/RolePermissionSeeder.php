@@ -56,8 +56,8 @@ final class RolePermissionSeeder extends Seeder
             'test_manager' => ['dashboard.read','tests.manage','tests.read','questions.read','exams.read','results.read','results.release','learning.read'],
             'question_reviewer' => ['dashboard.read','exams.read','questions.read','questions.review','results.read','results.correct'],
             'support' => ['dashboard.read','users.read','users.notes.read','users.notes.manage','support.read','support.manage','results.read','learning.read'],
-            'finance' => ['dashboard.read','billing.read'],
-            'gsm_manager' => ['dashboard.read','gsm.manage'],
+            'finance' => ['dashboard.read','users.read','billing.read'],
+            'gsm_manager' => ['dashboard.read','users.read','gsm.manage'],
             'system_operator' => ['dashboard.read','communications.read','communications.manage','exams.read','system.read','settings.read','audit.read','media.manage'],
         ];
         foreach ($roleGrants as $slug => $grants) {
