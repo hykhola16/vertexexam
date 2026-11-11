@@ -41,7 +41,7 @@ const levels=['subjects','masters','categories','concepts'];
 const labels={subjects:'Subjects',masters:'Master Topics',categories:'Category Topics',concepts:'Micro Concepts',prerequisites:'Prerequisites',tree:'Visual Syllabus Tree',readiness:'Coverage & Readiness',imports:'Bulk XLSX Import',impact:'Dependency Impact',versions:'Published Versions',compare:'Compare Exams'};
 const parents={masters:'subjects',categories:'masters',concepts:'categories'};
 function parentName(level,row){const key={masters:'exam_subject_id',categories:'master_topic_id',concepts:'category_topic_id'}[level];
- if(!key)return '';return state.tax[parents[level]].find(p=>p.id===row[key])?.name_en||'Unknown parent';}
+ if(!key)return '';return taxonomyName(state.tax[parents[level]].find(p=>p.id===row[key]))||'Unknown parent';}
 function renderTab(){const level=state.tab;$('tab-title').textContent=labels[level];
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===level));
  $('add-node').hidden=!levels.includes(level);$('add-node').disabled=state.selected?.status==='archived';
@@ -52,6 +52,7 @@ function renderTab(){const level=state.tab;$('tab-title').textContent=labels[lev
 // Taxonomy has one original-language label. Legacy bilingual columns stay behind the API.
 function taxonomyName(row){
  if(!row)return '';
+ if(row.name!==undefined && row.name!==null)return String(row.name);
  const hi=String(row.name_hi??'').trim(),en=String(row.name_en??'').trim();
  // Existing historical two-language records are not modified by viewing.
  // Prefer the Hindi original where a distinct Hindi label exists.
@@ -147,7 +148,7 @@ function renderCompare(){const options=state.exams.filter(e=>e.slug!==state.sele
  const slug=$('compare-select').value;
  const x=await api('admin/exams/'+slug+'/working');const list=x.working_tree.subjects;
  const a=state.tax.subjects.filter(s=>s.is_active),right=new Map(list.map(s=>[s.code,s]));
- $('compare-result').innerHTML=`<div class="compare-grid" style="margin-top:14px"><div class="card"><h3>${esc(state.selected.name_en)}</h3><ul>${a.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div><div class="card"><h3>${esc(x.exam.name_en)}</h3><ul>${list.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div></div><p class="panel-note" style="margin-top:12px">Same subject codes: ${[...right.keys()].filter(c=>a.some(s=>s.code===c)).map(esc).join(', ')||'None'}. Matching codes do NOT share questions automatically.</p>`;
+ $('compare-result').innerHTML=`<div class="compare-grid" style="margin-top:14px"><div class="card"><h3>${esc(state.selected.name_en)}</h3><ul>${a.map(s=>`<li>${esc(taxonomyName(s))} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div><div class="card"><h3>${esc(x.exam.name_en)}</h3><ul>${list.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div></div><p class="panel-note" style="margin-top:12px">Same subject codes: ${[...right.keys()].filter(c=>a.some(s=>s.code===c)).map(esc).join(', ')||'None'}. Matching codes do NOT share questions automatically.</p>`;
  }catch(err){showError(err);}});
 }
 
@@ -199,7 +200,7 @@ async function renderReadiness(){
     statusCard('Approved difficulty E/M/H',diff.easy+' / '+diff.medium+' / '+diff.hard,'Target allocation is always 20/50/30; actual supply may differ')+'</div>'+
     '<h3 style="margin-top:20px">First 100 Concepts with Question Shortages</h3>'+
     (c.shortages_first_100.length?'<div class="row-list">'+c.shortages_first_100.map(x=>
-      '<div class="data-row"><div><strong>'+esc(x.name_en)+'</strong><small lang="hi">'+esc(x.name_hi)+'</small><small>'+
+      '<div class="data-row"><div><strong>'+esc(taxonomyName(x))+'</strong><small>'+
       esc(x.subject)+' → '+esc(x.master)+' → '+esc(x.category)+'</small></div>'+
       '<strong>'+x.approved+' approved</strong></div>').join('')+'</div>':'<p class="fine">No concepts below 10 approved questions.</p>');
  }catch(e){showError(e);target.innerHTML='<p class="fine">Unable to calculate readiness.</p>';}
@@ -231,10 +232,10 @@ function showImportPreview(result){
    Object.entries(p.counts||{}).map(([key,v])=>statusCard(key,v.new+' new / '+v.existing+' existing')).join('')+
    statusCard('Names preserved in source language',p.source_rows,'No translation or second name required')+
    statusCard('Blocked conflict rows',invalid)+'</div>'+
-   '<h3 style="margin-top:16px">Bilingual Source Mapping Preview (sample)</h3>'+
+   '<h3 style="margin-top:16px">Original-language Names (sample)</h3>'+ 
    '<div class="row-list">'+(p.sample_nodes||[]).map(x=>
      '<div class="data-row"><div><strong>'+esc(x.level)+' · '+esc(x.source_code)+' → '+esc(x.code)+'</strong>'+
-     '<small>Hindi: '+esc(x.name_hi)+'</small><small>English/storage value: '+esc(x.name_en)+'</small></div></div>').join('')+'</div>'+
+     '<small>Original Name: '+esc(x.name)+'</small></div></div>').join('')+'</div>'+
    '<div class="panel-note"><b>Source integrity notes</b><ul>'+p.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'+
    (invalid?'<div class="row-list">'+p.errors.slice(0,30).map(x=>'<div class="data-row">Row '+x.row+': '+esc(x.errors.join('; '))+'</div>').join('')+'</div>':'')+
    (p.warnings?.length?'<details><summary>Source completeness warnings ('+p.warnings.length+')</summary><div class="row-list">'+
