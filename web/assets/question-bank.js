@@ -1,6 +1,6 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const S={api:'',token:'',exams:[],exam:null,pattern:null,patterns:[],subjects:[],concepts:[],questions:[],paging:{current_page:1,last_page:1},tab:'questions',editing:null,batch:null,perms:new Set(),poll:null};
+const S={api:'',token:'',exams:[],exam:null,pattern:null,patterns:[],subjects:[],concepts:[],questions:[],paging:{current_page:1,last_page:1},tab:'questions',editing:null,batch:null,perms:new Set(),poll:null,batchFilter:'',batchSearch:''};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const msg=(t,bad=false)=>{$('notice').textContent=t;$('notice').className='alert '+(bad?'error':'success');};
 const fail=e=>msg(e.message||'Action failed',true);
@@ -78,6 +78,18 @@ try{
  delete body.source_type;delete body.year;delete body.shift;delete body.verified_pyq;
  try{const x=S.editing;if(!x){body.exam_subject_id=Number(body.exam_subject_id);body.exam_micro_concept_id=Number(body.exam_micro_concept_id);await api(base()+'/questions','POST',body);}else{delete body.exam_subject_id;delete body.exam_micro_concept_id;delete body.effective_difficulty;const newSource=body.source_metadata;delete body.source_metadata;await api(base()+`/questions/${x.id}/revision`,'PUT',body);if(updateSource)await api(base()+`/questions/${x.id}/mapping`,'PATCH',{source_metadata:newSource});} $('editor').close();await refresh();msg('Question saved as draft. Submit for independent review.');}catch(ex){fail(ex);}}
 function mayBatchPublish(){return S.perms.has('questions.batch_publish')}
+async function loadImportHistory(){
+ const list=$('recent-imports');if(!list)return;
+ try{
+  const batches=await api(base()+'/central-question-imports');
+  list.innerHTML=(batches.data||[]).map(x=>`<button type="button" class="btn ghost small" data-batch="${x.id}">#${x.id} · ${esc(x.filename)} · ${esc(x.status)} · ${x.total_rows} rows</button>`).join('')||'<p class="qb-mini">No previous uploads.</p>';
+  list.querySelectorAll('[data-batch]').forEach(b=>b.addEventListener('click',async()=>{
+    try{const id=Number(b.dataset.batch);const detail=await api(base()+`/central-question-imports/${id}`,'GET',undefined,false,true);
+      S.batch=detail.data;await renderBatch(1);
+    }catch(err){fail(err)}
+  }));
+ }catch(e){list.textContent='Import history unavailable for this account.'}
+}
 function renderImport(){
  const targets=S.exams.map(e=>`<label class="qb-target"><input type="checkbox" name="target_exam_ids[]" value="${e.id}" ${e.id===S.exam.id?'checked disabled':''}> ${esc(e.name_en)} · ${esc(e.slug)}</label>`).join('');
  $('view').innerHTML=`<div class="qb-panel"><h3>Central Question Bank — Smart Bulk Import</h3>
@@ -90,7 +102,8 @@ function renderImport(){
  <label class="qb-full"><input type="checkbox" name="production_submit" value="1" ${mayBatchPublish()?'checked':'disabled'} style="width:auto"> <strong>One-Click Production Batch</strong> — approved automatically after strict structural checks; NOT independently fact-verified. ${mayBatchPublish()?'':'Only privileged Super Admin can enable this.'}</label>
  <label class="qb-full">Production Approval Reason (only for batch mode)<textarea name="production_reason" minlength="10" maxlength="250" placeholder="I reviewed the source file and accept batch publication under automatic checks only."></textarea></label>
  <p class="qb-info qb-full">Question Reports remain enabled. Wrong answers or explanations can be reported by students; Admin will correct them through the audited revision process.</p>
- <button class="btn primary qb-full" type="submit">Upload → Validate → Central Match Preview</button></form><div id="batch-result"></div></div>`;
+ <button class="btn primary qb-full" type="submit">Upload → Automatic Checks → Preview</button></form><div class="qb-panel"><h3>Recent Import Batches</h3><div id="recent-imports" class="qb-controls">Loading previous uploads…</div></div><div id="batch-result"></div></div>`;
+ loadImportHistory().catch(fail);
  $('central-import-form').addEventListener('submit',async e=>{e.preventDefault();try{
     const form=new FormData(e.target);form.append('target_exam_ids[]',String(S.exam.id));
     const selected=[...new Set(form.getAll('target_exam_ids[]').map(Number))];
@@ -149,7 +162,10 @@ async function editImportRow(row,save){
 async function renderBatch(page=1){
  if(S.poll){clearTimeout(S.poll);S.poll=null;}
  if(!S.batch)return;
- const raw=await api(base()+`/central-question-imports/${S.batch.id}?page=${page}`,'GET',undefined,false,true);
+ const qp=new URLSearchParams({page:String(page)});
+ if(S.batchFilter)qp.set('status',S.batchFilter);
+ if(S.batchSearch)qp.set('search',S.batchSearch);
+ const raw=await api(base()+`/central-question-imports/${S.batch.id}?${qp}`,'GET',undefined,false,true);
  const b=raw.data,r=raw.rows?.data||[],last=raw.rows?.last_page||1;
  const summary=await api(base()+`/central-question-imports/${b.id}/summary`);
  const prod=summary.production_submit;
@@ -159,11 +175,16 @@ async function renderBatch(page=1){
  ${summary.category_mix_warnings.length?`<p class="qb-warning">${summary.category_mix_warnings.length} category batch(es) with exactly 100 questions deviate from the target 20/50/30. Please review the mix.</p>`:''}
  <p class="qb-info">${prod?'Production Mode: Batch Approved — Automatic Checks Only. Independent factual verification is NOT claimed.':'Standard Mode: Draft Assignments, independent review required.'} ${esc(summary.guidance)}</p>
  <p class="qb-warning">New subject / master topic / category / concept nodes need a reviewed and published syllabus (including valid weights) before commit. Marking policy must be published too.</p>
+ <div class="qb-controls" style="margin:12px 0"><label>Filter Rows<select id="batch-status-filter"><option value="">All</option><option value="ready">Ready</option><option value="invalid">Needs Correction</option><option value="skipped">Skipped</option><option value="processed">Processed</option></select></label><label>Search Uploaded Text<input id="batch-search" type="search" maxlength="80" placeholder="Question text or row code" value="${esc(S.batchSearch)}"></label><button class="btn ghost small" id="batch-search-apply">Apply Filter</button></div>
  <div class="qb-import-rows" style="overflow:auto"><table><thead><tr><th>Row</th><th>Status</th><th>Per-exam Preview</th><th>Errors</th><th>Action</th></tr></thead>
  <tbody>${r.map(x=>`<tr><td>${x.row_no}</td><td>${esc(x.status)}</td><td>${esc(Object.entries(x.resolved||{}).map(([id,d])=>id+': '+d.preview).join(' | '))}</td><td>${esc((x.errors||[]).join(', '))}</td><td>${b.status==='staged'?`<button class="btn ghost small" data-edit-row="${x.id}">Edit JSON</button> <button class="btn ghost small" data-skip-row="${x.id}">Skip</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>
  <div class="qb-controls"><button class="btn ghost small" id="batch-prev" ${page<=1?'disabled':''}>Previous</button><span>Page ${page} / ${last}</span><button class="btn ghost small" id="batch-next" ${page>=last?'disabled':''}>Next</button><button class="btn ghost small" id="batch-reload">Refresh</button>
  <button class="btn ghost small" id="download-errors" ${summary.counts.invalid===0?'disabled':''}>Download Error CSV</button>
  <button class="btn primary" id="commit-batch" ${b.status!=='staged'||summary.counts.ready===0?'disabled':''}>${prod?'Submit Eligible Questions → Production Active':'Submit Valid Questions → Draft'}</button></div></div>`;
+ $('batch-status-filter').value=S.batchFilter;
+ $('batch-search-apply').addEventListener('click',()=>{
+   S.batchFilter=$('batch-status-filter').value;S.batchSearch=$('batch-search').value.trim();renderBatch(1).catch(fail);
+ });
  $('download-errors').addEventListener('click',async()=>{
    try{const response=await fetch(S.api+'/api/v1/'+base()+`/central-question-imports/${b.id}/errors.csv`,{headers:{Authorization:'Bearer '+S.token},credentials:'omit'});
     if(!response.ok)throw Error('Error download failed');const blob=await response.blob(),url=URL.createObjectURL(blob);
