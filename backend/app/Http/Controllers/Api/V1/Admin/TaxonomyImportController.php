@@ -149,8 +149,13 @@ final class TaxonomyImportController
             foreach($nodes as $level=>$data){
                 $counts[$level]=['total'=>count($data),'new'=>count(array_diff(array_keys($data),array_keys($existing[$level]))),'existing'=>count(array_intersect(array_keys($data),array_keys($existing[$level])))];
             }
+            $sample=[];
+            foreach($nodes as $level=>$group)foreach(array_slice(array_values($group),0,8) as $item){
+                $sample[]=array_merge(['level'=>$level],$item);
+            }
             return [
                 'sheet'=>$selected,'source_rows'=>$rows,'nodes'=>$nodes,'counts'=>$counts,
+                'sample_nodes'=>$sample,
                 'errors'=>$errors,'warnings'=>array_slice($warnings,0,250),
                 'translation_pending_fields'=>$translationPending,
                 'notes'=>[
