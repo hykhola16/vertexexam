@@ -8,7 +8,7 @@ final class AdminSections
 {
     private const SECTIONS = [
         ['id'=>'dashboard','title'=>'Dashboard','icon'=>'layout-dashboard','permission'=>'dashboard.read','kind'=>'native','status'=>'active'],
-        ['id'=>'students','title'=>'Students','icon'=>'users','permission'=>'users.read','kind'=>'native','status'=>'active'],
+        ['id'=>'students','title'=>'Students Management','icon'=>'users','permission'=>'users.read','kind'=>'editor','page'=>'student-management-admin','status'=>'active'],
         ['id'=>'exams','title'=>'Exams & Syllabus','icon'=>'book-open','permission'=>'exams.read','kind'=>'editor','page'=>'exam-syllabus-admin','status'=>'active'],
         ['id'=>'questions','title'=>'Question Bank','icon'=>'file-question','permission'=>'questions.read','kind'=>'editor','page'=>'question-bank-admin','status'=>'active'],
         ['id'=>'mocks','title'=>'Mock & Live Tests','icon'=>'clipboard-list','permission'=>'tests.read','kind'=>'editor','page'=>'mock-builder-admin','status'=>'active'],
