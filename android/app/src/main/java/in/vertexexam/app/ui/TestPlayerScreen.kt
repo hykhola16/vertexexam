@@ -90,6 +90,7 @@ import org.json.JSONObject
         dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun PlayerPalette(state:NativeUiState,onJump:(Int)->Unit,onDismiss:()->Unit) {
     val entries=state.session.array("palette").objects()
     ModalBottomSheet(onDismissRequest=onDismiss) {
