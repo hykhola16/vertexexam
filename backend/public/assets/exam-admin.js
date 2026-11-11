@@ -82,7 +82,7 @@ function openNodeEditor(level,id=0){const e=state.selected;const row=state.tax[l
  field('weight_pct','Weight (%) · total sibling group must equal 100%',((row?.weight_bps??0)/100).toFixed(2),'number','required min="0" max="100" step="0.01"')+
  field('sort_order','Display order',row?.sort_order??0,'number','min="0"');
  if(creating&&level!=='subjects'){
-  const options=state.tax[parents[level]].filter(x=>x.is_active).map(x=>`<option value="${x.id}">${esc(x.name_en)} (#${x.id})</option>`).join('');
+  const options=state.tax[parents[level]].filter(x=>x.is_active).map(x=>`<option value="${x.id}">${esc(x.name_en)} · ${esc(x.name_hi)}</option>`).join('');
   if(!options){setNotice('First create an active parent '+labels[parents[level]]+'.',true);return;}
   html+=`<label class="full">Parent (${labels[parents[level]]})<select name="parent_id" required>${options}</select></label>`;
  }
@@ -117,7 +117,7 @@ async function saveEditor(evt){evt.preventDefault();
  }
  $('editor').close();setNotice('Saved. The public syllabus remains unchanged until you publish.');await refresh();
 }
-function renderPrereq(){const cs=state.tax.concepts.filter(x=>x.is_active),options=cs.map(x=>`<option value="${x.id}">${esc(x.name_en)} (${x.id})</option>`).join('');
+function renderPrereq(){const cs=state.tax.concepts.filter(x=>x.is_active),options=cs.map(x=>`<option value="${x.id}">${esc(x.name_en)} · ${esc(x.name_hi)}</option>`).join('');
  $('tab-content').innerHTML='<div class="panel-note">A prerequisite can only connect active micro concepts within '+esc(state.selected.name_en)+'. Cycles and cross-exam links are prohibited.</div>'+
  `<form id="prereq-form" class="prereq-grid"><label>Concept<select name="concept_id" required>${options}</select></label><label>Requires first<select name="prerequisite_concept_id" required>${options}</select></label><button class="btn primary" type="submit">Add prerequisite</button></form>`+
  '<div class="row-list">'+(state.prerequisites.map(e=>{const a=cs.find(x=>x.id===e.concept_id)?.name_en||e.concept_id;
