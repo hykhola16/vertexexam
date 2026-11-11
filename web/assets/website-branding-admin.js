@@ -80,6 +80,13 @@
   function markDirty(){state.dirty=true;preview();}
   form.addEventListener('input',markDirty);
   form.addEventListener('change',markDirty);
+  for(const mode of ['desktop','mobile']) {
+    $('preview-'+mode).addEventListener('click',()=>{
+      $('brand-preview').classList.toggle('mobile-preview',mode==='mobile');
+      $('preview-desktop').setAttribute('aria-pressed',String(mode==='desktop'));
+      $('preview-mobile').setAttribute('aria-pressed',String(mode==='mobile'));
+    });
+  }
   $('reset-draft').onclick=()=>load().catch(e=>notice(e.message,true));
   form.onsubmit=async event=>{
     event.preventDefault();
