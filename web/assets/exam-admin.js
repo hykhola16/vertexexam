@@ -60,7 +60,7 @@ function openExamEditor(edit=false){const e=state.selected;
  const html=(edit?'':'<p class="fine full">Exam code will be generated automatically from the English name. Existing codes remain immutable.</p>')+
  field('name_en','Exam Name (English only)',edit?e.name_en:'','text','required maxlength="160" pattern="[A-Za-z0-9][A-Za-z0-9 .()&/+,\x27:-]*"')+
  '<label class="full">Exam Description (English only)<textarea name="description_en" rows="3" maxlength="8000">'+esc(edit?e.description_en||'':'')+'</textarea></label>'+
- '<label>Exam Scope<select name="scope"><option value="state" '+(edit?e.scope==='state':true?'selected':'')+'>State</option><option value="national" '+(edit&&e.scope==='national'?'selected':'')+'>National</option><option value="other" '+(edit&&e.scope==='other'?'selected':'')+'>Other</option></select></label>'+
+ '<label>Exam Scope<select name="scope"><option value="state" '+((!edit || e.scope==='state')?'selected':'')+'>State</option><option value="national" '+(edit&&e.scope==='national'?'selected':'')+'>National</option><option value="other" '+(edit&&e.scope==='other'?'selected':'')+'>Other</option></select></label>'+
  field('state_code','State Code (optional)',edit?e.state_code:'')+
  field('syllabus_source_url','Official Syllabus Source URL (https)',edit?e.syllabus_source_url:'','url','maxlength="1000"')+
  field('syllabus_source_reference','Syllabus Notification Reference (optional)',edit?e.syllabus_source_reference:'','text','maxlength="255"')+
