@@ -6,6 +6,8 @@ use App\Services\AuditWriter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class StudentDirectoryController
@@ -23,17 +25,22 @@ final class StudentDirectoryController
         [$left,$domain]=explode('@',$email,2);
         return substr($left,0,1).'***@'.$domain;
     }
-    private function filters(Request $r):array
+    private static function rules():array
     {
-        return $r->validate([
+        return [
             'search'=>'nullable|string|max:160','status'=>'nullable|in:active,suspended,deletion_requested',
             'plan'=>'nullable|in:all,paid_premium,free_or_gsm,expired_paid',
             'provider'=>'nullable|in:cashfree,google_play',
             'exam'=>'nullable|string|max:80','gsm'=>'nullable|in:verified,pending,none',
+            'district_id'=>'nullable|integer|min:1','learning'=>'nullable|in:practice_7d,weakness_available,recovery_due',
             'activity'=>'nullable|in:active_7d,inactive_30d',
             'from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d|after_or_equal:from',
             'per_page'=>'nullable|integer|min:1|max:50','page'=>'nullable|integer|min:1|max:100000',
-        ]);
+        ];
+    }
+    private function filters(Request $r):array
+    {
+        return $r->validate(self::rules());
     }
     private function filtered(array $d)
     {
@@ -56,6 +63,17 @@ final class StudentDirectoryController
             if($d['gsm']==='none')$q->whereNotExists(fn($sub)=>$sub->selectRaw('1')->from('gsm_student_addresses as ad')->whereColumn('ad.user_id','users.id'));
             elseif($d['gsm']==='verified')$q->whereExists(fn($sub)=>$sub->selectRaw('1')->from('gsm_student_addresses as ad')->whereColumn('ad.user_id','users.id')->whereNotNull('ad.verified_at'));
             else $q->whereExists(fn($sub)=>$sub->selectRaw('1')->from('gsm_student_addresses as ad')->whereColumn('ad.user_id','users.id')->whereNull('ad.verified_at'));
+        }
+        if(!empty($d['district_id']))$q->whereExists(fn($sub)=>$sub->selectRaw('1')->from('gsm_student_addresses as ad')
+            ->whereColumn('ad.user_id','users.id')->where('ad.district_id',(int)$d['district_id']));
+        if(!empty($d['learning'])){
+            if($d['learning']==='practice_7d')$q->whereExists(fn($sub)=>$sub->selectRaw('1')->from('practice_sessions as ps')
+                ->whereColumn('ps.user_id','users.id')->where('ps.started_at','>=',now()->subDays(7)));
+            elseif($d['learning']==='weakness_available')$q->whereExists(fn($sub)=>$sub->selectRaw('1')->from('weakness_analysis_runs as wr')
+                ->whereColumn('wr.user_id','users.id')->where('wr.status','completed'));
+            else $q->whereExists(fn($sub)=>$sub->selectRaw('1')->from('student_concept_recovery_states as st')
+                ->join('recovery_revision_schedules as sc','sc.state_id','=','st.id')
+                ->whereColumn('st.user_id','users.id')->where('sc.status','pending')->where('sc.due_at','<=',now()));
         }
         if(!empty($d['activity'])){
             $cutoff=now()->subDays($d['activity']==='active_7d'?7:30);
@@ -82,6 +100,49 @@ final class StudentDirectoryController
             ->orderBy('sort_order')->limit(300)
             ->get(['slug','name_en','name_hi'])])
             ->header('Cache-Control','no-store');
+    }
+    public function districts():JsonResponse
+    {
+        return response()->json(['ok'=>true,'data'=>DB::table('gsm_districts')->where('active',true)
+            ->orderBy('name')->limit(100)->get(['id','name'])])->header('Cache-Control','no-store');
+    }
+    public function savedViews(Request $request):JsonResponse
+    {
+        return response()->json(['ok'=>true,'data'=>DB::table('student_directory_saved_views')
+            ->where('staff_id',$request->user()->id)->orderBy('name')->limit(15)
+            ->get(['id','name','filters_json'])])->header('Cache-Control','no-store');
+    }
+    public function saveView(Request $request):JsonResponse
+    {
+        $d=$request->validate(['name'=>'required|string|min:2|max:60','filters'=>'required|array']);
+        $name=trim($d['name']);
+        if($name==='')throw ValidationException::withMessages(['name'=>'Enter a view name.']);
+        $filters=Validator::make($d['filters'],self::rules())->validate();
+        $uid=(int)$request->user()->id;
+        DB::transaction(function()use($request,$name,$filters,$uid):void {
+            $existing=DB::table('student_directory_saved_views')->where('staff_id',$uid)->where('name',$name)->first();
+            if(!$existing&&DB::table('student_directory_saved_views')->where('staff_id',$uid)->count()>=15)
+                throw ValidationException::withMessages(['name'=>'Maximum 15 saved views per staff member.']);
+            DB::table('student_directory_saved_views')->updateOrInsert(['staff_id'=>$uid,'name'=>$name],[
+                'filters_json'=>json_encode($filters,JSON_THROW_ON_ERROR),
+                'created_at'=>$existing? $existing->created_at : now(),'updated_at'=>now()
+            ]);
+            $this->audit->record($uid,'student.directory.view_saved','student_directory_view',$name,
+                ['filter_keys'=>array_keys($filters)],$request->attributes->get('request_id'));
+        },3);
+        return response()->json(['ok'=>true,'data'=>['saved'=>true]])->header('Cache-Control','no-store');
+    }
+    public function deleteView(Request $request,int $view):JsonResponse
+    {
+        $uid=(int)$request->user()->id;
+        DB::transaction(function()use($request,$view,$uid):void {
+            $row=DB::table('student_directory_saved_views')->where('id',$view)->where('staff_id',$uid)->lockForUpdate()->first();
+            if(!$row)abort(404);
+            DB::table('student_directory_saved_views')->where('id',$view)->where('staff_id',$uid)->delete();
+            $this->audit->record($uid,'student.directory.view_deleted','student_directory_view',(string)$view,
+                ['name'=>$row->name],$request->attributes->get('request_id'));
+        },3);
+        return response()->json(['ok'=>true,'data'=>['deleted'=>true]]);
     }
     public function overview():JsonResponse
     {
