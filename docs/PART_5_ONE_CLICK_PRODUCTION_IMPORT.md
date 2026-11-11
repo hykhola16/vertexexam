@@ -28,6 +28,12 @@ Branch: \`feature/website-branding-admin-20261111\` / Draft PR #1. Source implem
 - \`web/assets/question-bank.js\` mirrored to \`backend/public/assets/question-bank.js\`: production mode, confirmation, progress polling, batch history, row filters/search, error CSV and question-level batch provenance labels.
 - \`tests/test_question_batch_production_source.py\` and \`tests/contract_batch_production_preview.php\`.
 
+## Admin usability improvements
+
+- Question rejection and student report resolution now use structured dialogs with mandatory reasons, not browser prompts.
+- Cross-Exam sharing uses searchable exam/subject/micro-concept selections instead of technical numeric IDs; sharing is Draft-only.
+- Student Question Reports include **Open & Correct Question**, linking the reported assignment to the immutable revision editor and existing audited correction workflow.
+
 ## Staging tests required
 - PHP syntax checks, Composer dependencies, queue worker active and supervised.
 - New permission seeding; ordinary content manager unable to enable production flag even by direct API call.
