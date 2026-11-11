@@ -278,7 +278,14 @@ async function renderReports(){
  try{
    const raw=await api(base()+'/question-reports?per_page=100');
    const reports=raw.data||[];
-   $('reports-results').innerHTML=reports.map(x=>`<div class="qb-panel"><div class="qb-line"><strong>Report #${x.id} · Assignment ${x.assignment_id}</strong><span class="qb-tag">${esc(x.status)}</span></div><p>${esc(x.reason)}: ${esc(x.description||'No details')}</p><p class="qb-mini">Reported by ${esc(x.reported_by||'unknown')}</p><div class="qb-controls"><button class="btn ghost small" data-report="${x.id}" data-status="in_review">In Review</button><button class="btn primary small" data-report="${x.id}" data-status="resolved">Resolve</button><button class="btn ghost small" data-report="${x.id}" data-status="dismissed">Dismiss</button></div></div>`).join('')||'<div class="empty">No reports.</div>';
+   $('reports-results').innerHTML=reports.map(x=>`<div class="qb-panel"><div class="qb-line"><strong>Report #${x.id} · Assignment ${x.assignment_id}</strong><span class="qb-tag">${esc(x.status)}</span></div><p>${esc(x.reason)}: ${esc(x.description||'No details')}</p><p class="qb-mini">Reported by ${esc(x.reported_by||'unknown')}</p><div class="qb-controls"><button class="btn ghost small" data-open-assignment="${x.assignment_id}">Open & Correct Question</button><button class="btn ghost small" data-report="${x.id}" data-status="in_review">In Review</button><button class="btn primary small" data-report="${x.id}" data-status="resolved">Resolve</button><button class="btn ghost small" data-report="${x.id}" data-status="dismissed">Dismiss</button></div></div>`).join('')||'<div class="empty">No reports.</div>';
+   $('reports-results').querySelectorAll('[data-open-assignment]').forEach(b=>b.addEventListener('click',async()=>{
+     try{
+       const assignment=await api(base()+'/questions/'+Number(b.dataset.openAssignment));
+       openEditor(assignment);
+       msg('Question opened. Any revision must be reviewed or batch-published separately; existing results stay versioned.');
+     }catch(err){fail(err)}
+   }));
    $('reports-results').querySelectorAll('[data-report]').forEach(b=>b.addEventListener('click',async()=>{
      const resolution=await reasonDialog('Resolve Student Question Report');if(!resolution)return;
      try{await api(base()+`/question-reports/${b.dataset.report}`,'PATCH',{status:b.dataset.status,resolution});msg('Report updated.');await renderReports();}catch(e){fail(e);}
