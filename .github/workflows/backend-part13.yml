@@ -27,6 +27,8 @@ jobs:
         run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_website_cms.php
       - name: Student 360 masking and CSV safety PHP contract
         run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_student_admin.php
+      - name: Exam bilingual taxonomy and fixed difficulty contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_exam_syllabus_rules.php
       - name: PHP syntax
         run: find backend -type f -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: JavaScript syntax
