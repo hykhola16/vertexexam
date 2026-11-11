@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+namespace Carbon {
+    // The portable renderer needs only the empty-banner current-time path.
+    class CarbonImmutable {
+        public static function now(string $zone='UTC'):self { return new self(); }
+    }
+}
 namespace Illuminate\Validation {
     class ValidationException extends \RuntimeException {
         public static function withMessages(array $messages): self {
@@ -53,5 +59,21 @@ namespace {
     assert(str_contains($new,'/privacy'));
     assert(str_contains($new,'/data-rights'));
     assert(!str_contains($new,'>Static<'));
+    $homepage=(new \ReflectionClass(\App\Services\WebsiteCmsHtml::class))->getMethod('home');
+    $raw=file_get_contents(__DIR__.'/../web/index.html');
+    assert(is_string($raw));
+    $rendered=$homepage->invoke($view,$raw,$defaults);
+    foreach(['ve-cms-hero','ve-cms-exams','ve-cms-features','ve-cms-why','ve-cms-plans','ve-cms-gsm'] as $id) {
+        assert(str_contains($rendered,$id),'Missing rendered section: '.$id);
+    }
+    assert(str_contains($rendered,'<div class="ve-cms-banners')===false,'No banner should render from empty defaults.');
+    $alt=$defaults;
+    $alt['homepage']['order']=array_reverse($alt['homepage']['order']);
+    foreach($alt['homepage']['sections'] as &$section)if($section['id']==='plans')$section['visible']=false;
+    unset($section);
+    $reordered=$homepage->invoke($view,$raw,$alt);
+    assert(strpos($reordered,'ve-cms-gsm')<strpos($reordered,'ve-cms-hero'),'Order did not change.');
+    assert(!str_contains($reordered,'ve-cms-plans'),'Hidden section remained visible.');
+    echo "Website CMS renderer: six homepage blocks rendered; reorder and visibility confirmed.\n";
     echo "Website CMS portable contract: default and reorder accepted; 7 unsafe documents blocked; nav/footer rendered.\n";
 }
