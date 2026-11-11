@@ -126,7 +126,7 @@ async function saveEditor(evt){evt.preventDefault();
  }
  $('editor').close();setNotice('Saved. The public syllabus remains unchanged until you publish.');await refresh();
 }
-function renderPrereq(){const cs=state.tax.concepts.filter(x=>x.is_active),options=cs.map(x=>`<option value="${x.id}">${esc(x.name_en)} · ${esc(x.name_hi)}</option>`).join('');
+function renderPrereq(){const cs=state.tax.concepts.filter(x=>x.is_active),options=cs.map(x=>`<option value="${x.id}">${esc(taxonomyName(x))}</option>`).join('');
  $('tab-content').innerHTML='<div class="panel-note">A prerequisite can only connect active micro concepts within '+esc(state.selected.name_en)+'. Cycles and cross-exam links are prohibited.</div>'+
  `<form id="prereq-form" class="prereq-grid"><label>Concept<select name="concept_id" required>${options}</select></label><label>Requires first<select name="prerequisite_concept_id" required>${options}</select></label><button class="btn primary" type="submit">Add prerequisite</button></form>`+
  '<div class="row-list">'+(state.prerequisites.map(e=>{const a=taxonomyName(cs.find(x=>x.id===e.concept_id))||e.concept_id;
@@ -236,7 +236,7 @@ function showImportPreview(result){
    '<div class="row-list">'+(p.sample_nodes||[]).map(x=>
      '<div class="data-row"><div><strong>'+esc(x.level)+' · '+esc(x.source_code)+' → '+esc(x.code)+'</strong>'+
      '<small>Original Name: '+esc(x.name)+'</small></div></div>').join('')+'</div>'+
-   '<div class="panel-note"><b>Source integrity notes</b><ul>'+p.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'+
+   '<div class="panel-note"><b>Original-language import notes</b><ul>'+p.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'+
    (invalid?'<div class="row-list">'+p.errors.slice(0,30).map(x=>'<div class="data-row">Row '+x.row+': '+esc(x.errors.join('; '))+'</div>').join('')+'</div>':'')+
    (p.warnings?.length?'<details><summary>Source completeness warnings ('+p.warnings.length+')</summary><div class="row-list">'+
      p.warnings.slice(0,30).map(x=>'<div class="data-row">Row '+x.row+': '+esc(x.message)+'</div>').join('')+'</div></details>':'')+
