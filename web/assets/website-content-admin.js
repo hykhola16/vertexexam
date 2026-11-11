@@ -103,7 +103,7 @@ function renderHome(){
       (id==='hero'||id==='exams'||id==='gsm'?field(p+'.cta_label','CTA Button Label',{max:75}):'<div></div>')+
       '</div>'+field(p+'.description','Section Description',{type:'textarea',max:500,rows:2})+
       (id==='hero'||id==='exams'||id==='gsm'?linkField(p+'.cta_url','CTA Destination'):'')+
-      (id==='hero'?imageField(p+'.image_url','section','Hero Image'):'')+
+      (['hero','why','gsm'].includes(id)?imageField(p+'.image_url','section',id==='hero'?'Hero Image':id==='why'?'Why Illustration':'GSM Promotion Image'):'')+
       '</article>';
   }).join('');
   const exams=home.exam_cards.map((card,i)=>'<article class="cms-item"><div class="cms-item-title"><strong>'+esc(({cet:'Haryana CET',police:'Haryana Police',group:'Group D',ssc:'SSC',railway:'Railway'})[card.id]||card.id)+'</strong>'+
@@ -112,6 +112,10 @@ function renderHome(){
     const p='homepage.feature_cards.'+i;
     return '<article class="cms-item"><div class="cms-item-title"><strong>'+esc(x.id.toUpperCase())+'</strong>'+
       toggle(p+'.visible','Show')+buttons('homepage.feature_cards',i,home.feature_cards.length,{removable:false})+'</div>'+
+      '<label class="cms-field">Feature Icon<select data-path="'+esc(p+'.icon')+'">'+
+        [['mock','Mock'],['weak','Weakness'],['coverage','Coverage'],['revision','Revision'],['star','Star'],['book','Book'],['target','Target'],['clock','Clock']]
+          .map(([id,name])=>'<option value="'+id+'"'+(x.icon===id?' selected':'')+'>'+name+'</option>').join('')+
+        '</select><small>Approved icon presets — कोई raw HTML या CSS नहीं।</small></label>'+
       field(p+'.title','Feature Title',{max:80,required:true})+
       field(p+'.description','Feature Description',{type:'textarea',max:240})+
       linkField(p+'.url','Open Feature Page')+'</article>';
