@@ -55,6 +55,8 @@ final class WebsiteBrandingHtml
             '} .btn.orange,.ve-header-orange{background:' . $accent .
             '!important} .navigation a.nav-active,.ve-header-nav .nav-active{color:' . $primary .
             '!important}</style>';
+        // Preserve the separately configured social preview image when the logo changes.
+        $html = $meta($html, 'property', 'og:image', $ogImage);
         $html = str_replace('</head>', $style . '</head>', $html);
         return response($html, 200, [
             'Content-Type' => 'text/html; charset=UTF-8',
