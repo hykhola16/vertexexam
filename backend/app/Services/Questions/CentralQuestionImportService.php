@@ -179,7 +179,8 @@ final class CentralQuestionImportService {
         if((int)$batch->created_by!==$actor || (int)$row->batch_id!==(int)$batch->id)throw new DomainException('IMPORT_OWNERSHIP_REQUIRED');
         return DB::transaction(function()use($batch,$row,$source){
             $b=CentralQuestionImportBatch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
-            if($b->status!=='staged')throw new DomainException('BATCH_NO_LONGER_EDITABLE');
+            if(!in_array($b->status,['staged','completed_with_errors'],true))
+                throw new DomainException('BATCH_NO_LONGER_EDITABLE');
             $targets=Exam::whereIn('id',$b->target_exam_ids)->orderBy('id')->get();
             foreach($targets as $exam)Exam::whereKey($exam->id)->lockForUpdate()->firstOrFail();
             $seen=[];
@@ -196,8 +197,14 @@ final class CentralQuestionImportService {
                 }
             }
             $r=CentralQuestionImportRow::whereKey($row->id)->lockForUpdate()->firstOrFail();
+            if($b->status==='completed_with_errors' && $r->status!=='invalid')
+                throw new DomainException('ONLY_FAILED_ROWS_CAN_BE_RETRIED');
             $r->source=$source;$r->resolved=$checked['resolved'];$r->errors=$checked['errors'];
             $r->status=$checked['errors']?'invalid':'ready';$r->save();
+            if($b->status==='completed_with_errors' && $r->status==='ready'){
+                // Existing processed rows remain immutable; only corrected failed rows re-enter queue.
+                $b->status='staged';$b->save();
+            }
             $this->counts($b);return $r->refresh();
         },3);
     }
@@ -208,7 +215,12 @@ final class CentralQuestionImportService {
             $b=CentralQuestionImportBatch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
             if($b->status!=='staged')throw new DomainException('BATCH_NO_LONGER_EDITABLE');
             $r=CentralQuestionImportRow::whereKey($row->id)->lockForUpdate()->firstOrFail();
+            if($b->status==='completed_with_errors' && $r->status!=='invalid')
+                throw new DomainException('ONLY_FAILED_ROWS_CAN_BE_SKIPPED');
             $r->status='skipped';$r->errors=[];$r->resolved=null;$r->save();$this->counts($b);
+            if($b->status==='completed_with_errors' && $b->error_rows===0){
+                $b->status='completed';$b->save();
+            }
             return $r;
         },3);
     }
