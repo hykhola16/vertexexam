@@ -33,6 +33,12 @@ final class StudentInsightController
     public function profile(Request $request,User $user):JsonResponse
     {
         $u=$this->student($user);$id=(int)$u->id;
+        $canViewContact=$request->user()->hasPermission('users.contact.read');
+        if($canViewContact){
+            $this->audit->record((int)$request->user()->id,'student.contact_profile_viewed',
+                'user',(string)$id,['contact_visibility'=>'full'],
+                $request->attributes->get('request_id'));
+        }
         $exam=DB::table('user_exam_preferences as p')->leftJoin('exams as e','e.slug','=','p.exam_slug')
           ->where('p.user_id',$id)->orderByDesc('p.is_primary')->first(['p.exam_slug','e.name_en','e.name_hi']);
         $paid=DB::table('billing_purchases as b')->leftJoin('billing_plans as p','p.id','=','b.billing_plan_id')
@@ -42,8 +48,11 @@ final class StudentInsightController
         $gsm=DB::table('gsm_student_addresses')->where('user_id',$id)->first(['area','verified_at','village_group_id','district_id']);
         $latest=DB::table('auth_device_sessions')->where('user_id',$id)->max('last_seen_at');
         return $this->result([
-          'student'=>['id'=>$id,'name'=>$u->name,'phone'=>StudentDirectoryController::maskPhone($u->phone_e164),
-            'email'=>StudentDirectoryController::maskEmail($u->email),'status'=>$u->status,'locale'=>$u->locale,
+          'student'=>['id'=>$id,'name'=>$u->name,
+            'phone'=>$canViewContact ? $u->phone_e164 : StudentDirectoryController::maskPhone($u->phone_e164),
+            'email'=>$canViewContact ? $u->email : StudentDirectoryController::maskEmail($u->email),
+            'contact_visibility'=>$canViewContact ? 'full' : 'masked',
+            'status'=>$u->status,'locale'=>$u->locale,
             'phone_verified'=>(bool)$u->phone_verified_at,'registered_at'=>$u->created_at],
           'primary_exam'=>$exam ? (array)$exam:null,
           'access'=>[
