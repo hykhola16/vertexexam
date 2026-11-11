@@ -1,6 +1,6 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-const state={api:'',token:'',exams:[],selected:null,tab:'subjects',tax:{subjects:[],masters:[],categories:[],concepts:[]},prerequisites:[],versions:[],editing:null};
+const state={api:'',token:'',exams:[],selected:null,tab:'subjects',tax:{subjects:[],masters:[],categories:[],concepts:[]},prerequisites:[],versions:[],editing:null,stagedImport:null};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const setNotice=(msg,error=false)=>{const e=$('notice');e.textContent=msg;e.className='alert '+(error?'error':'success');};
 async function api(path,method='GET',body){
@@ -38,20 +38,20 @@ async function selectExam(slug){
  const version=state.versions.find(v=>v.state==='published');$('live-version').textContent=version?'V'+version.version:'Unpublished';renderTab();
 }
 const levels=['subjects','masters','categories','concepts'];
-const labels={subjects:'Subjects',masters:'Master Topics',categories:'Category Topics',concepts:'Micro Concepts',prerequisites:'Prerequisites',versions:'Published Versions',compare:'Compare Exams'};
+const labels={subjects:'Subjects',masters:'Master Topics',categories:'Category Topics',concepts:'Micro Concepts',prerequisites:'Prerequisites',tree:'Visual Syllabus Tree',readiness:'Coverage & Readiness',imports:'Bulk XLSX Import',impact:'Dependency Impact',versions:'Published Versions',compare:'Compare Exams'};
 const parents={masters:'subjects',categories:'masters',concepts:'categories'};
 function parentName(level,row){const key={masters:'exam_subject_id',categories:'master_topic_id',concepts:'category_topic_id'}[level];
  if(!key)return '';return state.tax[parents[level]].find(p=>p.id===row[key])?.name_en||'Unknown parent';}
 function renderTab(){const level=state.tab;$('tab-title').textContent=labels[level];
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===level));
  $('add-node').hidden=!levels.includes(level);$('add-node').disabled=state.selected?.status==='archived';
- const h={subjects:'Each exam owns an independent subject, weightage and difficulty profile.',masters:'Master topics are scoped to a selected exam subject.',categories:'Category topics are scoped to one exam and subject.',concepts:'Micro concepts stay exam-scoped. Shared concept names never imply shared question pools.',prerequisites:'Only active concepts within this same exam may be linked. Cycles are rejected.',versions:'Public APIs read immutable published snapshots; edits remain in the working draft.',compare:'Compare working taxonomy and difficulty mixes without mixing data.'};
+ const h={subjects:'Each exam owns an independent subject, weightage and difficulty profile.',masters:'Master topics are scoped to a selected exam subject.',categories:'Category topics are scoped to one exam and subject.',concepts:'Micro concepts stay exam-scoped. Shared concept names never imply shared question pools.',prerequisites:'Only active concepts within this same exam may be linked. Cycles are rejected.',versions:'Public APIs read immutable published snapshots; edits remain in the working draft.',compare:'Compare working taxonomy and difficulty mixes without mixing data.',tree:'Browse the complete Subject → Master → Category → Concept tree. English and Hindi labels remain separate.',readiness:'Validate taxonomy and identify gaps in approved question availability. This is not a score-based student weakness report.',imports:'Upload the Gold Standard 445 Categories XLSX; review bilingual source labels before draft commit.',impact:'Review linked questions, mocks and historical results before archiving or significant changes.'};
  $('tab-help').textContent=h[level];
- if(levels.includes(level))renderRows(level);else if(level==='prerequisites')renderPrereq();else if(level==='versions')renderVersions();else renderCompare();
+ if(levels.includes(level))renderRows(level);else if(level==='prerequisites')renderPrereq();else if(level==='tree')renderWorkingTree();else if(level==='readiness')renderReadiness();else if(level==='imports')renderImports();else if(level==='impact')renderImpact();else if(level==='versions')renderVersions();else renderCompare();
 }
 function renderRows(level){const list=state.tax[level];
  $('tab-content').innerHTML='<div class="panel-note">Working draft · changes stay private until Publish Version. Unpublishing a node in the working draft does not erase historical published snapshots.</div><div class="row-list" style="margin-top:12px">'+
- (list.map(x=>`<div class="data-row"><div><strong>${esc(x.name_en)} <small lang="hi">${esc(x.name_hi)}</small></strong><small>${esc(x.code)} · Weight ${x.weight_bps}/10000 · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
+ (list.map(x=>`<div class="data-row"><div><strong>${esc(x.name_en)} <small lang="hi">${esc(x.name_hi)}</small></strong><small>${esc(x.code)} · Weight ${(x.weight_bps/100).toFixed(2)}% · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
  $('tab-content').querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openNodeEditor(level,Number(b.dataset.edit))));
 }
 function field(name,label,value='',type='text',extras=''){return `<label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extras}/></label>`;}
@@ -142,6 +142,130 @@ function renderCompare(){const options=state.exams.filter(e=>e.slug!==state.sele
  $('compare-result').innerHTML=`<div class="compare-grid" style="margin-top:14px"><div class="card"><h3>${esc(state.selected.name_en)}</h3><ul>${a.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div><div class="card"><h3>${esc(x.exam.name_en)}</h3><ul>${list.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div></div><p class="panel-note" style="margin-top:12px">Same subject codes: ${[...right.keys()].filter(c=>a.some(s=>s.code===c)).map(esc).join(', ')||'None'}. Matching codes do NOT share questions automatically.</p>`;
  }catch(err){showError(err);}});
 }
+
+async function uploadXlsx(path,file){
+ const form=new FormData();form.append('file',file);
+ const headers={Accept:'application/json',Authorization:'Bearer '+state.token};
+ const response=await fetch(state.api+'/api/v1/'+path,{method:'POST',headers,
+    credentials:'omit',body:form});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok||data.ok===false){
+    const errors=data.errors?Object.values(data.errors).flat().join(' · '):null;
+    throw Error(errors||data.error||data.message||'Upload failed');
+ }
+ return data.data??data;
+}
+function statusCard(title,value,note=''){
+ return '<article class="card"><small>'+esc(title)+'</small><strong style="display:block;font-size:24px;margin:5px 0">'+esc(value)+'</strong><p class="fine">'+esc(note)+'</p></article>';
+}
+async function renderWorkingTree(){
+ const target=$('tab-content');target.innerHTML='<p class="fine">Loading complete syllabus tree…</p>';
+ try {
+  const source=await api('admin/exams/'+state.selected.slug+'/working');
+  const tree=source.working_tree;
+  target.innerHTML='<div class="panel-note">The original <strong>name_en</strong> and <strong>name_hi</strong> remain separate for Subject, Master Topic, Category and Micro Concept. Existing published snapshots stay immutable.</div><div class="snapshot-view" id="working-tree"></div>';
+  const container=$('working-tree');
+  const title=document.createElement('h3');title.textContent=source.exam.name_en+' · Working draft';container.append(title);
+  const levels=tree.subjects.map(s=>({name_en:s.name_en,name_hi:s.name_hi,code:s.code,
+    weight_pct:(s.weight_bps/100).toFixed(2),difficulty:'Easy '+s.easy_pct+'% / Medium '+s.medium_pct+'% / Hard '+s.hard_pct+'%',
+    masters:s.masters.map(m=>({name_en:m.name_en,name_hi:m.name_hi,code:m.code,weight_pct:(m.weight_bps/100).toFixed(2),
+      categories:m.categories.map(c=>({name_en:c.name_en,name_hi:c.name_hi,code:c.code,weight_pct:(c.weight_bps/100).toFixed(2),
+      concepts:c.concepts.map(k=>({name_en:k.name_en,name_hi:k.name_hi,code:k.code,weight_pct:(k.weight_bps/100).toFixed(2)}))}))}))
+  }));
+  container.append(snapshotTree({subjects:levels}));
+ }catch(e){showError(e);target.innerHTML='<p class="fine">Could not load tree. Check backend connection and permissions.</p>';}
+}
+async function renderReadiness(){
+ const target=$('tab-content');target.innerHTML='<p class="fine">Checking syllabus and approved question coverage…</p>';
+ try{
+  const d=await api('admin/exams/'+state.selected.slug+'/readiness');
+  const c=d.question_coverage,t=d.taxonomy,v=d.publish_checks;
+  const diff=c.approved_by_difficulty;
+  target.innerHTML='<div class="panel-note"><b>Publish checks: '+(v.valid?'PASSED':'REVIEW REQUIRED')+'</b><p class="fine">'+
+    (v.issues.length?v.issues.map(esc).join(' · '):'All structural checks passed. Question bank supply and Mock Builder validation remain separate.')+
+    '</p></div><div class="compare-grid">'+
+    statusCard('Subjects',t.subjects)+statusCard('Master Topics',t.masters)+statusCard('Categories',t.categories)+
+    statusCard('Micro Concepts',t.concepts)+statusCard('Concepts without approved questions',c.with_zero_approved_questions)+
+    statusCard('Concepts with 1–9 questions',c.with_1_to_9_questions)+
+    statusCard('Concepts with 10+ questions',c.with_10_plus_questions)+
+    statusCard('Approved difficulty E/M/H',diff.easy+' / '+diff.medium+' / '+diff.hard,'Target allocation is always 20/50/30; actual supply may differ')+'</div>'+
+    '<h3 style="margin-top:20px">First 100 Concepts with Question Shortages</h3>'+
+    (c.shortages_first_100.length?'<div class="row-list">'+c.shortages_first_100.map(x=>
+      '<div class="data-row"><div><strong>'+esc(x.name_en)+'</strong><small lang="hi">'+esc(x.name_hi)+'</small><small>'+
+      esc(x.subject)+' → '+esc(x.master)+' → '+esc(x.category)+'</small></div>'+
+      '<strong>'+x.approved+' approved</strong></div>').join('')+'</div>':'<p class="fine">No concepts below 10 approved questions.</p>');
+ }catch(e){showError(e);target.innerHTML='<p class="fine">Unable to calculate readiness.</p>';}
+}
+function renderImports(){
+ const t=$('tab-content');const b=state.stagedImport;
+ t.innerHTML='<div class="panel-note"><strong>Safe Gold Standard XLSX Import</strong><p>'+
+    'Required source columns include Subject, Master Code, Master Topic, Category Code and Diagnostic Category. Hindi category names are preserved; no automatic English translation occurs. New nodes have 0% weight until reviewed.</p></div>'+
+    '<form id="bulk-stage-form" class="form-grid" style="margin:14px 0">'+
+    '<label class="full">XLSX file (10 MB maximum)<input type="file" id="bulk-xlsx" required accept=".xlsx"></label>'+
+    '<button class="btn primary" type="submit" '+(state.selected.status==='archived'?'disabled':'')+'>Upload & Validate Draft Preview</button></form>'+
+    '<div id="bulk-preview"></div>';
+ $('bulk-stage-form').addEventListener('submit',async ev=>{
+   ev.preventDefault();const f=$('bulk-xlsx').files?.[0];
+   if(!f||f.size>10*1024*1024){setNotice('Select an XLSX file under 10 MB.',true);return}
+   try{
+    const result=await uploadXlsx('admin/exams/'+state.selected.slug+'/taxonomy-imports',f);
+    state.stagedImport=result;
+    showImportPreview(result);
+   }catch(e){showError(e);}
+ });
+ if(b)showImportPreview(b);
+}
+function showImportPreview(result){
+ const el=$('bulk-preview');if(!el)return;
+ const p=result.preview,invalid=p.errors?.length??0;
+ el.innerHTML='<div class="panel-note"><b>Staged Batch '+esc(result.batch_id)+'</b> · '+p.source_rows+' rows · '+
+   (invalid?'NEEDS CORRECTIONS':'READY FOR DRAFT COMMIT')+'</div><div class="compare-grid">'+
+   Object.entries(p.counts||{}).map(([key,v])=>statusCard(key,v.new+' new / '+v.existing+' existing')).join('')+
+   statusCard('Untranslated bilingual labels',p.translation_pending_fields,'Hindi source text retained in both name fields when English translation is unavailable')+
+   statusCard('Blocked conflict rows',invalid)+'</div>'+
+   '<div class="panel-note"><b>Source integrity notes</b><ul>'+p.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>'+
+   (invalid?'<div class="row-list">'+p.errors.slice(0,30).map(x=>'<div class="data-row">Row '+x.row+': '+esc(x.errors.join('; '))+'</div>').join('')+'</div>':'')+
+   (p.warnings?.length?'<details><summary>Source completeness warnings ('+p.warnings.length+')</summary><div class="row-list">'+
+     p.warnings.slice(0,30).map(x=>'<div class="data-row">Row '+x.row+': '+esc(x.message)+'</div>').join('')+'</div></details>':'')+
+   '<label>Reason for draft import<input id="import-reason" maxlength="250" placeholder="Reviewed taxonomy workbook for selected exam"></label>'+
+   '<button id="bulk-commit" class="btn primary" '+(invalid||state.selected.status==='archived'?'disabled':'')+
+   '>Commit Reviewed Nodes to Working Draft</button>';
+ $('bulk-commit').addEventListener('click',async()=>{
+   const reason=$('import-reason').value.trim();
+   if(reason.length<8){setNotice('Enter a reason with at least 8 characters.',true);return}
+   if(!confirm('Import vetted taxonomy nodes into working DRAFT only? It will not publish a syllabus or modify questions.'))return;
+   try{
+     const data=await api('admin/exams/'+state.selected.slug+'/taxonomy-imports/'+result.batch_id+'/commit','POST',{
+       expected_revision:state.selected.revision,reason});
+     state.stagedImport=null;await refresh();
+     setNotice('Draft import committed: '+data.created_nodes+' new nodes. Review weightage and readiness before Publish.');
+   }catch(e){showError(e)}
+ });
+}
+async function renderImpact(){
+ const target=$('tab-content');target.innerHTML='<p class="fine">Loading references to this Exam…</p>';
+ try{
+  const data=await api('admin/exams/'+state.selected.slug+'/dependencies');
+  const counts=data.counts;
+  const mismatched=state.tax.subjects.filter(s=>s.is_active&&(s.easy_pct!==20||s.medium_pct!==50||s.hard_pct!==30));
+  target.innerHTML='<div class="panel-note">'+esc(data.action_guidance)+'</div><div class="compare-grid">'+
+    Object.entries(counts).map(([name,amount])=>statusCard(name.replaceAll('_',' '),amount)).join('')+'</div>'+
+    '<div class="panel-note"><h3>Fixed Difficulty 20% Easy / 50% Medium / 30% Hard</h3>'+
+    '<p>'+mismatched.length+' legacy Subject(s) need the standardized preset. Applying it creates audited revisions; the published syllabus remains unchanged until Publish Version.</p></div>'+
+    '<label>Mandatory correction reason<input id="difficulty-reason" maxlength="250" placeholder="Align exam subjects to fixed 20/50/30 policy"></label>'+
+    '<button class="btn ghost" id="apply-difficulty" '+(mismatched.length===0||state.selected.status==='archived'?'disabled':'')+'>Apply 20 / 50 / 30 to Legacy Draft Subjects</button>';
+  $('apply-difficulty').addEventListener('click',async()=>{
+    const reason=$('difficulty-reason').value.trim();
+    if(reason.length<8){setNotice('Provide a reason (minimum 8 characters).',true);return}
+    if(!confirm('Apply fixed 20/50/30 to '+mismatched.length+' draft Subject(s)?'))return;
+    try{const d=await api('admin/exams/'+state.selected.slug+'/apply-fixed-difficulty','POST',{
+        expected_revision:state.selected.revision,reason});
+      await refresh();setNotice('Fixed difficulty policy applied to '+d.updated_subjects+' Subject(s).');
+    }catch(e){showError(e)}
+  });
+ }catch(e){showError(e);target.innerHTML='<p class="fine">Impact report unavailable.</p>';}
+}
+
 function showError(e){setNotice(e?.message||'Unexpected error',true);}
 $('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const d=new FormData(e.currentTarget);state.api=String(d.get('api')).replace(/\/$/,'');
  const host=new URL(state.api);if(!['https:','http:'].includes(host.protocol))throw Error('Invalid backend URL');
