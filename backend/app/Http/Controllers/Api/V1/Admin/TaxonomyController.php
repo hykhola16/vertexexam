@@ -17,8 +17,8 @@ final class TaxonomyController extends Controller {
     private function rules(string $level,bool $create):array {
         $req=$create?'required':'sometimes';
         $rules=[
-            'name_en'=>[$req,'string','max:160'],
-            'name_hi'=>[$req,'string','max:160'],
+            // A single original-language Name; Hindi or English, never mandatory translation.
+            'name'=>[$req,'string','max:160'],
             'weight_bps'=>[$req,'integer','min:0','max:10000'],
             'sort_order'=>'sometimes|integer|min:0|max:100000','is_active'=>'sometimes|boolean',
         ];
