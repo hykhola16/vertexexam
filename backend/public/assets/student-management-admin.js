@@ -14,7 +14,7 @@ const tabs=[
 ];
 const labels={
  id:'ID',user_id:'Student ID',name:'Name',registered_at:'Registration Date',status:'Status',
- phone:'Mobile',email:'Email',locale:'Language',phone_verified:'Phone Verified',created_at:'Created At',
+ phone:'Mobile',email:'Email',contact_visibility:'Contact Access',locale:'Language',phone_verified:'Phone Verified',created_at:'Created At',
  exam_slug:'Exam',exam_name:'Exam Name',name_en:'Name (English)',name_hi:'Name (Hindi)',
  attempts:'Attempts',last_device_seen:'Last Activity',mock_attempts:'Mock Attempts',
  practice_sessions:'Practice Sessions',recovery_sessions:'Recovery Sessions',open_tickets:'Open Support Tickets',
@@ -218,7 +218,11 @@ async function directory(){
     if(!rows.length)root.append(mk('p','muted','No students found. Try another filter.'));
     for(const st of rows){
       const b=mk('button','student-row');b.type='button';b.setAttribute('aria-current',String(state.student===st.id));
-      const text=mk('span');text.append(mk('strong','',st.name+' · #'+st.id),mk('small','',st.phone+' · '+fmt('registered_at',st.registered_at)));
+      const text=mk('span');text.append(
+        mk('strong','',st.name+' · #'+st.id),
+        mk('small','', 'Mobile: '+masked(st.phone)+' · Email: '+masked(st.email)),
+        mk('small','',fmt('registered_at',st.registered_at))
+      );
       b.append(text,mk('em','',st.status));b.onclick=()=>openStudent(st.id);
       root.append(b);
     }
@@ -230,7 +234,8 @@ async function openStudent(id){
     state.profile=await api('admin/students/'+id+'/360');
     $('empty-student').hidden=true;$('student-profile').hidden=false;
     $('student-name').textContent=state.profile.student.name;
-    $('student-subtitle').textContent='#'+id+' · '+state.profile.student.phone+' · '+fmt('registered_at',state.profile.student.registered_at);
+    $('student-subtitle').textContent='#'+id+' · Mobile: '+masked(state.profile.student.phone)+
+      ' · Email: '+masked(state.profile.student.email);
     const badges=$('profile-badges');badges.replaceChildren();
     for(const [text,warning] of [[state.profile.student.status,state.profile.student.status!=='active'],
        [state.profile.access.tier+' · '+(state.profile.access.provider||'no provider'),false],
@@ -271,7 +276,8 @@ async function selectSection(key){
 }
 function renderOverview(root){
   const p=state.profile;
-  renderInfo(root,p.student,'Basic Account (masked PII)');
+  renderInfo(root,p.student,p.student.contact_visibility==='full'?
+    'Basic Account — Full Mobile & Email (authorized Admin)' : 'Basic Account — Masked Contact Details');
   renderInfo(root,p.access,'Verified Entitlement');
   if(p.primary_exam)renderInfo(root,p.primary_exam,'Primary Exam');
   renderInfo(root,p.gsm,'GSM Address & Eligibility');
