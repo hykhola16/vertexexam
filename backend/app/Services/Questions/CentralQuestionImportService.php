@@ -146,15 +146,14 @@ final class CentralQuestionImportService {
                     $resolved[$exam->id]['mapping']=$map;
                     $resolved[$exam->id]['preview']=$this->previewDecision($exam,$resolved[$exam->id]);
                 }
+                // Conflicts roll back any taxonomy nodes provisionally created for this row.
+                foreach($resolved as $info){
+                    $decision=$info['preview']??'';
+                    if(in_array($decision,['answer_conflict','explanation_conflict',
+                        'canonical_duplicate_review','mapping_change_review'],true))
+                        throw new DomainException('CANONICAL_CONFLICT_'.strtoupper($decision));
+                }
             },3);
-            // Conflicting canonical answers, explanations, or mappings need manual correction.
-            // Only clean "new"/"share" and already-linked (skip) rows can be batch-approved.
-            foreach($resolved as $info){
-                $decision=$info['preview']??'';
-                if(in_array($decision,['answer_conflict','explanation_conflict',
-                    'canonical_duplicate_review','mapping_change_review'],true))
-                    throw new DomainException('CANONICAL_CONFLICT_'.strtoupper($decision));
-            }
             foreach($resolved as $examId=>$info)$seen[$examId.':'.$info['identity']]=true;
         } catch(\Throwable $e){$errors[]=$e instanceof DomainException?$e->getMessage():'ROW_VALIDATION_FAILED';}
         return ['errors'=>$errors,'resolved'=>$errors?null:$resolved];
