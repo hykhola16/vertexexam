@@ -263,7 +263,7 @@ final class StudentInsightController
             ->orderByDesc('id')->select('id','title','event_key','read_at','created_at'),30),
         ];
         if($request->user()->hasPermission('users.notes.read')){
-            $out['private_notes']=self::records(DB::table('student_admin_notes as n')->join('users as u','u.id','=','n.admin_id')
+            $out['private_notes']=self::records(DB::table('student_admin_notes as n')->leftJoin('users as u','u.id','=','n.admin_id')
                 ->where('n.user_id',$id)->orderByDesc('n.id')
                 ->select('n.id','n.category','n.body','u.name as author','n.created_at'),50);
         }
@@ -298,8 +298,8 @@ final class StudentInsightController
               'user_id'=>$user->id,'admin_id'=>$request->user()->id,
               'category'=>$d['category'],'body'=>$d['body'],'created_at'=>now(),'updated_at'=>now()
             ]);
-            $this->audit->record($request->user()->id,'student.private_note_added','student_admin_note',(string)$id,
-              ['student_id'=>$user->id,'category'=>$d['category']],$request->attributes->get('request_id'));
+            $this->audit->record($request->user()->id,'student.private_note_added','user',(string)$user->id,
+              ['note_id'=>$id,'category'=>$d['category']],$request->attributes->get('request_id'));
             return $id;
         },3);
         return $this->result(['saved'=>true,'id'=>$note]);
