@@ -11,6 +11,8 @@ return new class extends Migration {
       $t->longText('published_json')->nullable();
       $t->unsignedInteger('revision')->default(0);
       $t->unsignedInteger('published_version')->default(0);
+      $t->longText('scheduled_json')->nullable();
+      $t->string('schedule_reason',250)->nullable();
       $t->timestamp('scheduled_at')->nullable();
       $t->unsignedBigInteger('scheduled_by')->nullable();
       $t->timestamps();
