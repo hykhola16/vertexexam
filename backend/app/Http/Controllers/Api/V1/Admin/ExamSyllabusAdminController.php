@@ -90,7 +90,7 @@ final class ExamSyllabusAdminController
             'notes'=>[
                 'The selected difficulty mix is fixed at Easy 20%, Medium 50%, Hard 30% for every active Subject.',
                 'Question availability does not independently certify a Mock can publish. Mock Builder must validate allocation and reviewed question source.',
-                'Hindi and English question text, options, explanations and taxonomy labels remain separate fields.',
+                'Questions, options and explanations retain their Hindi + English fields; taxonomy uses one original Hindi-or-English Name without translation.',
             ]
         ]])->header('Cache-Control','no-store');
     }
