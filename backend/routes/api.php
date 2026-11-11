@@ -421,6 +421,10 @@ Route::prefix('v1')->group(function():void {
         Route::get('student-management/dashboard',[StudentDirectoryController::class,'overview'])->middleware('permission:users.read');
         Route::get('student-management/directory',[StudentDirectoryController::class,'directory'])->middleware('permission:users.read');
         Route::get('student-management/exams',[StudentDirectoryController::class,'exams'])->middleware('permission:users.read');
+        Route::get('student-management/districts',[StudentDirectoryController::class,'districts'])->middleware('permission:users.read');
+        Route::get('student-management/saved-views',[StudentDirectoryController::class,'savedViews'])->middleware('permission:users.read');
+        Route::post('student-management/saved-views',[StudentDirectoryController::class,'saveView'])->middleware('permission:users.read');
+        Route::delete('student-management/saved-views/{view}',[StudentDirectoryController::class,'deleteView'])->whereNumber('view')->middleware('permission:users.read');
         Route::post('student-management/export',[StudentDirectoryController::class,'export'])->middleware('permission:users.export');
         Route::get('student-management/deletions',[StudentInsightController::class,'deletionQueue'])->middleware('permission:users.privacy.review');
         Route::post('student-management/deletions/{deletion}/review',[StudentInsightController::class,'reviewDeletion'])->whereNumber('deletion')->middleware('permission:users.privacy.review');
