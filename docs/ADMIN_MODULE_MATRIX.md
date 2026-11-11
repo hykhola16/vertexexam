@@ -1,4 +1,4 @@
-# 15-section Advanced Admin — implementation and permission matrix
+# 16-section Advanced Admin — implementation and permission matrix
 
 | Group | Subpages / actions | Domain Part | Sensitive permission |
 |---|---|---:|---|
@@ -14,6 +14,7 @@
 | 10 Plans & Billing | plan catalog, orders, subscription grants, reconcile, refunds | 15 | billing.manage |
 | 11 GSM | villages, applicants, annual fee, receipts, activation, eligible members | 15 | gsm.manage |
 | 12 Communications | MSG91 sender/templates, push/email, delivery logs, consent and opt-outs | 03/12 | communications.manage |
+| 12a Website Branding | approved logo/favicon, name/tagline, limited colors, SEO and OG, draft/publish/restore | 12/13 | settings.read/write |
 | 13 Content/Website | logos, banners, pages, meta tags, footer, FAQs | 12/13 | web.content.manage |
 | 14 Support & Security | tickets, reported questions, deletion, admin accounts/roles, audit | 12 | security.manage |
 | 15 System Operations | health, queues, errors, backups/restore, secret rotation, job schedules | 02/12/16 | system.manage |
