@@ -70,6 +70,11 @@ final class WebsiteCms
             throw ValidationException::withMessages(['image_url'=>'Image is unavailable. Upload or select a valid image.');
         }
     }
+
+    private static function length(string $value): int
+    {
+        return function_exists('mb_strlen') ? mb_strlen($value,'UTF-8') : strlen($value);
+    }
     private function link(string $value): void
     {
         // Only known Vertex Exam paths, no arbitrary external domains, JS URIs or open redirects.
@@ -90,7 +95,7 @@ final class WebsiteCms
         ]);
         $home=$doc['homepage'];
         $ids=array_column($defaults['homepage']['sections'],'id');
-        if (array_keys($home)!==['sections','order'] || count($home['sections'])!==count($ids)
+        if (array_keys($home)!==['sections','order','exam_cards','feature_cards','why_points'] || count($home['sections'])!==count($ids)
             || count($home['order'])!==count($ids)
             || count(array_unique($home['order']))!==count($ids)
             || array_diff($ids,$home['order'])!==[]) {
@@ -101,7 +106,7 @@ final class WebsiteCms
             if (!is_array($item)||array_keys($item)!==['id','visible','title','description','cta_label','cta_url','image_url']
                 || !in_array($item['id'],$ids,true)||in_array($item['id'],$seen,true)
                 || !is_bool($item['visible'])
-                || !is_string($item['title'])||mb_strlen($item['title'])<2||mb_strlen($item['title'])>170
+                || !is_string($item['title'])||self::length($item['title'])<2||mb_strlen($item['title'])>170
                 || !is_string($item['description'])||mb_strlen($item['description'])>500
                 || !is_string($item['cta_label'])||mb_strlen($item['cta_label'])>75
                 || !is_string($item['cta_url'])||!is_string($item['image_url'])) {
@@ -111,6 +116,34 @@ final class WebsiteCms
             elseif ($item['cta_url']!=='') $this->link($item['cta_url']);
             $this->image($item['image_url']);$seen[]=$item['id'];
         }
+
+        $examIds=['cet','police','group','ssc','railway'];
+        if(!is_array($home['exam_cards']) || count($home['exam_cards'])!==5
+           || array_diff($examIds,array_column($home['exam_cards'],'id'))!==[]
+           || count(array_unique(array_column($home['exam_cards'],'id')))!==5)
+            throw ValidationException::withMessages(['homepage'=>'Exam card list must contain each supported exam exactly once.']);
+        foreach($home['exam_cards'] as $card)
+            if(!is_array($card)||array_keys($card)!==['id','visible']||!is_bool($card['visible']))
+                throw ValidationException::withMessages(['homepage'=>'Invalid exam card settings.']);
+        $featureIds=['mock','weak','coverage','revision'];
+        if(!is_array($home['feature_cards'])||count($home['feature_cards'])!==4
+            || array_diff($featureIds,array_column($home['feature_cards'],'id'))!==[]
+            || count(array_unique(array_column($home['feature_cards'],'id')))!==4)
+            throw ValidationException::withMessages(['homepage'=>'Four fixed feature cards are required.']);
+        foreach($home['feature_cards'] as $card){
+            if(!is_array($card)||array_keys($card)!==['id','visible','title','description','url']
+              || !is_bool($card['visible']) || !is_string($card['title'])
+              || trim($card['title'])===''||mb_strlen($card['title'])>80
+              || !is_string($card['description'])||mb_strlen($card['description'])>240
+              || !is_string($card['url']))
+                throw ValidationException::withMessages(['homepage'=>'Invalid feature card settings.']);
+            $this->link($card['url']);
+        }
+        if(!is_array($home['why_points'])||count($home['why_points'])<3||count($home['why_points'])>8)
+            throw ValidationException::withMessages(['homepage'=>'Use between 3 and 8 Why Vertex Exam benefit points.']);
+        foreach($home['why_points'] as $point)
+            if(!is_string($point)||trim($point)===''||mb_strlen($point)>200)
+                throw ValidationException::withMessages(['homepage'=>'Invalid benefit text.']);
         $nav=$doc['navigation'];$required=['home'=>'/','exams'=>'/exams','plans'=>'/pricing'];
         if(!is_array($nav)||count($nav)<3||count($nav)>12)throw ValidationException::withMessages(['navigation'=>'Navigation needs 3–12 links.']);
         $navSeen=[];
