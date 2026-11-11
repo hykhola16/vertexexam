@@ -3,6 +3,7 @@ use App\Http\Controllers\Api\V1\Admin\AuditController;
 use App\Http\Controllers\Api\V1\Admin\MediaController;
 use App\Http\Controllers\Api\V1\Admin\ReadinessController;
 use App\Http\Controllers\Api\V1\Admin\SettingsController;
+use App\Http\Controllers\Api\V1\Admin\WebsiteBrandingController;
 use App\Http\Controllers\Api\V1\Admin\AuthAuditController;
 use App\Http\Controllers\Api\V1\Admin\StudentAccountController;
 use App\Http\Controllers\Api\V1\AuthController;
@@ -61,6 +62,7 @@ Route::prefix('v1')->group(function():void {
     Route::middleware('throttle:public-health')->group(function():void {
         Route::get('system/health',HealthController::class);
         Route::get('system/version',VersionController::class);
+        Route::get('website/branding',[WebsiteBrandingController::class,'publicBranding']);
     });
     // Part 16: website-only GSM location and contributions. Cashfree confirms payments server-side.
     Route::prefix('gsm')->group(function():void {
@@ -258,6 +260,11 @@ Route::prefix('v1')->group(function():void {
         Route::get('billing/purchases',[AdminBillingController::class,'purchases'])->middleware('permission:billing.read');
         Route::get('billing/events',[AdminBillingController::class,'events'])->middleware('permission:billing.read');
         Route::get('navigation',[AdminConsoleController::class,'navigation']);
+        Route::get('website-branding',[WebsiteBrandingController::class,'index'])->middleware('permission:settings.read');
+        Route::put('website-branding/draft',[WebsiteBrandingController::class,'draft'])->middleware('permission:settings.write');
+        Route::post('website-branding/publish',[WebsiteBrandingController::class,'publish'])->middleware('permission:settings.write');
+        Route::post('website-branding/restore',[WebsiteBrandingController::class,'restore'])->middleware('permission:settings.write');
+        Route::post('website-branding/upload',[WebsiteBrandingController::class,'upload'])->middleware('permission:settings.write');
         Route::get('dashboard',[AdminConsoleController::class,'dashboard'])->middleware('permission:dashboard.read');
         Route::get('operations/overview',[AdminConsoleController::class,'operations'])->middleware('permission:system.read');
         Route::get('staff',[AdminStaffController::class,'staff'])->middleware('permission:staff.manage');
