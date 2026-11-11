@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace {
     require __DIR__.'/../backend/app/Http/Controllers/Api/V1/Admin/StudentDirectoryController.php';
     $class=\App\Http\Controllers\Api\V1\Admin\StudentDirectoryController::class;
-    assert($class::maskPhone('+919876543210')==='••••••••3210');
+    assert($class::maskPhone('+919876543210')==='•••••••••3210');
     assert($class::maskPhone(null)===null);
     assert($class::maskEmail('learner@example.com')==='l***@example.com');
     assert($class::maskEmail(null)===null);
