@@ -37,6 +37,8 @@ final class PublicCmsPageController
             static fn($m)=>$m[1].'https://vertexexam.in/pages/'.$e($slug).$m[2],$template,1)??$template;
         $template=preg_replace_callback('~(<meta property="og:title" content=")[^"]*(")~',
             static fn($m)=>$m[1].$heading.$m[2],$template,1)??$template;
+        $template=preg_replace_callback('~(<meta property="og:description" content=")[^"]*(")~',
+            static fn($m)=>$m[1].$intro.$m[2],$template,1)??$template;
         $template=preg_replace_callback('~(<meta name="description" content=")[^"]*(")~',
             static fn($m)=>$m[1].$intro.$m[2],$template,1)??$template;
         // Source label must not be a known built-in page, to avoid unrelated content overrides.
