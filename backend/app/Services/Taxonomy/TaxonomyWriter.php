@@ -52,6 +52,15 @@ final class TaxonomyWriter {
             $locked=$this->lockExam($exam);
             $record=$model::where('exam_id',$exam->id)->whereKey($id)->lockForUpdate()->firstOrFail();
             if((int)$record->revision !== (int)$payload['revision'])throw new DomainException('STALE_REVISION');
+            // Existing legacy rows may have two different historical labels.
+            // Updating weight/order must not overwrite either label when the
+            // selected visible Name was not changed by the operator.
+            if(array_key_exists('name',$payload)){
+                $hi=(string)($record->name_hi??'');
+                $en=(string)($record->name_en??'');
+                $visible=($hi!=='' && preg_match('/[\\x{0900}-\\x{097F}]/u',$hi)) ? $hi : ($en!==''?$en:$hi);
+                if($payload['name']===$visible)unset($payload['name']);
+            }
             $values=$this->attributes($payload,$level,false);
             // Parent changes are intentionally forbidden: archive/recreate to avoid silent hierarchy corruption.
             $record->fill($values);$record->revision++;$record->save();
