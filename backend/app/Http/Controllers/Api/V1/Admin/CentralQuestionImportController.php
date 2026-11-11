@@ -10,7 +10,9 @@ final class CentralQuestionImportController extends Controller {
     public function stage(Request $request,Exam $exam):JsonResponse {
         $d=$request->validate(['file'=>'required|file|max:10240|mimes:csv,txt,json,xlsx',
             'target_exam_ids'=>'required|array|min:1|max:30','target_exam_ids.*'=>'required|integer|min:1|distinct',
-            'default_subject_id'=>'nullable|integer|min:1','partial_import'=>'sometimes|boolean']);
+            'default_subject_id'=>'nullable|integer|min:1','partial_import'=>'sometimes|boolean',
+            'production_submit'=>'sometimes|boolean',
+            'production_reason'=>'required_if:production_submit,1|nullable|string|min:10|max:250']);
         try{$batch=$this->imports->stage($exam,$d['file'],$d['target_exam_ids'],$request->user()->id,$d);}
         catch(DomainException|\JsonException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],422);}
         return response()->json(['ok'=>true,'data'=>$batch],201);
@@ -35,6 +37,9 @@ final class CentralQuestionImportController extends Controller {
     }
     public function commit(Request $request,Exam $exam,CentralQuestionImportBatch $batch):JsonResponse {
         abort_unless((int)$batch->source_exam_id===(int)$exam->id,404);
+        $request->validate(['confirm_production'=>'sometimes|boolean']);
+        if(!empty($batch->settings['production_submit']) && !$request->boolean('confirm_production'))
+            return response()->json(['ok'=>false,'error'=>'CONFIRM_BATCH_PRODUCTION_REQUIRED'],422);
         try{$result=$this->imports->submit($batch,$request->user()->id);}
         catch(DomainException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],422);}
         return response()->json(['ok'=>true,'data'=>$result]);
