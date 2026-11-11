@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
@@ -149,6 +150,10 @@ final class WebsiteBranding
             if ($value === $default) continue;
             if (!is_string($value) || !preg_match('~^/storage/website-branding/[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp)$~', $value)) {
                 throw ValidationException::withMessages([$field => 'Use an uploaded image or reset to the official asset.']);
+            }
+            $diskPath = substr($value, strlen('/storage/'));
+            if (!Storage::disk('public')->exists($diskPath)) {
+                throw ValidationException::withMessages([$field => 'This uploaded image is missing. Upload again or reset to official.']);
             }
         }
     }
