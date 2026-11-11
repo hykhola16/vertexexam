@@ -22,3 +22,4 @@
 .ve-cms-page details p{margin:12px 0 0}
 @media(max-width:800px){.ve-cms-block.ve-cms-half{flex-basis:100%;width:100%}.ve-cms-half .why-plans{width:calc(100% - 36px);max-width:none;margin:auto;padding-top:17px}}
 @media(max-width:560px){.ve-cms-banners{gap:9px}.ve-cms-banner{grid-template-columns:1fr;flex-basis:92%;min-height:auto}.ve-cms-banner picture{height:140px;min-height:0}.ve-cms-banner-copy{padding:12px}.ve-cms-banner-copy h2{font-size:16px}.ve-cms-banner-copy p{font-size:12px}.ve-cms-page{padding:19px 0 25px}}
+\n.ve-cms-gsm .gsm-scene img{display:block;width:min(170px,100%);height:auto;max-height:78px;object-fit:contain}\n
