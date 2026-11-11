@@ -11,6 +11,25 @@ return [
       ['id'=>'gsm','visible'=>true,'title'=>'Gram Shiksha Mission','description'=>'Gaon tak gunvatta-purn digital shiksha pahunchane ki ek pahal.','cta_label'=>'Explore GSM','cta_url'=>'/gsm','image_url'=>''],
     ],
     'order'=>['hero','exams','features','why','plans','gsm'],
+    'exam_cards'=>[
+      ['id'=>'cet','visible'=>true],['id'=>'police','visible'=>true],
+      ['id'=>'group','visible'=>true],['id'=>'ssc','visible'=>true],
+      ['id'=>'railway','visible'=>true],
+    ],
+    'feature_cards'=>[
+      ['id'=>'mock','visible'=>true,'title'=>'Mock Tests','description'=>'Real exam pattern par based full-length aur sectional mock tests.','url'=>'/student#/test-center'],
+      ['id'=>'weak','visible'=>true,'title'=>'Weakness Analysis','description'=>'Apne weak topics ko identify karein aur focused practice karein.','url'=>'/student#/weakness'],
+      ['id'=>'coverage','visible'=>true,'title'=>'Coverage Gap','description'=>'Pata karein ki syllabus ka kaunsa part abhi cover nahi hua.','url'=>'/student#/weakness'],
+      ['id'=>'revision','visible'=>true,'title'=>'Smart Revision','description'=>'Spaced repetition aur short notes ke saath quick revision karein.','url'=>'/student#/revision'],
+    ],
+    'why_points'=>[
+       'Exam-focused practice (CET, Police, Group D, SSC, Railway, etc.)',
+       'Detailed performance analysis & improvement insights',
+       'Syllabus coverage tracking & coverage gap alerts',
+       'Topic-wise practice, previous year style questions',
+       'Smart revision tools for better retention',
+    ],
+
   ],
   'navigation'=>[
     ['id'=>'home','label'=>'Home','url'=>'/','visible'=>true],
