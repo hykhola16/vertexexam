@@ -34,7 +34,7 @@ Route::get('/{page}', function (string $page) {
         'foundation-preview', 'grievance', 'gsm-admin', 'help',
         'mock-builder-admin', 'practice-admin', 'practice-center-dev', 'pricing',
         'privacy', 'question-bank-admin', 'recovery-admin', 'recovery-revision',
-        'refunds', 'result-analytics-admin', 'terms', 'weakness-admin', 'website-branding-admin', 'website-content-admin',
+        'refunds', 'result-analytics-admin', 'terms', 'weakness-admin', 'website-branding-admin', 'website-content-admin', 'student-management-admin',
     ];
 
     abort_unless(in_array($page, $pages, true), 404);
