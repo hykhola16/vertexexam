@@ -83,6 +83,7 @@ final class WebsiteCms
           '/student#/practice','/student#/weakness','/student#/revision','/student#/support',
           '/gsm','/gsm/register','/privacy','/terms','/refunds','/cancellation',
           '/delivery','/grievance','/data-rights','/contact#public-contact'];
+        if (preg_match('~^/pages/[a-z][a-z0-9-]{2,59}$~',$value)) return;
         if (!in_array($value,$allowed,true)) throw ValidationException::withMessages([
             'link'=>'For security, choose one of the supported internal Website destinations.'
         ]);
@@ -239,6 +240,31 @@ final class WebsiteCms
         }
         if(!is_array($doc['faqs'])||count($doc['faqs'])>25)
             throw ValidationException::withMessages(['faqs'=>'Up to 25 FAQ entries supported.']);
+
+        $custom=$doc['custom_pages'];
+        if(!is_array($custom)||count($custom)>20)
+            throw ValidationException::withMessages(['custom_pages'=>'Maximum 20 custom information pages supported.']);
+        $slugs=[];
+        foreach($custom as $page){
+            if(!is_array($page)||array_keys($page)!==['slug','title','intro','body','image_url','visible']
+               ||!is_string($page['slug'])||!preg_match('/^[a-z][a-z0-9-]{2,59}$/',$page['slug'])
+               ||in_array($page['slug'],$slugs,true)
+               ||!is_string($page['title'])||trim($page['title'])===''||self::length($page['title'])>150
+               ||!is_string($page['intro'])||self::length($page['intro'])>500
+               ||!is_string($page['body'])||self::length($page['body'])>10000
+               ||!is_string($page['image_url'])||!is_bool($page['visible']))
+                throw ValidationException::withMessages(['custom_pages'=>'Invalid custom page fields or duplicate page.']);
+            $this->image($page['image_url']);$slugs[]=$page['slug'];
+        }
+        // Custom links must point to a real, visible content page; never to an unreviewed 404.
+        $pageRefs=array_merge(array_column($nav,'url'),$allPaths,
+            array_column($home['sections'],'cta_url'),array_column($home['feature_cards'],'url'),
+            array_column($banners['items'],'cta_url'));
+        $visibleCustom=array_column(array_filter($custom,fn($p)=>$p['visible']),'slug');
+        foreach($pageRefs as $url)if(is_string($url)&&str_starts_with($url,'/pages/')){
+            if(!in_array(substr($url,strlen('/pages/')),$visibleCustom,true))
+                throw ValidationException::withMessages(['custom_pages'=>'A linked custom page must exist and be visible: '.$url]);
+        }
         foreach($doc['faqs'] as $faq){
             if(!is_array($faq)||array_keys($faq)!==['question','answer','visible']
                 ||!is_string($faq['question'])||trim($faq['question'])===''||mb_strlen($faq['question'])>240
