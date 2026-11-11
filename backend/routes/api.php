@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\VersionController;
 use App\Http\Controllers\Api\V1\ExamCatalogController;
 use App\Http\Controllers\Api\V1\Admin\ExamManagementController;
+use App\Http\Controllers\Api\V1\Admin\ExamSyllabusAdminController;
 use App\Http\Controllers\Api\V1\Admin\TaxonomyController;
 use App\Http\Controllers\Api\V1\Admin\QuestionPatternController;
 use App\Http\Controllers\Api\V1\Admin\QuestionBankController;
@@ -299,6 +300,10 @@ Route::prefix('v1')->group(function():void {
         Route::patch('notices/{notice}',[AdminNoticeController::class,'update'])->middleware('permission:communications.manage');
 
         Route::controller(ExamManagementController::class)->group(function():void {
+            Route::get('exams/admin-summary',[ExamSyllabusAdminController::class,'summary'])->middleware('permission:exams.read');
+            Route::get('exams/{exam:slug}/readiness',[ExamSyllabusAdminController::class,'readiness'])->middleware('permission:exams.read');
+            Route::get('exams/{exam:slug}/dependencies',[ExamSyllabusAdminController::class,'dependencies'])->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/apply-fixed-difficulty',[ExamSyllabusAdminController::class,'applyDifficulty'])->middleware('permission:exams.manage');
             Route::get('exams','index')->middleware('permission:exams.read');
             Route::post('exams','store')->middleware('permission:exams.manage');
             Route::get('exams/{exam:slug}','show')->middleware('permission:exams.read');
