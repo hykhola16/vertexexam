@@ -99,7 +99,7 @@ final class WebsiteCmsHtml
                             self::e($item['title']).'</strong><small>'.self::e($item['description']).'</small></span></a>';
                     },$fragment)??$fragment;
                 // Preserve feature card order from the Admin list, not just original markup order.
-                $featureHtml=[];
+                $featureHtml='';
                 foreach($home['feature_cards'] as $item) {
                     if(!$item['visible'])continue;
                     $icon=$icons[$item['id']];
