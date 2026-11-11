@@ -13,7 +13,7 @@ Scope corrected during implementation:
 - Taxonomy editor with one original-language Name, percentage weightage and fixed difficulty summary.
 - New Syllabus Tree, Coverage & Readiness, Bulk XLSX Import and Dependencies tabs.
 - Source-level Readiness and Dependency API, audited correction of legacy difficulty mix.
-- Staged XLSX import for the Gold Standard \`445 Categories\` sheet with preview, code-conflict checks, revision locking, and draft-only commit. Hindi or English Master/Category/Micro names are preserved as supplied; translation or a second name is never required. Case-normalized codes retain source_code in preview. Incomplete micro coverage warnings require editorial follow-up.
+- Staged XLSX import for the Gold Standard `445 Categories` sheet with preview, code-conflict checks, revision locking, and draft-only commit. Hindi or English Master/Category/Micro names are preserved as supplied; translation or a second name is never required. Case-normalized codes retain source_code in preview. Incomplete micro coverage warnings require editorial follow-up.
 - Existing Published Version and Comparison screens preserved, and all writes remain permission-scoped (\`exams.manage\`).
 - Official syllabus source URL/reference and effective date metadata on Exams (not conducting authority).
 
