@@ -1,0 +1,52 @@
+{
+  "origin": "Government of India LGD supplied export",
+  "source_zip": "downloadDir2026_11_08_14_22_45_955.zip",
+  "source_captured_date": "2026-11-08",
+  "state": "Haryana",
+  "state_lgd_code": "6",
+  "districts": 23,
+  "development_blocks": 143,
+  "villages": 7090,
+  "village_block_links": 6609,
+  "village_panchayat_links": 7594,
+  "distinct_named_panchayats_with_code": 6230,
+  "safe_import_villages": 6124,
+  "needs_admin_review_villages": 966,
+  "review_reasons": {
+    "verified": 6124,
+    "needs_review": 966,
+    "MISSING_DEVELOPMENT_BLOCK_MAPPING": 481,
+    "PANCHAYAT_LGD_CODE_MISSING": 557,
+    "MULTIPLE_PANCHAYAT_LINKS": 394,
+    "DISTRICT_BLOCK_MISMATCH": 1
+  },
+  "safe_panchayat_groups": 5405,
+  "source_reports": [
+    {
+      "filename": "districtofSpecificState2026:11:08:14:22:45:982.xls",
+      "sha256": "1496f4450ee78ab9c5a5d200b3fc53ed583ebcd59e5f7b0515085f27b474aca0",
+      "rows": 23
+    },
+    {
+      "filename": "villageofSpecificState2026:11:08:14:22:46:736.xls",
+      "sha256": "386ddf2de3d10696e912f590ddb599b6abc3f3210a9876601c7040ad257fdca3",
+      "rows": 7090
+    },
+    {
+      "filename": "villageGramPanchayatMapping2026:11:08:14:22:47:877.xls",
+      "sha256": "33a861dbdcec4c10adb03d0becf5e55bdf94f94b7378fe4aa8e18145b2a603b0",
+      "rows": 7594
+    },
+    {
+      "filename": "blockofspecificState2026:11:08:14:22:47:978.xls",
+      "sha256": "b82321df1e62dcb99738d8c1c0b4934f2618b4bb6a11794b855c216fb76bb19e",
+      "rows": 143
+    },
+    {
+      "filename": "allBlockStateWithCoveredVillage12026:11:08:14:22:48:353.xls",
+      "sha256": "465f86416fdc641dc54cd0297badded7d1fd59522d99001434ab13f24b3956ba",
+      "rows": 6609
+    }
+  ],
+  "warning": "LGD village associations can be many-to-many; do not infer missing block/panchayat relations or auto-activate premium for review records."
+}

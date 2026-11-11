@@ -1,0 +1,12 @@
+<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../../web/assets/student-player-upgrade.css"><style>body{margin:0;font-family:system-ui,Arial,sans-serif;--bg:#f4f7fc;--surface:#fff;--ink:#182842;--edge:#dbe4f0;--muted:#526279}.btn{font:inherit;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#1f3c6e;padding:8px 12px;cursor:pointer}.btn.primary{background:#205ed6;color:white;border-color:#205ed6}.btn.soft{background:#edf2ff}.btn:disabled{opacity:.4}</style></head><body><div id="root"></div><script type="module">
+import {StudentPlayer} from '../../web/assets/student-player.js';
+import {setToken} from '../../web/assets/student-api.js';
+setToken('local-fixture-only-test-token');
+const kind=new URL(location.href).searchParams.get('kind')||'practice';
+const root=document.querySelector('#root');
+const player=new StudentPlayer(kind,1,{onView:html=>{root.innerHTML=html;},onToast:(msg,err)=>{document.body.dataset.lastToast=msg;},onDone:()=>{document.body.dataset.done='yes'}});
+window.player=player;
+root.addEventListener('click',e=>{const b=e.target.closest('button[data-player]');if(b)player.perform(b.dataset.player,b.dataset.position)});
+root.addEventListener('change',e=>{const input=e.target.closest('.vx-p-option input');if(input)player.perform('answer',input.value)});
+player.init(1).then(()=>document.body.dataset.ready='yes').catch(e=>document.body.dataset.error=e.message);
+</script></body></html>

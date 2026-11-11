@@ -1,0 +1,33 @@
+/* VertexExam Old-style Player v2: the centre scrolls; the header and actions never scroll. */
+body:has(.vx-player){overflow:hidden}
+.vx-player{position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;background:var(--bg,#f4f7fc);color:var(--ink,#182842);overflow:hidden;font-family:inherit}
+.vx-p-header,.vx-p-footer{flex:0 0 auto;background:var(--surface,#fff);box-shadow:0 2px 12px #13264e12;z-index:2}
+.vx-p-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px max(12px,env(safe-area-inset-right)) 10px max(12px,env(safe-area-inset-left));min-height:60px;border-bottom:1px solid var(--edge,#dbe4f0)}
+.vx-p-header strong{display:block;font-size:clamp(14px,2vw,19px)}.vx-p-header small{display:block;font-size:12px;color:var(--muted,#526279)}
+.vx-p-tools{display:flex;gap:8px;align-items:center;flex-shrink:0}.vx-p-clock{font-variant-numeric:tabular-nums;font-weight:800;color:#bc2626;font-size:14px}.vx-p-clock.urgent{animation:vx-p-blink 1s infinite}
+@keyframes vx-p-blink{50%{opacity:.55}}.vx-p-icon{font:inherit;color:var(--accent,#155cd5);background:transparent;border:1px solid var(--edge,#dbe4f0);border-radius:10px;cursor:pointer;padding:8px}
+.vx-p-scroll{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;scroll-behavior:smooth}
+.vx-p-content{width:min(100%,860px);margin:0 auto;padding:clamp(12px,2vw,24px);display:flex;flex-direction:column;gap:12px}
+.vx-p-question-label{font-size:13px;color:var(--muted,#64748b);display:flex;justify-content:space-between}
+.vx-p-stem{font-weight:700;font-size:clamp(16px,1.55vw,20px);line-height:1.75;overflow-wrap:anywhere;white-space:pre-wrap}
+.vx-lang-en,.vx-lang-hi{display:block;white-space:pre-wrap;overflow-wrap:anywhere}.vx-lang-hi{margin-top:3px}
+.vx-p-options{display:flex;flex-direction:column;gap:10px;padding:0;margin:0;border:0;min-width:0}
+.vx-p-option{display:flex;gap:10px;align-items:flex-start;position:relative;width:100%;padding:12px;border-radius:12px;border:1px solid var(--edge,#dbe4f0);background:var(--surface,#fff);cursor:pointer;min-height:50px;overflow-wrap:anywhere}
+.vx-p-option input{flex:none;margin-top:6px;accent-color:#155cd5}.vx-p-letter{display:grid;place-items:center;flex:0 0 28px;min-height:28px;border-radius:50%;background:#eaf0ff;color:#1b4ca0}
+.vx-p-opt-text{flex:1;min-width:0;line-height:1.65;font-size:clamp(15px,1.3vw,18px)}.vx-p-selected{background:#e8f1ff;border-color:#326bd7}
+.vx-p-correct{background:#e6f7ed;border:1.5px solid #159353;color:#095a32}.vx-p-wrong{background:#ffeded;border:1.5px solid #c73038;color:#8e1b22}.vx-p-option:has(input:disabled){cursor:default}
+.vx-p-skip-label{font-size:11px;color:#a35c02;padding:3px}.vx-p-question-media{max-width:100%;height:auto;object-fit:contain;display:block;border-radius:8px;margin:8px 0;cursor:zoom-in}
+.vx-p-footer{padding:6px max(12px,env(safe-area-inset-right)) max(7px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--edge,#dbe4f0)}
+.vx-p-strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;flex:0 0 auto;max-width:100%;padding:2px}
+.vx-p-number{position:relative;flex:0 0 37px;width:37px;height:37px;border-radius:50%;border:1px solid #9ba7ba;background:#e1e6ed;color:#152642;font-weight:700;cursor:pointer}
+.vx-p-number.state-answered{background:#0e875d;color:white}.vx-p-number.state-explicit_skip{background:#e3a026;color:#302000}.vx-p-number.has-mark:after{content:'★';position:absolute;top:-5px;right:-5px;color:#8d2ac1;font-size:13px;text-shadow:0 0 2px white}.vx-p-number.is-current{outline:3px solid #2264d1;outline-offset:2px}
+.vx-p-nav,.vx-p-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.vx-p-footer .btn{min-height:42px;margin:0;max-width:100%;font-size:clamp(11px,1.4vw,14px);white-space:normal;padding:7px 5px}
+.vx-p-submit{text-align:right}.vx-p-submit .btn{min-height:34px}
+.vx-p-feedback{padding:12px;border-radius:12px;background:#e4f6ea;color:#0b6d3f;font-weight:700}.vx-p-explain-actions{display:flex;flex-wrap:wrap;gap:9px}
+#vx-p-explanation{background:var(--surface,#fff);border:1px solid var(--edge,#dbe4f0);padding:14px;border-radius:14px;min-height:55px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85}
+.vx-p-ring{display:block;width:29px;height:29px;border:3px solid #c0ccde;border-top-color:#155cd5;border-radius:50%;animation:vx-p-spin .75s linear infinite}@keyframes vx-p-spin{to{transform:rotate(360deg)}}
+#vx-p-explanation[hidden],.vx-p-ring[hidden]{display:none!important}.vx-p-report{display:grid;gap:9px;padding:14px;background:var(--surface,#fff);border-radius:12px;border:1px solid var(--edge,#dbe4f0)}.vx-p-report label{display:grid;gap:4px}.vx-p-report select,.vx-p-report textarea{width:100%;max-width:100%;border-radius:8px;padding:9px;color:inherit;background:var(--bg,#fff);border:1px solid var(--edge,#dbe4f0)}
+.vx-p-palette-backdrop{position:absolute;inset:0;z-index:4;background:#0e244c75;display:flex;justify-content:flex-end;align-items:stretch}.vx-p-palette-panel{width:min(400px,100vw);background:var(--surface,#fff);padding:18px;overflow-y:auto}.vx-p-palette-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.vx-p-legend{font-size:12px;line-height:1.8;color:var(--muted,#64748b)}.vx-p-palette-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;justify-items:center}
+@media(max-width:599px){.vx-p-header{min-height:54px}.vx-p-header strong{max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vx-p-content{padding:12px}.vx-p-footer{gap:4px}.vx-p-number{flex-basis:32px;width:32px;height:32px}.vx-p-footer .btn{min-height:38px}.vx-p-palette-backdrop{align-items:flex-end}.vx-p-palette-panel{width:100%;height:min(75dvh,520px);border-radius:20px 20px 0 0}.vx-p-palette-grid{grid-template-columns:repeat(7,minmax(0,1fr))}}
+@media(max-height:420px){.vx-p-header{min-height:42px;padding-top:3px;padding-bottom:3px}.vx-p-footer{gap:2px}.vx-p-strip .vx-p-number{width:27px;height:27px;flex-basis:27px}.vx-p-footer .btn{min-height:28px;padding:3px}.vx-p-submit .btn{min-height:25px}}
+@media(min-width:1100px){.vx-p-content{max-width:920px}.vx-p-footer{padding-left:max(20px,calc((100vw - 1000px)/2));padding-right:max(20px,calc((100vw - 1000px)/2))}}

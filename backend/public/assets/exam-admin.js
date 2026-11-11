@@ -1,0 +1,169 @@
+(()=>{'use strict';
+const $=id=>document.getElementById(id);
+const state={api:'',token:'',exams:[],selected:null,tab:'subjects',tax:{subjects:[],masters:[],categories:[],concepts:[]},prerequisites:[],versions:[],editing:null};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const setNotice=(msg,error=false)=>{const e=$('notice');e.textContent=msg;e.className='alert '+(error?'error':'success');};
+async function api(path,method='GET',body){
+ const headers={'Accept':'application/json','Content-Type':'application/json'};
+ if(state.token)headers.Authorization='Bearer '+state.token;
+ const r=await fetch(state.api+'/api/v1/'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'omit'});
+ let json={};try{json=await r.json();}catch{}
+ if(!r.ok){const details=json.errors?Object.entries(json.errors).map(([key,v])=>key+': '+v.join(', ')).join(' | '):'';
+  throw Error((json.error||json.message||('HTTP '+r.status))+(details?' — '+details:''));}
+ return json.data??json;
+}
+async function refresh(){
+ const res=await api('admin/exams?per_page=100');state.exams=res.data??res;
+ if(!state.exams.some(e=>e.id===state.selected?.id))state.selected=null;
+ else state.selected=state.exams.find(e=>e.id===state.selected.id);
+ $('exam-count').textContent=state.exams.length;renderExamList();
+ if(state.selected)await selectExam(state.selected.slug);else{$('exam-content').hidden=true;$('placeholder').hidden=false;}
+}
+function renderExamList(){const q=$('exam-search').value.toLowerCase();
+ $('exam-items').innerHTML=state.exams.filter(e=>[e.slug,e.name_en,e.name_hi].some(x=>String(x||'').toLowerCase().includes(q)))
+ .map(e=>`<button type="button" class="exam-choice ${e.id===state.selected?.id?'selected':''}" data-exam="${esc(e.slug)}"><span><strong>${esc(e.name_en)}</strong><small>${esc(e.slug)} · ${esc(e.status)}</small></span></button>`).join('')||'<p class="fine">No matching exams.</p>';
+ $('exam-items').querySelectorAll('[data-exam]').forEach(b=>b.addEventListener('click',()=>selectExam(b.dataset.exam).catch(showError)));
+}
+async function selectExam(slug){
+ const exam=state.exams.find(e=>e.slug===slug);if(!exam)return;
+ state.selected=exam;renderExamList();
+ $('placeholder').hidden=true;$('exam-content').hidden=false;
+ $('selected-name').textContent=exam.name_en;
+ $('exam-title').textContent=exam.name_en+' / '+exam.name_hi;
+ $('exam-meta').textContent=exam.slug+' · '+exam.status+' · revision '+exam.revision;
+ $('publish').disabled=exam.status==='archived';$('archive-exam').disabled=exam.status==='archived';
+ $('edit-exam').disabled=exam.status==='archived';
+ await Promise.all(['subjects','masters','categories','concepts'].map(async l=>{state.tax[l]=await api('admin/exams/'+slug+'/taxonomy/'+l);}));
+ [state.prerequisites,state.versions]=await Promise.all([api('admin/exams/'+slug+'/prerequisites'),api('admin/exams/'+slug+'/versions')]);
+ const version=state.versions.find(v=>v.state==='published');$('live-version').textContent=version?'V'+version.version:'Unpublished';renderTab();
+}
+const levels=['subjects','masters','categories','concepts'];
+const labels={subjects:'Subjects',masters:'Master Topics',categories:'Category Topics',concepts:'Micro Concepts',prerequisites:'Prerequisites',versions:'Published Versions',compare:'Compare Exams'};
+const parents={masters:'subjects',categories:'masters',concepts:'categories'};
+function parentName(level,row){const key={masters:'exam_subject_id',categories:'master_topic_id',concepts:'category_topic_id'}[level];
+ if(!key)return '';return state.tax[parents[level]].find(p=>p.id===row[key])?.name_en||'Unknown parent';}
+function renderTab(){const level=state.tab;$('tab-title').textContent=labels[level];
+ document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===level));
+ $('add-node').hidden=!levels.includes(level);$('add-node').disabled=state.selected?.status==='archived';
+ const h={subjects:'Each exam owns an independent subject, weightage and difficulty profile.',masters:'Master topics are scoped to a selected exam subject.',categories:'Category topics are scoped to one exam and subject.',concepts:'Micro concepts stay exam-scoped. Shared concept names never imply shared question pools.',prerequisites:'Only active concepts within this same exam may be linked. Cycles are rejected.',versions:'Public APIs read immutable published snapshots; edits remain in the working draft.',compare:'Compare working taxonomy and difficulty mixes without mixing data.'};
+ $('tab-help').textContent=h[level];
+ if(levels.includes(level))renderRows(level);else if(level==='prerequisites')renderPrereq();else if(level==='versions')renderVersions();else renderCompare();
+}
+function renderRows(level){const list=state.tax[level];
+ $('tab-content').innerHTML='<div class="panel-note">Working draft · changes stay private until Publish Version. Unpublishing a node in the working draft does not erase historical published snapshots.</div><div class="row-list" style="margin-top:12px">'+
+ (list.map(x=>`<div class="data-row"><div><strong>${esc(x.name_en)} <small lang="hi">${esc(x.name_hi)}</small></strong><small>${esc(x.code)} · Weight ${x.weight_bps}/10000 · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
+ $('tab-content').querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openNodeEditor(level,Number(b.dataset.edit))));
+}
+function field(name,label,value='',type='text',extras=''){return `<label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extras}/></label>`;}
+function openEditor(title,markup,ctx){state.editing=ctx;$('editor-title').textContent=title;$('form-fields').innerHTML=markup;$('editor').showModal();}
+function openExamEditor(edit=false){const e=state.selected;
+ const html=(edit?'':field('slug','Exam slug (unique; immutable)','', 'text','required pattern="[a-z][a-z0-9_-]{2,79}"'))+
+ field('name_en','English name',edit?e.name_en:'','text','required')+field('name_hi','Hindi name',edit?e.name_hi:'','text','required')+
+ field('scope','Scope (state / national / other)',edit?e.scope:'state','text','required')+field('state_code','State code (optional)',edit?e.state_code:'')+
+ field('sort_order','Display order',edit?e.sort_order:0,'number','min="0"')+
+ (edit?'':`<div class="full"><h3>Exam response &amp; marking rules (draft)</h3><p class="fine">Publish this draft after verifying the official notice. Three decimal places maximum; no default blank penalty.</p></div>
+ <label>Option E<select name="policy_fifth_option_mode" required><option value="none">No E — A to D</option><option value="decline">E = Not Attempted</option><option value="answer">Real answer E</option></select></label>
+ ${field('policy_correct_marks','Correct marks','1','number','required step="0.001" min="0.001"')}
+ ${field('policy_wrong_marks','Wrong marks','0','number','required step="0.001" max="0"')}
+ ${field('policy_blank_marks','Blank / no selection marks','0','number','required step="0.001" max="0"')}
+ ${field('policy_explicit_skip_marks','E Not Attempted marks','0','number','required step="0.001" max="0"')}
+ ${field('policy_source_reference','Official marking source','', 'text','maxlength="255"')}`);
+ openEditor(edit?'Edit '+e.name_en:'Create New Exam',html,{kind:'exam',edit});
+}
+function openNodeEditor(level,id=0){const e=state.selected;const row=state.tax[level].find(x=>x.id===id),creating=!row;
+ let html=creating?field('code','Unique code', '', 'text','required pattern="[a-z][a-z0-9_-]{1,79}"'):'';
+ html+=field('name_en','English name',row?.name_en||'','text','required')+field('name_hi','Hindi name',row?.name_hi||'','text','required')+
+ field('weight_bps','Weight (basis points / 10000)',row?.weight_bps??0,'number','required min="0" max="10000"')+
+ field('sort_order','Display order',row?.sort_order??0,'number','min="0"');
+ if(creating&&level!=='subjects'){
+  const options=state.tax[parents[level]].filter(x=>x.is_active).map(x=>`<option value="${x.id}">${esc(x.name_en)} (#${x.id})</option>`).join('');
+  if(!options){setNotice('First create an active parent '+labels[parents[level]]+'.',true);return;}
+  html+=`<label class="full">Parent (${labels[parents[level]]})<select name="parent_id" required>${options}</select></label>`;
+ }
+ if(level==='subjects'){
+  html+=field('easy_pct','Easy %',row?.easy_pct??0,'number','min="0" max="100"')+
+    field('medium_pct','Medium %',row?.medium_pct??0,'number','min="0" max="100"')+
+    field('hard_pct','Hard %',row?.hard_pct??0,'number','min="0" max="100"')+
+    field('expected_time_seconds','Target time / question (seconds)',row?.expected_time_seconds??'','number','min="10" max="7200"');
+ }
+ if(!creating)html+=`<label class="full"><input type="checkbox" name="is_active" ${row.is_active?'checked':''}/> Active in working draft</label>`;
+ openEditor((creating?'Create ':'Edit ')+labels[level],html,{kind:'node',level,id,row});
+}
+async function saveEditor(evt){evt.preventDefault();
+ const ctx=state.editing;const f=new FormData($('editor-form'));const obj={};for(const [key,v] of f)obj[key]=v;
+ for(const key of ['weight_bps','sort_order','easy_pct','medium_pct','hard_pct','expected_time_seconds','parent_id'])if(obj[key]!==undefined){if(obj[key]==='')delete obj[key];else obj[key]=Number(obj[key]);}
+ if(ctx.kind==='exam'){
+   if(!ctx.edit){
+     const policy={fifth_option_mode:obj.policy_fifth_option_mode,correct_marks:obj.policy_correct_marks,
+       wrong_marks:obj.policy_wrong_marks,blank_marks:obj.policy_blank_marks,
+       explicit_skip_marks:obj.policy_explicit_skip_marks,source_reference:obj.policy_source_reference};
+     for(const key of Object.keys(obj))if(key.startsWith('policy_'))delete obj[key];
+     obj.marking_policy=policy;
+   }
+   if(ctx.edit){obj.revision=state.selected.revision;await api('admin/exams/'+state.selected.slug,'PATCH',obj);}else await api('admin/exams','POST',obj);
+ }else {
+  const path='admin/exams/'+state.selected.slug+'/taxonomy/'+ctx.level;
+  if(ctx.id){obj.revision=ctx.row.revision;obj.is_active=f.has('is_active');await api(path+'/'+ctx.id,'PATCH',obj);}
+  else await api(path,'POST',obj);
+ }
+ $('editor').close();setNotice('Saved. The public syllabus remains unchanged until you publish.');await refresh();
+}
+function renderPrereq(){const cs=state.tax.concepts.filter(x=>x.is_active),options=cs.map(x=>`<option value="${x.id}">${esc(x.name_en)} (${x.id})</option>`).join('');
+ $('tab-content').innerHTML='<div class="panel-note">A prerequisite can only connect active micro concepts within '+esc(state.selected.name_en)+'. Cycles and cross-exam links are prohibited.</div>'+
+ `<form id="prereq-form" class="prereq-grid"><label>Concept<select name="concept_id" required>${options}</select></label><label>Requires first<select name="prerequisite_concept_id" required>${options}</select></label><button class="btn primary" type="submit">Add prerequisite</button></form>`+
+ '<div class="row-list">'+(state.prerequisites.map(e=>{const a=cs.find(x=>x.id===e.concept_id)?.name_en||e.concept_id;
+ const b=cs.find(x=>x.id===e.prerequisite_concept_id)?.name_en||e.prerequisite_concept_id;
+ return `<div class="data-row"><span><b>${esc(a)}</b> requires <b>${esc(b)}</b></span><button class="btn ghost small" data-remove="${e.id}">Remove</button></div>`;}).join('')||'<p class="fine">No prerequisite edges yet.</p>')+'</div>';
+ $('prereq-form')?.addEventListener('submit',async e=>{e.preventDefault();try{const form=new FormData(e.target);await api('admin/exams/'+state.selected.slug+'/prerequisites','POST',{concept_id:Number(form.get('concept_id')),prerequisite_concept_id:Number(form.get('prerequisite_concept_id'))});await selectExam(state.selected.slug);setNotice('Prerequisite added.');}catch(err){showError(err);}});
+ $('tab-content').querySelectorAll('[data-remove]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Remove this prerequisite from the working draft?'))return;try{await api('admin/exams/'+state.selected.slug+'/prerequisites/'+b.dataset.remove,'DELETE');await selectExam(state.selected.slug);}catch(err){showError(err);}}));
+}
+function snapshotCounts(value,counts={objects:0,subjects:0,masters:0,categories:0,concepts:0}){if(Array.isArray(value)){for(const item of value)snapshotCounts(item,counts);return counts;}if(!value||typeof value!=='object')return counts;counts.objects++;for(const key of ['subjects','masters','categories','concepts'])if(Array.isArray(value[key]))counts[key]+=value[key].length;for(const child of Object.values(value))snapshotCounts(child,counts);return counts;}
+function snapshotTree(value,label='Syllabus'){const details=document.createElement('details');details.className='snapshot-node';details.open=label==='Syllabus';const summary=document.createElement('summary');summary.textContent=label;details.append(summary);const entries=Array.isArray(value)?value.map((v,i)=>[String(i+1),v]):Object.entries(value||{}).filter(([key])=>!/(sha|hash)/i.test(key));for(const [key,item]of entries){if(item&&typeof item==='object'){const title=Array.isArray(item)?`${key.replaceAll('_',' ')} (${item.length})`:(item.name_en||item.name_hi||item.code||key);details.append(snapshotTree(item,title));}else{const row=document.createElement('div');row.className='snapshot-field';row.textContent=key.replaceAll('_',' ')+': '+String(item??'—');details.append(row);}}return details;}
+function renderSnapshot(target,payload){target.replaceChildren();const counts=snapshotCounts(payload.syllabus),metrics=document.createElement('div');metrics.className='snapshot-metrics';for(const [label,value]of [['Subjects',counts.subjects],['Master topics',counts.masters],['Categories',counts.categories],['Micro concepts',counts.concepts]]){const card=document.createElement('div');card.innerHTML=`<span>${label}</span><strong>${value}</strong>`;metrics.append(card);}target.append(metrics,snapshotTree(payload.syllabus));const technical=document.createElement('details');technical.className='technical-details';technical.innerHTML='<summary>Technical integrity details</summary>';const code=document.createElement('code');code.textContent='SHA-256: '+payload.sha256;technical.append(code);target.append(technical);}
+function renderVersions(){ $('tab-content').innerHTML='<div class="panel-note">Published versions are immutable. A new publish creates a new version if the working tree changed.</div><div class="row-list" style="margin-top:12px">'+
+ (state.versions.map(v=>`<details class="data-row"><summary><b>Version ${v.version}</b> · ${esc(v.state)} · ${esc(v.published_at)}</summary><button class="btn ghost small" data-version="${v.version}">View visual snapshot</button><div data-display="${v.version}" class="snapshot-view"></div><details class="technical-details"><summary>Technical details</summary><code>SHA-256: ${esc(v.snapshot_sha256)}</code></details></details>`).join('')||'<p class="fine">No published versions.</p>')+'</div>';
+ $('tab-content').querySelectorAll('[data-version]').forEach(b=>b.addEventListener('click',async()=>{try{const v=await api('admin/exams/'+state.selected.slug+'/versions/'+b.dataset.version);renderSnapshot($('tab-content').querySelector('[data-display="'+b.dataset.version+'"]'),v);b.disabled=true;b.textContent='Snapshot loaded';}catch(err){showError(err);}}));
+}
+function renderCompare(){const options=state.exams.filter(e=>e.slug!==state.selected.slug).map(e=>`<option value="${esc(e.slug)}">${esc(e.name_en)} (${esc(e.status)})</option>`).join('');
+ $('tab-content').innerHTML=`<div class="panel-note">Compare only — no cross-exam question reuse or learning score transfer is performed.</div><label style="max-width:400px;margin:14px 0">Compare with<select id="compare-select">${options}</select></label><button class="btn ghost" id="compare-now" ${options?'':'disabled'}>Compare working subjects</button><div id="compare-result"></div>`;
+ $('compare-now').addEventListener('click',async()=>{try{
+ const slug=$('compare-select').value;
+ const x=await api('admin/exams/'+slug+'/working');const list=x.working_tree.subjects;
+ const a=state.tax.subjects.filter(s=>s.is_active),right=new Map(list.map(s=>[s.code,s]));
+ $('compare-result').innerHTML=`<div class="compare-grid" style="margin-top:14px"><div class="card"><h3>${esc(state.selected.name_en)}</h3><ul>${a.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div><div class="card"><h3>${esc(x.exam.name_en)}</h3><ul>${list.map(s=>`<li>${esc(s.name_en)} (E${s.easy_pct}/M${s.medium_pct}/H${s.hard_pct})</li>`).join('')}</ul></div></div><p class="panel-note" style="margin-top:12px">Same subject codes: ${[...right.keys()].filter(c=>a.some(s=>s.code===c)).map(esc).join(', ')||'None'}. Matching codes do NOT share questions automatically.</p>`;
+ }catch(err){showError(err);}});
+}
+function showError(e){setNotice(e?.message||'Unexpected error',true);}
+$('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const d=new FormData(e.currentTarget);state.api=String(d.get('api')).replace(/\/$/,'');
+ const host=new URL(state.api);if(!['https:','http:'].includes(host.protocol))throw Error('Invalid backend URL');
+ if(host.protocol==='http:'&&!['localhost','127.0.0.1',window.location.hostname].includes(host.hostname))throw Error('Use HTTPS except on local development');
+ const login=await api('auth/login/password','POST',{identifier:d.get('identifier'),password:d.get('password'),device_name:'web-admin-part04'});
+ state.token=login.access_token;e.currentTarget.querySelector('[name="password"]').value='';
+ await refresh();$('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=false;setNotice('Authenticated. All changes are recorded by the Laravel API.');
+ }catch(err){state.token='';showError(err);}});
+$('logout').addEventListener('click',async()=>{try{await api('auth/logout','POST');}catch{} state.token='';$('login-panel').hidden=false;$('admin').hidden=true;$('logout').hidden=true;setNotice('Signed out.');});
+$('exam-search').addEventListener('input',renderExamList);$('reload').addEventListener('click',()=>refresh().catch(showError));
+$('new-exam').addEventListener('click',()=>openExamEditor(false));$('edit-exam').addEventListener('click',()=>openExamEditor(true));
+$('archive-exam').addEventListener('click',async()=>{if(!confirm('Archive this exam? Existing published versions remain for historical records.'))return;
+ try{await api('admin/exams/'+state.selected.slug+'/archive','POST',{revision:state.selected.revision});await refresh();setNotice('Exam archived.');}catch(err){showError(err);}});
+$('publish').addEventListener('click',async()=>{if(!confirm('Publish the current working syllabus as a new immutable version?'))return;
+ try{const r=await api('admin/exams/'+state.selected.slug+'/publish','POST',{expected_revision:state.selected.revision});await refresh();setNotice('Published syllabus version '+r.version+'. Integrity hash is available in Technical details.');}catch(err){showError(err);}});
+$('tabs').querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{state.tab=b.dataset.tab;renderTab();}));
+$('add-node').addEventListener('click',()=>openNodeEditor(state.tab));
+$('close-dialog').addEventListener('click',()=>$('editor').close());$('cancel-editor').addEventListener('click',()=>$('editor').close());
+$('editor-form').addEventListener('submit',e=>saveEditor(e).catch(showError));
+
+// Part 12: same-origin, in-memory bearer handoff from the trusted unified console.
+// The standalone sign-in form still works when opened outside the console.
+window.addEventListener('message',async event=>{
+ if(window.parent===window||event.source!==window.parent||event.origin!==window.location.origin)return;
+ const d=event.data;
+ if(!d||d.type!=='vertex-admin-session-v1'||typeof d.base!=='string'||typeof d.token!=='string'||d.token.length<10)return;
+ try{
+  const url=new URL(d.base);
+  if(!(url.protocol==='https:'||(url.protocol==='http:'&&['localhost','127.0.0.1',window.location.hostname].includes(url.hostname))))throw Error('HTTPS required for module session.');
+  state.api=d.base;state.token=d.token; await refresh();
+  $('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=true;setNotice('Connected through the central Admin Console.');
+ }catch(e){showError(e);}
+});
+})();

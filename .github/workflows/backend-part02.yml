@@ -1,0 +1,66 @@
+name: Vertex Exam Part 02 Laravel
+on:
+  push:
+    paths: ['backend/**', 'tests/**', 'scripts/verify_part2.py', '.github/workflows/backend-part02.yml']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  php-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, xml, dom, curl, fileinfo, pdo_sqlite, pdo_mysql, zip
+          tools: composer:v2
+      - name: Source verification
+        run: python3 scripts/verify_part2.py && python3 -m unittest discover -s tests -v
+      - name: Resolve dependencies (no lockfile in this offline scaffold)
+        working-directory: backend
+        run: composer validate --no-check-publish && composer install --no-interaction --prefer-dist
+      - name: SQLite feature + unit tests
+        working-directory: backend
+        run: php artisan test --configuration phpunit.xml
+      - name: Boot, routes and DB migrations
+        working-directory: backend
+        env:
+          APP_ENV: testing
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          CACHE_STORE: array
+          SESSION_DRIVER: array
+          QUEUE_CONNECTION: sync
+        run: |
+          php artisan about
+          php artisan route:list --path=api/v1
+          php artisan migrate --force
+  php-mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: vertexexam_v2_test
+          MYSQL_USER: vertexexam_test
+          MYSQL_PASSWORD: ci-test-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, xml, dom, pdo_mysql, pdo_sqlite, fileinfo, zip
+          tools: composer:v2
+      - name: Install
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist
+      - name: MySQL schema and PHPUnit integration
+        working-directory: backend
+        run: php artisan test --configuration phpunit.mysql.xml

@@ -1,0 +1,144 @@
+block_lgd_code,block_name,district_lgd_code,district_name
+447,Ambala-I,58,Ambala
+448,Ambala-Ii,58,Ambala
+449,Barara,58,Ambala
+450,Naraingarh,58,Ambala
+451,Saha,58,Ambala
+452,Shahzadpur,58,Ambala
+454,Bawani Khera,59,Bhiwani
+455,Behal,59,Bhiwani
+456,Bhiwani,59,Bhiwani
+459,Kairu,59,Bhiwani
+460,Loharu,59,Bhiwani
+461,Siwani,59,Bhiwani
+462,Tosham,59,Bhiwani
+453,Badhra,701,Charkhi Dadri
+7106,Baund,701,Charkhi Dadri
+7092,Charkhi Dadri,701,Charkhi Dadri
+7107,Jhojhu,701,Charkhi Dadri
+463,Ballabgarh,60,Faridabad
+464,Faridabad,60,Faridabad
+7093,Tigaon,60,Faridabad
+469,Bhattu Kalan,61,Fatehabad
+470,Bhuna,61,Fatehabad
+471,Fatehabad,61,Fatehabad
+472,Jakhal,61,Fatehabad
+7094,Nagpur,61,Fatehabad
+473,Ratia,61,Fatehabad
+474,Tohana,61,Fatehabad
+475,Farrukh Nagar,62,Gurugram
+477,Gurgaon,62,Gurugram
+480,Pataudi,62,Gurugram
+482,Sohna,62,Gurugram
+487,Hansi-I,792,Hansi
+488,Hansi-Ii,792,Hansi
+491,Narnaund,792,Hansi
+484,Adampur,63,Hisar
+485,Agroha,63,Hisar
+486,Barwala,63,Hisar
+489,Hisar-I,63,Hisar
+490,Hisar-Ii,63,Hisar
+492,Uklana,63,Hisar
+7095,Badli,64,Jhajjar
+493,Bahadurgarh,64,Jhajjar
+494,Beri,64,Jhajjar
+495,Jhajjar,64,Jhajjar
+7357,Machhrauli,64,Jhajjar
+496,Matannail,64,Jhajjar
+497,Salhawas,64,Jhajjar
+498,Alewa,65,Jind
+499,Jind,65,Jind
+500,Julana,65,Jind
+501,Narwana,65,Jind
+502,Pillukhera,65,Jind
+503,Safidon,65,Jind
+504,Uchana,65,Jind
+7096,Ujhana,65,Jind
+7097,Dhand,66,Kaithal
+505,Guhla,66,Kaithal
+506,Kaithal,66,Kaithal
+507,Kalayat,66,Kaithal
+508,Pundri,66,Kaithal
+509,Rajound,66,Kaithal
+510,Siwan,66,Kaithal
+511,Assandh,67,Karnal
+7495,Chirao,67,Karnal
+512,Gharaunda (Part),67,Karnal
+513,Indri,67,Karnal
+514,Karnal,67,Karnal
+7099,Kunjpura,67,Karnal
+7098,Munak,67,Karnal
+515,Nilokheri,67,Karnal
+516,Nissing,67,Karnal
+517,Babain,68,Kurukshetra
+6733,Ismailabad,68,Kurukshetra
+518,Ladwa,68,Kurukshetra
+519,Pehowa,68,Kurukshetra
+7100,Pipli,68,Kurukshetra
+520,Shahbad,68,Kurukshetra
+521,Thanesar,68,Kurukshetra
+522,Ateli Nangal,69,Mahendragarh
+523,Kanina,69,Mahendragarh
+524,Mahendragarh,69,Mahendragarh
+525,Nangal Chaudhry,69,Mahendragarh
+526,Narnaul,69,Mahendragarh
+6776,Nizampur,69,Mahendragarh
+6777,Satnali,69,Mahendragarh
+6731,Sihma,69,Mahendragarh
+476,Ferozepur Jhirka,604,Nuh
+7101,Indri,604,Nuh
+478,Nagina,604,Nuh
+479,Nuh,604,Nuh
+7102,Pingwan,604,Nuh
+481,Punahana,604,Nuh
+483,Taoru,604,Nuh
+7103,Badoli,619,Palwal
+465,Hassanpur,619,Palwal
+466,Hathin,619,Palwal
+467,Hodal,619,Palwal
+468,Palwal,619,Palwal
+6734,Prithla,619,Palwal
+527,Barwala,70,Panchkula
+528,Morni,70,Panchkula
+529,Pinjore,70,Panchkula
+530,Raipur Rani,70,Panchkula
+531,Bapoli,71,Panipat
+532,Israna,71,Panipat
+533,Madlauda,71,Panipat
+534,Panipat,71,Panipat
+535,Samalkha,71,Panipat
+7023,Sanauli Khurd,71,Panipat
+536,Bawal,72,Rewari
+7104,Dahina,72,Rewari
+7358,Dharuhera,72,Rewari
+537,Jatusana,72,Rewari
+538,Khol At Rewari,72,Rewari
+539,Nahar,72,Rewari
+540,Rewari,72,Rewari
+541,Kalanaur,73,Rohtak
+542,Lakhan Majra,73,Rohtak
+543,Maham,73,Rohtak
+544,Rohtak,73,Rohtak
+545,Sampla,73,Rohtak
+546,Baragudha,74,Sirsa
+547,Dabwali,74,Sirsa
+548,Ellenabad,74,Sirsa
+549,Nathusari Chopta,74,Sirsa
+550,Odhan,74,Sirsa
+551,Rania,74,Sirsa
+552,Sirsa,74,Sirsa
+553,Ganaur,75,Sonipat
+554,Gohana,75,Sonipat
+555,Kathura,75,Sonipat
+556,Kharkhoda,75,Sonipat
+557,Mundlana,75,Sonipat
+6778,Murthal,75,Sonipat
+558,Rai,75,Sonipat
+559,Sonipat,75,Sonipat
+560,Bilaspur,76,Yamunanagar
+561,Chhachhrauli,76,Yamunanagar
+562,Jagadhri,76,Yamunanagar
+7105,Partap Nagar,76,Yamunanagar
+564,Radaur,76,Yamunanagar
+565,Sadaura (Part),76,Yamunanagar
+563,Saraswati Nagar,76,Yamunanagar

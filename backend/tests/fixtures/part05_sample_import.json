@@ -1,0 +1,29 @@
+[
+  {
+    "exam_code": "REPLACE_EXAM_SLUG",
+    "exam_subject_id": "REPLACE_SUBJECT_ID",
+    "exam_micro_concept_id": "REPLACE_CONCEPT_ID",
+    "stem_hi": "25 का 20% कितना?",
+    "correct_label": "A",
+    "options": [
+      {
+        "label": "A",
+        "text_hi": "5"
+      },
+      {
+        "label": "B",
+        "text_hi": "10"
+      },
+      {
+        "label": "C",
+        "text_hi": "15"
+      },
+      {
+        "label": "D",
+        "text_hi": "20"
+      }
+    ],
+    "explanation_hi": "25 × 20 / 100 = 5",
+    "effective_difficulty": "easy"
+  }
+]

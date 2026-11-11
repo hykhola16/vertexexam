@@ -1,0 +1,202 @@
+(()=>{'use strict';
+const $=id=>document.getElementById(id);
+const S={api:'',token:'',exams:[],exam:null,pattern:null,patterns:[],subjects:[],concepts:[],questions:[],paging:{current_page:1,last_page:1},tab:'questions',editing:null,batch:null};
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const msg=(t,bad=false)=>{$('notice').textContent=t;$('notice').className='alert '+(bad?'error':'success');};
+const fail=e=>msg(e.message||'Action failed',true);
+async function api(path,method='GET',body,upload=false,full=false){let headers={'Accept':'application/json'};if(S.token)headers.Authorization='Bearer '+S.token;if(!upload)headers['Content-Type']='application/json';const response=await fetch(S.api+'/api/v1/'+path,{method,headers,body:body===undefined?undefined:(upload?body:JSON.stringify(body)),credentials:'omit'});let result={};try{result=await response.json();}catch{}if(!response.ok)throw Error(result.error||result.message||JSON.stringify(result.errors)||'HTTP '+response.status);return full?result:(result.data??result);}
+const base=()=>`admin/exams/${encodeURIComponent(S.exam.slug)}`;
+async function loadExams(){const r=await api('admin/exams?status=published&per_page=100');S.exams=r.data??[];$('exam-select').innerHTML='<option value="">Select published exam</option>'+S.exams.map(e=>`<option value="${esc(e.slug)}">${esc(e.name_en)} · ${esc(e.slug)}</option>`).join('');}
+async function selectExam(slug){S.exam=S.exams.find(e=>e.slug===slug)||null;S.pattern=null;S.subjects=[];S.questions=[];
+$('empty').hidden=!!S.exam;$('content').hidden=!S.exam;if(!S.exam)return;
+const [patterns,subjects,concepts,questions]=await Promise.all([api(base()+'/question-patterns'),api(base()+'/taxonomy/subjects'),api(base()+'/taxonomy/concepts'),api(base()+'/questions?per_page=100')]);
+S.patterns=patterns;S.pattern=patterns.find(p=>p.state==='published')||null;S.subjects=subjects;S.concepts=concepts;S.questions=questions.data??[];S.paging={current_page:questions.current_page||1,last_page:questions.last_page||1};
+$('exam-card').textContent=`${S.exam.name_en} — ${S.pattern?'Pattern v'+S.pattern.version+' · '+S.pattern.fifth_option_mode:'No published pattern'}`;
+render();}
+async function refresh(){if(S.exam)await selectExam(S.exam.slug);}
+function render(){document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===S.tab));
+const help={questions:'Exam-specific questions. No cross-exam auto-sharing.',pattern:'5th option E can be decline or an actual answer; patterns are versioned.',import:'Stage CSV / JSON / XLSX, review every error, then explicitly commit.',review:'Only a different authorized reviewer may approve content.',reports:'Review student reports and record resolution.'};
+$('tab-title').textContent={questions:'Question Bank',pattern:'Response & Marking Policy',import:'Bulk Import',review:'Review Queue',reports:'Question Reports'}[S.tab];$('tab-help').textContent=help[S.tab];$('new-question').hidden=S.tab!=='questions';
+if(S.tab==='pattern')renderPattern();else if(S.tab==='import')renderImport();else if(S.tab==='reports')renderReports();else if(S.tab==='review')loadQuestionPage(1,true).catch(fail);else renderQuestions(false);}
+function renderPattern(){const p=S.pattern;const versions=S.patterns;
+$('view').innerHTML=`<div class="qb-grid"><div class="qb-panel"><h3>Active Published Pattern</h3>${p?`<p><span class="qb-tag approved">Version ${p.version}</span> ${esc(p.fifth_option_mode)}</p><p>Answer choices: <b>${p.answer_choice_count}</b></p><p>Correct ${p.correct_marks}, Wrong ${p.wrong_marks}, E/Explicit Skip ${p.explicit_skip_marks}, Blank ${p.blank_marks}</p><p class="qb-mini">Source: ${esc(p.source_reference||'not supplied')}</p>`:'<p class="qb-warning">Publish a verified exam-specific policy before adding questions.</p>'}</div><div class="qb-panel"><h3>Create New Pattern Version</h3><form id="pattern-form" class="form-grid"><label>Fifth option behaviour<select name="fifth_option_mode"><option value="none">4 answers (no E)</option><option value="decline">A–D answers + E = Not Attempted</option><option value="answer">A–E are real answer choices</option></select></label><label>Correct marks<input name="correct_marks" type="number" step="0.001" value="1" required></label><label>Wrong marks<input name="wrong_marks" type="number" step="0.001" value="0" required></label><label>Explicit skip marks<input name="explicit_skip_marks" type="number" step="0.001" value="0" required></label><label>Blank marks<input name="blank_marks" type="number" step="0.001" value="0" required></label><label>Official source / advertisement<input name="source_reference" maxlength="255" placeholder="Official notice / year"></label><label class="qb-full">Source note<textarea name="source_note" placeholder="Record official marking policy"></textarea></label><button class="btn primary qb-full" type="submit">Create Draft Policy</button></form></div></div><div class="qb-panel"><h3>Policy Version History</h3><div class="qb-list">${versions.map(v=>`<div class="qb-line"><span>Version ${v.version} · <span class="qb-tag">${esc(v.state)}</span> · ${esc(v.fifth_option_mode)}</span>${v.state==='draft'?`<div class="qb-controls"><button class="btn primary small" data-publish="${v.version}">Publish</button><button class="btn ghost small" data-discard="${v.version}">Discard draft</button></div>`:''}</div>`).join('')||'No patterns yet'}</div></div>`;
+$('pattern-form').addEventListener('submit',async e=>{e.preventDefault();try{const f=new FormData(e.target);const body=Object.fromEntries(f);body.answer_choice_count=body.fifth_option_mode==='answer'?5:4;await api(base()+'/question-patterns','POST',body);msg('Policy draft created. Publish after verifying official rules.');await refresh();}catch(e){fail(e);}});
+$('view').querySelectorAll('[data-publish]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Publish this exam-specific marking policy? Existing published patterns remain historic.'))return;try{await api(base()+`/question-patterns/${b.dataset.publish}/publish`,'POST',{});await refresh();msg('Policy published.');}catch(e){fail(e);}}));
+$('view').querySelectorAll('[data-discard]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Discard this unpublished policy draft?'))return;try{await api(base()+`/question-patterns/${b.dataset.discard}`,'DELETE');await refresh();msg('Draft discarded.');}catch(e){fail(e);}}));}
+async function loadQuestionPage(page=1,review=false){
+ const path=base()+`/questions?per_page=100&page=${page}`+(review?'&status=in_review':'');
+ const result=await api(path);S.questions=result.data||[];
+ S.paging={current_page:result.current_page||page,last_page:result.last_page||1};
+ renderQuestions(review);
+}
+function renderQuestions(review=false){let list=review?S.questions.filter(x=>x.status==='in_review'):S.questions;
+$('view').innerHTML=`<div class="qb-panel qb-line"><p class="qb-mini">${list.length} entries loaded (page ${S.paging.current_page} of ${S.paging.last_page}). ${review?'Reviewer must differ from author.':'Create, submit, then approve by a second authorized reviewer.'}</p><button class="btn ghost small" id="qrefresh">Refresh</button></div><div class="qb-list">${list.map(x=>{const r=x.revision||{};return `<article class="qb-panel"><div class="qb-line"><strong>#${x.id} · ${esc(r.stem_hi||r.stem_en||'Question')}</strong><span class="qb-tag ${esc(x.status)}">${esc(x.status)}</span></div><p class="qb-mini">Exam ${x.exam_id} · Subject ${x.exam_subject_id} · ${esc(x.effective_difficulty)} · ${r.choice_count||'?'} answers · Revision ${r.revision_no||'?'}</p><div class="qb-controls"><button class="btn ghost small" data-show="${x.id}">Preview</button>${x.status==='draft'||x.status==='rejected'?`<button class="btn ghost small" data-edit="${x.id}">Edit</button><button class="btn ghost small" data-remap="${x.id}">Revalidate Policy</button><button class="btn primary small" data-submit="${x.id}">Submit for Review</button>`:''}${x.status==='in_review'?`<button class="btn primary small" data-review="${x.id}" data-action="approve">Approve</button><button class="btn ghost small" data-review="${x.id}" data-action="reject">Reject</button>`:''}${x.status==='approved'?`<button class="btn ghost small" data-share="${x.id}">Share to Another Exam</button>`:''}</div><div class="qb-preview" id="preview-${x.id}" hidden></div></article>`;}).join('')||'<div class="empty">No questions in this view.</div>'}</div><div class="qb-controls"><button id="prev-page" class="btn ghost small" ${S.paging.current_page<=1?'disabled':''}>Previous Page</button><span class="qb-mini">${S.paging.current_page} / ${S.paging.last_page}</span><button id="next-page" class="btn ghost small" ${S.paging.current_page>=S.paging.last_page?'disabled':''}>Next Page</button></div>`;
+$('qrefresh').addEventListener('click',()=>loadQuestionPage(S.paging.current_page,review).catch(fail));
+$('prev-page').addEventListener('click',()=>loadQuestionPage(S.paging.current_page-1,review).catch(fail));
+$('next-page').addEventListener('click',()=>loadQuestionPage(S.paging.current_page+1,review).catch(fail));
+$('view').querySelectorAll('[data-show]').forEach(b=>b.addEventListener('click',()=>{let x=list.find(x=>x.id===Number(b.dataset.show));let r=x.revision,p=$(`preview-${x.id}`);p.hidden=!p.hidden;if(!p.hidden)p.innerHTML=`<h3>${esc(r.stem_hi||r.stem_en)}</h3>`+(r.options||[]).map(o=>`<div class="qb-option"><strong>${esc(o.label)}</strong><span>${esc(o.text_hi||o.text_en)}</span></div>`).join('')+(S.pattern?.fifth_option_mode==='decline'&&r.choice_count===4?'<div class="qb-option decline"><strong>E</strong><span>प्रश्न नहीं करना चाहता / Not Attempted</span></div>':'')+`<p class="qb-mini">Correct answer (ADMIN only): ${esc(r.correct_label)} · ${esc(r.explanation_hi||r.explanation_en||'No explanation')}</p>`;}));
+$('view').querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openEditor(list.find(x=>x.id===Number(b.dataset.edit)))));
+$('view').querySelectorAll('[data-remap]').forEach(b=>b.addEventListener('click',async()=>{
+ const x=list.find(q=>q.id===Number(b.dataset.remap));
+ if(!S.pattern || Number(x.revision?.choice_count)!==Number(S.pattern.answer_choice_count)){
+   msg('Question has different option count. Revise the content first.',true);return;
+ }
+ if(!x.exam_micro_concept_id){msg('Micro Concept mapping required before approval.',true);return;}
+ if(!confirm('Revalidate this question mapping against the current exam syllabus and marking pattern?'))return;
+ try{await api(base()+`/questions/${x.id}/mapping`,'PATCH',{});await refresh();msg('Draft pinned to current exam syllabus/policy. Submit for review.');}catch(e){fail(e);}
+}));
+$('view').querySelectorAll('[data-submit]').forEach(b=>b.addEventListener('click',async()=>{try{await api(base()+`/questions/${b.dataset.submit}/submit`,'POST',{});await refresh();msg('Submitted for independent review.');}catch(e){fail(e);}}));
+$('view').querySelectorAll('[data-review]').forEach(b=>b.addEventListener('click',async()=>{const a=b.dataset.action,reason=a==='reject'?prompt('Rejection reason required'):null;if(a==='reject'&&!reason)return;try{await api(base()+`/questions/${b.dataset.review}/review`,'POST',{action:a,reason});await refresh();msg('Review saved.');}catch(e){fail(e);}}));
+$('view').querySelectorAll('[data-share]').forEach(b=>b.addEventListener('click',async()=>{const target=prompt('Target EXAM numeric ID (never auto-share)');const subject=prompt('Target exam SUBJECT numeric ID');const concept=prompt('Target exam MICRO CONCEPT numeric ID (required for approval)');if(!target||!subject||!concept)return;const difficulty=prompt('Target effective difficulty: easy, medium or hard','medium');try{await api(base()+`/questions/${b.dataset.share}/share`,'POST',{target_exam_id:Number(target),exam_subject_id:Number(subject),exam_micro_concept_id:Number(concept),effective_difficulty:difficulty});msg('Sharing request created as DRAFT. Target exam reviewer must approve.');}catch(e){fail(e);}}));}
+function optionRows(count,previous=[]){return Array.from({length:count},(_,i)=>{const label='ABCDE'[i],o=previous[i]||{};return `<div class="qb-card qb-grid"><strong>${label}</strong><span class="qb-mini">Answer choice (not E skip unless 5 actual answers)</span><label>Hindi<textarea data-opt="${label}" data-lang="hi">${esc(o.text_hi||'')}</textarea></label><label>English (optional)<textarea data-opt="${label}" data-lang="en">${esc(o.text_en||'')}</textarea></label><label class="qb-full">Option image (optional)<input type="file" accept="image/png,image/jpeg,image/webp" data-option-file="${label}"><input type="hidden" data-option-media="${label}" value="${esc(o.media_asset_id||'')}"></label></div>`;}).join('');}
+function openEditor(x=null){if(!S.pattern){msg('First publish this exam\'s response policy.',true);S.tab='pattern';render();return;}if(!S.subjects.length){msg('Create exam subjects first.',true);return;}
+S.editing=x;$('editor-title').textContent=x?'Revise Question #'+x.id:'New Exam-scoped Question';const rev=x?.revision;
+$('editor-fields').innerHTML=`<p class="qb-info">Exam: <b>${esc(S.exam.name_en)}</b> · Pattern v${S.pattern.version} · ${esc(S.pattern.fifth_option_mode)} · ${S.pattern.answer_choice_count} real answers ${S.pattern.fifth_option_mode==='decline'?' + E = Not Attempted':''}</p><div class="form-grid"><label>Subject<select name="exam_subject_id" ${x?'disabled':''} required>${S.subjects.map(s=>`<option value="${s.id}" ${s.id===x?.exam_subject_id?'selected':''}>${esc(s.name_en)}</option>`).join('')}</select></label><label>Difficulty<select name="effective_difficulty" ${x?'disabled':''}><option>easy</option><option selected>medium</option><option>hard</option></select></label><label class="qb-full">Micro Concept<select name="exam_micro_concept_id" ${x?'disabled':''} required>${S.concepts.filter(c=>c.exam_subject_id===(x?.exam_subject_id??S.subjects[0]?.id)).map(c=>`<option value="${c.id}" ${c.id===x?.exam_micro_concept_id?'selected':''}>${esc(c.name_en)} / ${esc(c.name_hi)}</option>`).join('')}</select></label><label class="qb-full">Question (Hindi)<textarea name="stem_hi">${esc(rev?.stem_hi||'')}</textarea></label><label class="qb-full">Question (English)<textarea name="stem_en">${esc(rev?.stem_en||'')}</textarea></label></div><div class="form-grid"><label>Question image (optional)<input type="file" name="stem_image_file" accept="image/png,image/jpeg,image/webp"><input name="stem_media_asset_id" type="hidden" value="${esc(rev?.metadata?.stem_media_asset_id||'')}"></label><label>Explanation image (optional)<input type="file" name="explanation_image_file" accept="image/png,image/jpeg,image/webp"><input name="explanation_media_asset_id" type="hidden" value="${esc(rev?.metadata?.explanation_media_asset_id||'')}"></label><label>PYQ source / year (optional)<input name="source_type" value="${esc(x?.source_metadata?.source_type||'')}" placeholder="original or PYQ"></label><label>PYQ year<input name="year" value="${esc(x?.source_metadata?.year||'')}" placeholder="2025" maxlength="4"></label><label>Shift<input name="shift" maxlength="80" value="${esc(x?.source_metadata?.shift||'')}"></label><label class="qb-full"><input type="checkbox" name="verified_pyq" style="width:auto" ${x?.source_metadata?.verified_pyq?'checked':''}> Verified PYQ source (only after checking official paper)</label></div><h3>Answer Options</h3><div class="qb-list" id="editor-options">${optionRows(Number(S.pattern.answer_choice_count),rev?.options)}</div><div class="form-grid"><label>Correct Answer<select name="correct_label">${'ABCDE'.slice(0,Number(S.pattern.answer_choice_count)).split('').map(l=>`<option ${rev?.correct_label===l?'selected':''}>${l}</option>`).join('')}</select></label><label class="qb-full">Explanation (Hindi)<textarea name="explanation_hi">${esc(rev?.explanation_hi||'')}</textarea></label><label class="qb-full">Explanation (English)<textarea name="explanation_en">${esc(rev?.explanation_en||'')}</textarea></label></div>`;
+$('editor').showModal();
+ const subjectSelect=$('editor-fields').querySelector('[name="exam_subject_id"]');const conceptSelect=$('editor-fields').querySelector('[name="exam_micro_concept_id"]');
+ if(subjectSelect&&conceptSelect&&!x)subjectSelect.addEventListener('change',()=>{const id=Number(subjectSelect.value);conceptSelect.innerHTML=S.concepts.filter(c=>c.exam_subject_id===id).map(c=>`<option value="${c.id}">${esc(c.name_en)} / ${esc(c.name_hi)}</option>`).join('');});
+}
+async function saveQuestion(e){e.preventDefault();if(!S.pattern)return;const f=new FormData(e.target),body={...Object.fromEntries(f),options:[]};for(const label of 'ABCDE'.slice(0,Number(S.pattern.answer_choice_count))){body.options.push({label,text_hi:e.target.querySelector(`[data-opt="${label}"][data-lang="hi"]`).value,text_en:e.target.querySelector(`[data-opt="${label}"][data-lang="en"]`).value});}
+try{
+   const upload=async file=>{if(!file||!file.size)return null;const data=new FormData();data.append('file',file);const media=await api('admin/media','POST',data,true);return Number(media.id);};
+   const stemFile=f.get('stem_image_file'),expFile=f.get('explanation_image_file');
+   let stemId=await upload(stemFile)||Number(body.stem_media_asset_id||0);
+   let explanationId=await upload(expFile)||Number(body.explanation_media_asset_id||0);
+   body.metadata={...(S.editing?.revision?.metadata||{})};
+   if(stemId)body.metadata.stem_media_asset_id=stemId;
+   if(explanationId)body.metadata.explanation_media_asset_id=explanationId;
+   delete body.stem_image_file;delete body.explanation_image_file;
+   delete body.stem_media_asset_id;delete body.explanation_media_asset_id;
+   for(const option of body.options){
+     const file=e.target.querySelector(`[data-option-file="${option.label}"]`)?.files?.[0];
+     const current=e.target.querySelector(`[data-option-media="${option.label}"]`)?.value;
+     const id=await upload(file)||Number(current||0);
+     if(id)option.media_asset_id=id;
+   }
+ }catch(ex){fail(ex);return;}
+ const isVerifiedPyq=e.target.elements.verified_pyq.checked;const updateSource=!!(body.source_type||body.year||body.shift||isVerifiedPyq);body.source_metadata={source_type:body.source_type||'original',year:body.year||null,shift:body.shift||null,verified_pyq:isVerifiedPyq};
+ delete body.source_type;delete body.year;delete body.shift;delete body.verified_pyq;
+ try{const x=S.editing;if(!x){body.exam_subject_id=Number(body.exam_subject_id);body.exam_micro_concept_id=Number(body.exam_micro_concept_id);await api(base()+'/questions','POST',body);}else{delete body.exam_subject_id;delete body.exam_micro_concept_id;delete body.effective_difficulty;const newSource=body.source_metadata;delete body.source_metadata;await api(base()+`/questions/${x.id}/revision`,'PUT',body);if(updateSource)await api(base()+`/questions/${x.id}/mapping`,'PATCH',{source_metadata:newSource});} $('editor').close();await refresh();msg('Question saved as draft. Submit for independent review.');}catch(ex){fail(ex);}}
+function renderImport(){
+ const targets=S.exams.map(e=>`<label class="qb-target"><input type="checkbox" name="target_exam_ids[]" value="${e.id}" ${e.id===S.exam.id?'checked disabled':''}> ${esc(e.name_en)} · ${esc(e.slug)}</label>`).join('');
+ $('view').innerHTML=`<div class="qb-panel"><h3>Central Question Bank — Smart Bulk Import</h3>
+ <p class="qb-info">One canonical question reused across exams. New taxonomy is created in the working draft; publish each affected exam syllabus before committing. All imported assignments remain draft pending independent approval. Optional per-row columns: <code>target_exam_codes</code> (only selected exams) and <code>exclude_exam_codes</code> (e.g. haryana-police); separate exam slugs by comma. A blocked row will not create a target assignment.</p>
+ <form id="central-import-form" class="form-grid">
+ <label class="qb-full">Share with Exams (source exam always included)<div class="qb-targets" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:8px 0">${targets}</div></label>
+ <label>Source Exam Subject (for legacy 23-column files)<select name="default_subject_id"><option value="">Use XLSX taxonomy codes</option>${S.subjects.map(s=>`<option value="${s.id}">${esc(s.name_en)} · ${esc(s.name_hi)}</option>`).join('')}</select></label>
+ <label>File (up to 10 MB, 5,000 rows)<input name="file" type="file" accept=".xlsx,.csv,.json" required></label>
+ <label class="qb-full"><input type="checkbox" name="partial_import" value="1" checked style="width:auto"> Import valid rows only; keep invalid/conflicting rows for correction (required for >500 rows)</label>
+ <button class="btn primary qb-full" type="submit">Upload → Validate → Central Match Preview</button></form><div id="batch-result"></div></div>`;
+ $('central-import-form').addEventListener('submit',async e=>{e.preventDefault();try{
+    const form=new FormData(e.target);form.append('target_exam_ids[]',String(S.exam.id));
+    const selected=[...new Set(form.getAll('target_exam_ids[]').map(Number))];
+    form.delete('target_exam_ids[]');selected.forEach(id=>form.append('target_exam_ids[]',String(id)));
+    if(!form.get('default_subject_id'))form.delete('default_subject_id');
+    if(!form.get('partial_import'))form.append('partial_import','0');
+    const batch=await api(base()+'/central-question-imports','POST',form,true);
+    S.batch=batch;await renderBatch();msg('Staged. Review the rows and publish any new taxonomy before commit.');
+ }catch(err){fail(err);}});
+}
+function importRowEditor(){
+ let dialog=$('import-row-editor');if(dialog)return dialog;
+ dialog=document.createElement('dialog');dialog.id='import-row-editor';dialog.className='qb-dialog qb-import-dialog';
+ dialog.innerHTML=`<form id="import-row-form"><div class="line"><div><h2>Edit Import Row</h2><p class="qb-mini" id="import-row-meta"></p></div><button class="btn ghost" type="button" id="close-import-row">Close</button></div>
+ <div class="qb-editor-section"><h3>Taxonomy mapping</h3><div class="form-grid" id="import-taxonomy-fields"></div></div>
+ <div class="qb-editor-section"><h3>Question</h3><div class="form-grid" id="import-question-fields"></div></div>
+ <div class="qb-editor-section"><h3>Answer options</h3><div class="qb-option-editor" id="import-option-fields"></div></div>
+ <div class="qb-editor-section"><h3>Explanation & source</h3><div class="form-grid" id="import-source-fields"></div></div>
+ <details class="qb-technical"><summary>Technical details: extra source columns</summary><pre id="import-extra-fields"></pre></details>
+ <div class="dialog-actions"><button class="btn ghost" type="button" id="cancel-import-row">Cancel</button><button class="btn primary" type="submit">Save & Revalidate Row</button></div></form>`;
+ document.body.append(dialog);$('close-import-row').onclick=$('cancel-import-row').onclick=()=>dialog.close();return dialog;
+}
+function editorField(container,key,label,value,type='text',options=[]){
+ const wrapper=document.createElement('label');wrapper.textContent=label;let control;
+ if(type==='textarea'){control=document.createElement('textarea');}
+ else if(type==='select'){control=document.createElement('select');for(const [v,t] of options){const o=document.createElement('option');o.value=v;o.textContent=t;control.append(o);}}
+ else{control=document.createElement('input');control.type=type;}
+ control.name=key;control.value=value??'';wrapper.append(control);container.append(wrapper);return control;
+}
+function optionMap(source){
+ const out={};if(Array.isArray(source.options))for(const option of source.options)out[String(option.label||'').toUpperCase()]={...option};
+ for(const label of ['A','B','C','D','E'])if(!out[label])out[label]={label,text_en:source['option_'+label.toLowerCase()+'_en']||'',text_hi:source['option_'+label.toLowerCase()+'_hi']||''};
+ return out;
+}
+async function editImportRow(row,save){
+ const dialog=importRowEditor(),source=JSON.parse(JSON.stringify(row.source||{}));$('import-row-meta').textContent=`Row ${row.row_no} · Current status: ${row.status}`;
+ const taxonomy=$('import-taxonomy-fields'),question=$('import-question-fields'),options=$('import-option-fields'),sourceBox=$('import-source-fields');taxonomy.replaceChildren();question.replaceChildren();options.replaceChildren();sourceBox.replaceChildren();
+ const taxonomyFields=[['exam_code','Source exam code'],['exam_subject_id','Existing subject ID'],['subject_code','Subject code'],['subject_name_en','Subject (English)'],['subject_name_hi','Subject (Hindi)'],['master_topic_code','Master topic code'],['master_topic_name_en','Master topic (English)'],['master_topic_name_hi','Master topic (Hindi)'],['category_code','Category code'],['category_name_en','Category topic (English)'],['category_name_hi','Category topic (Hindi)'],['micro_concept_code','Micro concept code'],['micro_concept_name_en','Micro concept (English)'],['micro_concept_name_hi','Micro concept (Hindi)'],['exam_micro_concept_id','Existing concept ID']];
+ for(const [key,label] of taxonomyFields)editorField(taxonomy,key,label,source[key],key.endsWith('_id')?'number':'text');
+ editorField(question,'stem_en','Question (English)',source.stem_en,'textarea');editorField(question,'stem_hi','Question (Hindi)',source.stem_hi,'textarea');
+ editorField(question,'correct_label','Correct answer',source.correct_label||'A','select',[['A','A'],['B','B'],['C','C'],['D','D'],['E','E']]);
+ editorField(question,'effective_difficulty','Difficulty',source.effective_difficulty||'medium','select',[['easy','Easy'],['medium','Medium'],['hard','Hard']]);editorField(question,'expected_seconds','Expected time (seconds)',source.expected_seconds,'number');
+ const mapped=optionMap(source);for(const label of ['A','B','C','D','E']){const group=document.createElement('fieldset');group.className='qb-option-group';const legend=document.createElement('legend');legend.textContent='Option '+label;group.append(legend);editorField(group,'option_'+label.toLowerCase()+'_en','English',mapped[label].text_en,'text');editorField(group,'option_'+label.toLowerCase()+'_hi','Hindi',mapped[label].text_hi,'text');options.append(group);}
+ editorField(sourceBox,'explanation_en','Explanation (English)',source.explanation_en,'textarea');editorField(sourceBox,'explanation_hi','Explanation (Hindi)',source.explanation_hi,'textarea');editorField(sourceBox,'source_type','Source type',source.source_type||'original','select',[['original','Original'],['pyq','Previous year question'],['official','Official source'],['licensed','Licensed']]);editorField(sourceBox,'year','Year',source.year,'number');editorField(sourceBox,'shift','Shift',source.shift);editorField(sourceBox,'target_exam_codes','Only these exam codes',source.target_exam_codes);editorField(sourceBox,'exclude_exam_codes','Exclude exam codes',source.exclude_exam_codes);
+ const managed=new Set(['options','stem_en','stem_hi','correct_label','effective_difficulty','expected_seconds','explanation_en','explanation_hi','source_type','year','shift','target_exam_codes','exclude_exam_codes',...taxonomyFields.map(x=>x[0])]);for(const label of ['a','b','c','d','e']){managed.add('option_'+label+'_en');managed.add('option_'+label+'_hi');managed.add('option_'+label+'_media_asset_id');}
+ const extras=Object.fromEntries(Object.entries(source).filter(([key])=>!managed.has(key)));$('import-extra-fields').textContent=JSON.stringify(extras,null,2);
+ const form=$('import-row-form');form.onsubmit=async event=>{event.preventDefault();const data=new FormData(form),next={...source};for(const [key] of taxonomyFields){const value=String(data.get(key)||'').trim();if(value==='')delete next[key];else next[key]=key.endsWith('_id')?Number(value):value;}
+ for(const key of ['stem_en','stem_hi','explanation_en','explanation_hi','shift','target_exam_codes','exclude_exam_codes']){const value=String(data.get(key)||'').trim();if(value==='')delete next[key];else next[key]=value;}
+ next.correct_label=String(data.get('correct_label'));next.effective_difficulty=String(data.get('effective_difficulty'));next.source_type=String(data.get('source_type'));
+ for(const key of ['expected_seconds','year']){const value=String(data.get(key)||'').trim();if(value==='')delete next[key];else next[key]=Number(value);}
+ next.options=[];for(const label of ['A','B','C','D','E']){const lower=label.toLowerCase(),en=String(data.get('option_'+lower+'_en')||'').trim(),hi=String(data.get('option_'+lower+'_hi')||'').trim();if(en||hi){const option={label,text_en:en,text_hi:hi};if(mapped[label].media_asset_id)option.media_asset_id=mapped[label].media_asset_id;next.options.push(option);}delete next['option_'+lower+'_en'];delete next['option_'+lower+'_hi'];delete next['option_'+lower+'_media_asset_id'];}
+ try{await save(next);dialog.close();}catch(error){fail(error);}};dialog.showModal();
+}
+async function renderBatch(page=1){
+ if(!S.batch)return;
+ const raw=await api(base()+`/central-question-imports/${S.batch.id}?page=${page}`,'GET',undefined,false,true);
+ const b=raw.data,r=raw.rows?.data||[],last=raw.rows?.last_page||1;
+ $('batch-result').innerHTML=`<div class="qb-panel"><h3>Central Import Batch #${b.id} — ${esc(b.status)}</h3>
+ <p>${b.total_rows} rows · Ready ${b.ready_rows} · Errors ${b.error_rows} · Processed ${b.processed_rows} · New ${b.new_questions} · Shared ${b.shared_assignments} · Skipped ${b.skipped_assignments}</p>
+ <p class="qb-warning">New subject / master topic / category / concept nodes need a reviewed and published syllabus (including valid weights) before commit. Marking policy must be published too.</p>
+ <div class="qb-import-rows" style="overflow:auto"><table><thead><tr><th>Row</th><th>Status</th><th>Per-exam Preview</th><th>Errors</th><th>Action</th></tr></thead>
+ <tbody>${r.map(x=>`<tr><td>${x.row_no}</td><td>${esc(x.status)}</td><td>${esc(Object.entries(x.resolved||{}).map(([id,d])=>id+': '+d.preview).join(' | '))}</td><td>${esc((x.errors||[]).join(', '))}</td><td>${b.status==='staged'?`<button class="btn ghost small" data-edit-row="${x.id}">Edit JSON</button> <button class="btn ghost small" data-skip-row="${x.id}">Skip</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>
+ <div class="qb-controls"><button class="btn ghost small" id="batch-prev" ${page<=1?'disabled':''}>Previous</button><span>Page ${page} / ${last}</span><button class="btn ghost small" id="batch-next" ${page>=last?'disabled':''}>Next</button><button class="btn ghost small" id="batch-reload">Refresh</button>
+ <button class="btn primary" id="commit-batch" ${b.status!=='staged'?'disabled':''}>Commit / Queue Draft Assignments</button></div></div>`;
+ $('batch-prev').addEventListener('click',()=>renderBatch(page-1).catch(fail));
+ $('batch-next').addEventListener('click',()=>renderBatch(page+1).catch(fail));
+ $('batch-reload').addEventListener('click',()=>renderBatch(page).catch(fail));
+ $('batch-result').querySelectorAll('[data-edit-row]').forEach(button=>button.addEventListener('click',async()=>{
+   const old=r.find(v=>v.id===Number(button.dataset.editRow));
+   await editImportRow(old,async source=>{await api(base()+`/central-question-imports/${b.id}/rows/${old.id}`,'PUT',{source});await renderBatch(page);msg('Row saved and revalidated.');});
+ }));
+ $('batch-result').querySelectorAll('[data-skip-row]').forEach(button=>button.addEventListener('click',async()=>{
+   if(!confirm('Skip this row? It will not create or link a question.'))return;
+   try{await api(base()+`/central-question-imports/${b.id}/rows/${button.dataset.skipRow}/skip`,'POST',{});
+     await renderBatch(page);msg('Row skipped.');}catch(e){fail(e);}
+ }));
+ $('commit-batch').addEventListener('click',async()=>{
+   if(!confirm('Create or reuse canonical questions and create DRAFT exam assignments? Review all conflicts and publish affected syllabus first.'))return;
+   try{const result=await api(base()+`/central-question-imports/${b.id}/commit`,'POST',{});msg('Import status: '+result.status+'. Independently approve draft assignments before use.');await renderBatch(page);}catch(e){fail(e);}
+ });
+}
+async function renderReports(){
+ $('view').innerHTML='<div class="qb-panel"><h3>Student Question Reports</h3><p class="qb-mini">Only authorized reviewers can see and resolve reports.</p><div id="reports-results">Loading…</div></div>';
+ try{
+   const raw=await api(base()+'/question-reports?per_page=100');
+   const reports=raw.data||[];
+   $('reports-results').innerHTML=reports.map(x=>`<div class="qb-panel"><div class="qb-line"><strong>Report #${x.id} · Assignment ${x.assignment_id}</strong><span class="qb-tag">${esc(x.status)}</span></div><p>${esc(x.reason)}: ${esc(x.description||'No details')}</p><p class="qb-mini">Reported by ${esc(x.reported_by||'unknown')}</p><div class="qb-controls"><button class="btn ghost small" data-report="${x.id}" data-status="in_review">In Review</button><button class="btn primary small" data-report="${x.id}" data-status="resolved">Resolve</button><button class="btn ghost small" data-report="${x.id}" data-status="dismissed">Dismiss</button></div></div>`).join('')||'<div class="empty">No reports.</div>';
+   $('reports-results').querySelectorAll('[data-report]').forEach(b=>b.addEventListener('click',async()=>{
+     const resolution=prompt('Reason / resolution required');if(!resolution?.trim())return;
+     try{await api(base()+`/question-reports/${b.dataset.report}`,'PATCH',{status:b.dataset.status,resolution});msg('Report updated.');await renderReports();}catch(e){fail(e);}
+   }));
+ }catch(e){fail(e);$('reports-results').textContent='Reports unavailable for this role.';}
+}
+$('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const f=new FormData(e.target);S.api=String(f.get('api')).replace(/\/$/,'');const host=new URL(S.api);if(!['http:','https:'].includes(host.protocol)||(host.protocol==='http:'&&!['127.0.0.1','localhost',window.location.hostname].includes(host.hostname)))throw Error('HTTPS required outside local development');const login=await api('auth/login/password','POST',{identifier:f.get('identifier'),password:f.get('password'),device_name:'web-admin-part05'});S.token=login.access_token;e.target.querySelector('[name=password]').value='';await loadExams();$('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=false;msg('Authenticated. Laravel roles and permissions enforced.');}catch(ex){S.token='';fail(ex);}});
+$('exam-select').addEventListener('change',e=>selectExam(e.target.value).catch(fail));$('tabs').querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{S.tab=b.dataset.tab;render();}));
+$('reload').addEventListener('click',()=>refresh().catch(fail));$('new-question').addEventListener('click',()=>openEditor());
+$('editor-form').addEventListener('submit',saveQuestion);$('cancel-editor').addEventListener('click',()=>$('editor').close());$('close-editor').addEventListener('click',()=>$('editor').close());
+$('logout').addEventListener('click',async()=>{try{await api('auth/logout','POST',{});}catch{}S.token='';S.exam=null;$('login-panel').hidden=false;$('admin').hidden=true;$('logout').hidden=true;msg('Signed out.');});
+
+// Part 12: same-origin, in-memory bearer handoff from the trusted unified console.
+// The standalone sign-in form still works when opened outside the console.
+window.addEventListener('message',async event=>{
+ if(window.parent===window||event.source!==window.parent||event.origin!==window.location.origin)return;
+ const d=event.data;
+ if(!d||d.type!=='vertex-admin-session-v1'||typeof d.base!=='string'||typeof d.token!=='string'||d.token.length<10)return;
+ try{
+  const url=new URL(d.base);
+  if(!(url.protocol==='https:'||(url.protocol==='http:'&&['localhost','127.0.0.1',window.location.hostname].includes(url.hostname))))throw Error('HTTPS required for module session.');
+  S.api=d.base;S.token=d.token;await loadExams();
+  $('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=true;msg('Connected through the central Admin Console.');
+ }catch(e){fail(e);}
+});
+})();

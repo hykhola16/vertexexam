@@ -1,0 +1,147 @@
+package `in`.vertexexam.app.data
+
+import `in`.vertexexam.app.BuildConfig
+import `in`.vertexexam.app.security.TokenVault
+import android.content.Context
+import androidx.room.*
+import androidx.room.withTransaction
+import okhttp3.MediaType.Companion.toMediaType
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
+import retrofit2.Response
+import retrofit2.Retrofit
+import retrofit2.http.*
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import javax.inject.Singleton
+
+interface VertexApi {
+    @GET suspend fun get(@Url url: String): Response<ResponseBody>
+    @POST suspend fun post(@Url url: String, @Body data: okhttp3.RequestBody): Response<ResponseBody>
+    @PUT suspend fun put(@Url url: String, @Body data: okhttp3.RequestBody): Response<ResponseBody>
+    @PATCH suspend fun patch(@Url url: String, @Body data: okhttp3.RequestBody): Response<ResponseBody>
+    @DELETE suspend fun delete(@Url url: String): Response<ResponseBody>
+}
+
+class ApiError(val httpStatus: Int, val code: String, val recoverable: Boolean = false,
+               val current: JSONObject? = null, val validation: JSONObject = JSONObject(), val shortage: JSONObject=JSONObject(),
+               val serverMessage: String? = null) : Exception("$code (HTTP $httpStatus)") {
+    val userMessage:String get() {
+        val fields=validation.keys().asSequence().mapNotNull {field ->
+            val value=validation.optJSONArray(field)?.optString(0)
+                ?: validation.optString(field).takeIf{it.isNotBlank()}
+            value?.let{"$field: $it"}
+        }.take(2).toList()
+        return if(fields.isNotEmpty())fields.joinToString(" • ")
+            else if(shortage.length()>0)"Question pool पर्याप्त नहीं है: ${shortage.toString().take(150)}"
+            else if(recoverable)"Server response बदल गया। Refresh करके फिर प्रयास करें ($code)."
+            else serverMessage?.takeIf{it.isNotBlank()}?.take(180) ?: "$code (HTTP $httpStatus)"
+    }
+}
+
+/** No arbitrary URLs, client-side scoring, or unauthenticated media shortcuts. */
+@Singleton
+class ApiClient @javax.inject.Inject constructor(private val api: VertexApi) {
+    private fun path(value: String): String {
+        require(value.matches(Regex("[a-zA-Z0-9_/?&=.%+\\-]+")) && !value.contains("..") && !value.contains("//")) {
+            "Only relative allow-listed API paths are accepted"
+        }
+        return value
+    }
+    private fun body(data: JSONObject) = data.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+    private suspend fun read(response: Response<ResponseBody>): JSONObject {
+        val json = try { JSONObject(response.body()?.string() ?: response.errorBody()?.string() ?: "{}") }
+            catch (_: Exception) { JSONObject() }
+        if (!response.isSuccessful || !json.optBoolean("ok",false)) {
+            throw ApiError(response.code(), json.optString("error", "REQUEST_FAILED"),
+                json.optBoolean("recoverable",false),json.optJSONObject("current"),
+                json.optJSONObject("errors") ?: JSONObject(),
+                json.optJSONObject("shortage") ?: JSONObject(),json.optString("message"))
+        }
+        return json
+    }
+    suspend fun get(path: String) = read(api.get(path(path)))
+    suspend fun post(path: String, json: JSONObject = JSONObject()) = read(api.post(path(path),body(json)))
+    suspend fun put(path: String, json: JSONObject) = read(api.put(path(path),body(json)))
+    suspend fun patch(path: String, json: JSONObject) = read(api.patch(path(path),body(json)))
+    suspend fun delete(path: String) = read(api.delete(path(path)))
+    suspend fun media(path: String): ByteArray = withContext(Dispatchers.IO) {
+        val r=api.get(path(path))
+        if(!r.isSuccessful)throw ApiError(r.code(),"PRIVATE_MEDIA_NOT_AVAILABLE")
+        val type=r.headers()["Content-Type"].orEmpty().substringBefore(';').lowercase()
+        if(type !in listOf("image/png","image/jpeg","image/webp"))throw IllegalStateException("Unsupported media type")
+        val stream=r.body()?.byteStream() ?: throw IllegalStateException("Empty private media")
+        val bytes=java.io.ByteArrayOutputStream()
+        stream.use { input ->
+            val chunk=ByteArray(8192)
+            while(true){
+                val read=input.read(chunk)
+                if(read<0)break
+                if(bytes.size()+read>8_388_608)throw IllegalStateException("Media exceeds 8 MB")
+                bytes.write(chunk,0,read)
+            }
+        }
+        bytes.toByteArray().also {if(it.isEmpty())throw IllegalStateException("Empty private media")}
+    }
+}
+
+fun JSONObject.dataObj(): JSONObject = optJSONObject("data") ?: JSONObject()
+fun JSONObject.dataList(): JSONArray = optJSONArray("data") ?: dataObj().optJSONArray("data") ?: JSONArray()
+fun JSONObject.string(key: String) = optString(key, "").takeUnless { it == "null" }.orEmpty()
+fun JSONObject.long(key: String) = optLong(key,0L)
+fun JSONObject.obj(key: String): JSONObject = optJSONObject(key) ?: JSONObject()
+fun JSONObject.array(key: String): JSONArray = optJSONArray(key) ?: JSONArray()
+fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
+fun json(vararg fields: Pair<String, Any?>): JSONObject = JSONObject().apply {
+    fields.forEach { (k,v) -> put(k, v ?: JSONObject.NULL) }
+}
+
+@Entity(tableName="exam_catalog")
+data class ExamCache(@PrimaryKey val slug: String, val id: Long, val name: String, val refreshedAt: Long)
+@Dao interface ExamDao {
+    @Query("SELECT * FROM exam_catalog ORDER BY name") suspend fun all(): List<ExamCache>
+    @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun put(data: List<ExamCache>)
+    @Query("DELETE FROM exam_catalog") suspend fun clear()
+}
+@Database(entities=[ExamCache::class],version=1,exportSchema=false)
+abstract class VertexDb:RoomDatabase(){abstract fun exams():ExamDao}
+
+@Singleton class CatalogRepository @javax.inject.Inject constructor(private val api: ApiClient,private val db: VertexDb) {
+    suspend fun refresh():List<ExamCache> {
+        val items=api.get("exams").dataList().objects().mapNotNull { e ->
+            val slug=e.string("slug")
+            if(slug.isBlank()) null else ExamCache(slug,e.long("id"),e.string("name_hi").ifBlank {e.string("name_en")},System.currentTimeMillis())
+        }
+        // Atomic swap: no observable empty catalog between DELETE and INSERT.
+        db.withTransaction {db.exams().clear();db.exams().put(items)}
+        return items
+    }
+    suspend fun cached()=db.exams().all()
+}
+
+@Module @InstallIn(SingletonComponent::class)
+object NativeModule {
+    @Provides @Singleton fun http(vault:TokenVault):OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15,TimeUnit.SECONDS).readTimeout(35,TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false)
+        .addInterceptor(Interceptor { chain ->
+            val builder=chain.request().newBuilder()
+                .header("Accept","application/json")
+                .header("X-Requested-With","XMLHttpRequest")
+            vault.read()?.let { builder.header("Authorization","Bearer $it") }
+            chain.proceed(builder.build())
+        }).build()
+    @Provides @Singleton fun retrofit(http:OkHttpClient):VertexApi = Retrofit.Builder()
+        .baseUrl(BuildConfig.API_BASE_URL).client(http).build().create(VertexApi::class.java)
+    @Provides @Singleton fun db(@dagger.hilt.android.qualifiers.ApplicationContext context:Context):VertexDb =
+        Room.databaseBuilder(context,VertexDb::class.java,"vertex_catalog_public.db").build()
+}

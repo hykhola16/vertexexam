@@ -1,0 +1,8 @@
+{
+  "brand": "Vertex Exam official",
+  "source": "User supplied image in this conversation: 1000274476.png",
+  "source_original_sha256": "f393bc8b6f5559f97cc2005314a060356b2380cb7cd2e1c2ca1f91e24d32bbff",
+  "rendered_asset": "vertexexam-official-logo.png",
+  "status": "replaced old V artwork in student/public runtime; source remains preserved in reference asset folder",
+  "note": "Square white-background image. Browser favicon is optimized 192x192. No generative redrawing."
+}

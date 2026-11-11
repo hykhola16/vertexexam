@@ -1,0 +1,49 @@
+/** Vertex Exam student API contract: never computes test grades, never caches access tokens. */
+export class ApiError extends Error {
+  constructor(message, status=0, payload={}) { super(message); this.name='ApiError'; this.status=status; this.payload=payload; }
+}
+const clean = value => String(value??'').replace(/\/$/,'');
+export function resolveApiOrigin() {
+  const configured=clean(globalThis.VERTEX_API_ORIGIN || '');
+  if (configured && !/^https:\/\//i.test(configured) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configured)) throw new Error('Only HTTPS or local development HTTP API origins are allowed.');
+  if(configured) return configured;
+  if (typeof location!=='undefined' && location.protocol==='http:' && location.port==='8080') return `http://${location.hostname}:8000`;
+  return '';
+}
+export const apiBase = () => `${resolveApiOrigin()}/api/v1`;
+let accessToken=null;
+let unauthorizedHandler=()=>{};
+export function setToken(value) { accessToken=typeof value==='string'&&value.length>10?value:null; }
+export function hasToken() { return Boolean(accessToken); }
+export function setUnauthorizedHandler(fn) { unauthorizedHandler=typeof fn==='function'?fn:()=>{}; }
+export function segment(s) {const v=String(s??'');if(!/^[a-zA-Z0-9_-]+$/.test(v)) throw new ApiError('Invalid path identifier');return encodeURIComponent(v);}
+export function unwrapPage(data) { if(Array.isArray(data)) return {items:data,current_page:1,last_page:1,total:data.length}; if(data && Array.isArray(data.data))return {items:data.data,current_page:data.current_page||1,last_page:data.last_page||1,total:data.total??data.data.length}; return {items:[],current_page:1,last_page:1,total:0}; }
+export async function api(path,options={}) {
+  if (!/^\/[a-zA-Z0-9/_?&=%.,-]*$/.test(path) || path.startsWith('//')) throw new ApiError('Invalid API path');
+  const method=options.method||'GET', timeout=options.timeout||20000;
+  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),timeout);
+  const headers={Accept:'application/json',...(options.body!==undefined?{'Content-Type':'application/json'}:{}),...(accessToken?{Authorization:`Bearer ${accessToken}`}:{})};
+  try {
+    const response=await fetch(`${apiBase()}${path}`,{method,headers,body:options.body===undefined?undefined:JSON.stringify(options.body),signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error'});
+    const contentType=response.headers.get('content-type')||'';
+    const json=contentType.includes('application/json')?await response.json():{};
+    if(!response.ok || json.ok===false){
+      const errs=json.errors?Object.values(json.errors).flat().join(' • '):'';
+      const msg=errs||json.message||json.error||`Request failed (${response.status})`;
+      if(response.status===401 && accessToken){ setToken(null);unauthorizedHandler(); }
+      throw new ApiError(String(msg),response.status,json);
+    }
+    return json.data??json;
+  } catch(err) {
+    if(err instanceof ApiError)throw err;
+    if(err.name==='AbortError')throw new ApiError('Request timed out. Check your connection before retrying.');
+    throw new ApiError('Network error. Check your connection and API configuration.');
+  } finally { clearTimeout(timer); }
+}
+export const get = path=>api(path);
+export const post = (path,body={})=>api(path,{method:'POST',body});
+export const put = (path,body)=>api(path,{method:'PUT',body});
+export const patch = (path,body)=>api(path,{method:'PATCH',body});
+export const del = path=>api(path,{method:'DELETE'});
+export function newIdempotencyKey() { if(!globalThis.crypto?.randomUUID)throw new ApiError('A modern secure browser is required.');return crypto.randomUUID(); }
+export function getBearerTokenForMedia() { return accessToken; }

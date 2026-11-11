@@ -1,0 +1,42 @@
+[
+  {
+    "path": "assets/branding/exams/hssc-forest-guard.svg",
+    "size": 1195,
+    "sha256": "50332573e5165b1ac84d7d0316e4c0ceeffce06fe57f6f964445d9b24dad6624"
+  },
+  {
+    "path": "assets/branding/exams/hssc-group-d.svg",
+    "size": 1296,
+    "sha256": "4be95067f713837498365cf5eb8bc47bb93a0495082041f1020a90b2c6de2f41"
+  },
+  {
+    "path": "assets/branding/exams/hssc-police.svg",
+    "size": 1424,
+    "sha256": "790fb2f47f864938fd6a25f6c3bdda0744465c0168c39f2544b168846a31720b"
+  },
+  {
+    "path": "assets/branding/legacy-adaptive-icon.png",
+    "size": 86539,
+    "sha256": "ef446ef9da674241e9a96a5e5d95f4332ec7963f7acd5b43f952cf29d39deda8"
+  },
+  {
+    "path": "assets/branding/legacy-app-icon.png",
+    "size": 86539,
+    "sha256": "ef446ef9da674241e9a96a5e5d95f4332ec7963f7acd5b43f952cf29d39deda8"
+  },
+  {
+    "path": "assets/branding/legacy-splash-icon.png",
+    "size": 86539,
+    "sha256": "ef446ef9da674241e9a96a5e5d95f4332ec7963f7acd5b43f952cf29d39deda8"
+  },
+  {
+    "path": "assets/branding/vertexexam-logo-192.png",
+    "size": 54406,
+    "sha256": "b17d976dcd64f9e29c89c71e51605f0932e885708e0a232b15710b2e1d60eed8"
+  },
+  {
+    "path": "assets/branding/vertexexam-logo-512.png",
+    "size": 378472,
+    "sha256": "bd4b3b3fcbe8dc6c2ba79557ef8d7bba9e9f032ce5a520a186682d0553f1a378"
+  }
+]

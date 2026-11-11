@@ -1,0 +1,27 @@
+/* Clean long-form policy pages */
+.policy-hero{background:linear-gradient(112deg,#112f65,#1469bb);color:#fff;padding:58px 0 50px}
+.policy-wrap{max-width:1050px;margin:auto;padding-left:24px;padding-right:24px}
+.policy-hero h1{font-size:clamp(1.95rem,3.6vw,3rem);color:white;line-height:1.2;margin:0 0 12px;letter-spacing:-.035em}
+.policy-hero p{font-size:16px;line-height:1.7;max-width:730px;color:#e1edff;margin:0}
+.policy-main{padding:32px 0 70px;background:#f6f9ff}
+.policy-article{max-width:910px;margin:auto;background:#fff;border:1px solid #e2eafa;box-shadow:0 18px 55px #193b6612;border-radius:17px;padding:clamp(20px,4vw,46px)}
+.policy-meta{font-size:12px;color:#5b718c;border-bottom:1px solid #e5eefa;padding-bottom:15px;margin-bottom:22px}
+.policy-review{border:1px solid #e9c376;background:#fff9e9;color:#6c4b10;border-radius:12px;padding:18px;margin-bottom:28px}
+.policy-review strong{font-size:15px}.policy-review p{font-size:13px;margin:6px 0 0;line-height:1.7;color:#79592c}
+.policy-section{margin:0 0 31px}.policy-section:last-child{margin-bottom:0}
+.policy-section h2{font-size:clamp(18px,2vw,23px);color:#142d53;line-height:1.34;margin:0 0 12px;letter-spacing:-.012em}
+.policy-section p,.policy-section li{line-height:1.85;font-size:15px;color:#344e6d}
+.policy-section p{margin:0 0 12px}.policy-section ul{padding-left:26px;margin:6px 0}.policy-section li{margin:7px 0}
+.policy-section a{color:#155db4;text-decoration:underline;text-underline-offset:3px;font-weight:620}
+.policy-next{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px;padding-top:20px;border-top:1px solid #e0eaf7}
+.policy-next a{font-size:13px;color:#10468a;background:#edf4ff;border-radius:8px;padding:8px 13px;font-weight:700}
+@media(max-width:520px){.policy-main{padding:18px 0 40px}.policy-article{border-radius:11px}.policy-section p,.policy-section li{font-size:14px}.policy-wrap{padding:0 14px}}
+
+.policy-table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.6;text-align:left;color:#2a4260}.policy-table th,.policy-table td{border:1px solid #dbe5f2;padding:10px 12px;vertical-align:top}.policy-table th{background:#edf4fc}.policy-scroll{overflow-x:auto;max-width:100%;margin:14px 0}.policy-section ol{padding-left:25px;color:#344e6d}.policy-section ol li{line-height:1.8;font-size:15px;margin:7px 0}.legal-operator{background:#f0f6ff;border:1px solid #cddff5;border-radius:12px;padding:18px 20px}.legal-operator p{margin:7px 0;font-size:14px}.legal-operator strong{color:#183a6b}@media(max-width:520px){.legal-operator{padding:13px}.policy-scroll{margin:10px -3px}}
+
+.legal-form-notice{display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.6;color:#2c4466;padding:12px;border:1px solid #dbe6f4;border-radius:10px;background:#f2f7ff}.legal-form-notice input{margin-top:4px;flex:0 0 18px}.legal-form-notice a{text-decoration:underline;color:#115dc7}.form-grid select{width:100%;padding:12px;border:1px solid #b4c4d7;border-radius:8px;background:#fff}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+.contact-complaint-copy{white-space:pre-wrap;overflow-wrap:anywhere;background:#f0f6ff;border:1px solid #c7ddf8;padding:12px;border-radius:10px;font-size:13px;line-height:1.6;color:#1b3658;margin:12px 0}
+
+/* Part 17: long request identifiers, URLs and bilingual strings must wrap on 320px phones. */
+.policy-article,.policy-section p,.policy-section li{overflow-wrap:anywhere;word-break:normal}

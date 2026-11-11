@@ -1,0 +1,208 @@
+<?php
+namespace App\Http\Controllers\Api\V1;
+use App\Domain\Auth\OtpPurpose;
+use App\Domain\Auth\PhoneNormalizer;
+use App\Models\AuthDeviceSession;
+use App\Models\PasswordResetGrant;
+use App\Models\User;
+use App\Models\UserExamPreference;
+use App\Models\Exam;
+use App\Models\AuthSecurityEvent;
+use App\Services\Auth\ChallengeService;
+use App\Services\Auth\SessionIssuer;
+use App\Services\Auth\EmailVerificationService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Rule;
+final class AuthController extends Controller {
+    public function __construct(private readonly ChallengeService $challenges,private readonly SessionIssuer $sessions) {}
+    private function phone(string $raw): string {
+        try {return PhoneNormalizer::indianMobile($raw);}catch(\InvalidArgumentException){throw ValidationException::withMessages(['phone'=>'Invalid Indian mobile number.']);}
+    }
+    private function challengeResponse(array $r): JsonResponse {return response()->json(['ok'=>true,'data'=>$r],202);}
+    private function verified(mixed $out): JsonResponse {
+        if(is_array($out) && !empty($out['otp_locked'])) abort(429,'Too many verification attempts.');
+        if(is_array($out) && isset($out['otp_error'])) throw ValidationException::withMessages(['otp'=>$out['otp_error']]);
+        return response()->json(['ok'=>true,'data'=>$out]);
+    }
+    public function registerStart(Request $request): JsonResponse {
+        $d=$request->validate([
+            'name'=>'required|string|min:2|max:160','phone'=>'required|string|max:25',
+            'email'=>'nullable|email:rfc|max:191','password'=>'required|string|min:8|max:128|confirmed',
+            'exam_slug'=>['nullable','alpha_dash','max:80',Rule::exists('exams','slug')->where('status','published')],'locale'=>'sometimes|in:hi,en',
+            'accepted_terms'=>'required|accepted',
+        ]);
+        $phone=$this->phone($d['phone']);
+        if(User::where('phone_e164',$phone)->exists()) throw ValidationException::withMessages(['phone'=>'Account exists. Please sign in.']);
+        // Optional email is only a CLAIM, not a verified account identifier yet.
+        // Never let an unverified registration reserve someone else's unique email.
+        $payload=['name'=>trim($d['name']),'email'=>isset($d['email'])?strtolower($d['email']):null,
+            'password_hash'=>Hash::make($d['password']),'exam_slug'=>$d['exam_slug']??null,'locale'=>$d['locale']??'hi',
+            'terms_accepted_at'=>now()->toIso8601String()];
+        return $this->challengeResponse($this->challenges->start($phone,OtpPurpose::Registration,null,$payload));
+    }
+    public function registerVerify(Request $request): JsonResponse {
+        $d=$request->validate(['challenge_id'=>'required|uuid','otp'=>'required|digits:6','device_name'=>'sometimes|string|max:100']);
+        $result=$this->challenges->consume($d['challenge_id'],$d['otp'],OtpPurpose::Registration,function($challenge)use($request,$d){
+            $data=json_decode(Crypt::decryptString($challenge->payload_ciphertext),true,512,JSON_THROW_ON_ERROR);
+            if(User::where('phone_e164',$challenge->phone_e164)->exists()) throw ValidationException::withMessages(['phone'=>'Already registered.']);
+            $user=User::create(['name'=>$data['name'],'phone_e164'=>$challenge->phone_e164,'phone_verified_at'=>now(),
+                'email'=>null,'pending_email'=>$data['email'],'password'=>$data['password_hash'],'locale'=>$data['locale'],'status'=>'active']);
+            if(!empty($data['exam_slug'])) {
+                $exam=Exam::where('slug',$data['exam_slug'])->where('status','published')->first();
+                if(!$exam)throw ValidationException::withMessages(['exam_slug'=>'Selected exam is no longer available.']);
+                UserExamPreference::create(['user_id'=>$user->id,'exam_id'=>$exam->id,
+                    'exam_slug'=>$exam->slug,'is_primary'=>true]);
+            }
+            DB::table('user_consents')->insert(['user_id'=>$user->id,'consent_type'=>'terms_and_privacy',
+                'document_version'=>(string)config('auth_flows.terms_version','2026-11'),
+                'accepted_at'=>$data['terms_accepted_at'],'created_at'=>now(),'updated_at'=>now()]);
+            return $this->sessions->create($user,$request,$d['device_name']??'android');
+        });
+        return $this->verified($result);
+    }
+    public function passwordLogin(Request $request): JsonResponse {
+        $d=$request->validate(['identifier'=>'required|string|max:191','password'=>'required|string','device_name'=>'sometimes|string|max:100']);
+        $identifier=trim($d['identifier']);
+        $normalized=null;
+        try {$normalized=PhoneNormalizer::indianMobile($identifier);}catch(\InvalidArgumentException){}
+        $user=$normalized ? User::where('phone_e164',$normalized)->first() : User::where('email',strtolower($identifier))->first();
+        if(!$user || (!$normalized && !$user->email_verified_at) || !$user->password || !Hash::check($d['password'],$user->password) || $user->status!=='active' || !$user->phone_verified_at) {
+            AuthSecurityEvent::create(['user_id'=>$user?->id,'event_type'=>'password_login_failed',
+                'phone_fingerprint'=>hash_hmac('sha256',$identifier,(string)config('app.key')),
+                'ip_address'=>$request->ip()]);
+            throw ValidationException::withMessages(['identifier'=>'Invalid credentials.']);
+        }
+        return response()->json(['ok'=>true,'data'=>$this->sessions->create($user,$request,$d['device_name']??'android')]);
+    }
+    private function userChallengeStart(Request $request,OtpPurpose $purpose): JsonResponse {
+        $d=$request->validate(['phone'=>'required|string|max:25']);
+        $phone=$this->phone($d['phone']);
+        $user=User::where('phone_e164',$phone)->where('status','active')->whereNotNull('phone_verified_at')->first();
+        // Never reveal whether a phone exists to OTP-login/password-reset initiators.
+        if(!$user) return $this->challengeResponse(['challenge_id'=>(string)Str::uuid(),'expires_at'=>now()->addMinutes(10)->toIso8601String(),
+            'resend_after_seconds'=>30,'delivery_status'=>'queued']);
+        return $this->challengeResponse($this->challenges->start($phone,$purpose,$user->id));
+    }
+    public function loginOtpStart(Request $request): JsonResponse{return $this->userChallengeStart($request,OtpPurpose::Login);}
+    public function forgotPassword(Request $request): JsonResponse{return $this->userChallengeStart($request,OtpPurpose::PasswordReset);}
+    public function resend(Request $request): JsonResponse {
+        $d=$request->validate(['challenge_id'=>'required|uuid']);
+        return $this->challengeResponse($this->challenges->resend($d['challenge_id']));
+    }
+    public function status(Request $request): JsonResponse {
+        $d=$request->validate(['challenge_id'=>'required|uuid']);
+        return response()->json(['ok'=>true,'data'=>$this->challenges->status($d['challenge_id'])]);
+    }
+    public function loginOtpVerify(Request $request): JsonResponse {
+        $d=$request->validate(['challenge_id'=>'required|uuid','otp'=>'required|digits:6','device_name'=>'sometimes|string|max:100']);
+        $result=$this->challenges->consume($d['challenge_id'],$d['otp'],OtpPurpose::Login,function($c)use($request,$d){
+            $user=User::whereKey($c->user_id)->where('status','active')->whereNotNull('phone_verified_at')->first();
+            if(!$user) throw ValidationException::withMessages(['otp'=>'Invalid verification state.']);
+            return $this->sessions->create($user,$request,$d['device_name']??'android');
+        });
+        return $this->verified($result);
+    }
+    public function passwordVerify(Request $request): JsonResponse {
+        $d=$request->validate(['challenge_id'=>'required|uuid','otp'=>'required|digits:6']);
+        $result=$this->challenges->consume($d['challenge_id'],$d['otp'],OtpPurpose::PasswordReset,function($c){
+            $user=User::whereKey($c->user_id)->where('status','active')->first();
+            if(!$user) throw ValidationException::withMessages(['otp'=>'Invalid verification state.']);
+            $token=bin2hex(random_bytes(32));
+            PasswordResetGrant::where('user_id',$user->id)->whereNull('consumed_at')->update(['consumed_at'=>now()]);
+            PasswordResetGrant::create(['id'=>(string)Str::uuid(),'user_id'=>$user->id,'token_digest'=>hash('sha256',$token),
+                'expires_at'=>now()->addSeconds((int)config('auth_flows.reset_grant_expiry_seconds',300))]);
+            return ['reset_token'=>$token,'expires_in_seconds'=>(int)config('auth_flows.reset_grant_expiry_seconds',300)];
+        });
+        return $this->verified($result);
+    }
+    public function passwordComplete(Request $request): JsonResponse {
+        $d=$request->validate(['reset_token'=>'required|string|size:64', 'password'=>'required|string|min:8|max:128|confirmed']);
+        DB::transaction(function()use($d){
+            $grant=PasswordResetGrant::where('token_digest',hash('sha256',$d['reset_token']))->lockForUpdate()->first();
+            if(!$grant || $grant->consumed_at || $grant->expires_at->isPast()) throw ValidationException::withMessages(['reset_token'=>'Invalid or expired reset token.']);
+            $user=User::whereKey($grant->user_id)->lockForUpdate()->firstOrFail();
+            $user->password=Hash::make($d['password']);$user->save();
+            $user->tokens()->delete();AuthDeviceSession::where('user_id',$user->id)->delete();
+            $grant->consumed_at=now();$grant->save();
+            // A password reset invalidates all other grants and pending login/reset OTPs.
+            PasswordResetGrant::where('user_id',$user->id)->whereNull('consumed_at')->update(['consumed_at'=>now()]);
+            \App\Models\OtpChallenge::where('user_id',$user->id)->whereIn('purpose',['login','password_reset'])
+                ->whereNull('consumed_at')->update(['state'=>'superseded','expires_at'=>now()]);
+        });
+        return response()->json(['ok'=>true,'message'=>'Password updated. Sign in again.']);
+    }
+    public function emailVerifyStart(Request $request,EmailVerificationService $emails):JsonResponse {
+        $d=$request->validate(['email'=>'required|email:rfc|max:191']);
+        return response()->json(['ok'=>true,'data'=>$emails->start($request->user(),$d['email'])],202);
+    }
+    public function emailVerifyComplete(Request $request,EmailVerificationService $emails):JsonResponse {
+        $d=$request->validate(['challenge_id'=>'required|uuid','otp'=>'required|digits:6']);
+        $result=$emails->verify($request->user(),$d['challenge_id'],$d['otp']);
+        return $this->verified($result);
+    }
+    public function me(Request $request): JsonResponse {
+        $user=$request->user();
+        return response()->json(['ok'=>true,'data'=>[
+            'id'=>$user->id,'name'=>$user->name,'phone_e164'=>$user->phone_e164,'email'=>$user->email,
+            'locale'=>$user->locale,'status'=>$user->status,'phone_verified_at'=>$user->phone_verified_at,
+            'email_verified_at'=>$user->email_verified_at,'pending_email'=>$user->pending_email,
+            'address_completed'=>DB::table('gsm_student_addresses')->where('user_id',$user->id)->exists(),
+            'exam_preferences'=>UserExamPreference::where('user_id',$user->id)->pluck('exam_slug'),
+        ]]);
+    }
+    public function updateMe(Request $request): JsonResponse {
+        $d=$request->validate(['name'=>'sometimes|required|string|min:2|max:160','locale'=>'sometimes|in:hi,en']);
+        $request->user()->fill($d)->save();
+        return $this->me($request);
+    }
+    public function preferences(Request $request): JsonResponse {
+        $d=$request->validate(['exam_slug'=>['required','alpha_dash','max:80',Rule::exists('exams','slug')->where('status','published')]]);
+        $exam=Exam::where('slug',$d['exam_slug'])->where('status','published')->firstOrFail();
+        DB::transaction(function()use($request,$exam){
+            UserExamPreference::where('user_id',$request->user()->id)->delete();
+            UserExamPreference::create(['user_id'=>$request->user()->id,'exam_id'=>$exam->id,
+                'exam_slug'=>$exam->slug,'is_primary'=>true]);
+        });
+        return $this->me($request);
+    }
+    public function requestDeletion(Request $request): JsonResponse {
+        $d=$request->validate(['password'=>'required|string','confirm_deletion'=>'required|accepted']);
+        $user=$request->user();
+        if(!$user->password || !Hash::check($d['password'],$user->password)) throw ValidationException::withMessages(['password'=>'Reauthentication failed.']);
+        DB::transaction(function()use($user){
+            $locked=User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            if($locked->status!=='active') throw ValidationException::withMessages(['account'=>'Account unavailable.']);
+            DB::table('account_deletion_requests')->insert(['user_id'=>$locked->id,'status'=>'pending','requested_at'=>now(),
+                'created_at'=>now(),'updated_at'=>now()]);
+            $locked->status='deletion_requested';$locked->save();
+            $locked->tokens()->delete();AuthDeviceSession::where('user_id',$locked->id)->delete();
+        });
+        // Request accepted; final deletion of financial/legal records follows reviewed retention rules.
+        return response()->json(['ok'=>true,'status'=>'deletion_requested']);
+    }
+    private function currentTokenId(Request $request): ?int {
+        $token=$request->user()?->currentAccessToken();
+        return $token && method_exists($token,'getKey') ? (int)$token->getKey() : null;
+    }
+    public function logout(Request $request): JsonResponse {
+        $id=$this->currentTokenId($request);
+        if($id){AuthDeviceSession::where('personal_access_token_id',$id)->where('user_id',$request->user()->id)->delete();$request->user()->currentAccessToken()->delete();}
+        return response()->json(['ok'=>true,'message'=>'Signed out']);
+    }
+    public function sessions(Request $request): JsonResponse {
+        $items=AuthDeviceSession::where('user_id',$request->user()->id)->orderByDesc('created_at')->get(['id','personal_access_token_id','device_name','last_seen_at','created_at']);
+        return response()->json(['ok'=>true,'data'=>$items->map(fn($s)=>['id'=>$s->id,'device_name'=>$s->device_name,'last_seen_at'=>$s->last_seen_at,'current'=>$s->personal_access_token_id===$this->currentTokenId($request)])->values()]);
+    }
+    public function revokeSession(Request $request,int $session): JsonResponse {
+        $s=AuthDeviceSession::where('user_id',$request->user()->id)->whereKey($session)->firstOrFail();
+        $request->user()->tokens()->whereKey($s->personal_access_token_id)->delete();$s->delete();
+        return response()->json(['ok'=>true,'message'=>'Session revoked']);
+    }
+}

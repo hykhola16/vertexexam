@@ -1,0 +1,128 @@
+<?php
+namespace App\Http\Controllers\Api\V1;
+use App\Jobs\RecomputeStudentWeakness;
+use App\Models\{Exam,WeaknessAnalysisRun};
+use App\Services\Weakness\WeaknessAnalysisService;
+use DomainException;
+use Illuminate\Http\{Request,JsonResponse};
+use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Cache;
+
+/** Student reads are owner-scoped from auth context; never accept a client-provided user_id. */
+final class StudentWeaknessController extends Controller {
+    public function __construct(private readonly WeaknessAnalysisService $engine){}
+    private function respond(Request $r,Exam $exam,?string $section=null,?int $concept=null):JsonResponse {
+        try{$result=$this->engine->report((int)$r->user()->id,$exam);
+            if($result['status']!=='ready'){
+                $this->schedule((int)$r->user()->id,(int)$exam->id);
+                return response()->json(['ok'=>true,'data'=>$result],202);
+            }
+            $data=$result['data'];
+            $premium=app(\App\Services\Billing\Entitlements::class)->active((int)$r->user()->id);
+            if(!$premium){
+                // Never leak concept-level weakness evidence, priorities or practice targets to Free tier.
+                if(in_array($section,['concept','concepts','priorities','practice_input','progress','subjects'],true))
+                    return response()->json(['ok'=>false,'error'=>'PREMIUM_REQUIRED_FOR_WEAKNESS_DETAILS'],403);
+                $groups=[];
+                foreach(($data['profiles']??[]) as $p){
+                    $sid=(int)($p['subject_id']??0);
+                    if($sid<=0 || ($p['evidence_status']??'')!=='sufficient')continue;
+                    $groups[$sid]??=['subject_id'=>$sid,'correct'=>0,'wrong'=>0];
+                    $groups[$sid]['correct']+=(int)($p['correct']??0);
+                    $groups[$sid]['wrong']+=(int)($p['wrong']??0);
+                }
+                $preview=[];
+                foreach($groups as $g){
+                    $den=$g['correct']+$g['wrong'];
+                    if($den>0){$preview[]=['subject_id'=>$g['subject_id'],
+                        'accuracy_pct'=>round(100*$g['correct']/$den,1),'graded_count'=>$den];}
+                }
+                if($preview){
+                    $subjectNames=\App\Models\ExamSubject::where('exam_id',$exam->id)
+                        ->whereIn('id',array_column($preview,'subject_id'))->get(['id','name_hi','name_en'])->keyBy('id');
+                    foreach($preview as &$entry){
+                        $subject=$subjectNames->get($entry['subject_id']);
+                        $entry['name_hi']=$subject?->name_hi;
+                        $entry['name_en']=$subject?->name_en;
+                    }
+                    unset($entry);
+                }
+                usort($preview,static fn($a,$b)=>$a['accuracy_pct']<=>$b['accuracy_pct']);
+                $count=app(\App\Services\Billing\FreePremiumPolicy::class)->limit('free_weak_subjects',1);
+                $result['data']=['limited'=>true,'profiles'=>[],
+                    'weak_subject_preview'=>array_slice($preview,0,$count),
+                    'concept_count'=>count($data['profiles']??[]),
+                    'upgrade_required'=>true];
+                return response()->json(['ok'=>true,'data'=>$result]);
+            }
+            if($section==='concept'){
+                $match=null;
+                foreach($data['profiles'] as $p)if($p['id']===$concept){$match=$p;break;}
+                abort_unless($match!==null,404);
+                $result['data']=['concept'=>$match,'method'=>$data['method']];
+            }elseif($section==='subjects'){
+                $groups=[];
+                foreach($data['profiles'] as $p){$sid=$p['subject_id'];
+                    $groups[$sid]??=['subject_id'=>$sid,'concepts'=>0,'assessed'=>0,'critical'=>0,'high'=>0,'moderate'=>0,'unknown'=>0,'strong'=>0];
+                    $groups[$sid]['concepts']++;
+                    if($p['evidence_status']==='sufficient')$groups[$sid]['assessed']++;
+                    $groups[$sid][$p['severity']]++;
+                }
+                $result['data']=['subjects'=>array_values($groups),'method'=>$data['method']];
+            }elseif($section==='priorities'){
+                $result['data']=['priorities'=>array_slice(array_values(array_filter($data['profiles'],
+                    fn($p)=>$p['severity']!=='strong')),0,20),'method'=>$data['method']];
+            }elseif($section==='concepts'){
+                $page=max(1,min(10000,(int)$r->query('page',1)));
+                $size=max(1,min(50,(int)$r->query('per_page',25)));
+                $result['data']=['concepts'=>array_slice($data['profiles'],($page-1)*$size,$size),
+                    'page'=>$page,'per_page'=>$size,'total'=>count($data['profiles'])];
+            }elseif($section==='practice_input'){
+                // Stable hand-off for Part 10. It chooses NEW approved questions independently.
+                $result['data']=['exam_id'=>(int)$exam->id,'syllabus_version_id'=>$result['syllabus_version_id'],
+                    'weakness_run_id'=>$result['run_id'],'engine_version'=>$result['engine_version'],
+                    'source_sha256'=>$result['source_sha256'],
+                    'default_question_count'=>20,'targeted_question_budget'=>13,
+                    'coverage_revision_budget'=>7,
+                    'concept_candidates'=>array_map(static fn($p)=>[
+                        'concept_id'=>$p['id'],'exam_subject_id'=>$p['subject_id'],
+                        'priority_bps'=>$p['priority_bps'],'recommendation'=>$p['recommendation'],
+                        'confidence_bps'=>$p['confidence_bps'],'severity'=>$p['severity'],
+                        'prerequisite_candidates'=>$p['potential_prerequisites']],
+                        array_slice($data['profiles'],0,30)),
+                    'selection_policy'=>'Part 10 must validate approved exam-specific pools and unseen questions'];
+            }elseif($section==='progress'){
+                // Do not conflate changing difficulty/sample mixes with proven learning progress.
+                $history=WeaknessAnalysisRun::where('user_id',(int)$r->user()->id)
+                    ->where('exam_id',$exam->id)->where('syllabus_version_id',$result['syllabus_version_id'])
+                    ->where('status','completed')->orderByDesc('id')->limit(12)
+                    ->get(['id','engine_version_id','coverage_bps','assessed_coverage_bps',
+                        'result_count','evidence_count','completed_at']);
+                $result['data']=['as_of'=>$data['as_of'],'history'=>$history,'concepts'=>array_map(static fn($p)=>[
+                    'concept_id'=>$p['id'],'severity'=>$p['severity'],'trend'=>$p['trend'],
+                    'evidence_status'=>$p['evidence_status']],$data['profiles']),
+                    'limitation'=>'Descriptive trend from non-duplicate scored evidence; not a causal progress claim'];
+            }
+            return response()->json(['ok'=>true,'data'=>$result]);
+        }catch(DomainException $e){
+            $pending=in_array($e->getMessage(),['WEAKNESS_CORRECTION_IN_PROGRESS',
+                'WEAKNESS_CORRECTION_NOT_RECONCILED'],true);
+            return response()->json(['ok'=>false,'error'=>$e->getMessage()],$pending?423:422);
+        }
+    }
+    private function schedule(int $userId,int $examId):void {
+        if(Cache::add('weakness:queued:'.$userId.':'.$examId,1,60))
+            RecomputeStudentWeakness::dispatch($userId,$examId)->onQueue('learning');
+    }
+    public function index(Request $r,Exam $exam):JsonResponse{return $this->respond($r,$exam);}
+    public function subjects(Request $r,Exam $exam):JsonResponse{return $this->respond($r,$exam,'subjects');}
+    public function concepts(Request $r,Exam $exam):JsonResponse{return $this->respond($r,$exam,'concepts');}
+    public function concept(Request $r,Exam $exam,int $concept):JsonResponse{return $this->respond($r,$exam,'concept',$concept);}
+    public function priorities(Request $r,Exam $exam):JsonResponse{return $this->respond($r,$exam,'priorities');}
+    public function progress(Request $r,Exam $exam):JsonResponse{return $this->respond($r,$exam,'progress');}
+    public function practiceInput(Request $r,Exam $exam):JsonResponse{return $this->respond($r,$exam,'practice_input');}
+    public function refresh(Request $r,Exam $exam):JsonResponse {
+        $this->schedule((int)$r->user()->id,(int)$exam->id);
+        return response()->json(['ok'=>true,'data'=>['status'=>'refresh_queued']],202);
+    }
+}

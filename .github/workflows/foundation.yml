@@ -1,0 +1,51 @@
+name: Vertex Exam Part 01 foundation checks
+on:
+  push:
+    paths: ['**']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  static-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Python contract tests
+        run: python3 -m unittest discover -s tests -v && python3 scripts/verify_part1.py
+      - name: JavaScript syntax
+        run: node --check web/assets/app.js
+      - name: PHP OTP domain checks
+        run: php backend/tests/contract_smoke.php
+  android-assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.13' }
+      - name: Android compile and adaptive unit tests
+        working-directory: android
+        run: gradle :core:adaptive:testDebugUnitTest :app:assembleDebug --stacktrace
+  backend-boot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, xml, ctype, bcmath, fileinfo, pdo_mysql
+          tools: composer:v2
+      - name: PHP syntax + Composer validation
+        working-directory: backend
+        run: |
+          find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
+          composer validate --no-check-publish
+          composer install --no-interaction --prefer-dist
+          cp .env.example .env
+          php artisan key:generate
+          php artisan route:list --path=api/v1/system/health

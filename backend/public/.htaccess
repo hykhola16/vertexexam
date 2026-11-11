@@ -1,0 +1,33 @@
+<IfModule mod_rewrite.c>
+    <IfModule mod_negotiation.c>
+        Options -MultiViews -Indexes
+    </IfModule>
+
+    RewriteEngine On
+
+    # Redirect direct HTML requests before Laravel's existing-file bypass.
+    RewriteCond %{THE_REQUEST} \s/+index\.html(?:[?\s]) [NC]
+    RewriteRule ^index\.html$ / [R=301,L,NE]
+
+    RewriteCond %{THE_REQUEST} \s/+gsm/index\.html(?:[?\s]) [NC]
+    RewriteRule ^gsm/index\.html$ /gsm [R=301,L,NE]
+
+    RewriteRule ^index/?$ / [R=301,L,NE]
+    RewriteRule ^gsm/index/?$ /gsm [R=301,L,NE]
+
+    # Let Laravel serve /gsm so Apache does not append a directory slash.
+    RewriteRule ^gsm/?$ index.php [L]
+
+    RewriteCond %{THE_REQUEST} \s/+(.+?)\.html(?:[?\s]) [NC]
+    RewriteRule ^(.+)\.html$ /$1 [R=301,L,NE]
+
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    RewriteCond %{HTTP:X-XSRF-TOKEN} .
+    RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-TOKEN}]
+
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^ index.php [L]
+</IfModule>

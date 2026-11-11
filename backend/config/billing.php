@@ -1,0 +1,19 @@
+<?php
+return [
+    'play'=>[
+        'package'=>'in.vertexexam.app',
+        'credentials_path'=>env('GOOGLE_PLAY_SERVICE_ACCOUNT_FILE'),
+        'pubsub_audience'=>env('GOOGLE_PLAY_RTDN_AUDIENCE'),
+        'pubsub_service_email'=>env('GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT_EMAIL'),
+        'products'=>['premium_monthly_129'=>'monthly','premium_half_yearly'=>'half_yearly','premium_yearly'=>'yearly'],
+        'old_aliases'=>['premium_monthly'=>'monthly','premium_half_yearly_899'=>'half_yearly','premium_yearly_1499'=>'yearly'],
+    ],
+    'cashfree'=>[
+        'environment'=>env('CASHFREE_ENV','sandbox'),
+        'app_id'=>env('CASHFREE_APP_ID'),
+        'secret'=>env('CASHFREE_SECRET_KEY'),
+        'webhook_secret'=>env('CASHFREE_WEBHOOK_SECRET',env('CASHFREE_SECRET_KEY')),
+        'api_version'=>'2023-08-01',
+    ],
+    'web_origin'=>env('BILLING_WEB_ORIGIN','https://vertexexam.in'),
+];

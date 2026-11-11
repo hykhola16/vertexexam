@@ -1,0 +1,26 @@
+Options -MultiViews -Indexes
+
+RewriteEngine On
+
+# Keep only one public URL for the home page.
+RewriteCond %{THE_REQUEST} \s/+index\.html(?:[?\s]) [NC]
+RewriteRule ^index\.html$ / [R=301,L,NE]
+
+RewriteCond %{THE_REQUEST} \s/+gsm/index\.html(?:[?\s]) [NC]
+RewriteRule ^gsm/index\.html$ /gsm [R=301,L,NE]
+
+RewriteRule ^index/?$ / [R=301,L,NE]
+RewriteRule ^gsm/index/?$ /gsm [R=301,L,NE]
+
+# Avoid Apache's automatic /gsm/ directory redirect.
+RewriteRule ^gsm/?$ gsm/index.html [L]
+
+# Redirect direct HTML requests to their extensionless canonical URL.
+RewriteCond %{THE_REQUEST} \s/+(.+?)\.html(?:[?\s]) [NC]
+RewriteRule ^(.+)\.html$ /$1 [R=301,L,NE]
+
+# Serve the existing static HTML file behind an extensionless URL.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{DOCUMENT_ROOT}/$1.html -f
+RewriteRule ^(.+?)/?$ $1.html [L]

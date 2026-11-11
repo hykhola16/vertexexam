@@ -1,0 +1,24 @@
+/* One canonical, accessible marketing/legal footer across Vertex Exam public pages. */
+.ve-footer,.ve-footer *{box-sizing:border-box}
+.ve-footer{font:400 15px/1.65 system-ui,-apple-system,"Noto Sans Devanagari","Segoe UI",sans-serif;background:#0b1d3c;color:#dae5f5;padding:0;position:relative;isolation:isolate}
+.ve-footer-inner{max-width:1220px;margin:auto;padding:46px 24px 22px}
+.ve-footer a{color:#e2eeff;text-decoration:none;display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.ve-footer a:hover,.ve-footer a:focus-visible{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.ve-footer a:focus-visible{outline:2px solid #ffc45b;outline-offset:3px}
+.ve-footer-brandline{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,360px);gap:36px;align-items:center;padding-bottom:32px;border-bottom:1px solid #ffffff24}
+.ve-footer-brand>a{display:inline-flex;align-items:center;gap:12px;font-size:23px;font-weight:850;letter-spacing:-.04em;line-height:1.2}
+.ve-footer-brand>a>img,.ve-footer-brand>img{display:block;width:54px!important;height:54px!important;min-width:54px!important;max-width:54px!important;max-height:54px!important;object-fit:contain;border-radius:12px;background:#fff;padding:4px}
+.ve-footer-brand strong{font-size:23px;color:white;font-weight:850;white-space:nowrap}.ve-footer-brand strong span{color:#89b8ff}
+.ve-footer-brand p{margin:8px 0 0;color:#c1d3ed;line-height:1.5}.ve-footer-brand .ve-footer-desc{max-width:560px;color:#a8c0df;font-size:13px;margin-top:10px}
+.ve-footer-cta{border:1px solid #37547d;background:#142f58;border-radius:17px;padding:20px 22px;display:grid;gap:8px}
+.ve-footer-cta>strong{font-size:17px;color:white}.ve-footer-cta>span{font-size:13px;color:#c2d3ed}
+.ve-footer-cta>div{display:flex;flex-wrap:wrap;gap:9px;margin-top:5px}.ve-footer-cta>div>a{background:#ffb548;color:#192a44;border-radius:9px;padding:9px 12px;font-weight:750;font-size:12px;white-space:nowrap}
+.ve-footer-cta>div>a:nth-child(2){background:#244b7e;color:#fff;border:1px solid #5077a8}
+.ve-footer-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;padding:32px 0}
+.ve-footer-group{display:flex;flex-direction:column;align-items:flex-start;gap:9px}
+.ve-footer-group h2{font-family:inherit;font-size:14px!important;font-weight:800!important;letter-spacing:.02em;color:#fff;line-height:1.35;margin:0 0 8px;padding:0;border:0}
+.ve-footer-group a{font-size:13px;line-height:1.5;color:#bbcee7;padding:1px 0;margin:0}
+.ve-footer-bottom{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;border-top:1px solid #ffffff20;padding-top:18px;font-size:12px;color:#a8bcda}
+@media(max-width:850px){.ve-footer-brandline{grid-template-columns:1fr;gap:24px}.ve-footer-grid{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}.ve-footer-bottom{flex-direction:column}}
+@media(max-width:440px){.ve-footer-inner{padding:30px 19px 20px}.ve-footer-brand>a{font-size:20px}.ve-footer-brand strong{font-size:20px}.ve-footer-cta{padding:16px}.ve-footer-grid{column-gap:17px}.ve-footer-group a{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.ve-footer *{scroll-behavior:auto}}

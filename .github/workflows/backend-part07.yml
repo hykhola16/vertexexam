@@ -1,0 +1,62 @@
+name: Vertex Exam Part 07 Mock and Live Attempt Engine
+on:
+  push:
+    paths: ['backend/**', 'web/attempt-player-dev.html', 'web/assets/attempt-player-dev.js', 'scripts/verify_part7.*', 'tests/browser/part07_player_interaction.py', '.github/workflows/backend-part07.yml']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, curl, pdo_mysql, fileinfo, zip
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: bash scripts/verify_part7_reaudited.sh
+  mysql-feature:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: vertexexam_v2_test
+          MYSQL_USER: vertexexam_test
+          MYSQL_PASSWORD: ci-test-password
+          MYSQL_ROOT_PASSWORD: ci-root-only-password
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-root-only-password"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, xml, pdo_mysql, fileinfo, curl, zip
+          tools: composer:v2
+      - name: Install composer packages
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist
+      - name: Run MySQL migrations and Part 07 Feature tests
+        working-directory: backend
+        run: php artisan test --configuration phpunit.mysql.xml --filter TestAttemptPart07Test
+      - name: Run all inherited Feature/Unit tests
+        working-directory: backend
+        run: php artisan test --configuration phpunit.mysql.xml
+
+  browser-interaction:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Playwright and Chromium
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Real browser interaction and responsive test (mock APIs)
+        run: python tests/browser/part07_player_interaction.py

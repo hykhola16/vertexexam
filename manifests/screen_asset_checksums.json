@@ -1,0 +1,130 @@
+{
+  "archive_sha256": "e9212c48d6c2573e6ae84015bf248d8d95d70ba4c2f1f091b2c783d45cc7a57c",
+  "screens": [
+    {
+      "screen_number": 1,
+      "file_path": "assets/reference-screens/screen01.png",
+      "sha256": "375706103478f1b4e8b523a0518f6695d45aabcd4d16cb70fe7b2500de780608"
+    },
+    {
+      "screen_number": 2,
+      "file_path": "assets/reference-screens/screen02.png",
+      "sha256": "3dbadc9c8db0bbe859389c392fce8f0f56b85a4fb4a5c9c766731caeef168a38"
+    },
+    {
+      "screen_number": 3,
+      "file_path": "assets/reference-screens/screen03.png",
+      "sha256": "a6413a721d47008f0285fb76a4b63294e979de984dd8564e108a5577d90a879d"
+    },
+    {
+      "screen_number": 4,
+      "file_path": "assets/reference-screens/screen04.png",
+      "sha256": "933c48c945ae211039b3eb900546bce60bafbd8513639a1d28c98336790f88d7"
+    },
+    {
+      "screen_number": 5,
+      "file_path": "assets/reference-screens/screen05.png",
+      "sha256": "7ebf18b6aae49828cf4eafff7000c5fcdc18649233cb5e820ebcf50b20f4a410"
+    },
+    {
+      "screen_number": 6,
+      "file_path": "assets/reference-screens/screen06.png",
+      "sha256": "bb485c2e98ff253f95c90b2a1a014a7c6352a47b72e4cb667d9ca8bf6ef730b5"
+    },
+    {
+      "screen_number": 7,
+      "file_path": "assets/reference-screens/screen07.png",
+      "sha256": "d0d831799aa8e28b6cb472c10546ee9d2719b8cff4b5276308d9412f0466afdd"
+    },
+    {
+      "screen_number": 8,
+      "file_path": "assets/reference-screens/screen08.png",
+      "sha256": "0bd6980b89aefae13c19fb32867161f12b0ea21cd11a8133b8a262d7edf12626"
+    },
+    {
+      "screen_number": 9,
+      "file_path": "assets/reference-screens/screen09.png",
+      "sha256": "df5d4878ce6282003294917b3d28f7851c660da49e71c20bafdb6b72a07b2eff"
+    },
+    {
+      "screen_number": 10,
+      "file_path": "assets/reference-screens/screen10.png",
+      "sha256": "76c096ef3ca7c881118cf4ace873b5f00ba9f7288c0d048be712275f8fc41849"
+    },
+    {
+      "screen_number": 11,
+      "file_path": "assets/reference-screens/screen11.png",
+      "sha256": "723cf2eb4e46ec61559c9ff65a6cdce1fa4755e9d84e98f3911e915eb3fd84cf"
+    },
+    {
+      "screen_number": 12,
+      "file_path": "assets/reference-screens/screen12.png",
+      "sha256": "e99b01f4f55a969956d7ef0ff4d2cb3b531582bc86f236aba0a604e59e3df5f0"
+    },
+    {
+      "screen_number": 13,
+      "file_path": "assets/reference-screens/screen13.png",
+      "sha256": "88c0ff1056adee5ef0a6a723a46fdb41e73835fa5f2d7b841bcc3252d569f00e"
+    },
+    {
+      "screen_number": 14,
+      "file_path": "assets/reference-screens/screen14.png",
+      "sha256": "8c0031460142543f31f21fcd59591a11a7ba4f9c3cba4acb0673370d724a4b4a"
+    },
+    {
+      "screen_number": 15,
+      "file_path": "assets/reference-screens/screen15.png",
+      "sha256": "191391459f293a4def3ef847d42c338153a2a17cc92ed06508e745f910beb687"
+    },
+    {
+      "screen_number": 16,
+      "file_path": "assets/reference-screens/screen16.png",
+      "sha256": "a757d0e3d88046541c6adc442bd8f8739f561d07f00c1dc55e1c00d7b09e7165"
+    },
+    {
+      "screen_number": 17,
+      "file_path": "assets/reference-screens/screen17.png",
+      "sha256": "7c7936ce95783b9c2f288ebd46333b28e9329de25d42afe250ae218772332f89"
+    },
+    {
+      "screen_number": 18,
+      "file_path": "assets/reference-screens/screen18.png",
+      "sha256": "b4d6179bbeb141a506b2fb3e2ef52fc6737245756bca6ec00a69559db5d4c3e9"
+    },
+    {
+      "screen_number": 19,
+      "file_path": "assets/reference-screens/screen19.png",
+      "sha256": "99c4ebeedddb5d39e91e6fc5d4d47060bb5375f3f6896843325846c1f441399a"
+    },
+    {
+      "screen_number": 20,
+      "file_path": "assets/reference-screens/screen20.png",
+      "sha256": "05d058514d13dd870c27ad0ae91dc427c31d4d16e694f6034723b0d1ed869a71"
+    },
+    {
+      "screen_number": 21,
+      "file_path": "assets/reference-screens/screen21.png",
+      "sha256": "0ddcabfeeb19c9b0baa144bfa6afd68da6c9514d92934f6a8d90dc8d3fd47195"
+    },
+    {
+      "screen_number": 22,
+      "file_path": "assets/reference-screens/screen22.png",
+      "sha256": "e8fb0e2c649023e8935eea8da153cae915eb260823d7c7f30c06bafcecadc889"
+    },
+    {
+      "screen_number": 23,
+      "file_path": "assets/reference-screens/screen23.png",
+      "sha256": "f1ff27ebfcd6b1be4cfc56714fd0de121fe36d5aa02a11e920fd612b3514f0f4"
+    },
+    {
+      "screen_number": 24,
+      "file_path": "assets/reference-screens/screen24.png",
+      "sha256": "05f0bd05a3eddd882d742df514cc0ef7a86253bad33308dcd421a58bdd9595fe"
+    },
+    {
+      "screen_number": 25,
+      "file_path": "assets/reference-screens/screen25.png",
+      "sha256": "48159f8e3603cec70f01486c6b4858bf294d0cfe04e4acd28f920e8c80d38647"
+    }
+  ]
+}

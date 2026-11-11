@@ -1,0 +1,42 @@
+name: Part 17 source-integrity checks (not production certification)
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  source-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - name: Portable source regression tests
+        run: python -m unittest discover -s tests -p 'test_*.py' -q
+      - name: Laravel/PHP parse checks (not real MySQL tests)
+        run: find backend -name '*.php' -type f -print0 | xargs -0 -n1 php -l > /tmp/vertex-php-lint.txt
+      - name: Browser JavaScript parse checks
+        run: find web -name '*.js' -type f -print0 | xargs -0 -n1 node --check
+      - name: Merged Haryana LGD/Legal/assets/routes preflight
+        run: python scripts/part17_release_preflight.py --mode source --json reports/PART17_SOURCE_PREFLIGHT.json
+      - name: Check production gate fails closed without external E2E evidence
+        shell: bash
+        run: |
+          set +e
+          python scripts/part17_release_preflight.py --mode production --json reports/PART17_PRODUCTION_GATE.json
+          status=$?
+          if [ "$status" -ne 2 ]; then echo "Expected NO_GO without evidence, exit 2, got $status"; exit 1; fi
+          echo "Production gate correctly returns NO_GO without genuine external test evidence."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part17-source-and-no-go-evidence
+          path: |
+            reports/PART17_SOURCE_PREFLIGHT.json
+            reports/PART17_PRODUCTION_GATE.json

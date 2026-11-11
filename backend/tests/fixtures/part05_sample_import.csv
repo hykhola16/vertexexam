@@ -1,0 +1,2 @@
+exam_code,exam_subject_id,exam_micro_concept_id,stem_hi,stem_en,option_a_hi,option_b_hi,option_c_hi,option_d_hi,correct_label,explanation_hi,effective_difficulty,source_type,year,shift
+REPLACE_EXAM_SLUG,REPLACE_SUBJECT_ID,REPLACE_CONCEPT_ID,25 का 20% कितना?,What is 20% of 25?,5,10,15,20,A,25 × 20 / 100 = 5,easy,original,,

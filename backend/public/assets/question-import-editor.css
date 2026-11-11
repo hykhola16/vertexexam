@@ -1,0 +1,10 @@
+.qb-import-dialog{width:min(1180px,calc(100vw - 24px));height:min(94dvh,980px);max-height:94dvh;padding:0;overflow:hidden}
+.qb-import-dialog form{height:100%;overflow:auto;padding:22px}
+.qb-editor-section{padding:16px;margin:14px 0;border:1px solid #dbe5f3;border-radius:16px;background:#f8fbff}
+.qb-editor-section h3{margin:0 0 12px;color:#193b70}
+.qb-option-editor{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.qb-option-group{min-width:0;border:1px solid #d4e0f1;border-radius:13px;padding:10px;background:#fff}
+.qb-option-group legend{font-weight:850;color:#1d4ed8;padding:0 5px}
+.qb-technical{margin:14px 0;border:1px solid #dbe5f3;border-radius:12px;padding:12px;color:#64748b}
+.qb-technical summary{cursor:pointer;font-weight:800}.qb-technical pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+@media(max-width:650px){.qb-import-dialog{width:100vw;height:100dvh;max-height:100dvh;border-radius:0}.qb-import-dialog form{padding:14px}.qb-editor-section{padding:11px}.qb-option-editor{grid-template-columns:1fr}}

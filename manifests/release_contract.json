@@ -1,0 +1,58 @@
+{
+  "product": "Vertex Exam",
+  "parts": 16,
+  "screens": 25,
+  "android": {
+    "applicationId": "in.vertexexam.app",
+    "namespace": "in.vertexexam.app",
+    "versionName": "2.0.15",
+    "versionCode": 36,
+    "minSdk": 26,
+    "compileSdk": 35
+  },
+  "excluded_v1": [
+    "community",
+    "vini_chat",
+    "jobs",
+    "jobs_alerts",
+    "referrals",
+    "partners",
+    "youtube_video_v1"
+  ],
+  "student_nav": [
+    "Home",
+    "Tests",
+    "Weakness",
+    "Results",
+    "Profile"
+  ],
+  "web_zoom_percent_tests": [
+    50,
+    75,
+    100,
+    125,
+    150,
+    200,
+    300,
+    400
+  ],
+  "otp": {
+    "digits": 6,
+    "expires_minutes": 10,
+    "resend_cooldown_seconds": 30,
+    "max_attempts": 5,
+    "primary": "msg91_whatsapp",
+    "fallback": "email_if_verified",
+    "login_modes": [
+      "password",
+      "whatsapp_otp"
+    ]
+  },
+  "parts_status": {
+    "01": "source_implemented_foundation_pending_native_build",
+    "02-11": "source_implemented_cumulative_runtime_unverified",
+    "12": "source_implemented_deep_reaudited_pending_Laravel_MySQL_integration",
+    "13": "source_implemented_portable_and_mocked_browser_tests_pass_staging_Laravel_MySQL_E2E_pending",
+    "14-16": "planned_separate_phases"
+  }
+}

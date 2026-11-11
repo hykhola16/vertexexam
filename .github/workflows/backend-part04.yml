@@ -1,0 +1,70 @@
+name: Vertex Exam Part 04 Exam Isolation
+on:
+  push:
+    paths: ['backend/**','web/exam-syllabus-admin.html','web/assets/exam-admin.*','tests/test_part4_source.py','scripts/verify_part4.py','.github/workflows/backend-part04.yml']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  php-unit-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.3'
+        extensions: mbstring, dom, xml, pdo_sqlite, pdo_mysql, fileinfo, curl, zip
+        tools: composer:v2
+    - uses: actions/setup-node@v4
+      with: {node-version: '22'}
+    - name: Static and domain checks
+      run: |
+        php backend/tools/taxonomy_contract_smoke.php
+        python3 scripts/verify_part4.py
+        python3 -m unittest discover -s tests -v
+        node --check web/assets/exam-admin.js
+    - name: Install dependencies
+      working-directory: backend
+      run: composer install --no-interaction --prefer-dist
+    - name: Laravel integration tests SQLite
+      working-directory: backend
+      run: php artisan test --configuration phpunit.xml
+    - name: Boot and route inventory
+      working-directory: backend
+      env:
+        APP_ENV: testing
+        APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        DB_CONNECTION: sqlite
+        DB_DATABASE: ':memory:'
+        CACHE_STORE: array
+        SESSION_DRIVER: array
+        QUEUE_CONNECTION: sync
+      run: |
+        php artisan route:list --path=api/v1/exams
+        php artisan route:list --path=api/v1/admin/exams
+  php-mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: vertexexam_v2_test
+          MYSQL_USER: vertexexam_test
+          MYSQL_PASSWORD: ci-test-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+    - uses: actions/checkout@v4
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.3'
+        extensions: mbstring, dom, xml, pdo_mysql, pdo_sqlite, fileinfo, curl, zip
+        tools: composer:v2
+    - name: Install
+      working-directory: backend
+      run: composer install --no-interaction --prefer-dist
+    - name: MySQL migration and feature tests
+      working-directory: backend
+      run: php artisan test --configuration phpunit.mysql.xml

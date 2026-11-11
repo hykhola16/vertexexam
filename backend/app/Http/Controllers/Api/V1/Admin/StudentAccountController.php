@@ -1,0 +1,52 @@
+<?php
+namespace App\Http\Controllers\Api\V1\Admin;
+use App\Models\AuthDeviceSession;
+use App\Models\User;
+use App\Services\AuditWriter;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+final class StudentAccountController extends Controller {
+    public function __construct(private readonly AuditWriter $audit) {}
+    public function index(Request $request): JsonResponse {
+        $d=$request->validate(['status'=>'sometimes|in:active,suspended','search'=>'sometimes|string|min:2|max:160']);
+        $query=User::query()->whereDoesntHave('roles')->select(['id','name','phone_e164','email','status','locale','phone_verified_at','created_at']);
+        if(isset($d['status'])) $query->where('status',$d['status']);
+        if(!empty($d['search'])) {$search=addcslashes($d['search'],'%_\\');$query->where(function($q)use($search){$q->where('name','like','%'.$search.'%')->orWhere('phone_e164','like','%'.$search.'%');});}
+        return response()->json($query->latest('id')->paginate(30));
+    }
+    public function show(User $user): JsonResponse {
+        abort_if($user->roles()->exists(),403,'Staff accounts are managed only through staff administration.');
+        return response()->json(['data'=>[
+            'id'=>$user->id,'name'=>$user->name,'phone_e164'=>$user->phone_e164,'email'=>$user->email,
+            'locale'=>$user->locale,'status'=>$user->status,'phone_verified_at'=>$user->phone_verified_at,
+            'created_at'=>$user->created_at,'active_session_count'=>AuthDeviceSession::where('user_id',$user->id)->count(),
+        ]]);
+    }
+    public function updateStatus(Request $request,User $user): JsonResponse {
+        $d=$request->validate(['status'=>'required|in:active,suspended','reason'=>'required|string|min:5|max:250']);
+        DB::transaction(function()use($request,$user,$d){
+            $locked=User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            if($locked->roles()->exists() || $locked->id === $request->user()->id) throw ValidationException::withMessages(['status'=>'Staff accounts cannot be changed through student administration.']);
+            if(!in_array($locked->status,['active','suspended'],true)) throw ValidationException::withMessages(['status'=>'Deletion-requested and other restricted accounts cannot be reactivated here.']);
+            $previous=$locked->status;
+            $locked->status=$d['status'];$locked->save();
+            if($d['status']==='suspended'){$locked->tokens()->delete();AuthDeviceSession::where('user_id',$locked->id)->delete();}
+            $this->audit->record($request->user()->id,'student.status_changed','user',(string)$locked->id,
+                ['previous_status'=>$previous,'new_status'=>$locked->status,'reason'=>$d['reason']],$request->attributes->get('request_id'));
+        });
+        return response()->json(['ok'=>true,'data'=>['id'=>$user->id,'status'=>$user->fresh()->status]]);
+    }
+    public function revokeSessions(Request $request,User $user): JsonResponse {
+        DB::transaction(function()use($request,$user){
+            $locked=User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            if($locked->roles()->exists() || $locked->id === $request->user()->id)
+                throw ValidationException::withMessages(['user'=>'Staff sessions are managed only through staff administration.']);
+            $locked->tokens()->delete();AuthDeviceSession::where('user_id',$locked->id)->delete();
+            $this->audit->record($request->user()->id,'student.sessions_revoked','user',(string)$user->id,[],$request->attributes->get('request_id'));
+        });
+        return response()->json(['ok'=>true]);
+    }
+}

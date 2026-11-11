@@ -1,0 +1,408 @@
+<?php
+use App\Http\Controllers\Api\V1\Admin\AuditController;
+use App\Http\Controllers\Api\V1\Admin\MediaController;
+use App\Http\Controllers\Api\V1\Admin\ReadinessController;
+use App\Http\Controllers\Api\V1\Admin\SettingsController;
+use App\Http\Controllers\Api\V1\Admin\AuthAuditController;
+use App\Http\Controllers\Api\V1\Admin\StudentAccountController;
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\StudentQuestionReportController;
+use App\Http\Controllers\Api\V1\StudentPlayerUtilityController;
+use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\VersionController;
+use App\Http\Controllers\Api\V1\ExamCatalogController;
+use App\Http\Controllers\Api\V1\Admin\ExamManagementController;
+use App\Http\Controllers\Api\V1\Admin\TaxonomyController;
+use App\Http\Controllers\Api\V1\Admin\QuestionPatternController;
+use App\Http\Controllers\Api\V1\Admin\QuestionBankController;
+use App\Http\Controllers\Api\V1\Admin\QuestionImportController;
+use App\Http\Controllers\Api\V1\Admin\CentralQuestionImportController;
+use App\Http\Controllers\Api\V1\Admin\QuestionReportController;
+use App\Http\Controllers\Api\V1\Admin\QuestionPoolController;
+use App\Http\Controllers\Api\V1\Admin\MockManagementController;
+use App\Http\Controllers\Api\V1\MockCatalogController;
+use App\Http\Controllers\Api\V1\TestAttemptController;
+use App\Http\Controllers\Api\V1\Admin\TestAttemptMonitorController;
+use App\Http\Controllers\Api\V1\TestResultController;
+use App\Http\Controllers\Api\V1\StudentWeaknessController;
+use App\Http\Controllers\Api\V1\Admin\WeaknessManagementController;
+use App\Http\Controllers\Api\V1\Admin\TestResultManagementController;
+use App\Http\Controllers\Api\V1\PracticeController;
+use App\Http\Controllers\Api\V1\RecoveryRevisionController;
+use App\Http\Controllers\Api\V1\Admin\RecoveryManagementController;
+use App\Http\Controllers\Api\V1\Admin\PracticeManagementController;
+use App\Http\Controllers\Api\V1\Admin\AdminConsoleController;
+use App\Http\Controllers\Api\V1\Admin\AdminStaffController;
+use App\Http\Controllers\Api\V1\Admin\AdminSupportController;
+use App\Http\Controllers\Api\V1\Admin\AdminContentController;
+use App\Http\Controllers\Api\V1\Admin\AdminNoticeController;
+use App\Http\Controllers\Api\V1\PublicContentController;
+use App\Http\Controllers\Api\V1\StudentSupportController;
+use App\Http\Controllers\Api\V1\StudentNotificationController;
+use App\Http\Controllers\Api\V1\PublicContactController;
+use App\Http\Controllers\Api\V1\Admin\PublicContactInboxController;
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\V1\Gsm\{GsmPublicController,GsmSupporterController,StudentAddressController,GsmAdminController};
+use App\Http\Controllers\Api\V1\Billing\{StudentBillingController,ProviderWebhookController,AdminBillingController};
+// Harden numeric route parameters before PHP typed controller dispatch.
+Route::pattern('role','[0-9]+');
+Route::pattern('ticket','[0-9]+');
+Route::pattern('content','[0-9]+');
+Route::pattern('notice','[0-9]+');
+Route::pattern('attempt','[0-9]+');
+Route::pattern('session','[0-9]+');
+Route::pattern('position','[0-9]+');
+Route::pattern('media','[0-9]+');
+Route::pattern('result','[0-9]+');
+Route::pattern('dispute','[0-9]+');
+Route::pattern('concept','[0-9]+');
+Route::pattern('version','[0-9]+');
+Route::prefix('v1')->group(function():void {
+    Route::middleware('throttle:public-health')->group(function():void {
+        Route::get('system/health',HealthController::class);
+        Route::get('system/version',VersionController::class);
+    });
+    // Part 16: website-only GSM location and contributions. Cashfree confirms payments server-side.
+    Route::prefix('gsm')->group(function():void {
+        Route::middleware('throttle:auth-public')->group(function():void {
+            Route::post('supporter/otp/start',[GsmSupporterController::class,'otpStart']);
+            Route::post('supporter/otp/resend',[GsmSupporterController::class,'otpResend']);
+            Route::post('supporter/otp/status',[GsmSupporterController::class,'otpStatus']);
+            Route::post('supporter/otp/verify',[GsmSupporterController::class,'otpVerify']);
+        });
+        Route::middleware('throttle:gsm-public')->group(function():void {
+            Route::get('districts',[GsmPublicController::class,'districts']);
+            Route::get('blocks',[GsmPublicController::class,'blocks']);
+            Route::get('villages',[GsmPublicController::class,'villages']);
+            Route::get('config',[GsmPublicController::class,'config']);
+            Route::get('groups/{group}/status',[GsmPublicController::class,'groupStatus'])->whereNumber('group');
+            Route::get('contributions/{id}',[GsmPublicController::class,'status'])->whereUuid('id');
+            Route::get('contributions/{id}/certificate',[GsmPublicController::class,'certificate'])->whereUuid('id');
+            Route::get('contributions/{id}/banner',[GsmPublicController::class,'banner'])->whereUuid('id');
+            Route::get('supporter/session',[GsmSupporterController::class,'session']);
+            Route::post('supporter/logout',[GsmSupporterController::class,'logout']);
+            Route::put('supporter/draft/location',[GsmSupporterController::class,'saveLocation']);
+            Route::post('supporter/draft/details',[GsmSupporterController::class,'saveDetails']);
+            Route::post('supporter/draft/complete',[GsmSupporterController::class,'completeRegistration']);
+            Route::get('supporter/dashboard',[GsmSupporterController::class,'dashboard']);
+            Route::post('supporter/contributions/{id}/checkout',[GsmSupporterController::class,'checkout'])->whereUuid('id');
+            Route::post('supporter/contributions/{id}/status',[GsmSupporterController::class,'paymentStatus'])->whereUuid('id');
+            Route::get('supporter/contributions/{id}/receipt',[GsmSupporterController::class,'receipt'])->whereUuid('id');
+            Route::get('supporter/contributions/{id}/certificate',[GsmSupporterController::class,'certificate'])->whereUuid('id');
+            Route::get('supporter/contributions/{id}/banner',[GsmSupporterController::class,'banner'])->whereUuid('id');
+        });
+        Route::middleware('throttle:auth-public')->group(function():void {
+            Route::post('contributions/{id}/checkout',[GsmPublicController::class,'checkout'])->whereUuid('id');
+        });
+    });
+    // Published syllabus endpoints read immutable snapshots. No unpublished draft leaks.
+    Route::prefix('exams')->middleware('throttle:student-api')->controller(ExamCatalogController::class)->group(function():void {
+        Route::get('/', 'index');
+        Route::get('{exam:slug}', 'show');
+        Route::get('{exam:slug}/syllabus', 'syllabus');
+        Route::get('{exam:slug}/subjects', 'subjects');
+        Route::get('{exam:slug}/subjects/{subject}/topics', 'topics');
+        Route::get('{exam:slug}/concepts/{id}', 'concept');
+    });
+    // Part 06: published mock metadata only. Never serve answer keys from public routes.
+    Route::prefix('exams/{exam:slug}')->middleware('throttle:student-api')->group(function():void {
+        Route::get('mocks',[MockCatalogController::class,'index']);
+        Route::get('mocks/{mock}',[MockCatalogController::class,'show']);
+        Route::get('mocks/{mock}/instructions',[MockCatalogController::class,'instructions']);
+    });
+    Route::prefix('auth')->middleware('throttle:auth-public')->controller(AuthController::class)->group(function():void {
+        Route::post('register/start','registerStart');
+        Route::post('register/verify','registerVerify');
+        Route::post('otp/resend','resend');
+        Route::post('otp/status','status');
+        Route::post('login/otp/start','loginOtpStart');
+        Route::post('login/otp/verify','loginOtpVerify');
+        Route::post('password/forgot','forgotPassword');
+        Route::post('password/verify','passwordVerify');
+        Route::post('password/reset','passwordComplete');
+    });
+    Route::get('content/{slug}',[PublicContentController::class,'show'])->where('slug','[a-z0-9-]+')->middleware('throttle:student-api');
+    Route::post('public/contact',[PublicContactController::class,'create'])->middleware('throttle:auth-public');
+    // Part 15: provider callbacks are never treated as a proof of payment until provider requery.
+    Route::post('webhooks/google-play',[ProviderWebhookController::class,'google'])->middleware('throttle:student-api');
+    Route::post('webhooks/cashfree',[ProviderWebhookController::class,'cashfree'])->middleware('throttle:student-api');
+    Route::post('auth/login/password',[AuthController::class,'passwordLogin'])->middleware('throttle:auth-password');
+    Route::prefix('auth')->middleware(['auth:sanctum','account.active','throttle:student-api'])->controller(AuthController::class)->group(function():void {
+        Route::get('me','me');
+        Route::get('address',[StudentAddressController::class,'show']);
+        Route::post('address',[StudentAddressController::class,'save']);
+        Route::post('email-verification/start','emailVerifyStart');
+        Route::post('email-verification/verify','emailVerifyComplete');
+        Route::patch('me','updateMe');
+        Route::put('exam-preferences','preferences');
+        Route::post('logout','logout');
+        Route::post('account/deletion-request','requestDeletion');
+        Route::get('sessions','sessions');
+        Route::delete('sessions/{session}','revokeSession');
+    });
+    // Part 07: secure, owner-scoped attempts. All writes are serialised on the attempt row.
+    Route::middleware(['auth:sanctum','abilities:student','account.active','address.complete','throttle:student-api'])->group(function():void {
+        Route::get('student/notifications',[StudentNotificationController::class,'index']);
+        // Bookmarks: saving is free, collection requires verified Premium; all context owner-scoped.
+        Route::get('student/bookmarks',[StudentPlayerUtilityController::class,'bookmarks']);
+        Route::get('student/bookmarks/status',[StudentPlayerUtilityController::class,'bookmarkStatus']);
+        Route::post('student/bookmarks/toggle',[StudentPlayerUtilityController::class,'bookmarkToggle']);
+        // Practice reporting is always available. Mock/Live reporting requires released review.
+        Route::post('student/question-reports',[StudentPlayerUtilityController::class,'report']);
+        Route::get('billing/plans',[StudentBillingController::class,'plans']);
+        Route::get('billing/entitlement',[StudentBillingController::class,'entitlement']);
+        Route::get('billing/history',[StudentBillingController::class,'history']);
+        Route::post('billing/google/verify',[StudentBillingController::class,'verifyGoogle']);
+        // Website ONLY; the native Android app must never call this checkout route.
+        Route::post('billing/cashfree/orders',[StudentBillingController::class,'cashfreeOrder']);
+        Route::get('billing/cashfree/orders/{order}',[StudentBillingController::class,'cashfreeStatus']);
+        Route::post('student/notifications/{notification}/read',[StudentNotificationController::class,'markRead'])->whereNumber('notification');
+        Route::get('student/support/tickets',[StudentSupportController::class,'index']);
+        Route::post('student/support/tickets',[StudentSupportController::class,'create']);
+        Route::post('exams/{exam:slug}/mocks/{mock}/attempts',[TestAttemptController::class,'start']);
+        Route::get('attempts',[TestAttemptController::class,'myAttempts']);
+        Route::get('attempts/{attempt}',[TestAttemptController::class,'state']);
+        Route::post('attempts/{attempt}/heartbeat',[TestAttemptController::class,'heartbeat']);
+        Route::get('attempts/{attempt}/questions/{position}',[TestAttemptController::class,'question']);
+        Route::post('attempts/{attempt}/visit',[TestAttemptController::class,'visit']);
+        Route::put('attempts/{attempt}/responses/{position}',[TestAttemptController::class,'save']);
+        Route::post('attempts/{attempt}/submit',[TestAttemptController::class,'submit']);
+        // Part 10: five separate student practice modes with owner-scoped, server-frozen sessions.
+        Route::get('exams/{exam:slug}/practice/modes',[PracticeController::class,'modes']);
+        Route::get('exams/{exam:slug}/practice/progress',[PracticeController::class,'progress']);
+        Route::post('exams/{exam:slug}/practice/sessions',[PracticeController::class,'start']);
+        Route::get('student/practice/history',[PracticeController::class,'history']);
+        Route::get('student/practice/sessions/{session}',[PracticeController::class,'session']);
+        Route::get('student/practice/sessions/{session}/questions/{position}',[PracticeController::class,'question']);
+        Route::put('student/practice/sessions/{session}/responses/{position}',[PracticeController::class,'save']);
+        Route::post('student/practice/sessions/{session}/submit',[PracticeController::class,'submit']);
+        Route::get('student/practice/sessions/{session}/result',[PracticeController::class,'result']);
+        Route::get('student/practice/sessions/{session}/review/{position}',[PracticeController::class,'review']);
+        Route::get('student/practice/sessions/{session}/feedback/{position}',[PracticeController::class,'feedback']);
+        Route::get('student/practice/sessions/{session}/questions/{position}/media/{media}',[PracticeController::class,'media']);
+        // Part 11: independent recovery verification and spaced revision (not mock scoring).
+        Route::get('exams/{exam:slug}/recovery',[RecoveryRevisionController::class,'dashboard']);
+        Route::get('exams/{exam:slug}/recovery/active',[RecoveryRevisionController::class,'activeSession']);
+        Route::get('exams/{exam:slug}/revision/due',[RecoveryRevisionController::class,'due']);
+        Route::get('exams/{exam:slug}/revision/calendar',[RecoveryRevisionController::class,'dashboard']);
+        Route::post('exams/{exam:slug}/recovery/sessions',[RecoveryRevisionController::class,'start']);
+        Route::get('student/recovery/history',[RecoveryRevisionController::class,'history']);
+        Route::get('student/recovery/sessions/{session}',[RecoveryRevisionController::class,'state']);
+        Route::get('student/recovery/sessions/{session}/questions/{position}',[RecoveryRevisionController::class,'question']);
+        Route::put('student/recovery/sessions/{session}/responses/{position}',[RecoveryRevisionController::class,'save']);
+        Route::post('student/recovery/sessions/{session}/submit',[RecoveryRevisionController::class,'submit']);
+        Route::get('student/recovery/sessions/{session}/result',[RecoveryRevisionController::class,'result']);
+        Route::get('student/recovery/sessions/{session}/review/{position}',[RecoveryRevisionController::class,'review']);
+        Route::get('student/recovery/sessions/{session}/questions/{position}/media/{media}',[RecoveryRevisionController::class,'media']);
+        // Part 09: Student weakness intelligence is STRICTLY scoped to authenticated student + exam.
+        Route::get('exams/{exam:slug}/weakness',[StudentWeaknessController::class,'index']);
+        Route::get('exams/{exam:slug}/weakness/subjects',[StudentWeaknessController::class,'subjects']);
+        Route::get('exams/{exam:slug}/weakness/concepts',[StudentWeaknessController::class,'concepts']);
+        Route::get('exams/{exam:slug}/weakness/concepts/{concept}',[StudentWeaknessController::class,'concept']);
+        Route::get('exams/{exam:slug}/weakness/priorities',[StudentWeaknessController::class,'priorities']);
+        Route::get('exams/{exam:slug}/weakness/progress',[StudentWeaknessController::class,'progress']);
+        Route::get('exams/{exam:slug}/weakness/practice-input',[StudentWeaknessController::class,'practiceInput']);
+        Route::post('exams/{exam:slug}/weakness/refresh',[StudentWeaknessController::class,'refresh']);
+        // Part 08: result/answer release requires finished attempt and server-side policy.
+        Route::get('attempts/{attempt}/result',[TestResultController::class,'show']);
+        Route::get('attempts/{attempt}/review',[TestResultController::class,'review']);
+        Route::get('attempts/{attempt}/review/{position}',[TestResultController::class,'reviewQuestion']);
+        Route::get('attempts/{attempt}/review/{position}/media/{media}',[TestResultController::class,'media']);
+        Route::post('attempts/{attempt}/result-disputes',[TestResultController::class,'dispute']);
+        Route::get('student/results',[TestResultController::class,'myResults']);
+        Route::get('student/analytics/progress',[TestResultController::class,'analytics']);
+        Route::get('student/analytics/{dimension}',[TestResultController::class,'breakdownAnalytics'])
+            ->whereIn('dimension',['subjects','topics','concepts','difficulty']);
+        Route::get('exams/{exam:slug}/mocks/{mock}/leaderboard',[TestResultController::class,'leaderboard']);
+        Route::get('attempts/{attempt}/leaderboard',[TestResultController::class,'attemptLeaderboard']);
+        Route::get('attempts/{attempt}/questions/{position}/media/{media}',[TestAttemptController::class,'media']);
+    });
+    // Deprecated assignment-ID report route removed: reports require a student-owned session,
+    // Practice or released Mock/Live Review, verified by StudentPlayerUtilityController.
+    Route::prefix('admin')->middleware(['auth:sanctum','abilities:admin','account.active','throttle:admin-api'])->group(function():void {
+        // Part 13 public contact inbox; never accessible to students or public visitors.
+        Route::get('contact-inquiries',[PublicContactInboxController::class,'index'])->middleware('permission:support.read');
+        Route::patch('contact-inquiries/{inquiry}',[PublicContactInboxController::class,'update'])->whereNumber('inquiry')->middleware('permission:support.manage');
+        // Part 12: one privilege-filtered admin shell; authorization remains on every endpoint.
+        Route::get('me',[AdminConsoleController::class,'me']);
+        // Part 16 GSM: CRUD / imports / approvals restricted to dedicated GSM staff or superadmin.
+        Route::prefix('gsm')->middleware('permission:gsm.manage')->group(function():void {
+            Route::get('overview',[GsmAdminController::class,'overview']);
+            Route::get('directory',[GsmAdminController::class,'directory']);
+            Route::get('village-requests',[GsmAdminController::class,'villageRequests']);
+            Route::post('village-requests/{id}/review',[GsmAdminController::class,'reviewVillageRequest'])->whereNumber('id');
+            Route::get('lgd-review',[GsmAdminController::class,'lgdReview']);
+            Route::post('districts',[GsmAdminController::class,'createDistrict']);
+            Route::post('blocks',[GsmAdminController::class,'createBlock']);
+            Route::post('groups',[GsmAdminController::class,'createGroup']);
+            Route::post('villages',[GsmAdminController::class,'createVillage']);
+            Route::patch('villages/{id}',[GsmAdminController::class,'updateVillage'])->whereNumber('id');
+            Route::delete('villages/{id}',[GsmAdminController::class,'archiveVillage'])->whereNumber('id');
+            Route::post('directory/import',[GsmAdminController::class,'import']);
+            Route::patch('settings',[GsmAdminController::class,'settings']);
+            Route::get('contributions',[GsmAdminController::class,'contributions']);
+            Route::get('contributions/{id}/photo',[GsmAdminController::class,'contributionPhoto'])->whereUuid('id');
+            Route::get('drafts',[GsmAdminController::class,'drafts']);
+            Route::get('drafts/{id}/photo',[GsmAdminController::class,'draftPhoto'])->whereUuid('id');
+            Route::get('student-address-changes',[GsmAdminController::class,'addressChanges']);
+            Route::get('student-addresses',[GsmAdminController::class,'studentAddresses']);
+            Route::post('student-address-changes/{id}/review',[GsmAdminController::class,'decideChange'])->whereNumber('id');
+            Route::post('students/{user}/address-verification',[GsmAdminController::class,'verifyStudent'])->whereNumber('user');
+            Route::post('campaign/activate',[GsmAdminController::class,'activateCampaign']);
+        });
+        Route::get('billing/overview',[AdminBillingController::class,'overview'])->middleware('permission:billing.read');
+        Route::get('billing/plans',[AdminBillingController::class,'plans'])->middleware('permission:billing.read');
+        Route::patch('billing/plans/{slug}',[AdminBillingController::class,'updatePlan'])->middleware('permission:billing.manage');
+        Route::get('billing/policy',[AdminBillingController::class,'policy'])->middleware('permission:billing.read');
+        Route::patch('billing/policy',[AdminBillingController::class,'updatePolicy'])->middleware('permission:billing.manage');
+        Route::get('billing/purchases',[AdminBillingController::class,'purchases'])->middleware('permission:billing.read');
+        Route::get('billing/events',[AdminBillingController::class,'events'])->middleware('permission:billing.read');
+        Route::get('navigation',[AdminConsoleController::class,'navigation']);
+        Route::get('dashboard',[AdminConsoleController::class,'dashboard'])->middleware('permission:dashboard.read');
+        Route::get('operations/overview',[AdminConsoleController::class,'operations'])->middleware('permission:system.read');
+        Route::get('staff',[AdminStaffController::class,'staff'])->middleware('permission:staff.manage');
+        Route::get('roles',[AdminStaffController::class,'roles'])->middleware('permission:staff.manage');
+        Route::post('roles',[AdminStaffController::class,'createRole'])->middleware('permission:staff.manage');
+        Route::put('roles/{role}',[AdminStaffController::class,'updateRole'])->middleware('permission:staff.manage');
+        Route::put('staff/{user}/roles',[AdminStaffController::class,'assign'])->middleware('permission:staff.manage');
+        Route::get('support/tickets',[AdminSupportController::class,'index'])->middleware('permission:support.read');
+        Route::get('support/tickets/{ticket}',[AdminSupportController::class,'show'])->middleware('permission:support.read');
+        Route::post('support/tickets',[AdminSupportController::class,'create'])->middleware('permission:support.manage');
+        Route::patch('support/tickets/{ticket}',[AdminSupportController::class,'update'])->middleware('permission:support.manage');
+        Route::get('content',[AdminContentController::class,'index'])->middleware('permission:content.read');
+        Route::get('content/{content}',[AdminContentController::class,'show'])->middleware('permission:content.read');
+        Route::post('content',[AdminContentController::class,'create'])->middleware('permission:content.manage');
+        Route::patch('content/{content}',[AdminContentController::class,'update'])->middleware('permission:content.manage');
+        Route::post('content/{content}/publish',[AdminContentController::class,'publish'])->middleware('permission:content.manage');
+        // Admin notices are INTERNAL only. No WhatsApp/SMS delivery is claimed here.
+        Route::get('notices',[AdminNoticeController::class,'index'])->middleware('permission:communications.read');
+        Route::post('notices',[AdminNoticeController::class,'create'])->middleware('permission:communications.manage');
+        Route::patch('notices/{notice}',[AdminNoticeController::class,'update'])->middleware('permission:communications.manage');
+
+        Route::controller(ExamManagementController::class)->group(function():void {
+            Route::get('exams','index')->middleware('permission:exams.read');
+            Route::post('exams','store')->middleware('permission:exams.manage');
+            Route::get('exams/{exam:slug}','show')->middleware('permission:exams.read');
+            Route::patch('exams/{exam:slug}','update')->middleware('permission:exams.manage');
+            Route::post('exams/{exam:slug}/archive','archive')->middleware('permission:exams.manage');
+            Route::get('exams/{exam:slug}/working','working')->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/publish','publish')->middleware('permission:exams.manage');
+            Route::get('exams/{exam:slug}/versions','versions')->middleware('permission:exams.read');
+            Route::get('exams/{exam:slug}/versions/{version}','version')->middleware('permission:exams.read');
+            Route::get('subject-catalog','catalog')->middleware('permission:exams.read');
+            Route::post('subject-catalog','addCatalog')->middleware('permission:exams.manage');
+            Route::get('exams/{exam:slug}/prerequisites','prerequisites')->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/prerequisites','addPrerequisite')->middleware('permission:exams.manage');
+            Route::delete('exams/{exam:slug}/prerequisites/{id}','removePrerequisite')->middleware('permission:exams.manage');
+        });
+        Route::controller(TaxonomyController::class)->group(function():void {
+            Route::get('exams/{exam:slug}/taxonomy/{level}','index')->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/taxonomy/{level}','store')->middleware('permission:exams.manage');
+            Route::patch('exams/{exam:slug}/taxonomy/{level}/{id}','update')->middleware('permission:exams.manage');
+        });
+        // Part 07: read-only operations monitor. No endpoint permits editing student answers.
+        Route::get('attempts',[TestAttemptMonitorController::class,'index'])->middleware('permission:tests.read');
+        Route::get('attempts/{attempt}',[TestAttemptMonitorController::class,'show'])->middleware('permission:tests.read');
+        // Part 10: permissioned practice settings and aggregated monitoring.
+        Route::get('practice/overview',[PracticeManagementController::class,'overview'])->middleware('permission:learning.read');
+        Route::get('practice/sessions',[PracticeManagementController::class,'sessions'])->middleware('permission:learning.read');
+        Route::get('practice/rules',[PracticeManagementController::class,'rules'])->middleware('permission:learning.read');
+        Route::get('practice/rules/schema',[PracticeManagementController::class,'ruleSchema'])->middleware('permission:learning.read');
+        Route::post('practice/rules/draft',[PracticeManagementController::class,'draft'])->middleware('permission:learning.manage');
+        Route::patch('practice/rules/{version}/draft',[PracticeManagementController::class,'updateDraft'])->whereNumber('version')->middleware('permission:learning.manage');
+        Route::delete('practice/rules/{version}/draft',[PracticeManagementController::class,'discardDraft'])->whereNumber('version')->middleware('permission:learning.manage');
+        Route::post('practice/rules/{version}/publish',[PracticeManagementController::class,'publish'])->middleware('permission:learning.manage');
+        Route::post('practice/expire',[PracticeManagementController::class,'expire'])->middleware('permission:learning.manage');
+        // Part 11: versioned Recovery/Revision rules, quality monitoring and expiration.
+        Route::get('recovery/overview',[RecoveryManagementController::class,'overview'])->middleware('permission:learning.read');
+        Route::get('recovery/sessions',[RecoveryManagementController::class,'sessions'])->middleware('permission:learning.read');
+        Route::get('recovery/events',[RecoveryManagementController::class,'events'])->middleware('permission:learning.read');
+        Route::get('recovery/rules',[RecoveryManagementController::class,'versions'])->middleware('permission:learning.read');
+        Route::get('recovery/rules/schema',[RecoveryManagementController::class,'ruleSchema'])->middleware('permission:learning.read');
+        Route::post('recovery/rules/draft',[RecoveryManagementController::class,'draft'])->middleware('permission:learning.manage');
+        Route::patch('recovery/rules/{version}/draft',[RecoveryManagementController::class,'updateDraft'])->whereNumber('version')->middleware('permission:learning.manage');
+        Route::delete('recovery/rules/{version}/draft',[RecoveryManagementController::class,'discardDraft'])->whereNumber('version')->middleware('permission:learning.manage');
+        Route::post('recovery/rules/{version}/publish',[RecoveryManagementController::class,'publish'])->middleware('permission:learning.manage');
+        Route::post('recovery/expire',[RecoveryManagementController::class,'expire'])->middleware('permission:learning.manage');
+        // Part 09: versioned rules and private per-student recomputation.
+        Route::get('weakness/overview',[WeaknessManagementController::class,'overview'])->middleware('permission:learning.read');
+        Route::get('weakness/quality',[WeaknessManagementController::class,'quality'])->middleware('permission:learning.read');
+        Route::get('weakness/rules',[WeaknessManagementController::class,'rules'])->middleware('permission:learning.read');
+        Route::get('weakness/rules/schema',[WeaknessManagementController::class,'ruleSchema'])->middleware('permission:learning.read');
+        Route::post('weakness/rules/draft',[WeaknessManagementController::class,'draft'])->middleware('permission:learning.manage');
+        Route::patch('weakness/rules/{version}/draft',[WeaknessManagementController::class,'updateDraft'])->whereNumber('version')->middleware('permission:learning.manage');
+        Route::delete('weakness/rules/{version}/draft',[WeaknessManagementController::class,'discardDraft'])->whereNumber('version')->middleware('permission:learning.manage');
+        Route::post('weakness/rules/{version}/publish',[WeaknessManagementController::class,'publish'])->whereNumber('version')->middleware('permission:learning.manage');
+        Route::get('weakness/jobs',[WeaknessManagementController::class,'jobs'])->middleware('permission:learning.read');
+        Route::get('weakness/users/{user}/exams/{exam:slug}',[WeaknessManagementController::class,'report'])->whereNumber('user')->middleware('permission:learning.read');
+        Route::post('weakness/recompute',[WeaknessManagementController::class,'recompute'])->middleware('permission:learning.manage');
+        // Part 08: score corrections preserve historical revisions; no direct answer editing.
+        Route::get('results',[TestResultManagementController::class,'index'])->middleware('permission:results.read');
+        Route::get('results/{result}',[TestResultManagementController::class,'show'])->middleware('permission:results.read');
+        Route::get('results/{result}/audit',[TestResultManagementController::class,'audit'])->middleware('permission:results.read');
+        Route::get('results/{result}/integrity',[TestResultManagementController::class,'integrity'])->middleware('permission:results.read');
+        Route::post('results/{result}/recalculate',[TestResultManagementController::class,'recalculate'])->middleware('permission:results.correct');
+        Route::post('result-papers/{version}/correct-key',[TestResultManagementController::class,'correctPaper'])->middleware('permission:results.correct');
+        Route::get('result-papers/{version}/correction-status',[TestResultManagementController::class,'correctionStatus'])->middleware('permission:results.read');
+        Route::post('result-papers/{version}/process-correction',[TestResultManagementController::class,'processCorrection'])->middleware('permission:results.correct');
+        Route::get('result-releases/{version}',[TestResultManagementController::class,'releaseStatus'])->middleware('permission:results.read');
+        Route::put('result-releases/{version}',[TestResultManagementController::class,'release'])->middleware('permission:results.release');
+        Route::post('leaderboards/{version}/publish',[TestResultManagementController::class,'publishLeaderboard'])->middleware('permission:results.release');
+        Route::get('result-disputes',[TestResultManagementController::class,'disputes'])->middleware('permission:results.read');
+        Route::patch('result-disputes/{dispute}',[TestResultManagementController::class,'resolveDispute'])->middleware('permission:results.correct');
+        // Part 06: immutable exam-scoped mock papers. Part 07 student routes are above.
+        Route::get('exams/{exam:slug}/mocks',[MockManagementController::class,'index'])->middleware('permission:tests.read');
+        Route::post('exams/{exam:slug}/mocks',[MockManagementController::class,'store'])->middleware('permission:tests.manage');
+        Route::get('exams/{exam:slug}/mocks/{mock}',[MockManagementController::class,'show'])->middleware('permission:tests.read');
+        Route::put('exams/{exam:slug}/mocks/{mock}/blueprint',[MockManagementController::class,'configure'])->middleware('permission:tests.manage');
+        Route::post('exams/{exam:slug}/mocks/{mock}/validate',[MockManagementController::class,'validatePaper'])->middleware('permission:tests.manage');
+        Route::post('exams/{exam:slug}/mocks/{mock}/publish',[MockManagementController::class,'publish'])->middleware('permission:tests.manage');
+        Route::post('exams/{exam:slug}/mocks/{mock}/clone',[MockManagementController::class,'cloneMock'])->middleware('permission:tests.manage');
+        Route::post('exams/{exam:slug}/mocks/{mock}/archive',[MockManagementController::class,'archive'])->middleware('permission:tests.manage');
+        Route::get('exams/{exam:slug}/mocks/{mock}/versions',[MockManagementController::class,'versions'])->middleware('permission:tests.read');
+        Route::get('exams/{exam:slug}/mocks/{mock}/versions/{version}/paper',[MockManagementController::class,'versionPaper'])->middleware('permission:tests.read');
+        Route::get('exams/{exam:slug}/mocks/{mock}/versions/{version}/integrity',[MockManagementController::class,'integrity'])->middleware('permission:tests.read');
+        Route::post('exams/{exam:slug}/mocks/{mock}/schedule',[MockManagementController::class,'schedule'])->middleware('permission:tests.manage');
+        Route::put('exams/{exam:slug}/mocks/{mock}/reschedule',[MockManagementController::class,'reschedule'])->middleware('permission:tests.manage');
+        Route::post('exams/{exam:slug}/mocks/{mock}/cancel',[MockManagementController::class,'cancel'])->middleware('permission:tests.manage');
+        Route::get('exams/{exam:slug}/mocks/{mock}/events',[MockManagementController::class,'events'])->middleware('permission:tests.read');
+        // Part 05: All question operations are scoped to a concrete exam.
+        Route::get('exams/{exam:slug}/approved-question-pool',[QuestionPoolController::class,'index'])->middleware('permission:questions.read');
+        Route::get('exams/{exam:slug}/question-patterns',[QuestionPatternController::class,'index'])->middleware('permission:questions.read');
+        Route::post('exams/{exam:slug}/question-patterns',[QuestionPatternController::class,'store'])->middleware('permission:questions.manage');
+        Route::post('exams/{exam:slug}/question-patterns/{version}/publish',[QuestionPatternController::class,'publish'])->middleware('permission:questions.review');
+        Route::delete('exams/{exam:slug}/question-patterns/{version}',[QuestionPatternController::class,'discard'])->middleware('permission:questions.manage');
+        Route::get('exams/{exam:slug}/questions',[QuestionBankController::class,'index'])->middleware('permission:questions.read');
+        Route::post('exams/{exam:slug}/questions',[QuestionBankController::class,'store'])->middleware('permission:questions.manage');
+        Route::get('exams/{exam:slug}/questions/{assignment}',[QuestionBankController::class,'show'])->middleware('permission:questions.read');
+        Route::put('exams/{exam:slug}/questions/{assignment}/revision',[QuestionBankController::class,'revise'])->middleware('permission:questions.manage');
+        Route::patch('exams/{exam:slug}/questions/{assignment}/mapping',[QuestionBankController::class,'reviseMapping'])->middleware('permission:questions.manage');
+        Route::post('exams/{exam:slug}/questions/{assignment}/submit',[QuestionBankController::class,'submit'])->middleware('permission:questions.manage');
+        Route::post('exams/{exam:slug}/questions/{assignment}/review',[QuestionBankController::class,'review'])->middleware('permission:questions.review');
+        Route::post('exams/{exam:slug}/questions/{assignment}/share',[QuestionBankController::class,'share'])->middleware('permission:questions.manage');
+        Route::post('exams/{exam:slug}/questions/{assignment}/archive',[QuestionBankController::class,'archive'])->middleware('permission:questions.review');
+        Route::post('exams/{exam:slug}/question-imports',[QuestionImportController::class,'stage'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/question-imports/{batch}',[QuestionImportController::class,'show'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/question-imports/{batch}/commit',[QuestionImportController::class,'commit'])->middleware('permission:questions.import');
+        // Central canonical import: upload once, resolve taxonomy, share drafts to many exams.
+        Route::post('exams/{exam:slug}/central-question-imports',[CentralQuestionImportController::class,'stage'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/central-question-imports/{batch}',[CentralQuestionImportController::class,'show'])->middleware('permission:questions.import');
+        Route::put('exams/{exam:slug}/central-question-imports/{batch}/rows/{row}',[CentralQuestionImportController::class,'edit'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/central-question-imports/{batch}/rows/{row}/skip',[CentralQuestionImportController::class,'skip'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/central-question-imports/{batch}/commit',[CentralQuestionImportController::class,'commit'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/question-reports',[QuestionReportController::class,'reports'])->middleware('permission:questions.review');
+        Route::patch('exams/{exam:slug}/question-reports/{report}',[QuestionReportController::class,'resolve'])->middleware('permission:questions.review');
+        Route::get('system/readiness',ReadinessController::class)->middleware('permission:system.read');
+        Route::get('settings',[SettingsController::class,'index'])->middleware('permission:settings.read');
+        Route::put('settings/{namespace}/{key}',[SettingsController::class,'update'])->middleware('permission:settings.write');
+        Route::get('audit-logs',[AuditController::class,'index'])->middleware('permission:audit.read');
+        Route::get('auth/otp-logs',[AuthAuditController::class,'index'])->middleware('permission:audit.read');
+        Route::get('auth/msg91/status',[AuthAuditController::class,'providerStatus'])->middleware('permission:settings.read');
+        Route::get('students',[StudentAccountController::class,'index'])->middleware('permission:users.read');
+        Route::get('students/{user}',[StudentAccountController::class,'show'])->middleware('permission:users.read');
+        Route::patch('students/{user}/status',[StudentAccountController::class,'updateStatus'])->middleware('permission:users.manage');
+        Route::post('students/{user}/revoke-sessions',[StudentAccountController::class,'revokeSessions'])->middleware('permission:users.manage');
+        Route::post('media',[MediaController::class,'store'])->middleware('permission:media.manage');
+        Route::get('media/{media}/download',[MediaController::class,'download'])->middleware('permission:media.manage');
+    });
+});

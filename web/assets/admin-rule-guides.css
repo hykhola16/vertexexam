@@ -1,0 +1,23 @@
+/* Scoped: only Versioned Weakness, Practice and Recovery rules editors. */
+.vrg-panel{grid-column:1/-1;display:block;box-sizing:border-box;margin:16px 0 18px;padding:18px;border:1px solid #d8e3f4;border-radius:16px;background:#f8fbff;color:#192b45}
+.vrg-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.vrg-header .vrg-heading{margin:0}.vrg-badge{font-size:12px;font-weight:800;color:#2457b7;background:#eaf1ff;border-radius:999px;padding:6px 10px}
+.vrg-heading{margin:0 0 8px;font-size:1.22rem;font-weight:800;color:#153767}
+.vrg-intro,.vrg-publish-note{font-size:.91rem;line-height:1.65;color:#42556e;margin:6px 0 15px}
+.vrg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:14px}
+.vrg-card{position:relative;min-width:0;padding:14px;background:#fff;border:1px solid #dbe4f0;border-radius:12px;box-sizing:border-box}
+.vrg-suffix{position:absolute;right:18px;top:53px;color:#64748b;font-size:12px;font-weight:700;pointer-events:none}
+.vrg-label{display:block;margin:0 0 8px;font-size:.94rem;font-weight:750;color:#18335a}
+.vrg-input,.vrg-static{display:block;box-sizing:border-box;width:100%;max-width:100%;padding:10px 12px;font-size:1.06rem;line-height:1.5;color:#132e56;background:#fff;border:1px solid #b7c8db;border-radius:9px}
+.vrg-input:focus{outline:2px solid #2b70d3;outline-offset:2px}
+.vrg-input:disabled{background:#f0f3f6;color:#5c6b7a}
+.vrg-static{background:#f4f7fc;font-weight:700}
+.vrg-help,.vrg-recommendation{font-size:.86rem;line-height:1.65;margin:9px 0 0;color:#40536a}
+.vrg-recommendation{border-left:3px solid #1b985c;padding:6px 9px;background:#eefaf3;color:#24583d}
+.vrg-status{font-weight:700;margin:16px 0 0;color:#215b43;line-height:1.6}
+.vrg-error{color:#a62020!important}
+.vrg-details{grid-column:1/-1;max-width:100%;margin:8px 0 14px;color:#4b586a}
+.vrg-details>summary{cursor:pointer;padding:10px;border:1px solid #dae1eb;border-radius:9px}
+.vrg-details label{display:block;margin-top:10px}
+.vrg-json{width:100%;box-sizing:border-box;max-width:100%;min-height:180px;font:12px/1.5 Consolas,monospace}
+.admin-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.admin-metric,.recovery-metric{display:grid;gap:6px;padding:15px;border:1px solid #dbe5f3;border-radius:14px;background:linear-gradient(145deg,#f7faff,#fff)}.admin-metric span,.recovery-metric span{color:#64748b;font-size:13px;font-weight:700}.admin-metric strong,.recovery-metric strong{font-size:1.55rem;color:#183968}.admin-metric small{color:#718096}.admin-mode-summary{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.admin-table-wrap{width:100%;overflow:auto;margin:14px 0}.admin-table{width:100%;border-collapse:collapse;min-width:720px;background:#fff}.admin-table th,.admin-table td{padding:11px 10px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px;white-space:nowrap}.admin-table th{background:#f4f7fc;color:#45556f;font-weight:800}.admin-status{display:inline-flex;align-items:center;border-radius:999px;padding:5px 9px;font-size:12px;font-weight:800;background:#edf2f7;color:#475569}.status-active,.status-published,.status-submitted,.status-verified{background:#e6f8ef;color:#08704b}.status-draft,.status-provisional,.status-in_review{background:#fff4d8;color:#8a5700}.status-expired,.status-superseded,.status-needs_practice{background:#f2f3f6;color:#5f6672}.admin-paging{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin:12px 0}.rule-history{display:grid;gap:10px;margin:12px 0}.rule-version{border:1px solid #dce5f1;border-radius:13px;padding:13px;background:#fff}.rule-version-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.technical-details{margin-top:8px;color:#64748b;font-size:12px}.technical-details summary{cursor:pointer;font-weight:700}.technical-details code{display:block;margin-top:8px;overflow-wrap:anywhere}.recovery-timeline{display:grid;gap:12px;margin-top:14px}.timeline-event{position:relative;border-left:4px solid #5480e8;background:#f7faff;border-radius:4px 14px 14px 4px;padding:13px 15px}.timeline-transition{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:8px}.timeline-arrow{color:#64748b;font-weight:900}
+@media(max-width:430px){.vrg-panel{padding:12px}.vrg-grid{grid-template-columns:1fr}.vrg-card{padding:11px}}

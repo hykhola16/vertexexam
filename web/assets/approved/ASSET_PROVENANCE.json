@@ -1,0 +1,95 @@
+{
+  "brand_note": "No independently verified original standalone logo was located in Library. The blue/orange V + Vertex Exam wordmark is the same raster artwork cropped from user-approved App Screen 01.",
+  "assets": {
+    "analytics.png": {
+      "bytes": 6820,
+      "sha256": "532a7b2306e214fdfdb7bba8399a019c4c6d339fd80f9838459f023ab8840603",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "approved-dashboard-book.png": {
+      "bytes": 386031,
+      "sha256": "c01e0cf895e3f490a119d1eb6762ebacf77302a37bb84b8e8c267465b19e614f",
+      "origin": "existing retained dashboard-book illustration (not the official V logo)"
+    },
+    "auth-forgot.png": {
+      "bytes": 115912,
+      "sha256": "7f89e1f4fbe43446d1a2f10b34f9f9284a200f316c23bf3a7aad76da56568c1e",
+      "origin": "approved screens 02–05 (auth artwork)"
+    },
+    "auth-login.png": {
+      "bytes": 119730,
+      "sha256": "40221241fd79b980f4b3cd8cb2ed7b63ed2b8a5820cefd0ccd761a246ef33d56",
+      "origin": "approved screens 02–05 (auth artwork)"
+    },
+    "auth-otp.png": {
+      "bytes": 103069,
+      "sha256": "9ddba7725c62b5fb72f8e114c13d3a6cb7aab9d6605c3aeef35420d47ce993fa",
+      "origin": "approved screens 02–05 (auth artwork)"
+    },
+    "auth-register.png": {
+      "bytes": 101808,
+      "sha256": "f06c96bc4ca83a6f718b68d9190a1dd2bf684f7dec6745968f970220ed0949d1",
+      "origin": "approved screens 02–05 (auth artwork)"
+    },
+    "exams.png": {
+      "bytes": 9434,
+      "sha256": "e47a0f028e4cafdf84b5a20e6a4de579f8551fdfc393858e9fa6be90b573e5ec",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "live-test.png": {
+      "bytes": 10221,
+      "sha256": "34ce259097a28befe2fce09f577bd46a1adc1ebace1cb2983b2b424ce079265a",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "mock-test.png": {
+      "bytes": 8859,
+      "sha256": "805f0dc877540aadd0eead38f45aa162b1538672ad53f158fb0f58c32239946d",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "revision.png": {
+      "bytes": 9748,
+      "sha256": "fb244d593de854f3178e21ba094602fa6d6647c656f4043c46090286bcc28d62",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "smart-practice.png": {
+      "bytes": 8890,
+      "sha256": "b3d53fa9009611c77bd59ae5a74cb4d0680007987f83ae443df86348f6a70de2",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "test-center-illustration.png": {
+      "bytes": 76217,
+      "sha256": "218da6dfd52d5edc0abc169733f646c399d0dfeb84bacbdb44123d048ade0ff0",
+      "origin": "approved screen 07 (test-center illustration)"
+    },
+    "vertexexam-approved-symbol.png": {
+      "bytes": 20122,
+      "sha256": "9734772820b0481d663b91cb1473dc98979c6e5822c9601dd98dd28a55f00788",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "vertexexam-approved-wordmark.png": {
+      "bytes": 82833,
+      "sha256": "a4bcce277fc65bafb4b4cebe6e65ed9fb3c794e1ac3f47e637f7dcb67281fb5c",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "video-future.png": {
+      "bytes": 8906,
+      "sha256": "d4e3553551505fb52b77d363ed16ffbd07ca49a6a0d8045554adc5b684c85db8",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "weakness-checklist.png": {
+      "bytes": 72520,
+      "sha256": "b4f77086f099db411474baca8e4cd26f65b4ff19eefc9b591ac658dd637bac4e",
+      "origin": "approved screen 15 (weakness dashboard checklist illustration)"
+    },
+    "weakness.png": {
+      "bytes": 10163,
+      "sha256": "b8d444696750c17a432902c6153a4ad4a022c73b6bead2575e5d03944184e3eb",
+      "origin": "Screen 01 of approved 25 screenshots"
+    },
+    "welcome-student-original.png": {
+      "bytes": 332369,
+      "sha256": "7a6e8e5ed4c18b75ccdbee578e1de6c8b46e240f5887e34748aac296e37f67d2",
+      "origin": "Screen 01 of approved 25 screenshots"
+    }
+  }
+}

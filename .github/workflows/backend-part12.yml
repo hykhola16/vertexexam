@@ -1,0 +1,52 @@
+name: Vertex Exam Part 12 Advanced Admin
+on:
+  push:
+    paths: ['backend/**', 'web/admin.html', 'web/assets/admin-panel.*', 'tests/test_part12_source.py', 'tests/test_part12_reaudit.py', 'tests/browser/test_part12_reaudit.py', 'tests/contract_admin_v2.php', '.github/workflows/backend-part12.yml']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: python3 -m unittest discover -s tests -p 'test_*.py' -q
+      - run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_admin_v2.php
+      - run: find backend -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: find web/assets -name '*.js' -print0 | xargs -0 -n1 node --check
+  mysql-feature:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: vertexexam_v2_test
+          MYSQL_USER: vertexexam_test
+          MYSQL_PASSWORD: ci-test-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, xml, dom, curl, fileinfo, pdo_mysql, zip
+          tools: composer:v2
+      - name: Install Laravel dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist
+      - name: Routes and Part 12 MySQL feature coverage
+        working-directory: backend
+        run: |
+          php artisan route:list --path=api/v1/admin
+          php artisan test --configuration phpunit.mysql.xml --filter Part12AdminConsoleTest
+      - name: Full regression
+        working-directory: backend
+        run: php artisan test --configuration phpunit.mysql.xml

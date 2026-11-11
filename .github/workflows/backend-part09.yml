@@ -1,0 +1,52 @@
+name: Vertex Exam Part 09 Weakness Detection V2
+on:
+  push:
+    paths: ['backend/**','web/weakness-admin.html','web/assets/weakness-admin.*','tests/test_part09_source.py','tests/browser/part09_weakness_admin.py','scripts/verify_part9.sh','.github/workflows/backend-part09.yml']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  portable-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, curl, pdo_mysql, zip
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: bash scripts/verify_part9.sh
+  mysql-feature:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: vertexexam_v2_test
+          MYSQL_USER: vertexexam_test
+          MYSQL_PASSWORD: ci-test-password
+          MYSQL_ROOT_PASSWORD: ci-root-only-password
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-root-only-password"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, xml, pdo_mysql, fileinfo, curl, zip
+          tools: composer:v2
+      - name: Install backend dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist
+      - name: Weakness API & migration integration tests (MySQL)
+        working-directory: backend
+        run: php artisan test --configuration phpunit.mysql.xml --filter WeaknessPart09Test
+      - name: Full integration regression
+        working-directory: backend
+        run: php artisan test --configuration phpunit.mysql.xml

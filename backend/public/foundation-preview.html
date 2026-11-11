@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#F5F7FC">
+  <title>Vertex Exam · Part 01 Design System Preview</title>
+  <link rel="stylesheet" href="./assets/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="#student" aria-label="Vertex Exam UI Foundation Preview">
+    <img src="./assets/vertexexam-logo.png" alt="" width="42" height="42">
+    <span><strong>Vertex <span class="brand-blue">Exam</span></strong><small>PRACTICE · ANALYZE · IMPROVE</small></span>
+  </a>
+  <div class="toolbar">
+    <nav aria-label="Choose design preview" class="view-switch">
+      <button type="button" class="switch active" data-view="student" aria-pressed="true">Student</button>
+      <button type="button" class="switch" data-view="admin" aria-pressed="false">Admin</button>
+      <button type="button" class="switch" data-view="auth" aria-pressed="false">Login UI</button>
+    </nav>
+    <button class="icon-button theme-toggle" type="button" title="Toggle light or dark preview" aria-label="Toggle theme"><span data-icon="sun"></span></button>
+  </div>
+</header>
+<div class="notice"><strong>PART 12 — UNIFIED ADVANCED ADMIN:</strong> <a href="./admin">Open Vertex Exam Advanced Admin</a> · 15 permission-filtered sections, real Laravel APIs; Billing and GSM remain Part 15. The original design showcase below is still illustrative.</div>
+<div class="notice"><strong>PART 01 DESIGN FOUNDATION PREVIEW</strong> · These are working responsive component previews with illustrative data, not completed student/admin/account features.</div>
+<div class="notice"><strong>Part 11 — Recovery &amp; Revision:</strong> <a href="./recovery-revision">Student Recovery Verification / Smart Revision</a> · <a href="./recovery-admin">Secure Recovery Admin</a> · Fresh Part 09 evidence required.</div>
+<div class="notice"><strong>Part 10 — Adaptive Practice:</strong> <a href="./practice-center-dev">Student Practice Center (five independent modes)</a> · <a href="./practice-admin">Secure Practice Admin</a> · Both connect to Laravel API; login required. Below is still the original Part 01 design preview.</div>
+<div class="notice"><a href="./weakness-admin"><strong>Part 09 — Open Secure Weakness Intelligence Admin</strong></a> · Verified result evidence, exam-specific analysis and versioned rules; Laravel login required.</div>
+<div class="notice"><a href="./exam-syllabus-admin"><strong>Part 04 — Open Exam-specific Syllabus Admin</strong></a> · Real API integration; admin login required. The dashboard below remains a sample UI showcase.</div>
+<main id="content">
+<section class="view student-view" id="student" aria-labelledby="student-title">
+  <div class="student-shell">
+    <div class="greeting"><div class="avatar">VE</div><div><span class="eyebrow">MY LEARNING SPACE</span><h1 id="student-title">Good Morning, Student 👋</h1><p>Let's continue your preparation journey.</p></div><span class="greeting-dot" title="Design preview">✦</span></div>
+    <div class="target-pill"><span data-icon="target"></span><span>Target Exam</span><strong>Haryana CET</strong><span data-icon="chevron"></span></div>
+    <section class="hero-card" aria-label="Continue practice preview"><div class="hero-content"><span class="hero-tag">PERSONALIZED LEARNING</span><h2>Continue <span>Practice</span></h2><p>Pick up where you left off and strengthen your weak concepts, one session at a time.</p><div class="hero-actions"><span class="demo-button">Resume Practice <span aria-hidden="true">→</span></span><span class="streak">🔥 7 Day Streak</span></div></div><div class="book-art" aria-hidden="true"><svg viewBox="0 0 260 235" role="img"><defs><linearGradient id="pagegrad" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#30AFFF"/><stop offset="1" stop-color="#074CD5"/></linearGradient><filter id="glow"><feGaussianBlur stdDeviation="7"/></filter></defs><circle cx="132" cy="110" r="84" fill="#24A7FF" opacity=".25" filter="url(#glow)"/><path d="M132 170 Q77 130 24 149 L24 48 Q83 38 132 77 Q175 37 235 49 L235 149 Q172 132 132 170" fill="none" stroke="#B9DFFF" stroke-width="13" stroke-linejoin="round"/><path d="M132 165 Q75 125 29 141 L29 55 Q87 37 132 83 Z" fill="url(#pagegrad)"/><path d="M132 165 Q186 126 229 141 L229 55 Q178 39 132 83 Z" fill="#1348CD"/><path d="M132 82 L132 168" stroke="#E5FCFF" stroke-width="5"/><path d="M46 74 Q83 60 118 99 M46 97 Q83 83 118 122 M213 74 Q176 60 147 99 M213 97 Q176 83 147 122" fill="none" stroke="#8DE4FF" stroke-width="4" stroke-linecap="round"/><path d="M67 28 L71 44 M198 19 L190 36 M238 96 L246 93" stroke="#54DEFF" stroke-width="4" stroke-linecap="round"/></svg></div></section>
+    <div class="upcoming card"><div class="upcoming-icon"><span data-icon="calendar"></span></div><div class="upcoming-text"><strong>Upcoming Live Test <em>LIVE</em></strong><p>Haryana CET Full Mock Test</p><small>Illustrative schedule · API coming in Part 06</small></div><span class="outline-chip">View details →</span></div>
+    <div class="quick-grid" aria-label="Learning shortcuts preview">
+      <article class="quick-card"><span class="icon-tile blue" data-icon="list"></span><strong>Mock Tests</strong><small>Exam-like practice</small></article>
+      <article class="quick-card"><span class="icon-tile purple" data-icon="target"></span><strong>Weakness</strong><small>Know your gaps</small></article>
+      <article class="quick-card"><span class="icon-tile green" data-icon="chart"></span><strong>Results</strong><small>Real performance</small></article>
+      <article class="quick-card"><span class="icon-tile orange" data-icon="book"></span><strong>Revision</strong><small>Keep knowledge fresh</small></article>
+    </div>
+    <h2 class="section-title">Your Progress <small>EXAMPLE DATA</small></h2>
+    <div class="stat-grid"><article class="stat-card"><span class="ring" aria-label="78 percent illustrative accuracy">78%</span><div><strong>Accuracy</strong><span class="success-text">↑ +6% improvement</span></div></article><article class="stat-card"><span class="stat-symbol" data-icon="layers"></span><div><b>2,430</b><span>Questions practiced</span></div></article><article class="stat-card"><span class="stat-symbol" data-icon="award"></span><div><b>82 / 100</b><span>Mock score</span></div></article></div>
+    <h2 class="section-title">Weak Topics <span class="minor-link">Sample recommendations</span></h2>
+    <div class="weak-grid"><article class="weak-card"><span class="weak-ico">%</span><div><strong>Percentage</strong><small class="danger-chip">Weak (56%)</small></div><span class="mini-link">Practice →</span></article><article class="weak-card"><span class="weak-ico">↗</span><div><strong>Profit &amp; Loss</strong><small class="warning-chip">Needs work</small></div><span class="mini-link">Practice →</span></article><article class="weak-card"><span class="weak-ico">◈</span><div><strong>Reasoning</strong><small class="danger-chip">Weak (58%)</small></div><span class="mini-link">Practice →</span></article></div>
+    <footer class="preview-foot">Visual design tokens and responsive reflow demonstration · Screen 06 production UI arrives in Part 14.</footer>
+  </div>
+</section>
+<section class="view admin-view" id="admin" aria-labelledby="admin-title" hidden>
+  <div class="admin-app"><aside class="admin-sidebar" id="sidebar"><div class="sidebar-title">CONTROL CENTER <button class="side-close" aria-label="Close menu" type="button">×</button></div><nav class="sidebar-nav" aria-label="Admin sections">
+  <button class="sidebar-link current" data-admin="Dashboard"><span data-icon="chart"></span>Dashboard</button>
+  <button class="sidebar-link" data-admin="Students"><span data-icon="users"></span>Students</button>
+  <button class="sidebar-link" data-admin="Exam Management"><span data-icon="book"></span>Exam Management</button>
+  <button class="sidebar-link" data-admin="Question Bank"><span data-icon="list"></span>Question Bank</button>
+  <button class="sidebar-link" data-admin="Mock Management"><span data-icon="calendar"></span>Mock Management</button>
+  <button class="sidebar-link" data-admin="Weakness Intelligence"><span data-icon="target"></span>Weakness Intelligence</button>
+  <button class="sidebar-link" data-admin="Smart Practice"><span data-icon="sparkle"></span>Smart Practice</button>
+  <button class="sidebar-link" data-admin="Recovery & Revision"><span data-icon="check"></span>Recovery &amp; Revision</button>
+  <button class="sidebar-link" data-admin="Analytics"><span data-icon="chart"></span>Analytics</button>
+  <button class="sidebar-link" data-admin="Plans & Billing"><span data-icon="wallet"></span>Plans &amp; Billing</button>
+  <button class="sidebar-link" data-admin="GSM"><span data-icon="home"></span>GSM</button>
+  <button class="sidebar-link" data-admin="Notifications"><span data-icon="bell"></span>Notifications</button>
+  <button class="sidebar-link" data-admin="Content Management"><span data-icon="layers"></span>Content Management</button>
+  <button class="sidebar-link" data-admin="Support & Security"><span data-icon="shield"></span>Support &amp; Security</button>
+  <button class="sidebar-link" data-admin="System Operations"><span data-icon="settings"></span>System Operations</button>
+  </nav><div class="sidebar-footer">Vertex Exam · Foundation</div></aside><div class="side-backdrop" hidden></div>
+  <div class="admin-main"><div class="admin-top"><button class="menu-toggle icon-button" aria-label="Open admin menu" aria-expanded="false" type="button"><span data-icon="menu"></span></button><div><span class="eyebrow">Vertex Exam</span><h1 id="admin-title">Dashboard</h1></div><span class="admin-demo-tag">UI PREVIEW</span></div>
+  <div class="admin-summary"><article class="admin-kpi"><small>Total Students</small><b>12,480</b><span class="success-text">Illustrative</span></article><article class="admin-kpi"><small>Mock Attempts</small><b>8,294</b><span class="muted">Illustrative</span></article><article class="admin-kpi"><small>Practice Sessions</small><b>4,371</b><span class="muted">Illustrative</span></article><article class="admin-kpi"><small>Verified Concepts</small><b>1,263</b><span class="success-text">Illustrative</span></article></div>
+  <div class="admin-body-grid"><article class="analytics-card"><div class="card-header"><h2>Learning Intelligence Overview</h2><span class="status-chip">Preview</span></div><svg viewBox="0 0 600 210" width="100%" role="img" aria-label="Illustrative upward trending line chart"><path d="M30 15V190H580" stroke="currentColor" opacity=".25" fill="none"/><path d="M30 155H580M30 115H580M30 75H580M30 35H580" stroke="currentColor" opacity=".11" fill="none"/><path d="M40 168 L120 134 L205 146 L284 95 L370 109 L454 60 L570 26" stroke="#0968F9" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M40 168 L120 134 L205 146 L284 95 L370 109 L454 60 L570 26 L570 190 L40 190Z" fill="#1E75FA" opacity=".07"/></svg><p class="fine">API-backed analytics and filters will be connected in Parts 08–12.</p></article><article class="analytics-card settings-demo"><div class="card-header"><h2>Layout Showcase</h2></div><label for="view-density">Card density</label><select id="view-density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select><p class="fine">The control changes presentation only. Production settings in Part 12.</p><span class="status-chip">Keyboard &amp; Zoom Safe</span></article></div>
+  <article class="analytics-card student-list"><div class="card-header"><h2>Recent Student Records</h2><span class="fine">Sample data, no student PII</span></div><div class="responsive-table"><table><thead><tr><th>Student</th><th>Exam</th><th>Plan</th><th>Learning status</th></tr></thead><tbody><tr><td data-label="Student">Demo Learner A</td><td data-label="Exam">Haryana CET</td><td data-label="Plan">Premium</td><td data-label="Status"><span class="status-chip">Improving</span></td></tr><tr><td data-label="Student">Demo Learner B</td><td data-label="Exam">HSSC Group C</td><td data-label="Plan">GSM</td><td data-label="Status"><span class="status-chip">Revision Due</span></td></tr><tr><td data-label="Student">Demo Learner C</td><td data-label="Exam">Haryana Police</td><td data-label="Plan">Free</td><td data-label="Status"><span class="status-chip">New</span></td></tr></tbody></table></div></article>
+  <div class="admin-only-message" role="status" aria-live="polite"></div>
+  </div></div>
+</section>
+<section class="view auth-view" id="auth" aria-labelledby="auth-title" hidden><div class="auth-shell"><div class="auth-heading"><span class="eyebrow">SECURE STUDENT ACCESS</span><h1 id="auth-title">Login to Your <span>Account</span></h1><p>Access your mock tests, personalized practice and learning progress.</p><div class="auth-illustration" aria-hidden="true"><span data-icon="shield"></span><span data-icon="book"></span><span data-icon="check"></span></div></div><div class="login-preview card"><span class="status-chip">DESIGN PREVIEW · NOT CONNECTED</span><label for="mobile-preview">WhatsApp Mobile Number</label><input type="tel" id="mobile-preview" placeholder="Enter 10-digit mobile number" inputmode="numeric" autocomplete="tel" maxlength="10"><label for="password-preview">Password</label><input type="password" id="password-preview" placeholder="Enter your password" autocomplete="off"><p class="fine">This is an accessible styling preview only. Form submission is disabled until Part 03 backend.</p><button type="button" class="primary-action" disabled>Login — Available in Part 03</button><button type="button" class="secondary-action" disabled>Login with WhatsApp OTP — Part 03</button></div></div></section>
+</main>
+<footer class="site-footer">Vertex Exam · Part 01 foundation · versionCode 36 · No production backend connected</footer>
+<script src="./assets/app.js" defer></script>
+</body></html>

@@ -1,0 +1,105 @@
+{
+  "version": "2.0.15",
+  "versionCode": 36,
+  "schema_contract": "EXAM_ISOLATION_V1",
+  "principle": "Exam-scoped independent taxonomy, difficulty, approved question pools and learning evidence. No implicit cross-exam mixing.",
+  "part04": {
+    "status": "source_implemented",
+    "isolation_column": "exam_id",
+    "hierarchy": [
+      "exam_subjects",
+      "exam_master_topics",
+      "exam_category_topics",
+      "exam_micro_concepts"
+    ],
+    "default_question_sharing": false,
+    "published_syllabus_snapshots": true,
+    "prerequisite_scope": "exam",
+    "subject_difficulty_mix_per_exam": true
+  },
+  "downstream": {
+    "part05": {
+      "status": "contract_only",
+      "tables_to_implement": [
+        "questions",
+        "question_exam_mappings",
+        "exam_question_pools"
+      ],
+      "required_scope": [
+        "exam_id",
+        "exam_subject_id",
+        "exam_micro_concept_id",
+        "syllabus_version_id",
+        "effective_difficulty",
+        "approval_status",
+        "approved_by"
+      ]
+    },
+    "part06": {
+      "status": "contract_only",
+      "require": [
+        "exam_id",
+        "syllabus_version_id",
+        "test_blueprint_id",
+        "approved_exam_question_pool_only",
+        "no_question_fallback_across_exams"
+      ]
+    },
+    "part09": {
+      "status": "contract_only",
+      "evidence_key": [
+        "student_id",
+        "exam_id",
+        "exam_micro_concept_id"
+      ]
+    },
+    "part10": {
+      "status": "contract_only",
+      "require": [
+        "selected_exam_id",
+        "exam_specific_difficulty",
+        "approved_question_mapping",
+        "no_cross_exam_fallback"
+      ]
+    },
+    "part11": {
+      "status": "contract_only",
+      "recovery_key": [
+        "student_id",
+        "exam_id",
+        "exam_micro_concept_id"
+      ],
+      "require": [
+        "same_exam_fresh_questions",
+        "no_cross_exam_mastery_transfer"
+      ]
+    }
+  },
+  "assets": [
+    "assets/reference-screens/screen01.png",
+    "assets/reference-screens/screen02.png",
+    "assets/reference-screens/screen03.png",
+    "assets/reference-screens/screen04.png",
+    "assets/reference-screens/screen05.png",
+    "assets/reference-screens/screen06.png",
+    "assets/reference-screens/screen07.png",
+    "assets/reference-screens/screen08.png",
+    "assets/reference-screens/screen09.png",
+    "assets/reference-screens/screen10.png",
+    "assets/reference-screens/screen11.png",
+    "assets/reference-screens/screen12.png",
+    "assets/reference-screens/screen13.png",
+    "assets/reference-screens/screen14.png",
+    "assets/reference-screens/screen15.png",
+    "assets/reference-screens/screen16.png",
+    "assets/reference-screens/screen17.png",
+    "assets/reference-screens/screen18.png",
+    "assets/reference-screens/screen19.png",
+    "assets/reference-screens/screen20.png",
+    "assets/reference-screens/screen21.png",
+    "assets/reference-screens/screen22.png",
+    "assets/reference-screens/screen23.png",
+    "assets/reference-screens/screen24.png",
+    "assets/reference-screens/screen25.png"
+  ]
+}

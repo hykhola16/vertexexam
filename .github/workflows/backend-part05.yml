@@ -1,0 +1,47 @@
+name: Vertex Exam Part 05 Question Bank
+on:
+  push:
+    paths: ['backend/**','web/question-bank-admin.html','web/assets/question-bank.*','tests/**','scripts/verify_part5.py','.github/workflows/backend-part05.yml']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: vertexexam_v2_test
+          MYSQL_USER: vertexexam_test
+          MYSQL_PASSWORD: ci-test-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only-root-password"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring,dom,xml,xmlreader,xmlwriter,simplexml,pdo_mysql,pdo_sqlite,fileinfo,gd,zip,curl
+          tools: composer:v2
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Portable domain and source verification
+        run: |
+          php backend/tests/contract_questionbank.php
+          php backend/tests/contract_questionbank_hardening.php
+          python3 scripts/verify_part5.py
+          python3 scripts/audit_part05_revised.py
+          python3 -m unittest discover -s tests -v
+          node --check web/assets/question-bank.js
+      - name: Composer
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist
+      - name: Database integration tests (SQLite)
+        working-directory: backend
+        run: php artisan test --configuration phpunit.xml
+      - name: Database integration tests (MySQL)
+        working-directory: backend
+        run: php artisan test --configuration phpunit.mysql.xml

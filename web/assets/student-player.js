@@ -1,0 +1,215 @@
+/** Vertex Exam upgraded player: native-old-style controls, server-owned rules.
+ * Mock/Live answer keys never cross the active-player boundary. Practice obtains feedback
+ * only from the authenticated per-question endpoint AFTER successful answer commitment.
+ */
+import {get,post,put,segment,newIdempotencyKey} from './student-api.js';
+export const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+export const label=(r,lang='hi')=>r?.[`name_${lang}`]||r?.name_hi||r?.name_en||r?.title||r?.name||'—';
+export const printable=v=>v===undefined||v===null||v===''?'—':String(v);
+export const numberText=printable;
+
+/** Never infer a language from subject, account locale or exam name. */
+export function bilingual(record,prefix){
+  const en=String(record?.[`${prefix}_en`]??'').trim(),hi=String(record?.[`${prefix}_hi`]??'').trim();
+  const plain=String(record?.[prefix]??'').trim();
+  const lines=[];
+  if(en)lines.push(`<span lang="en" class="vx-lang-en">${esc(en)}</span>`);
+  if(hi && hi!==en)lines.push(`<span lang="hi" class="vx-lang-hi">${esc(hi)}</span>`);
+  if(!lines.length && plain)lines.push(`<span>${esc(plain)}</span>`);
+  return lines.join('')||'<span class="muted">Question text unavailable</span>';
+}
+const urls={
+ mock:{state:id=>`/attempts/${id}`,question:(id,p)=>`/attempts/${id}/questions/${p}`,save:(id,p)=>`/attempts/${id}/responses/${p}`,submit:id=>`/attempts/${id}/submit`},
+ practice:{state:id=>`/student/practice/sessions/${id}`,question:(id,p)=>`/student/practice/sessions/${id}/questions/${p}`,save:(id,p)=>`/student/practice/sessions/${id}/responses/${p}`,submit:id=>`/student/practice/sessions/${id}/submit`,feedback:(id,p)=>`/student/practice/sessions/${id}/feedback/${p}`},
+ recovery:{state:id=>`/student/recovery/sessions/${id}`,question:(id,p)=>`/student/recovery/sessions/${id}/questions/${p}`,save:(id,p)=>`/student/recovery/sessions/${id}/responses/${p}`,submit:id=>`/student/recovery/sessions/${id}/submit`}
+};
+const isAnswered=s=>['answered','explicit_skip'].includes(String(s||''));
+const mockStatus=x=>x.status||x.state||'unanswered';
+const source=(type,id,position)=>({source_kind:type,session_id:id,position});
+export class StudentPlayer {
+ constructor(type,id,{onView,onToast,onDone}){
+  if(!urls[type]||!/^[1-9]\d*$/.test(String(id)))throw new Error('Invalid player');
+  Object.assign(this,{type,id:Number(id),io:urls[type],onView,onToast,onDone,position:1,state:null,question:null,
+   stopped:false,busy:false,dirty:false,selectedLabel:null,marked:false,feedback:null,bookmarked:false,
+   paletteOpen:false,reportOpen:false,tick:null,heartbeat:null,offset:0,media:[],generation:0,animation:null,
+   explicitSubmission:false});
+ }
+ stop(){this.stopped=true;this.generation++;clearInterval(this.tick);clearInterval(this.heartbeat);
+   if(this.animation){clearInterval(this.animation.step);clearTimeout(this.animation.delay);this.animation=null;}
+   this.revokeMedia();}
+ revokeMedia(){for(const u of this.media)URL.revokeObjectURL(u);this.media=[];}
+ palette(){return this.state?.palette||[];}
+ count(){return this.palette().length||Number(this.state?.question_count||0);}
+ active(){return this.state?.status==='active';}
+ current(){return this.palette().find(x=>Number(x.position)===this.position)||{};}
+ locked(){return this.type==='practice'&&isAnswered(mockStatus(this.current()));}
+ notify(msg,error=false){this.onToast?.(msg,error);}
+ async init(pos){this.state=await get(this.io.state(this.id));if(this.stopped)return;
+  this.offset=Date.parse(this.state.server_now||new Date().toISOString())-Date.now();
+  if(!this.active()){this.onDone(this.type,this.id);return;}
+  this.position=Math.max(1,Math.min(this.count(),Number(pos)||Number(this.state.last_position)||1));
+  await this.go(this.position);if(this.stopped)return;
+  this.tick=setInterval(()=>this.renderClock(),1000);
+  if(this.type==='mock')this.heartbeat=setInterval(()=>this.ping(),20000);
+ }
+ async ping(){if(this.stopped||!this.active()||this.busy)return;
+  try{const d=await post(`/attempts/${this.id}/heartbeat`,{});if(d.server_now)this.offset=Date.parse(d.server_now)-Date.now();
+   if(d.status!=='active'){this.state.status=d.status;this.onDone(this.type,this.id);}}
+  catch(e){this.notify(e.message,true);}}
+ async go(n){if(this.stopped)return;const generation=++this.generation;
+  this.cancelExplanation();this.revokeMedia();this.position=n;this.feedback=null;this.bookmarked=false;this.dirty=false;
+  const q=await get(this.io.question(this.id,n));if(this.stopped||generation!==this.generation)return;
+  this.question=q;const row=this.current();this.selectedLabel=row.selected_label??q.saved?.selected_label??null;
+  this.marked=Boolean(row.marked_for_review??q.saved?.marked_for_review);
+  if(this.type==='practice' && this.locked()){
+   try{this.feedback=await get(this.io.feedback(this.id,n));}
+   catch(e){this.notify(`Feedback unavailable: ${e.message}`,true);}
+  }
+  if(this.stopped||generation!==this.generation)return;
+  try{const d=await get('/student/bookmarks/status?'+new URLSearchParams(source(this.type,this.id,n)).toString());
+   if(this.stopped||generation!==this.generation)return;this.bookmarked=Boolean(d.bookmarked);
+  }catch(e){this.notify(`Bookmark status unavailable: ${e.message}`,true);}
+  this.render();
+ }
+ async commit(){if(this.stopped||this.busy)return false;if(!this.dirty)return true;
+  this.busy=true;this.disableButtons(true);const row=this.current();const pos=this.position;
+  const body={idempotency_key:newIdempotencyKey(),expected_revision:Number(row.revision??row.response_revision??this.question?.saved?.revision??0),
+   client_sequence:Number(row.client_sequence??this.question?.saved?.client_sequence??0)+1,
+   selected_label:this.selectedLabel,marked_for_review:this.marked};
+  try{const receipt=await put(this.io.save(this.id,pos),body);if(this.stopped)return false;
+   row.revision=Number(receipt.revision??body.expected_revision+1);row.client_sequence=Number(receipt.client_sequence??body.client_sequence);
+   row.selected_label=receipt.selected_label??body.selected_label;row.marked_for_review=Boolean(receipt.marked_for_review??body.marked_for_review);
+   row.status=receipt.response_state|| (this.selectedLabel?this.question.options?.find(o=>o.label===this.selectedLabel)?.role==='decline_to_attempt'?'explicit_skip':'answered':'blank');
+   row.state=row.status;this.dirty=false;this.state.last_position=pos;
+   if(this.type==='practice' && row.status==='answered'){
+    try{this.feedback=await get(this.io.feedback(this.id,pos));}
+    catch(e){this.notify(`Answer saved; feedback pending: ${e.message}`,true);}
+   }
+   this.notify('Answer saved');return true;
+  }catch(e){this.notify(e.message,true);
+   if(e.status===409){this.notify('Server answer revision changed. Refreshing; review carefully.',true);
+    try{this.state=await get(this.io.state(this.id));await this.go(this.position);}catch{}}
+   return false;
+  }finally{this.busy=false;this.disableButtons(false);}
+ }
+ disableButtons(disabled){document.querySelectorAll('[data-player]').forEach(b=>b.disabled=disabled);}
+ async navigation(pos){if(!Number.isInteger(pos)||pos<1||pos>this.count())return;
+  if(this.dirty && !await this.commit())return;await this.go(pos);}
+ async select(label){if(this.stopped||this.busy||this.locked())return;
+  this.selectedLabel=label;this.dirty=true;
+  if(this.type==='practice') {if(await this.commit())this.render();else this.render();return;}
+  this.updateSelection();}
+ updateSelection(){document.querySelectorAll('.vx-p-option').forEach(el=>{
+  const yes=el.dataset.choice===this.selectedLabel;el.classList.toggle('vx-p-selected',yes);
+  const radio=el.querySelector('input');if(radio)radio.checked=yes;
+ });const sync=document.querySelector('#vx-p-sync');if(sync)sync.textContent='Unsaved • Save before leaving';}
+ async bookmark(){this.busy=true;try{const d=await post('/student/bookmarks/toggle',source(this.type,this.id,this.position));
+  this.bookmarked=Boolean(d.bookmarked);this.notify(this.bookmarked?'Bookmark saved':'Bookmark removed');this.render();}
+  catch(e){this.notify(e.message,true);}finally{this.busy=false;}}
+ async report(){const reason=document.querySelector('#vx-report-reason')?.value;
+  const description=document.querySelector('#vx-report-description')?.value||'';
+  if(!reason)return;this.busy=true;
+  try{await post('/student/question-reports',{...source(this.type,this.id,this.position),reason,description});
+   this.reportOpen=false;this.notify('Question report submitted');this.render();}
+  catch(e){this.notify(e.message,true);}finally{this.busy=false;}}
+ cancelExplanation(){if(this.animation){clearTimeout(this.animation.delay);clearInterval(this.animation.step);this.animation=null;}}
+ explain(lang){const text=String(this.feedback?.[`explanation_${lang}`]||'');if(!text)return;
+  this.cancelExplanation();const container=document.querySelector('#vx-p-explanation'),content=document.querySelector('#vx-p-explanation-text');
+  if(!container||!content)return;container.hidden=false;content.textContent='';
+  const ring=container.querySelector('.vx-p-ring');ring.hidden=false;
+  const words=text.split(/(\s+)/).filter(Boolean);let index=0;
+  const generation=this.generation;
+  const delay=setTimeout(()=>{if(this.stopped||generation!==this.generation)return;
+   ring.hidden=true;
+   const step=setInterval(()=>{if(this.stopped||generation!==this.generation){clearInterval(step);return;}
+    const scroller=document.querySelector('#vx-p-scroll');
+    const shouldFollow=scroller && (scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<120);
+    content.textContent+=words.slice(index,index+2).join('');index+=2;
+    if(shouldFollow)scroller.scrollTop=scroller.scrollHeight;
+    if(index>=words.length){clearInterval(step);this.animation=null;}
+   },this.type==='practice'?32:55);
+   this.animation={delay,step};
+  },this.type==='practice'?700:1500);
+  this.animation={delay,step:null};container.scrollIntoView({block:'nearest'});
+ }
+ async perform(action,value){if(this.stopped||this.busy)return;
+  if(action==='answer')return this.select(String(value));
+  if(action==='bookmark')return this.bookmark();
+  if(action==='report-open'){this.reportOpen=!this.reportOpen;return this.render();}
+  if(action==='report-send')return this.report();
+  if(action==='palette'){this.paletteOpen=!this.paletteOpen;return this.render();}
+  if(action==='explain-hi'||action==='explain-en')return this.explain(action.endsWith('hi')?'hi':'en');
+  if(action==='previous'||action==='next'||action==='jump')return this.navigation(action==='jump'?Number(value):this.position+(action==='next'?1:-1));
+  if(action==='clear'){if(this.locked())return;this.selectedLabel=null;this.dirty=true;if(await this.commit())this.render();return;}
+  if(action==='mark-next'){this.marked=true;this.dirty=true;if(await this.commit())await this.navigation(Math.min(this.count(),this.position+1));return;}
+  if(action==='save-next'){if(await this.commit())await this.navigation(Math.min(this.count(),this.position+1));return;}
+  if(action==='save'){if(await this.commit())this.render();return;}
+  if(action==='submit'){
+   const counts=this.state.counts||{};
+   const summary=`Answered: ${Number(counts.answered||0)} · Skipped: ${Number(counts.explicit_skip||0)} · Marked: ${Number(counts.marked||0)}. Final Submit?`;
+   if(!confirm(summary))return;
+   if(!await this.commit())return;
+   this.busy=true;try{await post(this.io.submit(this.id),{});this.onDone(this.type,this.id);}
+   catch(e){this.notify(e.message,true);}finally{this.busy=false;}
+  }
+ }
+ remaining(){if(!this.state?.deadline_at)return null;return Math.max(0,Math.floor((Date.parse(this.state.deadline_at)-Date.now()-this.offset)/1000));}
+ renderClock(){const node=document.querySelector('#player-clock');if(!node||this.stopped)return;
+  const s=this.remaining();if(s===null){node.textContent='—';return;}
+  node.textContent=`${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor(s%3600/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  node.classList.toggle('urgent',s<120);
+  if(s===0){clearInterval(this.tick);this.notify('Time over. Checking server state…');
+   get(this.io.state(this.id)).then(state=>{this.state=state;if(!this.active())this.onDone(this.type,this.id);}).catch(e=>this.notify(e.message,true));}
+ }
+ render(){if(this.stopped||!this.question)return;
+  const q=this.question,row=this.current(),total=this.count(),review=this.feedback;
+  const options=(q.options||[]).map(o=>{
+   const selected=this.selectedLabel===o.label,correct=review?.correct_label===o.label,
+   wrong=selected&&review&&review.correct_label!==o.label;
+   const css=review?(correct?'vx-p-correct':wrong?'vx-p-wrong':''):(selected?'vx-p-selected':'');
+   return `<label class="vx-p-option ${css}" data-choice="${esc(o.label)}"><input type="radio" name="choice" value="${esc(o.label)}" ${selected?'checked':''} ${this.locked()?'disabled':''}>
+    <b class="vx-p-letter">${esc(o.label)}</b><span class="vx-p-opt-text">${bilingual(o,'text')}</span>
+    ${correct?'<span aria-label="Correct answer">✓</span>':wrong?'<span aria-label="Wrong answer">✕</span>':''}
+    ${o.role==='decline_to_attempt'?'<span class="vx-p-skip-label">Explicit Skip</span>':''}<span class="vx-p-media-option" data-option-media="${Number(o.media_asset_id)||0}"></span></label>`;
+  }).join('');
+  const numbers=this.palette().map(item=>{const state=mockStatus(item),now=Number(item.position)===this.position;
+   return `<button type="button" class="vx-p-number state-${esc(state)} ${item.marked_for_review?'has-mark':''} ${now?'is-current':''}"
+    data-player="jump" data-position="${Number(item.position)}" aria-current="${now?'step':'false'}" title="Question ${Number(item.position)} · ${esc(state)}">${Number(item.position)}</button>`;
+  }).join('');
+  const reportForm=this.reportOpen?`<div class="vx-p-report" role="group" aria-label="Report question"><label>Issue type<select id="vx-report-reason"><option value="wrong_answer">Wrong answer</option><option value="explanation">Explanation</option><option value="translation">Translation</option><option value="typo">Typo</option><option value="image">Image/diagram</option><option value="other">Other</option></select></label><label>Additional details<textarea id="vx-report-description" maxlength="2000" rows="2"></textarea></label><button type="button" class="btn primary" data-player="report-send">Submit Report</button></div>`:'';
+  const feedbackButtons=this.type==='practice'&&review?
+   `<div class="vx-p-explain-actions">${review.explanation_hi?'<button type="button" class="btn soft" data-player="explain-hi">✦ Explain with AI HI</button>':''}${review.explanation_en?'<button type="button" class="btn soft" data-player="explain-en">✦ Explain with AI EN</button>':''}</div><div id="vx-p-explanation" hidden><div class="vx-p-ring" role="status" aria-label="Loading explanation"></div><p id="vx-p-explanation-text" lang="auto"></p></div>`:'';
+  const canReport=this.type==='practice';
+  this.onView(`<div class="vx-player vx-player-${esc(this.type)}" role="main" aria-label="${esc(this.type)} question player">
+   <header class="vx-p-header"><div><strong>${this.type==='mock'?'Mock / Live Test':this.type==='practice'?'Practice Session':'Recovery Verification'}</strong><small>Question ${this.position} / ${total} <span id="vx-p-sync">${this.dirty?'Unsaved':'Server saved'}</span></small></div>
+     <div class="vx-p-tools">${this.state.deadline_at?'<span class="vx-p-clock" id="player-clock" role="timer">--:--:--</span>':''}
+     <button type="button" class="vx-p-icon" data-player="bookmark" aria-label="${this.bookmarked?'Remove bookmark':'Bookmark question'}" aria-pressed="${this.bookmarked}">${this.bookmarked?'▣':'♧'} <span>Bookmark</span></button></div>
+   </header><div class="vx-p-scroll" id="vx-p-scroll"><div class="vx-p-content"><div class="vx-p-question-label">Question ${this.position} <span>${esc(q.difficulty||q.effective_difficulty||'')}</span></div>
+    <div class="vx-p-stem">${bilingual(q,'stem')}</div><div id="vx-p-media"></div>
+    <fieldset class="vx-p-options"><legend class="sr-only">Choose answer</legend>${options||'<p>No options available.</p>'}</fieldset>
+    ${review?`<div class="vx-p-feedback" role="status">${review.classification==='correct'?'✓ Correct':review.classification==='wrong'?'✕ Incorrect':esc(review.classification||'Saved')}</div>`:''}
+    ${feedbackButtons}${canReport?`<button type="button" class="btn soft" data-player="report-open">⚑ Report Question</button>${reportForm}`:''}
+   </div></div>
+   <footer class="vx-p-footer"><div class="vx-p-strip" aria-label="Question number strip">${numbers}</div>
+    <div class="vx-p-nav"><button type="button" class="btn" data-player="previous" ${this.position===1?'disabled':''}>← Previous</button>
+    <button type="button" class="btn soft" data-player="palette" aria-expanded="${this.paletteOpen}">▦ Question Palette</button>
+    <button type="button" class="btn" data-player="next" ${this.position===total?'disabled':''}>Next →</button></div>
+    ${this.type==='mock'?`<div class="vx-p-actions"><button type="button" class="btn soft" data-player="mark-next">Mark & Next</button><button type="button" class="btn" data-player="clear">Clear</button><button type="button" class="btn primary" data-player="save-next">Save & Next</button></div>`:''}
+    <div class="vx-p-submit"><button type="button" class="btn small" data-player="submit">${this.type==='practice'?'Finish Practice':'Submit Test'}</button></div>
+   </footer>${this.paletteOpen?`<div class="vx-p-palette-backdrop"><aside class="vx-p-palette-panel"><div class="vx-p-palette-top"><h2>Question Palette</h2><button type="button" class="btn small" data-player="palette">Close ✕</button></div><p class="vx-p-legend">🟢 Answered · ⚪ Unanswered · 🟣 Marked · 🟠 Explicit Skip · 🔵 Current</p><div class="vx-p-palette-grid">${numbers}</div></aside></div>`:''}</div>`);
+  this.renderClock();this.loadMedia(q).catch(e=>this.notify(e.message,true));
+ }
+ async loadMedia(q){this.revokeMedia();const generation=this.generation;
+  const media=(q.media||[]).filter(m=>Number(m.media_asset_id)>0).map(m=>({asset:m.media_asset_id,target:'#vx-p-media',alt:m.alt_en||m.alt_hi||'Question diagram'}));
+  for(const opt of q.options||[])if(Number(opt.media_asset_id)>0)media.push({asset:opt.media_asset_id,target:`[data-option-media="${Number(opt.media_asset_id)}"]`,alt:`Option ${opt.label} diagram`});
+  for(const m of media){if(this.stopped||generation!==this.generation)return;
+   const node=document.querySelector(m.target);if(!node)return;
+   try{const {requestBinary}=await import('./student-private-media.js');
+    const url=await requestBinary(`${this.io.question(this.id,this.position)}/media/${segment(m.asset)}`);
+    if(this.stopped||generation!==this.generation||!node.isConnected){URL.revokeObjectURL(url);return;}
+    this.media.push(url);const img=document.createElement('img');img.src=url;img.alt=m.alt;img.className='vx-p-question-media';img.loading='lazy';img.addEventListener('click',()=>window.open(url,'_blank','noopener'));
+    node.append(img);
+   }catch(e){node.append(Object.assign(document.createElement('span'),{textContent:'Diagram unavailable',className:'muted'}));}
+  }
+ }
+}

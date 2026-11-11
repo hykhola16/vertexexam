@@ -1,0 +1,279 @@
+package `in`.vertexexam.app.ui
+
+import `in`.vertexexam.app.data.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import android.os.SystemClock
+import java.time.Instant
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/** Show all populated text languages in the same question/option card.
+ * No subject-name, exam-name or device-language branch is allowed.
+ */
+@Composable internal fun BilingualLines(record:JSONObject,prefix:String,modifier:Modifier=Modifier,bold:Boolean=false) {
+    val en=record.string("${prefix}_en").trim()
+    val hi=record.string("${prefix}_hi").trim()
+    val fallback=record.string(prefix).trim()
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        if(en.isNotEmpty())Text(en,color=textInk,fontSize=if(bold)18.sp else 16.sp,
+            fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal,lineHeight=25.sp)
+        if(hi.isNotEmpty() && hi!=en)Text(hi,color=textInk,fontSize=if(bold)18.sp else 16.sp,
+            fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal,lineHeight=26.sp)
+        if(en.isEmpty()&&hi.isEmpty()&&fallback.isNotEmpty())Text(fallback,color=textInk,fontSize=16.sp)
+    }
+}
+
+/** The ring and progressive reveal are deliberately part of the approved legacy experience.
+ * The displayed text comes from verified stored explanation fields, never from client-side scoring.
+ */
+@Composable internal fun TypingExplanation(text:String,scroll:androidx.compose.foundation.ScrollState,delayMs:Long,nonce:Int=0) {
+    var output by remember(text,nonce){mutableStateOf("")}
+    var thinking by remember(text,nonce){mutableStateOf(true)}
+    LaunchedEffect(text,nonce) {
+        thinking=true;output="";delay(delayMs);thinking=false
+        val words=text.split(" ")
+        words.forEachIndexed {index,word->
+            val follow=scroll.maxValue-scroll.value<110
+            output+=if(index==0)word else " $word"
+            if(follow)scroll.scrollTo(scroll.maxValue)
+            delay(55L)
+        }
+    }
+    Surface(shape=RoundedCornerShape(15.dp),tonalElevation=1.dp,modifier=Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(thinking) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(Modifier.size(27.dp),strokeWidth=3.dp,color=brightBlue)
+                    Text("Explain with AI",color=inkMuted)
+                }
+            } else Text(output,color=textInk,fontSize=16.sp,lineHeight=26.sp)
+        }
+    }
+}
+
+@Composable internal fun QuestionReportDialog(onDismiss:()->Unit,onSubmit:(String,String)->Unit) {
+    val reasons=listOf("wrong_answer" to "Wrong Answer","explanation" to "Explanation",
+        "translation" to "Translation","typo" to "Typo","image" to "Image / Diagram","other" to "Other")
+    var reason by remember{mutableStateOf("wrong_answer")}
+    var details by remember{mutableStateOf("")}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Report Question")},
+        text={Column(Modifier.heightIn(max=390.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+            reasons.forEach{(key,name)->
+                Row(Modifier.fillMaxWidth().clickable{reason=key},verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(selected=reason==key,onClick={reason=key});Text(name,color=textInk)
+                }
+            }
+            OutlinedTextField(details,{details=it.take(2000)},label={Text("Details (optional)")},
+                modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=4)
+        }},confirmButton={TextButton(onClick={onSubmit(reason,details)}){Text("Submit Report")}},
+        dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+}
+
+@Composable internal fun PlayerPalette(state:NativeUiState,onJump:(Int)->Unit,onDismiss:()->Unit) {
+    val entries=state.session.array("palette").objects()
+    ModalBottomSheet(onDismissRequest=onDismiss) {
+        Column(Modifier.fillMaxWidth().heightIn(max=540.dp).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text("Question Palette",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+            Text("Green: Answered  ·  Grey: Unanswered  ·  Purple: Marked  ·  Orange: Explicit Skip  ·  Blue border: Current",
+                style=MaterialTheme.typography.bodySmall,color=inkMuted)
+            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                items(entries.chunked(6)){line->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        line.forEach{entry->
+                            val pos=entry.optInt("position")
+                            Box(Modifier.weight(1f)) {
+                                PaletteNumber(entry,pos==state.position,Modifier.fillMaxWidth()) {onJump(pos)}
+                            }
+                        }
+                        repeat(6-line.size){Spacer(Modifier.weight(1f))}
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+@Composable internal fun PaletteNumber(entry:JSONObject,current:Boolean,modifier:Modifier=Modifier,onClick:()->Unit) {
+    val state=entry.string("status").ifBlank{entry.string("state")}
+    val colour=when(state){"answered"->green;"explicit_skip"->orange;"blank","not_visited","unanswered"->Color.Gray;else->Color.Gray}
+    Box(modifier.heightIn(min=42.dp).clickable(onClick=onClick),contentAlignment=Alignment.Center) {
+        Box(Modifier.size(36.dp).background(colour,CircleShape)
+            .border(if(current)3.dp else 0.dp,if(current)brightBlue else Color.Transparent,CircleShape),contentAlignment=Alignment.Center){
+            Text(entry.optInt("position").toString(),fontSize=12.sp,fontWeight=FontWeight.Bold,color=Color.White)
+        }
+        if(entry.optBoolean("marked_for_review"))Text("★",modifier=Modifier.align(Alignment.TopEnd),color=purple,fontSize=12.sp)
+    }
+}
+
+/** Three fixed regions: header | ONLY scrolling content | bottom navigation/action strips. */
+@Composable internal fun PlayerScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit) {
+    val scroll=rememberScrollState()
+    val scope=rememberCoroutineScope()
+    var paletteOpen by remember{mutableStateOf(false)}
+    var reportOpen by remember{mutableStateOf(false)}
+    var confirmSubmit by remember{mutableStateOf(false)}
+    var confirmExit by remember{mutableStateOf(false)}
+    var explainText by remember(s.position,s.sessionKind){mutableStateOf<String?>(null)}
+    var explainReplay by remember(s.position,s.sessionKind){mutableIntStateOf(0)}
+    val mock=s.sessionKind==SessionKind.MOCK
+    val practice=s.sessionKind==SessionKind.PRACTICE
+    val q=s.question
+    val entries=s.session.array("palette").objects()
+    val total=entries.size.coerceAtLeast(s.session.optInt("question_count",0))
+    val accepted=s.feedback.length()>0
+    val locked=practice && (entries.firstOrNull{it.optInt("position")==s.position}?.string("state") in listOf("answered","explicit_skip"))
+    val deadline=s.session.string("deadline_at")
+    val serverNow=s.session.string("server_now")
+    val timeBase=remember(deadline,serverNow){runCatching{
+        Instant.parse(deadline).epochSecond-Instant.parse(serverNow).epochSecond
+    }.getOrNull()?.let{it to SystemClock.elapsedRealtime()}}
+    var ticks by remember{mutableIntStateOf(0)}
+    LaunchedEffect(deadline,serverNow){while(isActive){delay(1000);ticks++}}
+    val seconds=timeBase?.let{(time,base)->(time-(SystemClock.elapsedRealtime()-base)/1000).coerceAtLeast(0)}
+    LaunchedEffect(mock,s.session.long("attempt_id"),s.session.string("status")) {
+        if(mock && s.session.long("attempt_id")>0 && s.session.string("status")=="active")
+            while(isActive){delay(30_000);vm.heartbeat()}
+    }
+    BackHandler {if(s.dirty)confirmExit=true else go(Page.CENTER)}
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Surface(tonalElevation=2.dp,shadowElevation=2.dp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=11.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
+                IconButton(onClick={if(s.dirty)confirmExit=true else go(Page.CENTER)}) {
+                    Icon(Icons.Default.ArrowBack,"Leave player")
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(if(mock)"Mock / Live Test" else if(practice)"Practice Session" else "Recovery Verification",
+                        color=textInk,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text("Q${s.position} / $total  •  ${if(s.dirty)"Unsaved" else "Saved"}",
+                        style=MaterialTheme.typography.labelSmall,color=if(s.dirty)orange else inkMuted)
+                }
+                if(seconds!=null)Text("${seconds/60}:${(seconds%60).toString().padStart(2,'0')}",
+                    color=if(seconds<120)red else brightBlue,fontWeight=FontWeight.Bold)
+                IconButton(onClick=vm::toggleBookmark,enabled=!s.busy) {
+                    Icon(if(s.bookmarkSaved)Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        if(s.bookmarkSaved)"Remove Bookmark" else "Bookmark question",tint=brightBlue)
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
+            Column(Modifier.fillMaxWidth().widthIn(max=890.dp).verticalScroll(scroll)
+                .padding(horizontal=14.dp,vertical=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Text("Question ${s.position}",style=MaterialTheme.typography.labelMedium,color=inkMuted)
+                BilingualLines(q,"stem",Modifier.fillMaxWidth(),true)
+                q.array("media").objects().forEach{media->
+                    PrivateQuestionMedia(s.questionImages[media.long("media_asset_id")],
+                        media.optHuman("alt_en","alt_hi").ifBlank{"Question diagram"})
+                }
+                q.array("options").objects().forEach{option->
+                    val choice=option.string("label")
+                    val selected=s.choice==choice
+                    val correct=accepted && s.feedback.string("correct_label")==choice
+                    val wrong=accepted && selected && !correct
+                    val bg=when{correct->green.copy(alpha=.13f);wrong->red.copy(alpha=.13f);selected->fadeBlue;else->MaterialTheme.colorScheme.surface}
+                    val outline=when{correct->green;wrong->red;selected->brightBlue;else->MaterialTheme.colorScheme.outlineVariant}
+                    Surface(modifier=Modifier.fillMaxWidth().border(1.dp,outline,RoundedCornerShape(13.dp))
+                        .clickable(enabled=!s.busy && !locked){vm.select(choice)},
+                        shape=RoundedCornerShape(13.dp),color=bg) {
+                        Row(Modifier.padding(10.dp),verticalAlignment=Alignment.Top) {
+                            Text(choice,Modifier.padding(top=4.dp,end=12.dp).background(fadeBlue,CircleShape)
+                                .padding(horizontal=10.dp,vertical=6.dp),fontWeight=FontWeight.Bold,color=textInk)
+                            Column(Modifier.weight(1f)) {
+                                BilingualLines(option,"text")
+                                if(option.string("role")=="decline_to_attempt")Badge("Explicit Skip",orange)
+                                PrivateQuestionMedia(s.questionImages[option.long("media_asset_id")],"Option $choice diagram")
+                            }
+                            if(correct)Icon(Icons.Default.CheckCircle,"Correct answer",tint=green)
+                            else if(wrong)Icon(Icons.Default.Cancel,"Incorrect answer",tint=red)
+                        }
+                    }
+                }
+                if(accepted){
+                    Badge(if(s.feedback.string("classification")=="correct")"Correct" else "Answer checked",if(s.feedback.string("classification")=="correct")green else orange)
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        listOf("hi" to "Explain with AI HI","en" to "Explain with AI EN").forEach{(lang,label)->
+                            val text=s.feedback.string("explanation_$lang")
+                            if(text.isNotBlank())OutlinedButton(onClick={
+                                explainText=text;explainReplay++;scope.launch{scroll.animateScrollTo(scroll.maxValue)}
+                            },modifier=Modifier.weight(1f),contentPadding=PaddingValues(7.dp)) {
+                                Text(label,fontSize=11.sp,maxLines=2)
+                            }
+                        }
+                    }
+                    explainText?.let{TypingExplanation(it,scroll,700,explainReplay)}
+                }
+                if(practice)OutlinedButton(onClick={reportOpen=true},modifier=Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Flag,null);Spacer(Modifier.width(8.dp));Text("Report Question")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+        Surface(tonalElevation=2.dp,shadowElevation=3.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                LazyRow(horizontalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(horizontal=4.dp)) {
+                    items(entries,key={it.optInt("position")}) {entry->
+                        PaletteNumber(entry,entry.optInt("position")==s.position) {
+                            if(!s.busy && !s.dirty)vm.jump(entry.optInt("position"))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    OutlinedButton(onClick={vm.jump(s.position-1)},enabled=!s.busy && !s.dirty && s.position>1,
+                        modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Previous",fontSize=11.sp)}
+                    OutlinedButton(onClick={paletteOpen=true},modifier=Modifier.weight(1.3f),
+                        contentPadding=PaddingValues(4.dp)){Icon(Icons.Default.GridView,null,Modifier.size(17.dp));Text(" Palette",fontSize=11.sp)}
+                    OutlinedButton(onClick={vm.jump(s.position+1)},enabled=!s.busy && !s.dirty && s.position<total,
+                        modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Next",fontSize=11.sp)}
+                }
+                if(mock){
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        OutlinedButton(onClick={vm.mark(true);vm.save(next=true)},enabled=!s.busy,
+                            modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text("Mark & Next",fontSize=11.sp)}
+                        OutlinedButton(onClick={vm.select(null);vm.save(next=false)},enabled=!s.busy,
+                            modifier=Modifier.weight(.8f),contentPadding=PaddingValues(4.dp)){Text("Clear",fontSize=11.sp)}
+                        Button(onClick={vm.save(next=true)},enabled=!s.busy,
+                            modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text("Save & Next",fontSize=11.sp)}
+                    }
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
+                    TextButton(onClick={confirmSubmit=true},enabled=!s.busy && !s.dirty && total>0) {
+                        Text(if(practice)"Finish Practice" else "Submit Test",fontSize=12.sp)
+                    }
+                }
+            }
+        }
+    }
+    if(paletteOpen)PlayerPalette(s,{n->paletteOpen=false;if(!s.dirty && !s.busy)vm.jump(n)},{paletteOpen=false})
+    if(reportOpen)QuestionReportDialog({reportOpen=false},{reason,details->reportOpen=false;vm.reportQuestion(reason,details)})
+    if(confirmExit)AlertDialog(onDismissRequest={confirmExit=false},title={Text("Unsaved Answer")},
+        text={Text("Save to the server before leaving, or discard local changes.")},
+        confirmButton={TextButton(onClick={confirmExit=false;vm.save(false){go(Page.CENTER)}}){Text("Save & Leave")}},
+        dismissButton={Row {
+            TextButton(onClick={confirmExit=false;vm.discardUnsavedSelection();go(Page.CENTER)}){Text("Discard")}
+            TextButton(onClick={confirmExit=false}){Text("Stay")}
+        }})
+    if(confirmSubmit)AlertDialog(onDismissRequest={confirmSubmit=false},title={Text("Submit confirmation")},
+        text={Text("Answered: ${s.session.obj("counts").optInt("answered")} · Explicit Skip: ${s.session.obj("counts").optInt("explicit_skip")} · Marked: ${s.session.obj("counts").optInt("marked")}. Final submission cannot be undone.")},
+        confirmButton={TextButton(onClick={confirmSubmit=false;vm.submit{go(Page.RESULT)}}){Text("Submit")}},
+        dismissButton={TextButton(onClick={confirmSubmit=false}){Text("Cancel")}})
+}
