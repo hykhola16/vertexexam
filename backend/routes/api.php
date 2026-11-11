@@ -420,6 +420,7 @@ Route::prefix('v1')->group(function():void {
         // Student 360: section permissions enforced again inside StudentInsightController.
         Route::get('student-management/dashboard',[StudentDirectoryController::class,'overview'])->middleware('permission:users.read');
         Route::get('student-management/directory',[StudentDirectoryController::class,'directory'])->middleware('permission:users.read');
+        Route::get('student-management/exams',[StudentDirectoryController::class,'exams'])->middleware('permission:users.read');
         Route::get('student-management/export',[StudentDirectoryController::class,'export'])->middleware('permission:users.export');
         Route::get('student-management/deletions',[StudentInsightController::class,'deletionQueue'])->middleware('permission:users.privacy.review');
         Route::post('student-management/deletions/{deletion}/review',[StudentInsightController::class,'reviewDeletion'])->whereNumber('deletion')->middleware('permission:users.privacy.review');
