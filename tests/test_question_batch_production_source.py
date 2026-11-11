@@ -71,6 +71,14 @@ class SmartBatchProductionContracts(unittest.TestCase):
         self.assertIn("public function resolve",src)
         ui=read("web/assets/question-bank.js")
         self.assertIn("Student Question Reports",ui)
+    def test_admin_report_and_sharing_forms_have_no_technical_prompts(self):
+        ui=read("web/assets/question-bank.js")
+        self.assertIn("function reasonDialog(",ui)
+        self.assertIn("async function shareWizard(",ui)
+        self.assertIn("Open & Correct Question",ui)
+        self.assertNotIn("prompt('Target EXAM numeric ID",ui)
+        self.assertNotIn("prompt('Rejection reason",ui)
+        self.assertNotIn("prompt('Reason / resolution",ui)
     def test_frontend_asset_parity(self):
         for p in ["assets/question-bank.js","question-bank-admin.html"]:
             self.assertEqual((ROOT/"web"/p).read_bytes(),(ROOT/"backend/public"/p).read_bytes(),p)
