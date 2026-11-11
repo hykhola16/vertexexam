@@ -162,6 +162,7 @@ function renderImport(){
  <p class="qb-info qb-full">Question Reports remain enabled. Wrong answers or explanations can be reported by students; Admin will correct them through the audited revision process.</p>
  <button class="btn primary qb-full" type="submit">Upload → Automatic Checks → Preview</button></form><div class="qb-panel"><h3>Recent Import Batches</h3><div id="recent-imports" class="qb-controls">Loading previous uploads…</div></div><div id="batch-result"></div></div>`;
  loadImportHistory().catch(fail);
+ if(S.batch)renderBatch().catch(fail);
  $('central-import-form').addEventListener('submit',async e=>{e.preventDefault();try{
     const form=new FormData(e.target);form.append('target_exam_ids[]',String(S.exam.id));
     const selected=[...new Set(form.getAll('target_exam_ids[]').map(Number))];
