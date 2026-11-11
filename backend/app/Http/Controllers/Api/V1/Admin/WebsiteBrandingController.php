@@ -99,7 +99,7 @@ final class WebsiteBrandingController
         $path = $file->storeAs('website-branding', $filename, 'public');
         if (!$path) throw ValidationException::withMessages(['file' => 'Upload failed. Check storage permissions.']);
         return response()->json(['ok' => true, 'data' => [
-            'url' => Storage::disk('public')->url($path),
+            'url' => '/storage/' . $path,
             'width' => $width, 'height' => $height,
             'note' => 'Uploaded only. Save Draft and Publish before it appears on the website.',
         ]], 201)->header('Cache-Control', 'no-store');
