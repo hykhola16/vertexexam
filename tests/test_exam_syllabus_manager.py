@@ -4,13 +4,14 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 def read(path):return (ROOT/path).read_text(encoding="utf-8")
 class ExamSyllabusAdminTests(unittest.TestCase):
-    def test_exam_editor_english_only_and_bilingual_taxonomy(self):
+    def test_exam_english_taxonomy_original_language(self):
         ui=read('web/assets/exam-admin.js')
         self.assertIn("field('name_en','Exam Name (English only)'",ui)
         self.assertIn('Exam Description (English only)',ui)
         self.assertNotIn("field('name_hi','Hindi name',edit?e.name_hi",ui)
-        self.assertIn("field('name_en','English Name',row?.name_en",ui)
-        self.assertIn("field('name_hi','Hindi Name',row?.name_hi",ui)
+        self.assertIn("field('name','Name (Hindi OR English, as entered)'",ui)
+        self.assertNotIn("field('name_en','English Name',row?.name_en",ui)
+        self.assertNotIn("field('name_hi','Hindi Name',row?.name_hi",ui)
         self.assertNotIn('Conducting Authority',ui)
     def test_question_language_independence(self):
         schema=read('backend/database/migrations/2026_11_05_000010_create_exam_question_bank.php')
@@ -25,9 +26,12 @@ class ExamSyllabusAdminTests(unittest.TestCase):
     def test_import_preserves_devanagari_and_does_not_translate(self):
         import_source=read('backend/app/Http/Controllers/Api/V1/Admin/TaxonomyImportController.php')
         for col in ['445 Categories','diagnostic_category','micro_{$n}_name',
-                    'name_hi','translation_pending_fields','source_code','stage','commit']:
+                    'name','sample_nodes','source_code','stage','commit']:
             self.assertIn(col,import_source)
-        self.assertIn('Hindi source label (not a claimed translation)',import_source)
+        self.assertIn('Each Subject, Topic, Category and Micro Concept has one original Name',import_source)
+        self.assertNotIn('translation_pending_fields',import_source)
+        self.assertIn("'name_en'=>$node['name']",import_source)
+        self.assertIn("'name_hi'=>$node['name']",import_source)
         self.assertIn("if($preview['errors'])",import_source)
         self.assertIn("base_revision",import_source)
         self.assertNotIn('openai_api_key',import_source)
