@@ -29,7 +29,7 @@ async function selectExam(slug){
  state.selected=exam;renderExamList();
  $('placeholder').hidden=true;$('exam-content').hidden=false;
  $('selected-name').textContent=exam.name_en;
- $('exam-title').textContent=exam.name_en+' / '+exam.name_hi;
+ $('exam-title').textContent=exam.name_en;
  $('exam-meta').textContent=exam.slug+' · '+exam.status+' · revision '+exam.revision;
  $('publish').disabled=exam.status==='archived';$('archive-exam').disabled=exam.status==='archived';
  $('edit-exam').disabled=exam.status==='archived';
@@ -57,10 +57,15 @@ function renderRows(level){const list=state.tax[level];
 function field(name,label,value='',type='text',extras=''){return `<label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extras}/></label>`;}
 function openEditor(title,markup,ctx){state.editing=ctx;$('editor-title').textContent=title;$('form-fields').innerHTML=markup;$('editor').showModal();}
 function openExamEditor(edit=false){const e=state.selected;
- const html=(edit?'':field('slug','Exam slug (unique; immutable)','', 'text','required pattern="[a-z][a-z0-9_-]{2,79}"'))+
- field('name_en','English name',edit?e.name_en:'','text','required')+field('name_hi','Hindi name',edit?e.name_hi:'','text','required')+
- field('scope','Scope (state / national / other)',edit?e.scope:'state','text','required')+field('state_code','State code (optional)',edit?e.state_code:'')+
- field('sort_order','Display order',edit?e.sort_order:0,'number','min="0"')+
+ const html=(edit?'':'<p class="fine full">Exam code will be generated automatically from the English name. Existing codes remain immutable.</p>')+
+ field('name_en','Exam Name (English only)',edit?e.name_en:'','text','required maxlength="160" pattern="[A-Za-z0-9][A-Za-z0-9 .()&/+,\x27:-]*"')+
+ '<label class="full">Exam Description (English only)<textarea name="description_en" rows="3" maxlength="8000">'+esc(edit?e.description_en||'':'')+'</textarea></label>'+
+ '<label>Exam Scope<select name="scope"><option value="state" '+(edit?e.scope==='state':true?'selected':'')+'>State</option><option value="national" '+(edit&&e.scope==='national'?'selected':'')+'>National</option><option value="other" '+(edit&&e.scope==='other'?'selected':'')+'>Other</option></select></label>'+
+ field('state_code','State Code (optional)',edit?e.state_code:'')+
+ field('syllabus_source_url','Official Syllabus Source URL (https)',edit?e.syllabus_source_url:'','url','maxlength="1000"')+
+ field('syllabus_source_reference','Syllabus Notification Reference (optional)',edit?e.syllabus_source_reference:'','text','maxlength="255"')+
+ field('syllabus_effective_date','Syllabus Effective Date (optional)',edit?e.syllabus_effective_date?.slice(0,10)||'':'','date')+
+ field('sort_order','Display Order',edit?e.sort_order:0,'number','min="0"')+
  (edit?'':`<div class="full"><h3>Exam response &amp; marking rules (draft)</h3><p class="fine">Publish this draft after verifying the official notice. Three decimal places maximum; no default blank penalty.</p></div>
  <label>Option E<select name="policy_fifth_option_mode" required><option value="none">No E — A to D</option><option value="decline">E = Not Attempted</option><option value="answer">Real answer E</option></select></label>
  ${field('policy_correct_marks','Correct marks','1','number','required step="0.001" min="0.001"')}
@@ -72,8 +77,9 @@ function openExamEditor(edit=false){const e=state.selected;
 }
 function openNodeEditor(level,id=0){const e=state.selected;const row=state.tax[level].find(x=>x.id===id),creating=!row;
  let html=creating?field('code','Unique code', '', 'text','required pattern="[a-z][a-z0-9_-]{1,79}"'):'';
- html+=field('name_en','English name',row?.name_en||'','text','required')+field('name_hi','Hindi name',row?.name_hi||'','text','required')+
- field('weight_bps','Weight (basis points / 10000)',row?.weight_bps??0,'number','required min="0" max="10000"')+
+ html+=field('name_en','English Name',row?.name_en||'','text','required maxlength="160"')+
+ field('name_hi','Hindi Name',row?.name_hi||'','text','required maxlength="160"')+
+ field('weight_pct','Weight (%) · total sibling group must equal 100%',((row?.weight_bps??0)/100).toFixed(2),'number','required min="0" max="100" step="0.01"')+
  field('sort_order','Display order',row?.sort_order??0,'number','min="0"');
  if(creating&&level!=='subjects'){
   const options=state.tax[parents[level]].filter(x=>x.is_active).map(x=>`<option value="${x.id}">${esc(x.name_en)} (#${x.id})</option>`).join('');
@@ -81,9 +87,7 @@ function openNodeEditor(level,id=0){const e=state.selected;const row=state.tax[l
   html+=`<label class="full">Parent (${labels[parents[level]]})<select name="parent_id" required>${options}</select></label>`;
  }
  if(level==='subjects'){
-  html+=field('easy_pct','Easy %',row?.easy_pct??0,'number','min="0" max="100"')+
-    field('medium_pct','Medium %',row?.medium_pct??0,'number','min="0" max="100"')+
-    field('hard_pct','Hard %',row?.hard_pct??0,'number','min="0" max="100"')+
+  html+='<div class="full panel-note">Difficulty Mix (fixed for every subject): <strong>Easy 20% · Medium 50% · Hard 30% = 100%</strong>. This is applied automatically by the server. Existing subjects with a different mix must be normalized before publishing.</div>'+
     field('expected_time_seconds','Target time / question (seconds)',row?.expected_time_seconds??'','number','min="10" max="7200"');
  }
  if(!creating)html+=`<label class="full"><input type="checkbox" name="is_active" ${row.is_active?'checked':''}/> Active in working draft</label>`;
@@ -91,9 +95,11 @@ function openNodeEditor(level,id=0){const e=state.selected;const row=state.tax[l
 }
 async function saveEditor(evt){evt.preventDefault();
  const ctx=state.editing;const f=new FormData($('editor-form'));const obj={};for(const [key,v] of f)obj[key]=v;
- for(const key of ['weight_bps','sort_order','easy_pct','medium_pct','hard_pct','expected_time_seconds','parent_id'])if(obj[key]!==undefined){if(obj[key]==='')delete obj[key];else obj[key]=Number(obj[key]);}
+ for(const key of ['sort_order','expected_time_seconds','parent_id'])if(obj[key]!==undefined){if(obj[key]==='')delete obj[key];else obj[key]=Number(obj[key]);}
  if(ctx.kind==='exam'){
    if(!ctx.edit){
+     obj.slug=String(obj.name_en||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,80);
+     if(obj.slug.length<3)throw Error('Enter a longer English Exam Name to generate the code.');
      const policy={fifth_option_mode:obj.policy_fifth_option_mode,correct_marks:obj.policy_correct_marks,
        wrong_marks:obj.policy_wrong_marks,blank_marks:obj.policy_blank_marks,
        explicit_skip_marks:obj.policy_explicit_skip_marks,source_reference:obj.policy_source_reference};
@@ -102,6 +108,9 @@ async function saveEditor(evt){evt.preventDefault();
    }
    if(ctx.edit){obj.revision=state.selected.revision;await api('admin/exams/'+state.selected.slug,'PATCH',obj);}else await api('admin/exams','POST',obj);
  }else {
+  const pct=Number(obj.weight_pct);
+  if(!Number.isFinite(pct)||pct<0||pct>100)throw Error('Weight must be between 0% and 100%.');
+  obj.weight_bps=Math.round(pct*100);delete obj.weight_pct;
   const path='admin/exams/'+state.selected.slug+'/taxonomy/'+ctx.level;
   if(ctx.id){obj.revision=ctx.row.revision;obj.is_active=f.has('is_active');await api(path+'/'+ctx.id,'PATCH',obj);}
   else await api(path,'POST',obj);
