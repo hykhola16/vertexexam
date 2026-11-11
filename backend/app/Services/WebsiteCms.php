@@ -93,7 +93,9 @@ final class WebsiteCms
         if (array_keys($doc)!==array_keys($defaults)) throw ValidationException::withMessages([
             'content'=>'Website content sections do not match the approved schema.'
         ]);
-        $home=$doc['homepage'];
+        $home=$doc['homepage']??null;
+        if(!is_array($home)||!isset($home['sections'],$home['order'])||!is_array($home['sections'])||!is_array($home['order']))
+            throw ValidationException::withMessages(['homepage'=>'Homepage sections and order are required.']);
         $ids=array_column($defaults['homepage']['sections'],'id');
         if (array_keys($home)!==['sections','order','exam_cards','feature_cards','why_points'] || count($home['sections'])!==count($ids)
             || count($home['order'])!==count($ids)
@@ -207,8 +209,15 @@ final class WebsiteCms
             if($banner['cta_label']!=='')$this->link($banner['cta_url']);
             if(!is_null($banner['start_at']) && !is_string($banner['start_at']))throw ValidationException::withMessages(['banners'=>'Invalid start date.']);
             if(!is_null($banner['end_at']) && !is_string($banner['end_at']))throw ValidationException::withMessages(['banners'=>'Invalid end date.']);
-            $start=$banner['start_at']?CarbonImmutable::parse($banner['start_at']):null;
-            $end=$banner['end_at']?CarbonImmutable::parse($banner['end_at']):null;
+            if(($banner['start_at'] && !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/',$banner['start_at']))
+                ||($banner['end_at'] && !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/',$banner['end_at'])))
+                throw ValidationException::withMessages(['banners'=>'Use an IST date picker to generate ISO UTC timestamps.']);
+            try {
+                $start=$banner['start_at']?CarbonImmutable::parse($banner['start_at']):null;
+                $end=$banner['end_at']?CarbonImmutable::parse($banner['end_at']):null;
+            } catch(\Throwable) {
+                throw ValidationException::withMessages(['banners'=>'Invalid banner schedule date.']);
+            }
             if(($start && $start->getTimezone()->getName()!=='UTC' && !str_ends_with($banner['start_at'],'Z'))
                || ($end && $end->getTimezone()->getName()!=='UTC' && !str_ends_with($banner['end_at'],'Z')))
                throw ValidationException::withMessages(['banners'=>'Use ISO UTC timestamps from the IST picker.']);
@@ -240,10 +249,10 @@ final class WebsiteCms
 
     public function save(array $doc,int $expected,int $actor,?string $requestId):array
     {
-        $this->validateDocument($doc);
         DB::transaction(function()use($doc,$expected,$actor,$requestId):void{
             $this->ensure();$row=DB::table('website_cms_state')->where('id',1)->lockForUpdate()->first();
             $this->checkRevision($row,$expected);
+            $this->validateDocument($doc);
             DB::table('website_cms_state')->where('id',1)->update([
                 'draft_json'=>json_encode($doc,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
                 'revision'=>$expected+1,'updated_at'=>now(),
