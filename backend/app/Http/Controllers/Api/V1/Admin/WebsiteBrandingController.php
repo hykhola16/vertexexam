@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Services\WebsiteBranding;
+use App\Services\AuditWriter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -74,7 +75,7 @@ final class WebsiteBrandingController
         )]);
     }
 
-    public function upload(Request $request): JsonResponse
+    public function upload(Request $request, AuditWriter $audit): JsonResponse
     {
         $data = $request->validate([
             'slot' => ['required', Rule::in(['logo', 'favicon', 'social'])],
@@ -98,6 +99,10 @@ final class WebsiteBrandingController
         $filename = Str::random(40) . '.' . $extensions[$mime];
         $path = $file->storeAs('website-branding', $filename, 'public');
         if (!$path) throw ValidationException::withMessages(['file' => 'Upload failed. Check storage permissions.']);
+        $audit->record((int) $request->user()->id, 'website.branding.media_uploaded', 'website_branding', '1',
+            ['slot' => $data['slot'], 'path' => $path, 'width' => $width, 'height' => $height],
+            $request->attributes->get('request_id'));
+
         return response()->json(['ok' => true, 'data' => [
             'url' => '/storage/' . $path,
             'width' => $width, 'height' => $height,
