@@ -65,7 +65,8 @@ function toggle(path,label,locked=false){
 }
 function linkField(path,label='Open Page'){
   const chosen=get(path)??'';
-  const options=allowed.map(([val,label])=>'<option value="'+esc(val)+'"'+(val===chosen?' selected':'')+'>'+esc(label)+' · '+esc(val)+'</option>').join('');
+  const options=[...allowed,...(state.doc?.custom_pages||[]).filter(p=>p.visible).map(p=>['/pages/'+p.slug,p.title])]
+    .map(([val,label])=>'<option value="'+esc(val)+'"'+(val===chosen?' selected':'')+'>'+esc(label)+' · '+esc(val)+'</option>').join('');
   return '<label class="cms-field">'+esc(label)+'<select data-path="'+esc(path)+'">'+
     '<option value="">No Link</option>'+options+'</select><small>केवल verified internal Vertex Exam pages। कोई raw URL या JavaScript नहीं।</small></label>';
 }
@@ -206,9 +207,23 @@ function renderPages(){
       field(p+'.question','Question',{max:240,required:true})+
       field(p+'.answer','Answer',{type:'textarea',max:2500,rows:4})+'</article>';
   }).join('');
+
+  const custom=(state.doc.custom_pages||[]).map((page,i)=>{
+    const p='custom_pages.'+i;
+    return '<article class="cms-item"><div class="cms-item-title"><strong>'+esc(page.title)+' · /pages/'+esc(page.slug)+'</strong>'+
+      '<div class="cms-row">'+toggle(p+'.visible','Published visibility')+
+      buttons('custom_pages',i,state.doc.custom_pages.length)+'</div></div>'+
+      '<small class="cms-help">Address automatically generated; केवल published और visible custom pages public खुलेंगे। Existing footer/header menu में Link Dropdown से select करें।</small>'+
+      field(p+'.title','Page Title',{max:150,required:true})+
+      field(p+'.intro','Introduction',{type:'textarea',max:500,rows:3})+
+      field(p+'.body','Page Body — Plain Text Paragraphs',{type:'textarea',max:10000,rows:7})+
+      imageField(p+'.image_url','page','Optional Page Image')+'</article>';
+  }).join('');
   return panel('05 · Page Content Manager','About, Features और Help के approved informational content को editable रखें। Legal, Contact Form, GSM payments और policies यहाँ से override नहीं होंगी।',pages)+
     panel('Help & FAQ Entries','Only published FAQ entries Help page पर दिखेंगी। 25 तक entries।',faqs+
-      '<button type="button" data-add="faqs" class="secondary"'+(state.doc.faqs.length>=25?' disabled':'')+'>+ Add FAQ</button>');
+      '<button type="button" data-add="faqs" class="secondary"'+(state.doc.faqs.length>=25?' disabled':'')+'>+ Add FAQ</button>')+
+    panel('Custom Informational Pages','नया page बिना HTML बनाएँ। Legal policy या GSM transaction pages को यहाँ से बदलना allow नहीं।',custom+
+      '<button type="button" class="secondary" data-add="custom_pages"'+(state.doc.custom_pages.length>=20?' disabled':'')+'>+ Add Custom Page</button>');
 }
 function renderMedia(){
   const cards=state.media.map(x=>'<article class="cms-media-card"><img src="'+esc(x.url)+'" alt="'+esc(x.name)+'" loading="lazy">'+
@@ -270,6 +285,7 @@ function updatePreview(){
     return '<article><h3>'+esc(x.title)+'</h3><p>'+esc(x.description)+'</p>'+extra+'</article>';
   }).join('');
   $('preview-footer').innerHTML=doc.footer.map(group=>'<div><b>'+esc(group.title)+'</b>'+group.links.slice(0,5).map(link=>'<small>'+esc(link.label)+'</small>').join('')+'</div>').join('');
+  // Custom pages remain draft-only until publication. The existing public pages are never replaced.
   $('preview-window').classList.toggle('mobile',state.viewport==='mobile');
 }
 function move(path,index,delta){
@@ -284,6 +300,7 @@ function add(path){
   else if(path==='footer')arr.push({id:makeId('col-'),title:'New Footer Group',links:[]});
   else if(path.startsWith('footer.')&&path.endsWith('.links'))arr.push({label:'New Link',url:'/features'});
   else if(path==='faqs')arr.push({question:'New question',answer:'Add a clear answer.',visible:true});
+  else if(path==='custom_pages')arr.push({slug:makeId('page-'),title:'New Information Page',intro:'',body:'',image_url:'',visible:false});
   else if(path==='banners.items')arr.push({
     id:makeId('banner-'),title:'New Banner',subtitle:'',desktop_image:'',mobile_image:'',
     cta_label:'Learn More',cta_url:'/features',active:false,priority:0,start_at:null,end_at:null
