@@ -61,6 +61,26 @@ class StudentManagementSourceTests(unittest.TestCase):
         legacy=read('backend/app/Http/Controllers/Api/V1/Admin/StudentAccountController.php')
         self.assertIn('StudentDirectoryController::maskPhone',legacy)
         self.assertIn("['reason'=>'required|string|min:8|max:250']",legacy)
+    def test_authorized_admin_full_contact_and_other_staff_masked(self):
+        permissions=read('backend/database/seeders/RolePermissionSeeder.php')
+        self.assertIn("'users.contact.read' =>",permissions)
+        self.assertIn("'users.read','users.contact.read'",permissions)
+        directory=read('backend/app/Http/Controllers/Api/V1/Admin/StudentDirectoryController.php')
+        insight=read('backend/app/Http/Controllers/Api/V1/Admin/StudentInsightController.php')
+        legacy=read('backend/app/Http/Controllers/Api/V1/Admin/StudentAccountController.php')
+        for content in (directory,insight,legacy):
+            self.assertIn("hasPermission('users.contact.read')",content)
+            self.assertIn("contact_visibility",content)
+            self.assertIn("maskPhone",content)
+            self.assertIn("maskEmail",content)
+        self.assertIn("student.contacts_directory_viewed",directory)
+        self.assertIn("student.contact_profile_viewed",insight)
+        self.assertIn("student.contact_profile_viewed",legacy)
+        self.assertIn("self::maskPhone($row->phone_e164)",directory) # Exports remain masked
+        js=read('web/assets/student-management-admin.js')
+        self.assertIn("'Mobile: '+masked(st.phone)",js)
+        self.assertIn("' · Email: '+masked(st.email)",js)
+        self.assertIn("p.student.contact_visibility==='full'",js)
     def test_ux_and_scope(self):
         editor=read('web/assets/student-management-admin.js')
         self.assertIn("['coverage','Coverage Gap'",editor)
