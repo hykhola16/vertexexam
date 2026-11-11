@@ -24,9 +24,6 @@ class StudentManagementSourceTests(unittest.TestCase):
         self.assertIn("'student-management-admin'",read('backend/routes/web.php'))
     def test_account_and_provider_safety(self):
         insight=read('backend/app/Http/Controllers/Api/V1/Admin/StudentInsightController.php')
-        for necessary in ['where(\'r.current_revision_id\'', # not used; skip this exact path
-                           ]:
-            pass
         for item in ['GsmPolicy::studentCoverage','result_releases_at','where(\'a.user_id\'',
                      "'billing.read'","'gsm.manage'","'users.privacy.review'",
                      "'users.notes.read'","'learning.read'","'audit.read'",
