@@ -112,7 +112,9 @@ final class ExamManagementController extends Controller {
     }
     public function addCatalog(Request $request):JsonResponse {
         $d=$request->validate(['code'=>['required','regex:/^[a-z][a-z0-9_-]{1,79}$/',Rule::unique('subject_catalog','code')],
-            'name_en'=>'required|string|max:160','name_hi'=>'required|string|max:160']);
+            'name'=>'required|string|max:160']);
+        // One original language only, required legacy columns carry the exact same string.
+        $d['name_en']=$d['name'];$d['name_hi']=$d['name'];unset($d['name']);
         $catalog=SubjectCatalog::create($d);
         $this->audit->record($request->user()->id,'subject_catalog.create','subject_catalog',(string)$catalog->id,['code'=>$catalog->code]);
         return response()->json(['ok'=>true,'data'=>$catalog],201);
