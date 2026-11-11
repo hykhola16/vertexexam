@@ -1,4 +1,4 @@
-"""Part 4 correction: Exam identity English-only; Taxonomy and Questions bilingual.
+"""Part 4 correction: Exam identity English-only, taxonomy one original Name, questions bilingual.
 Source contract only; run PHP/MySQL and browser tests before deployment.
 """
 from pathlib import Path
