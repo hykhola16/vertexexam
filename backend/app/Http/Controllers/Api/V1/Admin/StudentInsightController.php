@@ -223,7 +223,7 @@ final class StudentInsightController
         return [
           'address'=>$address?(array)$address:null,
           'eligible'=>(bool)$coverage,
-          'coverage'=>$coverage?['status'=>$coverage->status,'starts_at'=>$coverage->starts_at,'expires_at'=>$coverage->expires_at]:null,
+          'coverage'=>$coverage?['status'=>'active','starts_at'=>$coverage->starts_at,'expires_at'=>$coverage->expires_at]:null,
           'pending_changes'=>self::records(DB::table('gsm_address_change_requests')
             ->where('user_id',$id)->select('id','status','reason','created_at','reviewed_at','review_note')
             ->orderByDesc('id'),20),
