@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -90,7 +91,7 @@ final class WebsiteCmsController
         if(!$file->storeAs('website-cms',basename($path),'public'))
             throw ValidationException::withMessages(['file'=>'Upload failed. Check public storage permissions.']);
         $id=DB::table('website_cms_media')->insertGetId([
-            'path'=>$path,'name'=>mb_substr($file->getClientOriginalName(),0,180),
+            'path'=>$path,'name'=>(function_exists('mb_substr') ? mb_substr($file->getClientOriginalName(),0,180) : substr($file->getClientOriginalName(),0,180)),
             'mime'=>$size['mime'],'bytes'=>(int)$file->getSize(),'width'=>$w,'height'=>$h,
             'slot'=>$data['slot'],'uploaded_by'=>(int)$request->user()->id,'created_at'=>now(),'updated_at'=>now(),
         ]);
@@ -103,18 +104,21 @@ final class WebsiteCmsController
     }
     public function archive(Request $request,int $media,AuditWriter $audit):JsonResponse
     {
-        $item=DB::table('website_cms_media')->where('id',$media)->whereNull('archived_at')->first();
-        if(!$item)abort(404);
-        $needle='/storage/'.$item->path;
-        $state=DB::table('website_cms_state')->where('id',1)->first();
-        foreach(['draft_json','published_json','scheduled_json'] as $field)
-            if($state && str_contains((string)$state->$field,$needle))
-                throw ValidationException::withMessages(['media'=>'Image is still used by a draft, published page or scheduled release.']);
-        if(DB::table('website_cms_versions')->where('snapshot_json','like','%'.$needle.'%')->exists())
-            throw ValidationException::withMessages(['media'=>'This image belongs to publication history. Preserve it for rollback.']);
-        DB::table('website_cms_media')->where('id',$media)->update(['archived_at'=>now(),'updated_at'=>now()]);
-        $audit->record((int)$request->user()->id,'website.cms.media_archived','website_cms_media',(string)$media,
-            [],$request->attributes->get('request_id'));
+        DB::transaction(function()use($request,$media,$audit):void{
+            // Lock content first, then media: same order as the draft save transaction.
+            $state=DB::table('website_cms_state')->where('id',1)->lockForUpdate()->first();
+            $item=DB::table('website_cms_media')->where('id',$media)->whereNull('archived_at')->lockForUpdate()->first();
+            if(!$item)abort(404);
+            $needle='/storage/'.$item->path;
+            foreach(['draft_json','published_json','scheduled_json'] as $field)
+                if($state && str_contains((string)$state->$field,$needle))
+                    throw ValidationException::withMessages(['media'=>'Image is still used by a draft, published page or scheduled release.']);
+            if(DB::table('website_cms_versions')->where('snapshot_json','like','%'.$needle.'%')->exists())
+                throw ValidationException::withMessages(['media'=>'This image belongs to publication history. Preserve it for rollback.']);
+            DB::table('website_cms_media')->where('id',$media)->update(['archived_at'=>now(),'updated_at'=>now()]);
+            $audit->record((int)$request->user()->id,'website.cms.media_archived','website_cms_media',(string)$media,
+                [],$request->attributes->get('request_id'));
+        },3);
         // The binary is retained for backup/forensics and may be removed only by a reviewed retention process.
         return response()->json(['ok'=>true,'data'=>['archived'=>true]]);
     }
