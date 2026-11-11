@@ -49,8 +49,8 @@ final class WebsiteCmsHtml
             $cards.='<div class="ve-footer-group"><h2>'.self::e($group['title']).'</h2>'.$links.'</div>';
         }
         $replacement='<div class="ve-footer-grid">'.$cards.'</div>'."\n";
-        return preg_replace('~<div class="ve-footer-grid">.*?(?=<div class="ve-footer-bottom">)~s',
-            $replacement,$html,1)??$html;
+        return preg_replace_callback('~<div class="ve-footer-grid">.*?(?=<div class="ve-footer-bottom">)~s',
+            fn()=> $replacement,$html,1)??$html;
     }
     private function heading(string $html,array $section):string
     {
@@ -85,7 +85,8 @@ final class WebsiteCmsHtml
                 preg_match_all('~<article class="exam-card ([a-z]+)">.*?</article>~s',$fragment,$matches,PREG_SET_ORDER);
                 $old=[];foreach($matches as $m)$old[$m[1]]=$m[0];
                 $new='';foreach($home['exam_cards'] as $card)if($card['visible'] && isset($old[$card['id']]))$new.=$old[$card['id']];
-                if($matches)$fragment=str_replace(implode('',array_column($matches,0)),$new,$fragment);
+                if($matches)$fragment=preg_replace_callback('~(<div class="exam-grid">).*?(</div></section>)~s',
+                    fn($m)=>$m[1].$new.$m[2],$fragment,1)??$fragment;
                 // Exact capture avoids requiring database exam IDs or re-creating billing claims.
             }elseif($id==='features'){
                 $cards=[];foreach($home['feature_cards'] as $item)$cards[$item['id']]=$item;
@@ -97,11 +98,21 @@ final class WebsiteCmsHtml
                         return '<a href="'.self::e($item['url']).'" class="feature-card '.$m[1].'"><span class="feature-icon">'.$icons[$m[1]].'</span><span><strong>'.
                             self::e($item['title']).'</strong><small>'.self::e($item['description']).'</small></span></a>';
                     },$fragment)??$fragment;
+                // Preserve feature card order from the Admin list, not just original markup order.
+                $featureHtml=[];
+                foreach($home['feature_cards'] as $item) {
+                    if(!$item['visible'])continue;
+                    $icon=$icons[$item['id']];
+                    $featureHtml.='<a href="'.self::e($item['url']).'" class="feature-card '.$item['id'].'"><span class="feature-icon">'.$icon.'</span><span><strong>'.
+                        self::e($item['title']).'</strong><small>'.self::e($item['description']).'</small></span></a>';
+                }
+                $fragment=preg_replace_callback('~(<div class="feature-grid">).*?(</div></section>)~s',
+                    fn($m)=>$m[1].$featureHtml.$m[2],$fragment,1)??$fragment;
             }elseif($id==='why'){
                 $list='<ul class="why-list">';
                 foreach($home['why_points'] as $point)$list.='<li>'.self::e($point).'</li>';
                 $list.='</ul>';
-                $fragment=preg_replace('~<ul class="why-list">.*?</ul>~s',$list,$fragment,1)??$fragment;
+                $fragment=preg_replace_callback('~<ul class="why-list">.*?</ul>~s',fn()=> $list,$fragment,1)??$fragment;
             }
         }
         return $fragment;
