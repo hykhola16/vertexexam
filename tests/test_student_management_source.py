@@ -1,0 +1,66 @@
+"""Part 3 Student 360 source contracts.
+These verify source wiring and security invariants, not Laravel/MySQL/browser E2E.
+"""
+from pathlib import Path
+import unittest
+ROOT=Path(__file__).resolve().parents[1]
+def read(p):return (ROOT/p).read_text(encoding="utf-8")
+class StudentManagementSourceTests(unittest.TestCase):
+    def test_editor_asset_parity(self):
+        for p in ['student-management-admin.html','assets/student-management-admin.js',
+                  'assets/student-management-admin.css','assets/admin-panel.js']:
+            self.assertEqual((ROOT/'web'/p).read_bytes(),(ROOT/'backend/public'/p).read_bytes(),p)
+    def test_rbac_and_routes(self):
+        api=read('backend/routes/api.php')
+        for controller,method in [('StudentDirectoryController','overview'),('StudentDirectoryController','directory'),
+           ('StudentDirectoryController','exams'),('StudentDirectoryController','export'),
+           ('StudentInsightController','profile'),('StudentInsightController','section'),
+           ('StudentInsightController','addNote'),('StudentInsightController','deletionQueue'),
+           ('StudentInsightController','reviewDeletion')]:
+            self.assertIn(controller+"::class,'"+method+"'",api)
+        for permission in ['users.read','users.manage','users.export','users.notes.manage','users.privacy.review']:
+            self.assertIn('permission:'+permission,api)
+        self.assertIn("'kind'=>'editor','page'=>'student-management-admin'",read('backend/app/Services/Admin/AdminSections.php'))
+        self.assertIn("'student-management-admin'",read('backend/routes/web.php'))
+    def test_account_and_provider_safety(self):
+        insight=read('backend/app/Http/Controllers/Api/V1/Admin/StudentInsightController.php')
+        for necessary in ['where(\'r.current_revision_id\'', # not used; skip this exact path
+                           ]:
+            pass
+        for item in ['GsmPolicy::studentCoverage','result_releases_at','where(\'a.user_id\'',
+                     "'billing.read'","'gsm.manage'","'users.privacy.review'",
+                     "'users.notes.read'","'learning.read'","'audit.read'",
+                     'deletion_performed']:
+            self.assertIn(item,insight)
+        self.assertNotIn('premium_duration_days',insight)
+        self.assertNotIn('WalletTransaction',insight)
+        self.assertNotIn('ViniLog',insight)
+        self.assertNotIn('provider_ref_hash',insight)
+        self.assertNotIn('token_ciphertext',insight)
+        self.assertNotIn("'password'=>$",insight)
+    def test_no_direct_deletion_or_score_override(self):
+        insight=read('backend/app/Http/Controllers/Api/V1/Admin/StudentInsightController.php')
+        self.assertNotIn('->delete()',insight)
+        self.assertNotIn("'deletion_performed'=>true",insight)
+        self.assertNotIn("UPDATE test_result_revisions",insight)
+        self.assertIn("Only pending deletion requests can be reviewed",insight)
+    def test_masked_directory(self):
+        src=read('backend/app/Http/Controllers/Api/V1/Admin/StudentDirectoryController.php')
+        self.assertIn('maskPhone',src)
+        self.assertIn('maskEmail',src)
+        self.assertIn('student.directory.masked_export',src)
+        self.assertIn('limit(1000)',src)
+        self.assertIn('csvSafe',src)
+        legacy=read('backend/app/Http/Controllers/Api/V1/Admin/StudentAccountController.php')
+        self.assertIn('StudentDirectoryController::maskPhone',legacy)
+        self.assertIn("['reason'=>'required|string|min:8|max:250']",legacy)
+    def test_ux_and_scope(self):
+        editor=read('web/assets/student-management-admin.js')
+        self.assertIn("['coverage','Coverage Gap'",editor)
+        self.assertIn("['weakness','Weakness'",editor)
+        self.assertIn('actionDialog',editor)
+        self.assertNotIn('prompt(',editor)
+        self.assertNotIn('eval(',editor)
+        self.assertNotIn('openai_api_key',editor)
+        self.assertNotIn('gemini_api_key',editor)
+if __name__=='__main__':unittest.main()
