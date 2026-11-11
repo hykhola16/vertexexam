@@ -18,10 +18,29 @@ final class CentralQuestionImportController extends Controller {
         catch(DomainException|\JsonException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],422);}
         return response()->json(['ok'=>true,'data'=>$batch],201);
     }
+    public function batches(Request $request,Exam $exam):JsonResponse
+    {
+        $p=$request->validate(['page'=>'sometimes|integer|min:1']);
+        return response()->json(['ok'=>true,'data'=>CentralQuestionImportBatch::query()
+            ->where('source_exam_id',$exam->id)->where('created_by',$request->user()->id)
+            ->orderByDesc('id')->paginate(15,['id','filename','status','total_rows',
+                'ready_rows','error_rows','processed_rows','new_questions','created_at'])])
+            ->header('Cache-Control','private, no-store');
+    }
     public function show(Request $request,Exam $exam,CentralQuestionImportBatch $batch):JsonResponse {
         abort_unless((int)$batch->source_exam_id===(int)$exam->id,404);
         abort_unless((int)$batch->created_by===(int)$request->user()->id,403);
-        return response()->json(['ok'=>true,'data'=>$batch,'rows'=>$batch->rows()->orderBy('row_no')->paginate(100)]);
+        $d=$request->validate(['status'=>'sometimes|in:ready,invalid,skipped,processed',
+            'search'=>'sometimes|string|max:80','row'=>'sometimes|integer|min:1']);
+        $query=$batch->rows()->orderBy('row_no');
+        if(!empty($d['status']))$query->where('status',$d['status']);
+        if(isset($d['row']))$query->where('row_no',$d['row']);
+        if(!empty($d['search'])){
+            $term=addcslashes(trim($d['search']),"%_\\");
+            $query->where('source','like','%'.$term.'%');
+        }
+        return response()->json(['ok'=>true,'data'=>$batch,
+            'rows'=>$query->paginate(100)])->header('Cache-Control','private, no-store');
     }
     private function batchForUser(Request $request,Exam $exam,CentralQuestionImportBatch $batch):void
     {
