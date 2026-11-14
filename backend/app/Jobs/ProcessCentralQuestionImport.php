@@ -8,7 +8,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 final class ProcessCentralQuestionImport implements ShouldQueue {
     use Dispatchable,InteractsWithQueue,Queueable,SerializesModels;
-    public int $tries=3;public int $timeout=1200;
+    public int $tries=3;public int $timeout=300;
     public function __construct(public int $batchId,public int $actorId){}
     public function handle(CentralQuestionImportService $service):void {$service->process($this->batchId,$this->actorId);}
     public function failed(\Throwable $e):void {

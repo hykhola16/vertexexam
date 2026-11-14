@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VertexExam — Integration Settings</title><link rel="stylesheet" href="./assets/integrations-admin.css"><script src="./assets/date-time.js?v=20261114-1"></script></head><body>
+<header class="vx-top"><div><strong>VertexExam</strong><span> Admin Integrations</span></div><button id="logout" class="quiet" hidden>Sign out</button></header>
+<div id="notice" role="status" aria-live="polite" class="notice">Authenticated Admin connection required.</div>
+<section id="login" class="login-card"><h1>Secure Integration Settings</h1><p>Use your authorized Admin account. Secrets stay on the server and are never returned to this page.</p><form id="login-form"><label>Laravel API URL<input name="api" type="url" value="http://127.0.0.1:8000" required></label><label>Admin email or mobile<input name="identifier" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Connect securely</button></form></section>
+<main id="main" hidden>
+  <div class="heading"><div><span class="eyebrow">PHASE 8 · SECURE PROVIDER MANAGEMENT</span><h1>Integration Settings</h1><p>SMTP · Cashfree · MSG91 WhatsApp · Webhooks · Activity Logs</p></div><button id="refresh" type="button" class="quiet">Refresh</button></div>
+  <nav class="tabs" id="tabs" aria-label="Integration settings sections"></nav>
+  <section id="section" aria-live="polite"></section>
+  <p class="page-note">Configured ≠ Connected; API accepted ≠ Delivered. All production changes and credential rotations are audited.</p>
+</main>
+<script src="./assets/integrations-admin.js?v=20261112-1" defer></script></body></html>

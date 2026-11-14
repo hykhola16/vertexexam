@@ -17,7 +17,8 @@ final class Msg91WhatsAppProvider implements OtpDeliveryProvider {
         $sender=$this->setting('msg91_sender_number','integrated_number');
         $template=$this->setting(match($purpose){OtpPurpose::Registration=>'registration_template',OtpPurpose::Login=>'login_template',OtpPurpose::PasswordReset=>'password_reset_template',OtpPurpose::GsmSupporter=>'gsm_template'},match($purpose){OtpPurpose::Registration=>'registration_template',OtpPurpose::Login=>'login_template',OtpPurpose::PasswordReset=>'password_reset_template',OtpPurpose::GsmSupporter=>'gsm_template'});
         if($key===''||$sender===''||$template==='') throw new RuntimeException('MSG91_NOT_CONFIGURED');
-        $component=(string)config('services.msg91.otp_component','body_1');
+        $component=(string)($this->settings->readForServer('auth','msg91_otp_component') ?: config('services.msg91.otp_component','body_1'));
+        $language=(string)($this->settings->readForServer('auth','msg91_language') ?: config('services.msg91.language','en_US'));
         // MSG91 templates must be approved for the integrated number; the component key is configurable.
         if(!preg_match('/^body_[1-9][0-9]*$/',$component)) throw new RuntimeException('MSG91_INVALID_COMPONENT');
         $payload=[
@@ -25,7 +26,7 @@ final class Msg91WhatsAppProvider implements OtpDeliveryProvider {
            'content_type'=>'template',
            'payload'=>['type'=>'template','template'=>[
                'name'=>$template,
-               'language'=>['code'=>config('services.msg91.language','en_US'),'policy'=>'deterministic'],
+               'language'=>['code'=>$language,'policy'=>'deterministic'],
                'to_and_components'=>[['to'=>[ltrim($e164Phone,'+')], 'components'=>[$component=>['type'=>'text','value'=>$otp]]]],
            ]],
         ];

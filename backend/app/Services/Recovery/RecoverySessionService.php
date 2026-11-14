@@ -152,7 +152,11 @@ final class RecoverySessionService {
                 'evidence_recheck_required'=>(bool)$stale,'schedules'=>$stale?[]:$schedules];
         }
         return ['exam_id'=>(int)$exam->id,'syllabus_version_id'=>$report['syllabus_version_id'],
-            'analysis_run_id'=>$report['run_id'],'concepts'=>$list];
+            'analysis_run_id'=>$report['run_id'],'requirements'=>[
+                'practice_correct'=>(int)$rules['minimum_practice_correct'],
+                'delay_hours'=>(int)$rules['minimum_delay_hours'],
+                'verification_questions'=>(int)$rules['verification_questions'],
+            ],'concepts'=>$list];
     }
     /** Only the next actionable stage is due; day 15 is gated on days 1/3/7. */
     public function due(int $user,Exam $exam):array {

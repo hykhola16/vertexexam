@@ -1,6 +1,7 @@
 package `in`.vertexexam.app.ui
 
 import `in`.vertexexam.app.R
+import `in`.vertexexam.app.BuildConfig
 import `in`.vertexexam.app.data.*
 import `in`.vertexexam.core.designsystem.*
 import androidx.compose.foundation.Image
@@ -22,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,9 +68,31 @@ internal val background:Color
 private val authPages=setOf(Page.WELCOME,Page.LOGIN,Page.REGISTER,Page.OTP,Page.FORGOT)
 private val bottomTabs=listOf(Page.HOME,Page.CENTER,Page.WEAKNESS,Page.HISTORY,Page.PROFILE)
 
+/** One mandatory gate shared by post-auth callbacks, taps and deep/native navigation. */
+internal fun guardedStudentDestination(signedIn:Boolean,addressComplete:Boolean,requested:Page):Page =
+    if(signedIn && !addressComplete && requested!=Page.ADDRESS)Page.ADDRESS else requested
+
 @Composable
 fun NativeApp(vm:NativeViewModel) {
     val state by vm.ui.collectAsState()
+    // SDUI-06: independent presentation-only release channel, opt-in and fail-closed.
+    val shellVm: VdaeScreenPresentationViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+    val shellState by shellVm.repository.active.collectAsState()
+    val draftPreview by shellVm.draft.collectAsState()
+    val draftImages by shellVm.draftImages.collectAsState()
+    val draftError by shellVm.error.collectAsState()
+    var showVdaePreviewDialog by remember { mutableStateOf(false) }
+    var vdaePreviewCode by remember { mutableStateOf("") }
+    var showDeveloperTools by remember { mutableStateOf(false) }
+    val screenLifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(screenLifecycle,shellVm) {
+        val observer=LifecycleEventObserver { _,event ->
+            if(event==Lifecycle.Event.ON_RESUME) shellVm.onResumeOrNavigate()
+        }
+        screenLifecycle.addObserver(observer)
+        onDispose { screenLifecycle.removeObserver(observer) }
+    }
+
     val nav=rememberNavController()
     val currentRoute=nav.currentBackStackEntryAsState().value?.destination?.route
     val current=runCatching { Page.valueOf(currentRoute ?: Page.WELCOME.name) }.getOrDefault(Page.WELCOME)
@@ -84,9 +108,9 @@ fun NativeApp(vm:NativeViewModel) {
         }
     }
     fun go(page:Page) {
-        if(state.signedIn && !state.addressComplete && page !in authPages && page!=Page.ADDRESS){commitNavigation(Page.ADDRESS);return}
-        if(current==Page.PLAYER && state.dirty && page!=Page.PLAYER)pendingNavigation=page
-        else commitNavigation(page)
+        val destination=guardedStudentDestination(state.signedIn,state.addressComplete,page)
+        if(current==Page.PLAYER && state.dirty && destination!=Page.PLAYER)pendingNavigation=destination
+        else commitNavigation(destination)
     }
     if(pendingNavigation!=null)AlertDialog(onDismissRequest={pendingNavigation=null},
         title={Text("Unsaved answer")},
@@ -104,34 +128,96 @@ fun NativeApp(vm:NativeViewModel) {
                 TextButton(onClick={pendingNavigation=null}){Text("Stay")}
             }
         })
-    LaunchedEffect(current) {vm.onPage(current)}
+    LaunchedEffect(current) {
+        vm.onPage(current)
+        shellVm.onResumeOrNavigate()
+    }
     LaunchedEffect(state.signedIn,state.addressComplete,current) {
         if(state.signedIn && !state.addressComplete && current!=Page.ADDRESS)go(Page.ADDRESS)
         else if(state.signedIn && state.addressComplete && (current in authPages || current==Page.ADDRESS))go(Page.HOME)
         else if(!state.signedIn && current !in authPages)go(Page.LOGIN)
     }
+    if(BuildConfig.DEBUG && showVdaePreviewDialog) AlertDialog(
+        onDismissRequest={showVdaePreviewDialog=false},
+        title={Text("Preview any saved App Builder screen")},
+        text={Column {
+            Text("One-time code from Admin → App Builder → selected screen. Student actions are disabled in preview.")
+            OutlinedTextField(value=vdaePreviewCode,onValueChange={vdaePreviewCode=it.take(37)},
+                label={Text("VDAE test code")},singleLine=true)
+        }},
+        confirmButton={TextButton(onClick={
+            showVdaePreviewDialog=false;shellVm.openPreview(vdaePreviewCode.trim());vdaePreviewCode=""
+        }){Text("Open")}},
+        dismissButton={TextButton(onClick={showVdaePreviewDialog=false}){Text("Cancel")}}
+    )
     Scaffold(
+        modifier=Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        // The outer safeDrawing inset owns status/navigation bars and display cutouts.
+        // Keeping Scaffold's inner insets at zero prevents double padding on Android 15.
+        contentWindowInsets=WindowInsets(0,0,0,0),
         containerColor=background,
-        topBar={if(current !in authPages && current !in setOf(Page.PLAYER,Page.REVIEW,Page.ADDRESS)) TopHeader(current,state.examName,::go)},
-        bottomBar={if(current !in authPages && current !in setOf(Page.PLAYER,Page.REVIEW,Page.ADDRESS)) NavigationBar(containerColor=MaterialTheme.colorScheme.surface) {
-            bottomTabs.forEach{page ->
-                NavigationBarItem(selected=current==page,onClick={go(page)},
-                    icon={Icon(when(page){Page.HOME->Icons.Default.Home;Page.CENTER->Icons.Default.MenuBook;
-                        Page.WEAKNESS->Icons.Default.Psychology;Page.HISTORY->Icons.Default.QueryStats;
-                        else->Icons.Default.Person},null)},
-                    label={Text(when(page){Page.HOME->"Home";Page.CENTER->"Tests";Page.WEAKNESS->"Weakness";
-                        Page.HISTORY->"Results";else->"Profile"})})
-            }
+        topBar={if(current !in authPages && current !in setOf(Page.PLAYER,Page.REVIEW,Page.ADDRESS,Page.ADDRESS_CHANGE))
+            if(isSharedMainPage(current)) SharedMainHeader(current)
+            else if(isContextualDetailPage(current)) ContextualDetailHeader(current,::go)
+            else if(isUI05AccountPage(current)) UI05AccountHeader(current,::go) {showDeveloperTools=!showDeveloperTools}
+            else if(isUI04PremiumPage(current)) UI04PremiumHeader(current,::go)
+            else UI02TopHeader(current,state.examName,::go) {showDeveloperTools=!showDeveloperTools}},
+        bottomBar={if(current !in authPages && current !in setOf(Page.PLAYER,Page.REVIEW,Page.ADDRESS,Page.ADDRESS_CHANGE,Page.INSTRUCTIONS)) {
+            if(current in setOf(Page.CENTER,Page.MOCKS)) UI03ExamBottomNavigation(current,::go)
+            else UI02BottomNavigation(current,::go)
         }}
     ) {padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=brightBlue)
-            state.error?.let {AlertBar(it,true,vm::clearError)}
+            state.error?.let { message ->
+                // UI-06: do not alter protected Player, Practice, Result or Review presentation.
+                val protectedErrorUi = current in setOf(Page.PLAYER, Page.RESULT, Page.REVIEW)
+                AlertBar(if (protectedErrorUi) message else ui06StudentError(message),true,vm::clearError)
+            }
             state.info?.let{AlertBar(it,false,vm::clearError)}
-            NavHost(navController=nav,startDestination=Page.WELCOME.name,modifier=Modifier.weight(1f)) {
-                Page.entries.forEach{page->composable(page.name){
-                    ScreenBody(page,state,vm,::go,nav)
-                }}
+            if(BuildConfig.DEBUG && showDeveloperTools && current !in authPages && current !in setOf(Page.ADDRESS,Page.ADDRESS_CHANGE)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Text("VDAE v4",style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
+                    draftError?.let{Text(it,style=MaterialTheme.typography.labelSmall,
+                        color=MaterialTheme.colorScheme.error)}
+                    TextButton(onClick={showVdaePreviewDialog=true}){Text("Preview code")}
+                    if(draftPreview!=null)TextButton(onClick=shellVm::closePreview){Text("Exit preview")}
+                }
+            }
+            if(BuildConfig.DEBUG && draftPreview!=null) {
+                val doc=draftPreview!!
+                if(doc.mode=="protected") {
+                    SduiProtectedTheme(doc) {
+                        Column(Modifier.fillMaxSize().padding(24.dp)) {
+                            Text("Protected design preview · ${doc.screenId}",style=MaterialTheme.typography.titleLarge,
+                                color=MaterialTheme.colorScheme.primary)
+                            Text("Theme preview only. Login, timer, questions, OTP and payments remain in the compiled native app.")
+                        }
+                    }
+                } else {
+                    val target=runCatching{Page.valueOf(doc.screenId)}.getOrDefault(Page.WELCOME)
+                    val loaded=state.pagePayloads[target] ?: JSONObject()
+                    val snapshot=state.copy(currentPage=target,payload=loaded)
+                    SduiScreenShell(doc,snapshot,preview=true,previewImages=draftImages) {
+                        // Real compiled native layout, populated from a read-only already-loaded snapshot.
+                        // No ViewModel page load, no navigation, no student action callbacks.
+                        if(target in setOf(Page.CENTER,Page.MOCKS,Page.WEAKNESS,Page.ANALYTICS,
+        Page.CONCEPT,Page.RECOVERY,Page.REVISION,Page.NOTIFICATIONS,
+        Page.LEADERBOARD,Page.HISTORY,Page.BOOKMARKS,Page.PROFILE,
+        Page.RESULT,Page.SETTINGS,Page.PRACTICE))
+                            NativeScreenBody(target,snapshot,vm,{},nav,doc)
+                        else if(target==Page.PLANS) {
+                            Text("Billing screen uses protected Google Play services. Device-only preview required.")
+                        } else NativeScreenBody(target,snapshot,vm,{},nav)
+                    }
+                }
+            } else CompositionLocalProvider(LocalUI02DeveloperTools provides showDeveloperTools) {
+                NavHost(navController=nav,startDestination=Page.WELCOME.name,modifier=Modifier.weight(1f)) {
+                    Page.entries.forEach{page->composable(page.name){
+                        ScreenBody(page,state,vm,::go,nav,shellState.bundle?.screens?.get(page.name))
+                    }}
+                }
             }
         }
     }
@@ -148,7 +234,7 @@ fun NativeApp(vm:NativeViewModel) {
 @Composable internal fun TopHeader(page:Page,exam:String,go:(Page)->Unit){
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal=12.dp,vertical=8.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        Image(painterResource(R.drawable.vertex_brand_logo),"Vertex Exam",Modifier.size(46.dp))
+        Image(painterResource(R.drawable.vertex_brand_symbol),"Vertex Exam",Modifier.size(46.dp))
         Column(Modifier.weight(1f)) {
             Text(page.title,color=textInk,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(exam.isNotBlank())Text(exam,color=inkMuted,style=MaterialTheme.typography.labelSmall,maxLines=1)
@@ -226,6 +312,8 @@ internal fun JSONObject.list(key:String="data"):List<JSONObject> =
 internal fun JSONObject.optHuman(vararg keys:String):String = keys.firstNotNullOfOrNull{key ->
     val s=string(key);s.ifBlank{null}
 }.orEmpty()
+internal fun JSONObject.localizedName(locale:String):String = if(locale=="en")
+    optHuman("name_en","name_hi") else optHuman("name_hi","name_en")
 @Composable internal fun Badge(text:String,tint:Color=brightBlue) {
     Surface(color=tint.copy(alpha=.12f),shape=RoundedCornerShape(50.dp)) {
         Text(text,Modifier.padding(horizontal=9.dp,vertical=5.dp),color=tint,style=MaterialTheme.typography.labelSmall)
@@ -240,33 +328,51 @@ internal fun JSONObject.optHuman(vararg keys:String):String = keys.firstNotNullO
     }
 }
 
-@Composable internal fun ScreenBody(page:Page,s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,nav:NavHostController) {
+@Composable internal fun ScreenBody(page:Page,s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
+                                    nav:NavHostController,presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null) {
+    // Deep-integrated screens reorder the actual compiled functional sections, not a decorative strip.
+    // Remaining screens retain the conservative published-presentation shell.
+    if(presentation!=null && page in setOf(Page.CENTER,Page.MOCKS,Page.WEAKNESS,Page.ANALYTICS,
+        Page.CONCEPT,Page.RECOVERY,Page.REVISION,Page.NOTIFICATIONS,
+        Page.LEADERBOARD,Page.HISTORY,Page.BOOKMARKS,Page.PROFILE,
+        Page.RESULT,Page.SETTINGS,Page.PRACTICE)) {
+        NativeScreenBody(page,s,vm,go,nav,presentation)
+    } else if(presentation!=null && canApplySduiShell(page)) {
+        SduiScreenShell(presentation,s) { NativeScreenBody(page,s,vm,go,nav) }
+    } else if(presentation!=null && presentation.mode=="protected" && page!=Page.HOME) {
+        SduiProtectedTheme(presentation) { NativeScreenBody(page,s,vm,go,nav) }
+    } else NativeScreenBody(page,s,vm,go,nav)
+}
+
+@Composable private fun NativeScreenBody(page:Page,s:NativeUiState,vm:NativeViewModel,
+                                         go:(Page)->Unit,nav:NavHostController,
+                                         presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null) {
     when(page){
-        Page.WELCOME -> Welcome(go)
+        Page.WELCOME -> Welcome(locale=s.locale,onLocaleChange=vm::setLocale,go=go)
         Page.ADDRESS -> AddressCompletionScreen(s,vm,go)
         Page.ADDRESS_CHANGE -> AddressCompletionScreen(s,vm,go,change=true)
         Page.LOGIN,Page.REGISTER,Page.OTP,Page.FORGOT -> AuthScreen(page,s,vm,go)
-        Page.HOME -> HomeScreen(s,vm,go)
-        Page.CENTER -> CenterScreen(s,vm,go)
-        Page.MOCKS -> MocksScreen(s,vm,go)
+        Page.HOME -> SduiHomeHost(s,vm,go)
+        Page.CENTER -> CenterScreen(s,vm,go,presentation)
+        Page.MOCKS -> MocksScreen(s,vm,go,presentation)
         Page.INSTRUCTIONS -> InstructionsScreen(s,vm,go)
         Page.PLAYER -> PlayerScreen(s,vm,go)
-        Page.RESULT -> ResultScreen(s,vm,go)
+        Page.RESULT -> ResultScreen(s,vm,go,presentation)
         Page.REVIEW -> UpgradedReviewScreen(s,vm)
-        Page.LEADERBOARD -> LeaderboardScreen(s,vm)
-        Page.HISTORY -> HistoryScreen(s,vm,go)
-        Page.WEAKNESS -> WeaknessScreen(s,vm,go)
-        Page.CONCEPT -> ConceptScreen(s,vm,go)
-        Page.PRACTICE -> PracticeScreen(s,vm,go)
-        Page.RECOVERY -> RecoveryScreen(s,vm,go)
-        Page.REVISION -> RevisionScreen(s,vm,go)
-        Page.ANALYTICS -> AnalyticsScreen(s,vm)
-        Page.BOOKMARKS -> BookmarksScreen(s,vm,go)
-        Page.PROFILE -> ProfileScreen(s,vm,go)
-        Page.EDIT_PROFILE -> EditProfileScreen(s,vm)
-        Page.PLANS -> BillingScreen()
-        Page.NOTIFICATIONS -> NotificationsScreen(s,vm)
-        Page.SETTINGS -> SettingsScreen(s,vm,go)
+        Page.LEADERBOARD -> UI04Leaderboard(s,vm,presentation)
+        Page.HISTORY -> UI04History(s,vm,go,presentation)
+        Page.WEAKNESS -> UI04Weakness(s,vm,go,presentation)
+        Page.CONCEPT -> UI04Concept(s,vm,go,presentation)
+        Page.PRACTICE -> PracticeScreen(s,vm,go,presentation)
+        Page.RECOVERY -> UI04Recovery(s,vm,go,presentation)
+        Page.REVISION -> UI04Revision(s,vm,go,presentation)
+        Page.ANALYTICS -> UI04Analytics(s,vm,presentation)
+        Page.BOOKMARKS -> UI05Bookmarks(s,vm,go,presentation)
+        Page.PROFILE -> UI05Profile(s,vm,go,presentation)
+        Page.EDIT_PROFILE -> UI05EditProfile(s,vm,go)
+        Page.PLANS -> UI05Billing()
+        Page.NOTIFICATIONS -> UI05Notifications(s,vm,presentation)
+        Page.SETTINGS -> UI05Settings(s,vm,go,presentation)
     }
 }
 
@@ -277,7 +383,7 @@ internal fun JSONObject.optHuman(vararg keys:String):String = keys.firstNotNullO
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable{vm.chooseExam(exam)}
                 .padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
                 RadioButton(selected=exam.slug==s.examSlug,onClick={vm.chooseExam(exam)})
-                Text(exam.name.ifBlank{exam.slug},Modifier.weight(1f),color=textInk)
+                Text(exam.localizedName(s.locale).ifBlank{exam.slug},Modifier.weight(1f),color=textInk)
             }
         }
     }

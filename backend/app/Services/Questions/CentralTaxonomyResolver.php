@@ -44,7 +44,18 @@ final class CentralTaxonomyResolver {
         $found=$byCode??$byName;
         if($found){
             if(!$found->is_active)throw new DomainException('INACTIVE_TAXONOMY_REVIEW_REQUIRED');
-            if($desiredCode!==''&&$byName&&!$byCode&&$this->norm($found->code)!==$this->norm($desiredCode))
+            // XLSX templates can carry stable external codes while an older seeded syllabus
+            // uses human-readable slugs. Unique bilingual labels under the same parent are a
+            // deterministic match; one exact language plus a suffix-only translation variant
+            // is accepted, while an unrelated/partial label still requires human review.
+            $foundEn=$this->norm($found->name_en);$foundHi=$this->norm($found->name_hi);
+            $wantedEn=$this->norm($nameEn);$wantedHi=$this->norm($nameHi);
+            $enCompatible=$foundEn===$wantedEn||str_starts_with($foundEn,$wantedEn)||str_starts_with($wantedEn,$foundEn);
+            $hiCompatible=$foundHi===$wantedHi||str_starts_with($foundHi,$wantedHi)||str_starts_with($wantedHi,$foundHi);
+            $exactBilingual=$nameEn!==''&&$nameHi!==''&&$enCompatible&&$hiCompatible
+                &&($foundEn===$wantedEn||$foundHi===$wantedHi);
+            if($desiredCode!==''&&$byName&&!$byCode
+                &&$this->norm($found->code)!==$this->norm($desiredCode)&&!$exactBilingual)
                 throw new DomainException('TAXONOMY_ALIAS_REVIEW_REQUIRED');
             if($byCode&&(($nameEn!==''&&$this->norm($found->name_en)!==$this->norm($nameEn))&&
                 ($nameHi!==''&&$this->norm($found->name_hi)!==$this->norm($nameHi))))
@@ -70,14 +81,18 @@ final class CentralTaxonomyResolver {
     /** Resolve legacy numeric IDs only against the SOURCE exam, then share via stable taxonomy paths. */
     public function path(array $row,Exam $source,?int $defaultSubjectId):array {
         $subject=null;$master=null;$category=null;$concept=null;
-        if(!empty($row['exam_micro_concept_id'])){
-            $concept=ExamMicroConcept::where('exam_id',$source->id)->find((int)$row['exam_micro_concept_id']);
+        $conceptId=(int)($row['exam_micro_concept_id']??0);
+        $subjectId=(int)($row['exam_subject_id']??$defaultSubjectId??0);
+        // Negative IDs are temporary working-taxonomy references from preview/edit UI,
+        // never persisted source IDs. Resolve those rows through their stable code/name path.
+        if($conceptId>0){
+            $concept=ExamMicroConcept::where('exam_id',$source->id)->find($conceptId);
             if(!$concept)throw new DomainException('SOURCE_CONCEPT_ID_INVALID');
             $category=ExamCategoryTopic::where('exam_id',$source->id)->findOrFail($concept->category_topic_id);
             $master=ExamMasterTopic::where('exam_id',$source->id)->findOrFail($category->master_topic_id);
             $subject=ExamSubject::where('exam_id',$source->id)->findOrFail($master->exam_subject_id);
-        } elseif($defaultSubjectId||!empty($row['exam_subject_id'])) {
-            $subject=ExamSubject::where('exam_id',$source->id)->find((int)($row['exam_subject_id']??$defaultSubjectId));
+        } elseif($subjectId>0) {
+            $subject=ExamSubject::where('exam_id',$source->id)->find($subjectId);
         }
         $parts=[
             'subject'=>['code'=>$row['subject_code']??$subject?->code,'en'=>$row['subject_name_en']??$subject?->name_en,'hi'=>$row['subject_name_hi']??$subject?->name_hi],
@@ -87,7 +102,7 @@ final class CentralTaxonomyResolver {
         ];
         foreach($parts as $part)if(empty($part['code'])&&empty($part['en'])&&empty($part['hi']))
             throw new DomainException('FULL_TAXONOMY_PATH_REQUIRED');
-        if($subject && !empty($row['exam_subject_id']) && (int)$row['exam_subject_id']!==(int)$subject->id)
+        if($subject && (int)($row['exam_subject_id']??0)>0 && (int)$row['exam_subject_id']!==(int)$subject->id)
             throw new DomainException('SUBJECT_CONCEPT_MISMATCH');
         return $parts;
     }

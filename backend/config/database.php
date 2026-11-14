@@ -12,7 +12,11 @@ return [
             'username' => env('DB_USERNAME', 'root'), 'password' => env('DB_PASSWORD', ''),
             'unix_socket' => env('DB_SOCKET', ''), 'charset' => env('DB_CHARSET', 'utf8mb4'),
             'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'), 'prefix' => '',
-            'prefix_indexes' => true, 'strict' => true, 'engine' => null,
+            'prefix_indexes' => true, 'strict' => true,
+            'modes' => env('DB_SQL_MODES')
+                ? array_values(array_filter(array_map('trim', explode(',', (string) env('DB_SQL_MODES')))))
+                : null,
+            'engine' => null,
         ],
     ],
     'migrations' => ['table' => 'migrations', 'update_date_on_publish' => true],

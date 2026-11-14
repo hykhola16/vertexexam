@@ -4,7 +4,10 @@
  */
 import {get,post,put,segment,newIdempotencyKey} from './student-api.js';
 export const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-export const label=(r,lang='hi')=>r?.[`name_${lang}`]||r?.name_hi||r?.name_en||r?.title||r?.name||'—';
+export const label=(r,lang='hi')=>{
+ const preferred=lang==='en'?'en':'hi',fallback=preferred==='hi'?'en':'hi';
+ return r?.[`name_${preferred}`]||r?.[`name_${fallback}`]||r?.title||r?.name||'—';
+};
 export const printable=v=>v===undefined||v===null||v===''?'—':String(v);
 export const numberText=printable;
 
@@ -170,7 +173,7 @@ export class StudentPlayer {
    return `<label class="vx-p-option ${css}" data-choice="${esc(o.label)}"><input type="radio" name="choice" value="${esc(o.label)}" ${selected?'checked':''} ${this.locked()?'disabled':''}>
     <b class="vx-p-letter">${esc(o.label)}</b><span class="vx-p-opt-text">${bilingual(o,'text')}</span>
     ${correct?'<span aria-label="Correct answer">✓</span>':wrong?'<span aria-label="Wrong answer">✕</span>':''}
-    ${o.role==='decline_to_attempt'?'<span class="vx-p-skip-label">Explicit Skip</span>':''}<span class="vx-p-media-option" data-option-media="${Number(o.media_asset_id)||0}"></span></label>`;
+    <span class="vx-p-media-option" data-option-media="${Number(o.media_asset_id)||0}"></span></label>`;
   }).join('');
   const numbers=this.palette().map(item=>{const state=mockStatus(item),now=Number(item.position)===this.position;
    return `<button type="button" class="vx-p-number state-${esc(state)} ${item.marked_for_review?'has-mark':''} ${now?'is-current':''}"
@@ -196,7 +199,7 @@ export class StudentPlayer {
     <button type="button" class="btn" data-player="next" ${this.position===total?'disabled':''}>Next →</button></div>
     ${this.type==='mock'?`<div class="vx-p-actions"><button type="button" class="btn soft" data-player="mark-next">Mark & Next</button><button type="button" class="btn" data-player="clear">Clear</button><button type="button" class="btn primary" data-player="save-next">Save & Next</button></div>`:''}
     <div class="vx-p-submit"><button type="button" class="btn small" data-player="submit">${this.type==='practice'?'Finish Practice':'Submit Test'}</button></div>
-   </footer>${this.paletteOpen?`<div class="vx-p-palette-backdrop"><aside class="vx-p-palette-panel"><div class="vx-p-palette-top"><h2>Question Palette</h2><button type="button" class="btn small" data-player="palette">Close ✕</button></div><p class="vx-p-legend">🟢 Answered · ⚪ Unanswered · 🟣 Marked · 🟠 Explicit Skip · 🔵 Current</p><div class="vx-p-palette-grid">${numbers}</div></aside></div>`:''}</div>`);
+   </footer>${this.paletteOpen?`<div class="vx-p-palette-backdrop"><aside class="vx-p-palette-panel"><div class="vx-p-palette-top"><h2>Question Palette</h2><button type="button" class="btn small" data-player="palette">Close ✕</button></div><p class="vx-p-legend">🟢 Answered · ⚪ Unanswered · 🟣 Marked · 🟠 Not Attempted · 🔵 Current</p><div class="vx-p-palette-grid">${numbers}</div></aside></div>`:''}</div>`);
   this.renderClock();this.loadMedia(q).catch(e=>this.notify(e.message,true));
  }
  async loadMedia(q){this.revokeMedia();const generation=this.generation;

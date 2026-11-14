@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Website Content Manager — Vertex Exam</title>
+<link rel="stylesheet" href="/assets/website-content-admin.css"><script src="./assets/date-time.js?v=20261114-1"></script></head><body>
+<main class="cms-shell">
+<header class="cms-top"><div><small>PLATFORM / WEBSITE ONLY</small><h1>Website Content Manager</h1>
+<p>Homepage, Header, Banners, Footer, FAQs और informational pages को visual controls से manage करें। Android App और legal policy text इस workspace में नहीं बदलेंगे।</p></div>
+<div class="cms-top-status"><span id="version-pill">Not Connected</span><button id="refresh" type="button" class="secondary">↻ Refresh</button></div></header>
+<div id="notice" role="status" aria-live="polite" class="cms-notice">Secure Admin Console से यह module खोलें।</div>
+<div id="app" hidden>
+<nav class="cms-tabs" aria-label="Website editor subsections">
+<button type="button" data-tab="home">01 · Homepage</button>
+<button type="button" data-tab="header">02 · Header</button>
+<button type="button" data-tab="banners">03 · Banners</button>
+<button type="button" data-tab="footer">04 · Footer</button>
+<button type="button" data-tab="pages">05 · Pages & FAQ</button>
+<button type="button" data-tab="media">06 · Media Library</button>
+<button type="button" data-tab="publish">07 · Preview & Publish</button>
+</nav>
+<div class="cms-layout"><div class="cms-editor">
+<section id="workspace" aria-live="off"></section>
+<section class="cms-savebar"><div><strong id="dirty-status">Draft loaded</strong><small>बदलाव केवल Draft Save करने पर सुरक्षित होंगे। Public Website Publish करने तक नहीं बदलेगी।</small></div>
+<div class="cms-row"><button id="reset" type="button" class="secondary">Reload Saved Draft</button><button id="save" type="button" class="primary">Save Draft</button></div></section>
+</div>
+<aside class="cms-preview" aria-label="Draft preview">
+<div class="cms-panel cms-sticky"><div class="cms-preview-title"><h2>Live Draft Preview</h2><div class="cms-row compact">
+<button type="button" id="desktop-preview" class="secondary" aria-pressed="true">Desktop</button>
+<button type="button" id="mobile-preview" class="secondary" aria-pressed="false">Mobile</button></div></div>
+<div id="preview-window" class="preview-window"><div id="preview-header" class="preview-header"></div><div id="preview-banners" class="preview-banners"></div>
+<div id="preview-sections" class="preview-sections"></div><div id="preview-footer" class="preview-footer"></div></div>
+<small class="cms-help">Preview एक सुरक्षित representation है; वास्तविक browser, RTL, tablet और server-side SEO को testing में जाँचना जरूरी है। Draft public visitors को नहीं दिखेगा।</small></div>
+</aside></div>
+</div></main>
+<script defer src="/assets/website-content-admin.js?v=20261114-1"></script></body></html>

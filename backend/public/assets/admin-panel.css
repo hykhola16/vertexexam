@@ -6,3 +6,8 @@
 .pager{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;margin-top:14px}
 .pager .muted{font-size:.84rem;font-variant-numeric:tabular-nums}
 @media(max-width:520px){.pager{justify-content:center}.pager button{padding:9px 11px;font-size:.78rem}}
+
+/* Embedded admin modules use the full stage and grow with their content. */
+main.editor-mode{padding:0;min-height:calc(100dvh - 112px);overflow:visible}
+main.editor-mode #editor-container{min-height:calc(100dvh - 112px);border:0;border-radius:0;overflow:visible;background:transparent}
+main.editor-mode #module-frame{display:block;width:100%;min-height:calc(100dvh - 112px);border:0;overflow:hidden;background:white}

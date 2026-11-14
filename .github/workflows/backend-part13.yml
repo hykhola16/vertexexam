@@ -23,6 +23,16 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_*.py' -q
       - name: Portable admin/PHP contract checks
         run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_admin_v2.php
+      - name: Website CMS portable behavior and validation contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_website_cms.php
+      - name: Student 360 masking and CSV safety PHP contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_student_admin.php
+      - name: Exam bilingual taxonomy and fixed difficulty contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_exam_syllabus_rules.php
+      - name: Single original-language taxonomy contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_taxonomy_original_language.php
+      - name: Batch production preview contract
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/contract_batch_production_preview.php
       - name: PHP syntax
         run: find backend -type f -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: JavaScript syntax

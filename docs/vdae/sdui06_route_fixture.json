@@ -1,0 +1,260 @@
+[
+  {
+    "id": "WELCOME",
+    "mode": "native",
+    "widgets": [
+      "logo",
+      "hero",
+      "language"
+    ]
+  },
+  {
+    "id": "LOGIN",
+    "mode": "native",
+    "widgets": [
+      "branding",
+      "form",
+      "help"
+    ]
+  },
+  {
+    "id": "REGISTER",
+    "mode": "native",
+    "widgets": [
+      "fields",
+      "consent",
+      "help"
+    ]
+  },
+  {
+    "id": "OTP",
+    "mode": "native",
+    "widgets": [
+      "otp",
+      "help",
+      "errors"
+    ]
+  },
+  {
+    "id": "FORGOT",
+    "mode": "native",
+    "widgets": [
+      "instructions",
+      "form",
+      "help"
+    ]
+  },
+  {
+    "id": "ADDRESS",
+    "mode": "native",
+    "widgets": [
+      "form",
+      "location",
+      "help"
+    ]
+  },
+  {
+    "id": "ADDRESS_CHANGE",
+    "mode": "native",
+    "widgets": [
+      "address",
+      "status",
+      "help"
+    ]
+  },
+  {
+    "id": "HOME",
+    "mode": "full",
+    "widgets": [
+      "welcome",
+      "exam_picker",
+      "active_mocks",
+      "study_sections",
+      "continue_learning",
+      "learning_tools"
+    ]
+  },
+  {
+    "id": "CENTER",
+    "mode": "full",
+    "widgets": [
+      "categories",
+      "filters",
+      "exam_cards",
+      "help"
+    ]
+  },
+  {
+    "id": "MOCKS",
+    "mode": "hybrid",
+    "widgets": [
+      "live_tests",
+      "filters",
+      "mock_cards",
+      "premium_lock"
+    ]
+  },
+  {
+    "id": "INSTRUCTIONS",
+    "mode": "hybrid",
+    "widgets": [
+      "instructions",
+      "marking",
+      "consent"
+    ]
+  },
+  {
+    "id": "PLAYER",
+    "mode": "native",
+    "widgets": [
+      "question",
+      "palette",
+      "navigation"
+    ]
+  },
+  {
+    "id": "RESULT",
+    "mode": "hybrid",
+    "widgets": [
+      "score",
+      "analysis",
+      "chart",
+      "actions"
+    ]
+  },
+  {
+    "id": "REVIEW",
+    "mode": "native",
+    "widgets": [
+      "solutions",
+      "filters",
+      "explanations"
+    ]
+  },
+  {
+    "id": "LEADERBOARD",
+    "mode": "hybrid",
+    "widgets": [
+      "rank",
+      "leaders",
+      "filters"
+    ]
+  },
+  {
+    "id": "HISTORY",
+    "mode": "hybrid",
+    "widgets": [
+      "attempts",
+      "filters",
+      "empty_state"
+    ]
+  },
+  {
+    "id": "WEAKNESS",
+    "mode": "hybrid",
+    "widgets": [
+      "weak_topics",
+      "evidence",
+      "practice_cta"
+    ]
+  },
+  {
+    "id": "CONCEPT",
+    "mode": "hybrid",
+    "widgets": [
+      "concept",
+      "evidence",
+      "learning_cta"
+    ]
+  },
+  {
+    "id": "PRACTICE",
+    "mode": "hybrid",
+    "widgets": [
+      "mode_select",
+      "subjects",
+      "practice_cta"
+    ]
+  },
+  {
+    "id": "RECOVERY",
+    "mode": "hybrid",
+    "widgets": [
+      "recovery_cards",
+      "progress",
+      "actions"
+    ]
+  },
+  {
+    "id": "REVISION",
+    "mode": "hybrid",
+    "widgets": [
+      "due_items",
+      "timeline",
+      "progress"
+    ]
+  },
+  {
+    "id": "ANALYTICS",
+    "mode": "hybrid",
+    "widgets": [
+      "metrics",
+      "charts",
+      "filters"
+    ]
+  },
+  {
+    "id": "BOOKMARKS",
+    "mode": "hybrid",
+    "widgets": [
+      "bookmarked_questions",
+      "filters",
+      "empty_state"
+    ]
+  },
+  {
+    "id": "PROFILE",
+    "mode": "hybrid",
+    "widgets": [
+      "profile_header",
+      "statistics",
+      "achievements"
+    ]
+  },
+  {
+    "id": "EDIT_PROFILE",
+    "mode": "native",
+    "widgets": [
+      "profile_form",
+      "avatar",
+      "help"
+    ]
+  },
+  {
+    "id": "PLANS",
+    "mode": "hybrid",
+    "widgets": [
+      "plan_cards",
+      "benefits",
+      "comparison"
+    ]
+  },
+  {
+    "id": "NOTIFICATIONS",
+    "mode": "hybrid",
+    "widgets": [
+      "categories",
+      "notification_cards",
+      "empty_state"
+    ]
+  },
+  {
+    "id": "SETTINGS",
+    "mode": "hybrid",
+    "widgets": [
+      "preferences",
+      "help",
+      "about"
+    ]
+  }
+]

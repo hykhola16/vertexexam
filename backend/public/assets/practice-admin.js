@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const $ = selector => document.querySelector(selector);
+  const fmtDateTime = value => window.VertexDateTime.format(value);
   const state = { base: '', token: '', sessionPage: 1, sessionLast: 1, sessionQuery: '', draft: null };
   const formValue = (form, key) => String(new FormData(form).get(key) || '').trim();
   const node = (tag, className, text) => {
@@ -90,7 +91,7 @@
       const tr = document.createElement('tr');
       for (const value of [row.id, row.user_id, row.exam_id, String(row.mode || '').replaceAll('_', ' '), row.question_count]) tr.append(node('td', '', value));
       const status = document.createElement('td'); status.append(statusBadge(row.status)); tr.append(status);
-      tr.append(node('td', '', row.started_at ? new Date(row.started_at).toLocaleString() : '—'));
+      tr.append(node('td', '', fmtDateTime(row.started_at)));
       body.append(tr);
     }
     table.append(head, body); box.append(table);
@@ -122,7 +123,7 @@
       const card = node('article', 'rule-version');
       const top = node('div', 'rule-version-top');
       top.append(node('strong', '', `Version ${version.version}`), statusBadge(version.status));
-      card.append(top, node('p', 'hint', `Revision ${version.revision || 1} · ${version.published_at ? 'Published ' + new Date(version.published_at).toLocaleString() : 'Not published'}`));
+      card.append(top, node('p', 'hint', `Revision ${version.revision || 1} · ${version.published_at ? 'Published ' + fmtDateTime(version.published_at) : 'Not published'}`));
       const details = document.createElement('details'); details.className = 'technical-details';
       details.append(node('summary', '', 'Technical details'), node('code', '', 'SHA-256 ' + version.rules_sha256));
       card.append(details); box.append(card);

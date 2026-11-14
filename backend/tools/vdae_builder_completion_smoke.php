@@ -1,0 +1,88 @@
+<?php
+/** VDAE-04 completion contract checks independent of Composer and MySQL. */
+require __DIR__.'/../app/Services/DynamicApp/BuilderPresentation.php';
+require __DIR__.'/../app/Services/DynamicApp/BuilderCatalog.php';
+use App\Services\DynamicApp\BuilderCatalog as Catalog;
+use App\Services\DynamicApp\BuilderPresentation as Presentation;
+
+$tests=[];
+function yes(string $name,bool $ok):void {global $tests;$tests[$name]=$ok;}
+function rejected(array $doc,string $screen='WEAKNESS'):bool {
+    try{Catalog::validateStage($screen,$doc);return false;}catch(\InvalidArgumentException $e){return true;}
+}
+$all=Catalog::screens();$ids=array_column($all,'screenId');
+yes('all_28_native_route_records',count($ids)===28&&count(array_unique($ids))===28);
+yes('exactly_one_publishable_home',count(array_filter($all,fn($s)=>$s['nativePublishing']))===1);
+yes('all_nonhome_default_v2',count(array_filter($ids,fn($id)=>$id!=='HOME'&&Catalog::defaultDocument($id)['schemaVersion']===2))===27);
+yes('all_staged_v2_valid',count(array_filter($ids,fn($id)=>$id!=='HOME'&&Catalog::validateStage($id,Catalog::defaultDocument($id))))===27);
+yes('all_have_dedicated_widgets',count(array_filter($all,fn($s)=>count($s['widgets'])>=2))===28);
+yes('all_have_recommended_help',count(array_filter($all,fn($s)=>count(array_filter($s['options'],fn($o)=>isset($o['helpHi'],$o['recommended'])))===count($s['options'])))===28);
+$doc=Catalog::defaultDocument('WEAKNESS');$base=$doc;
+yes('schema_v2_staged',Catalog::validateStage('WEAKNESS',$doc)['schemaVersion']===2);
+yes('fresh_v2_has_style',isset($doc['widgets'][0]['style']['variant'],$doc['widgets'][0]['content']['titleHi']));
+$legacy=$doc;$legacy['schemaVersion']=1;$legacy['widgets']=array_map(fn($w)=>['id'=>$w['id'],'visible'=>$w['visible']],$doc['widgets']);
+yes('legacy_v1_accepted',Catalog::validateStage('WEAKNESS',$legacy)['schemaVersion']===1);
+$up=Presentation::convertV1($legacy,Catalog::find('WEAKNESS'));
+yes('legacy_upgrade_to_v2',Catalog::validateStage('WEAKNESS',$up)['schemaVersion']===2);
+$changed=$base;$changed['widgets'][0]['style']['variant']='outlined';
+yes('allowed_style_edit',!rejected($changed));
+$changed=$base;$changed['widgets'][0]['content']['titleHi']='महत्वपूर्ण टॉपिक्स';
+yes('unicode_screen_copy',!rejected($changed));
+$changed=$base;$changed['widgets'][0]['visibilityRule']['audience']='premium';
+yes('nonprotected_preview_targeting',!rejected($changed));
+$changed=$base;$changed['widgets'][0]['visibilityRule']['device']='compact';
+yes('device_preview_targeting',!rejected($changed));
+$changed=$base;$changed['widgets'][0]['mediaId']=155;
+yes('positive_asset_id_shape',!rejected($changed));
+$changed=$base;$changed['widgets'][0]['mediaId']='155';
+yes('string_asset_id_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['mediaId']=-1;
+yes('negative_asset_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['style']['accent']='javascript:alert(1)';
+yes('css_injection_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['style']['variant']='evil';
+yes('unknown_widget_variant_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['style']['paddingDp']=500;
+yes('oversized_padding_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['style']['radiusDp']=7;
+yes('odd_radius_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['style']['shadow']='0 0 red';
+yes('unknown_inline_style_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['content']['onClick']='navigate';
+yes('executable_content_key_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['content']['titleEn']="Hello\nWorld";
+yes('newline_content_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['dataSource']='https://attacker.test';
+yes('url_binding_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['visibilityRule']['audience']='admin';
+yes('unapproved_audience_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['visibilityRule']['device']='huge';
+yes('unapproved_device_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['visibilityRule']['language']='fr';
+yes('unapproved_language_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][0]['action']='execute-native';
+yes('script_action_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][]=$changed['widgets'][0];
+yes('duplicate_component_rejected',rejected($changed));
+$changed=$base;$changed['widgets'][1]['id']='billing_sdk';
+yes('unregistered_widget_rejected',rejected($changed));
+$changed=$base;$changed['schemaVersion']=4;
+yes('unsupported_schema_rejected',rejected($changed));
+$player=Catalog::defaultDocument('PLAYER');
+$changed=$player;$changed['widgets'][0]['visible']=false;
+yes('protected_player_slot_visible',rejected($changed,'PLAYER'));
+$changed=$player;$changed['widgets'][0]['visibilityRule']['audience']='premium';
+yes('protected_player_audience_always_all',rejected($changed,'PLAYER'));
+$changed=$player;$changed['widgets'][0]['visibilityRule']['language']='en';
+yes('protected_player_language_always_all',rejected($changed,'PLAYER'));
+$changed=$player;$changed['widgets'][0]['visibilityRule']['device']='compact';
+yes('protected_player_device_always_all',rejected($changed,'PLAYER'));
+$mock=Catalog::defaultDocument('MOCKS');
+$changed=$mock;$changed['widgets'][0]['dataSource']='mock_catalog';
+yes('approved_mock_catalog_source',!rejected($changed,'MOCKS'));
+$changed=$mock;$changed['widgets'][0]['dataSource']='exam_catalog';
+yes('wrong_catalog_reference_rejected',rejected($changed,'MOCKS'));
+yes('home_stage_still_blocked',rejected(Catalog::defaultDocument('HOME'),'HOME'));
+$failed=array_keys(array_filter($tests,fn($v)=>!$v));
+echo json_encode(['total'=>count($tests),'passed'=>count($tests)-count($failed),'failed'=>$failed,'status'=>$failed?'FAIL':'PASS'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)."\n";
+exit($failed?1:0);

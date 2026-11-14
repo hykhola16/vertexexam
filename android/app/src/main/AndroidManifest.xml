@@ -8,8 +8,8 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
         android:label="Vertex Exam"
-        android:icon="@drawable/vertex_brand_logo"
-        android:roundIcon="@drawable/vertex_brand_logo"
+        android:icon="@drawable/vertex_brand_symbol"
+        android:roundIcon="@drawable/vertex_brand_symbol"
         android:supportsRtl="true"
         android:theme="@style/Theme.VertexExam">
         <activity android:name=".MainActivity" android:exported="true"

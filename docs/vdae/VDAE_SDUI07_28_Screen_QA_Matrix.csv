@@ -1,0 +1,29 @@
+﻿route,group,native_type,reference,code_integration,source_check,android_compiled,real_device_preview,laravel_db_test,release_decision
+WELCOME,Account,native,screen01.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+LOGIN,Account,native,screen02.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+REGISTER,Account,native,screen03.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+OTP,Account,native,screen04.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+FORGOT,Account,native,screen05.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+ADDRESS,Account,native,not supplied,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+ADDRESS_CHANGE,Account,native,not supplied,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+HOME,Exams,full,screen06.png,HOME verified-schema source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+CENTER,Exams,full,screen07.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+MOCKS,Exams,hybrid,screen08.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+INSTRUCTIONS,Exams,hybrid,screen09.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+PLAYER,Exams,native,screen10.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+RESULT,Exams,hybrid,screen11.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+REVIEW,Exams,native,screen12.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+LEADERBOARD,Exams,hybrid,screen13.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+HISTORY,Exams,hybrid,screen14.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+WEAKNESS,Learning,hybrid,screen15.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+CONCEPT,Learning,hybrid,screen16.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+PRACTICE,Learning,hybrid,screen17.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+RECOVERY,Learning,hybrid,screen18.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+REVISION,Learning,hybrid,screen19.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+ANALYTICS,Learning,hybrid,screen20.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+BOOKMARKS,Learning,hybrid,not supplied,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+PROFILE,Account & Plans,hybrid,screen21.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+EDIT_PROFILE,Account & Plans,native,screen22.png,Protected theme only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+PLANS,Account & Plans,hybrid,screen23.png,Billing-safe presentation only,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+NOTIFICATIONS,Account & Plans,hybrid,screen24.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO
+SETTINGS,Account & Plans,hybrid,screen25.png,Native functional section-source,checked,NOT VERIFIED,NOT VERIFIED,NOT VERIFIED,NO_GO

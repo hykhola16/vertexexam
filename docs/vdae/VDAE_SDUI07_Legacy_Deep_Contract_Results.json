@@ -1,0 +1,25 @@
+{
+  "status": "PASS",
+  "total": 57,
+  "passed": 57,
+  "failed": [],
+  "screens_with_deep_slot_integration": [
+    "CENTER",
+    "MOCKS",
+    "RESULT",
+    "LEADERBOARD",
+    "HISTORY",
+    "WEAKNESS",
+    "CONCEPT",
+    "PRACTICE",
+    "RECOVERY",
+    "REVISION",
+    "ANALYTICS",
+    "BOOKMARKS",
+    "PROFILE",
+    "NOTIFICATIONS",
+    "SETTINGS"
+  ],
+  "remaining_screen_with_native_billing_core": "PLANS",
+  "notes": "Source-only: real app compilation, layout fidelity, data requests and user interactions need Android device/DB verification."
+}

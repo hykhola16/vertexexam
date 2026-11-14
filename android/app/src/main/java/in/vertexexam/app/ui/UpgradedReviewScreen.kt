@@ -129,22 +129,37 @@ import org.json.JSONObject
     if(reportOpen)QuestionReportDialog({reportOpen=false},{reason,details->reportOpen=false;vm.reportQuestion(reason,details)})
 }
 
-@Composable internal fun BookmarksScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit) {
+@Composable internal fun BookmarksScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
+    presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null) {
+    val locked=s.payload.optBoolean("locked",false) ||
+        !s.payload.optBoolean("premium",true) && s.bookmarkRows.isEmpty()
+    var query by remember {mutableStateOf("")}
+    val rows=s.bookmarkRows.filter{
+        query.isBlank() || it.optHuman("stem_hi","stem_en").contains(query,ignoreCase=true)
+    }
     ScrollPage {
         Hero("My Bookmarks","Free और Premium में Save; Library सिर्फ Premium में")
-        if(s.payload.optBoolean("locked",false) || !s.payload.optBoolean("premium",true) && s.bookmarkRows.isEmpty()) {
-            Panel("Premium Only") {
-                Icon(Icons.Default.Lock,"Locked",tint=orange)
-                Text("Free में Bookmark किए सभी प्रश्न आपके account में सुरक्षित हैं। Premium पर पूरी Library खुलेगी।",color=textInk)
-                Primary("Unlock with Premium"){go(Page.PLANS)}
+        NativeFunctionalSections(presentation,s,listOf(
+            NativeFunctionalSlot("filters") {
+                if(!locked)OutlinedTextField(value=query,onValueChange={query=it.take(80)},
+                    label={Text("Search saved questions")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            },
+            NativeFunctionalSlot("empty_state") {
+                if(locked)Panel("Premium Only") {
+                    Icon(Icons.Default.Lock,"Locked",tint=orange)
+                    Text("Free में Bookmark किए सभी प्रश्न आपके account में सुरक्षित हैं। Premium पर पूरी Library खुलेगी।",color=textInk)
+                    Primary("Unlock with Premium"){go(Page.PLANS)}
+                } else if(rows.isEmpty())EmptyState("कोई Bookmarked Question नहीं मिला",{vm.load(Page.BOOKMARKS)})
+            },
+            NativeFunctionalSlot("bookmarked_questions") {
+                if(!locked)rows.forEach{item ->
+                    Panel("Saved Question") {
+                        BilingualLines(item,"stem")
+                        Badge("${item.string("source_kind")} · Q${item.optInt("source_position")}")
+                        Primary("Open Saved Question",!s.busy){vm.openBookmark(item){go(it)}}
+                    }
+                }
             }
-        } else if(s.bookmarkRows.isEmpty())EmptyState("आपने अभी कोई प्रश्न Bookmark नहीं किया है।",{vm.load(Page.BOOKMARKS)})
-        else s.bookmarkRows.forEach{item->
-            Panel("Saved Question") {
-                BilingualLines(item,"stem")
-                Badge("${item.string("source_kind")} · Q${item.optInt("source_position")}")
-                Primary("Open Saved Question",!s.busy){vm.openBookmark(item){go(it)}}
-            }
-        }
+        ))
     }
 }

@@ -3,8 +3,13 @@ use App\Http\Controllers\Api\V1\Admin\AuditController;
 use App\Http\Controllers\Api\V1\Admin\MediaController;
 use App\Http\Controllers\Api\V1\Admin\ReadinessController;
 use App\Http\Controllers\Api\V1\Admin\SettingsController;
+use App\Http\Controllers\Api\V1\Admin\IntegrationSettingsController;
+use App\Http\Controllers\Api\V1\Admin\WebsiteBrandingController;
+use App\Http\Controllers\Api\V1\Admin\WebsiteCmsController;
 use App\Http\Controllers\Api\V1\Admin\AuthAuditController;
 use App\Http\Controllers\Api\V1\Admin\StudentAccountController;
+use App\Http\Controllers\Api\V1\Admin\StudentDirectoryController;
+use App\Http\Controllers\Api\V1\Admin\StudentInsightController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\StudentQuestionReportController;
 use App\Http\Controllers\Api\V1\StudentPlayerUtilityController;
@@ -12,6 +17,8 @@ use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\VersionController;
 use App\Http\Controllers\Api\V1\ExamCatalogController;
 use App\Http\Controllers\Api\V1\Admin\ExamManagementController;
+use App\Http\Controllers\Api\V1\Admin\ExamSyllabusAdminController;
+use App\Http\Controllers\Api\V1\Admin\TaxonomyImportController;
 use App\Http\Controllers\Api\V1\Admin\TaxonomyController;
 use App\Http\Controllers\Api\V1\Admin\QuestionPatternController;
 use App\Http\Controllers\Api\V1\Admin\QuestionBankController;
@@ -20,6 +27,7 @@ use App\Http\Controllers\Api\V1\Admin\CentralQuestionImportController;
 use App\Http\Controllers\Api\V1\Admin\QuestionReportController;
 use App\Http\Controllers\Api\V1\Admin\QuestionPoolController;
 use App\Http\Controllers\Api\V1\Admin\MockManagementController;
+use App\Http\Controllers\Api\V1\Admin\FixedPaperWorkspaceController;
 use App\Http\Controllers\Api\V1\MockCatalogController;
 use App\Http\Controllers\Api\V1\TestAttemptController;
 use App\Http\Controllers\Api\V1\Admin\TestAttemptMonitorController;
@@ -42,6 +50,14 @@ use App\Http\Controllers\Api\V1\StudentNotificationController;
 use App\Http\Controllers\Api\V1\PublicContactController;
 use App\Http\Controllers\Api\V1\Admin\PublicContactInboxController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\V1\Admin\DynamicAppController;
+use App\Http\Controllers\Api\V1\Admin\DynamicAppBuilderController;
+use App\Http\Controllers\Api\V1\Admin\DynamicAppMediaController;
+use App\Http\Controllers\Api\V2\DynamicAppPublicController;
+use App\Http\Controllers\Api\V2\DynamicAppPresentationsController;
+use App\Http\Controllers\Api\V1\Admin\DynamicAppPresentationController;
+use App\Http\Controllers\Api\V2\DynamicAppPreviewRedemptionController;
+use App\Http\Controllers\Api\V1\Admin\DynamicAppPreviewIssueController;
 use App\Http\Controllers\Api\V1\Gsm\{GsmPublicController,GsmSupporterController,StudentAddressController,GsmAdminController};
 use App\Http\Controllers\Api\V1\Billing\{StudentBillingController,ProviderWebhookController,AdminBillingController};
 // Harden numeric route parameters before PHP typed controller dispatch.
@@ -61,6 +77,7 @@ Route::prefix('v1')->group(function():void {
     Route::middleware('throttle:public-health')->group(function():void {
         Route::get('system/health',HealthController::class);
         Route::get('system/version',VersionController::class);
+        Route::get('website/branding',[WebsiteBrandingController::class,'publicBranding']);
     });
     // Part 16: website-only GSM location and contributions. Cashfree confirms payments server-side.
     Route::prefix('gsm')->group(function():void {
@@ -258,6 +275,53 @@ Route::prefix('v1')->group(function():void {
         Route::get('billing/purchases',[AdminBillingController::class,'purchases'])->middleware('permission:billing.read');
         Route::get('billing/events',[AdminBillingController::class,'events'])->middleware('permission:billing.read');
         Route::get('navigation',[AdminConsoleController::class,'navigation']);
+        // VDAE SDUI-03: dedicated app-design permissions, never inherited from website CMS.
+        Route::prefix('dynamic-app')->group(function():void {
+            // VDAE SDUI-04: 28-screen Studio catalog and isolated staged design drafts.
+            Route::get('builder/catalog',[DynamicAppBuilderController::class,'catalog'])->middleware('permission:dynamic_app.read');
+            Route::get('builder/templates',[DynamicAppBuilderController::class,'templates'])->middleware('permission:dynamic_app.read');
+            Route::get('builder/media',[DynamicAppMediaController::class,'index'])->middleware('permission:dynamic_app.read');
+            Route::post('builder/media',[DynamicAppMediaController::class,'upload'])->middleware('permission:dynamic_app.manage');
+            Route::get('builder/media/{asset}/image',[DynamicAppMediaController::class,'image'])->whereNumber('asset')->middleware('permission:dynamic_app.read');
+            Route::delete('builder/media/{asset}',[DynamicAppMediaController::class,'archive'])->whereNumber('asset')->middleware('permission:dynamic_app.manage');
+            Route::post('builder/templates',[DynamicAppBuilderController::class,'createTemplate'])->middleware('permission:dynamic_app.manage');
+            Route::delete('builder/templates/{template}',[DynamicAppBuilderController::class,'archiveTemplate'])->whereNumber('template')->middleware('permission:dynamic_app.manage');
+            Route::get('builder/globals/{kind}',[DynamicAppBuilderController::class,'global'])->where('kind','theme|navigation')->middleware('permission:dynamic_app.read');
+            Route::put('builder/globals/{kind}/draft',[DynamicAppBuilderController::class,'saveGlobal'])->where('kind','theme|navigation')->middleware('permission:dynamic_app.manage');
+            // SDUI-06: separate publish permission; one immutable bundle for approved screen-shell presentation.
+            Route::get('builder/presentations/releases',[DynamicAppPresentationController::class,'history'])->middleware('permission:dynamic_app.read');
+            Route::post('builder/presentations/rollback',[DynamicAppPresentationController::class,'rollback'])->middleware('permission:dynamic_app.publish');
+            Route::get('builder/presentations/{screen}',[DynamicAppPresentationController::class,'show'])->where('screen','[A-Z_]+')->middleware('permission:dynamic_app.read');
+            Route::post('builder/presentations/{screen}/validate',[DynamicAppPresentationController::class,'validateDraft'])->where('screen','[A-Z_]+')->middleware('permission:dynamic_app.manage');
+            Route::post('builder/presentations/{screen}/publish',[DynamicAppPresentationController::class,'publish'])->where('screen','[A-Z_]+')->middleware('permission:dynamic_app.publish');
+            Route::get('builder/screens/{screen}',[DynamicAppBuilderController::class,'show'])->where('screen','[A-Z_]+')->middleware('permission:dynamic_app.read');
+            Route::get('builder/screens/{screen}/revisions/{revision}',[DynamicAppBuilderController::class,'revision'])->where('screen','[A-Z_]+')->whereNumber('revision')->middleware('permission:dynamic_app.read');
+            Route::put('builder/screens/{screen}/draft',[DynamicAppBuilderController::class,'save'])->where('screen','[A-Z_]+')->middleware('permission:dynamic_app.manage');
+            Route::get('screens/HOME/revisions/{revision}',[DynamicAppController::class,'revision'])->whereNumber('revision')->middleware('permission:dynamic_app.read');
+            Route::get('screens',[DynamicAppController::class,'index'])->middleware('permission:dynamic_app.read');
+            Route::get('screens/{screen}',[DynamicAppController::class,'show'])->where('screen','HOME')->middleware('permission:dynamic_app.read');
+            Route::put('screens/{screen}/draft',[DynamicAppController::class,'draft'])->where('screen','HOME')->middleware('permission:dynamic_app.manage');
+            Route::post('validate',[DynamicAppController::class,'validateDocument'])->middleware('permission:dynamic_app.manage');
+            Route::get('releases',[DynamicAppController::class,'releases'])->middleware('permission:dynamic_app.read');
+            Route::get('diagnostics',[DynamicAppController::class,'diagnostics'])->middleware('permission:dynamic_app.read');
+            Route::post('preview/issue',[DynamicAppPreviewIssueController::class,'issue'])->middleware('permission:dynamic_app.manage');
+            Route::post('publish',[DynamicAppController::class,'publish'])->middleware('permission:dynamic_app.publish');
+            Route::post('rollback',[DynamicAppController::class,'rollback'])->middleware('permission:dynamic_app.publish');
+        });
+        Route::get('website-cms',[WebsiteCmsController::class,'index'])->middleware('permission:content.read');
+        Route::put('website-cms/draft',[WebsiteCmsController::class,'save'])->middleware('permission:content.manage');
+        Route::post('website-cms/publish',[WebsiteCmsController::class,'publish'])->middleware('permission:content.manage');
+        Route::post('website-cms/schedule',[WebsiteCmsController::class,'schedule'])->middleware('permission:content.manage');
+        Route::post('website-cms/cancel-schedule',[WebsiteCmsController::class,'cancelSchedule'])->middleware('permission:content.manage');
+        Route::post('website-cms/restore',[WebsiteCmsController::class,'restore'])->middleware('permission:content.manage');
+        Route::get('website-cms/media',[WebsiteCmsController::class,'media'])->middleware('permission:content.read');
+        Route::post('website-cms/media',[WebsiteCmsController::class,'upload'])->middleware('permission:content.manage');
+        Route::delete('website-cms/media/{media}',[WebsiteCmsController::class,'archive'])->whereNumber('media')->middleware('permission:content.manage');
+        Route::get('website-branding',[WebsiteBrandingController::class,'index'])->middleware('permission:settings.read');
+        Route::put('website-branding/draft',[WebsiteBrandingController::class,'draft'])->middleware('permission:settings.write');
+        Route::post('website-branding/publish',[WebsiteBrandingController::class,'publish'])->middleware('permission:settings.write');
+        Route::post('website-branding/restore',[WebsiteBrandingController::class,'restore'])->middleware('permission:settings.write');
+        Route::post('website-branding/upload',[WebsiteBrandingController::class,'upload'])->middleware('permission:settings.write');
         Route::get('dashboard',[AdminConsoleController::class,'dashboard'])->middleware('permission:dashboard.read');
         Route::get('operations/overview',[AdminConsoleController::class,'operations'])->middleware('permission:system.read');
         Route::get('staff',[AdminStaffController::class,'staff'])->middleware('permission:staff.manage');
@@ -280,6 +344,13 @@ Route::prefix('v1')->group(function():void {
         Route::patch('notices/{notice}',[AdminNoticeController::class,'update'])->middleware('permission:communications.manage');
 
         Route::controller(ExamManagementController::class)->group(function():void {
+            Route::get('exams/admin-summary',[ExamSyllabusAdminController::class,'summary'])->middleware('permission:exams.read');
+            Route::get('exams/{exam:slug}/readiness',[ExamSyllabusAdminController::class,'readiness'])->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/taxonomy-imports',[TaxonomyImportController::class,'stage'])->middleware('permission:exams.manage');
+            Route::get('exams/{exam:slug}/taxonomy-imports/{batch}',[TaxonomyImportController::class,'show'])->whereNumber('batch')->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/taxonomy-imports/{batch}/commit',[TaxonomyImportController::class,'commit'])->whereNumber('batch')->middleware('permission:exams.manage');
+            Route::get('exams/{exam:slug}/dependencies',[ExamSyllabusAdminController::class,'dependencies'])->middleware('permission:exams.read');
+            Route::post('exams/{exam:slug}/apply-fixed-difficulty',[ExamSyllabusAdminController::class,'applyDifficulty'])->middleware('permission:exams.manage');
             Route::get('exams','index')->middleware('permission:exams.read');
             Route::post('exams','store')->middleware('permission:exams.manage');
             Route::get('exams/{exam:slug}','show')->middleware('permission:exams.read');
@@ -366,6 +437,19 @@ Route::prefix('v1')->group(function():void {
         Route::put('exams/{exam:slug}/mocks/{mock}/reschedule',[MockManagementController::class,'reschedule'])->middleware('permission:tests.manage');
         Route::post('exams/{exam:slug}/mocks/{mock}/cancel',[MockManagementController::class,'cancel'])->middleware('permission:tests.manage');
         Route::get('exams/{exam:slug}/mocks/{mock}/events',[MockManagementController::class,'events'])->middleware('permission:tests.read');
+        // PYQ/Expert fixed-paper workspace. All mutations are exam/mock/session scoped.
+        Route::get('exams/{exam:slug}/mocks/{mock}/fixed-sessions',[FixedPaperWorkspaceController::class,'history'])->middleware('permission:tests.read');
+        Route::post('exams/{exam:slug}/mocks/{mock}/fixed-sessions',[FixedPaperWorkspaceController::class,'stage'])->middleware(['permission:tests.manage','permission:questions.import']);
+        Route::get('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}',[FixedPaperWorkspaceController::class,'show'])->middleware('permission:tests.read');
+        Route::get('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/picker',[FixedPaperWorkspaceController::class,'picker'])->middleware('permission:tests.read');
+        Route::put('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/items/{item}',[FixedPaperWorkspaceController::class,'edit'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/items',[FixedPaperWorkspaceController::class,'add'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/link',[FixedPaperWorkspaceController::class,'link'])->middleware('permission:questions.import');
+        Route::delete('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/items/{item}',[FixedPaperWorkspaceController::class,'remove'])->middleware('permission:questions.import');
+        Route::put('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/reorder',[FixedPaperWorkspaceController::class,'reorder'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/import',[FixedPaperWorkspaceController::class,'import'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/verify',[FixedPaperWorkspaceController::class,'verify'])->middleware('permission:questions.review');
+        Route::post('exams/{exam:slug}/mocks/{mock}/fixed-sessions/{session}/apply',[FixedPaperWorkspaceController::class,'apply'])->middleware('permission:tests.manage');
         // Part 05: All question operations are scoped to a concrete exam.
         Route::get('exams/{exam:slug}/approved-question-pool',[QuestionPoolController::class,'index'])->middleware('permission:questions.read');
         Route::get('exams/{exam:slug}/question-patterns',[QuestionPatternController::class,'index'])->middleware('permission:questions.read');
@@ -385,24 +469,77 @@ Route::prefix('v1')->group(function():void {
         Route::get('exams/{exam:slug}/question-imports/{batch}',[QuestionImportController::class,'show'])->middleware('permission:questions.import');
         Route::post('exams/{exam:slug}/question-imports/{batch}/commit',[QuestionImportController::class,'commit'])->middleware('permission:questions.import');
         // Central canonical import: upload once, resolve taxonomy, share drafts to many exams.
+        Route::get('exams/{exam:slug}/central-question-imports',[CentralQuestionImportController::class,'batches'])->middleware('permission:questions.import');
         Route::post('exams/{exam:slug}/central-question-imports',[CentralQuestionImportController::class,'stage'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/central-question-imports/template',[CentralQuestionImportController::class,'template'])->middleware('permission:questions.import');
         Route::get('exams/{exam:slug}/central-question-imports/{batch}',[CentralQuestionImportController::class,'show'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/central-question-imports/{batch}/summary',[CentralQuestionImportController::class,'summary'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/central-question-imports/{batch}/resume-stage',[CentralQuestionImportController::class,'resumeStaging'])->middleware('permission:questions.import');
+        Route::post('exams/{exam:slug}/central-question-imports/{batch}/recheck-invalid',[CentralQuestionImportController::class,'recheckInvalid'])->middleware('permission:questions.import');
+        Route::get('exams/{exam:slug}/central-question-imports/{batch}/errors.csv',[CentralQuestionImportController::class,'errorsCsv'])->middleware('permission:questions.import');
         Route::put('exams/{exam:slug}/central-question-imports/{batch}/rows/{row}',[CentralQuestionImportController::class,'edit'])->middleware('permission:questions.import');
         Route::post('exams/{exam:slug}/central-question-imports/{batch}/rows/{row}/skip',[CentralQuestionImportController::class,'skip'])->middleware('permission:questions.import');
         Route::post('exams/{exam:slug}/central-question-imports/{batch}/commit',[CentralQuestionImportController::class,'commit'])->middleware('permission:questions.import');
         Route::get('exams/{exam:slug}/question-reports',[QuestionReportController::class,'reports'])->middleware('permission:questions.review');
         Route::patch('exams/{exam:slug}/question-reports/{report}',[QuestionReportController::class,'resolve'])->middleware('permission:questions.review');
         Route::get('system/readiness',ReadinessController::class)->middleware('permission:system.read');
+        // Phase 8: provider credentials and controlled diagnostics; no credentials leave the server.
+        Route::get('integrations',[IntegrationSettingsController::class,'index'])->middleware('permission:settings.read');
+        Route::get('integrations/activity',[IntegrationSettingsController::class,'activity'])->middleware('permission:settings.read');
+        Route::get('integrations/webhook-events',[IntegrationSettingsController::class,'webhookEvents'])->middleware('permission:settings.read');
+        Route::put('integrations/settings/{namespace}/{key}',[IntegrationSettingsController::class,'save'])
+            ->middleware('permission:integrations.manage');
+        Route::post('integrations/smtp/test',[IntegrationSettingsController::class,'sendTestEmail'])
+            ->middleware(['permission:integrations.manage','throttle:3,1']);
+        Route::post('integrations/cashfree/test',[IntegrationSettingsController::class,'checkCashfree'])
+            ->middleware(['permission:integrations.manage','throttle:5,1']);
+        Route::post('integrations/cashfree/verify-signature',[IntegrationSettingsController::class,'checkWebhookSignature'])
+            ->middleware(['permission:integrations.manage','throttle:10,1']);
+        Route::post('integrations/whatsapp/test',[IntegrationSettingsController::class,'sendTestWhatsApp'])
+            ->middleware(['permission:integrations.manage','throttle:2,1']);
+        Route::get('integrations/whatsapp/delivery',[IntegrationSettingsController::class,'whatsappDelivery'])
+            ->middleware(['permission:integrations.manage','throttle:15,1']);
+        Route::post('integrations/webhook-events/{event}/retry',[IntegrationSettingsController::class,'retryWebhook'])
+            ->whereNumber('event')->middleware(['permission:integrations.manage','throttle:5,1']);
         Route::get('settings',[SettingsController::class,'index'])->middleware('permission:settings.read');
         Route::put('settings/{namespace}/{key}',[SettingsController::class,'update'])->middleware('permission:settings.write');
         Route::get('audit-logs',[AuditController::class,'index'])->middleware('permission:audit.read');
         Route::get('auth/otp-logs',[AuthAuditController::class,'index'])->middleware('permission:audit.read');
         Route::get('auth/msg91/status',[AuthAuditController::class,'providerStatus'])->middleware('permission:settings.read');
+        // Student 360: section permissions enforced again inside StudentInsightController.
+        Route::get('student-management/dashboard',[StudentDirectoryController::class,'overview'])->middleware('permission:users.read');
+        Route::get('student-management/directory',[StudentDirectoryController::class,'directory'])->middleware('permission:users.read');
+        Route::get('student-management/exams',[StudentDirectoryController::class,'exams'])->middleware('permission:users.read');
+        Route::get('student-management/districts',[StudentDirectoryController::class,'districts'])->middleware('permission:users.read');
+        Route::get('student-management/saved-views',[StudentDirectoryController::class,'savedViews'])->middleware('permission:users.read');
+        Route::post('student-management/saved-views',[StudentDirectoryController::class,'saveView'])->middleware('permission:users.read');
+        Route::delete('student-management/saved-views/{view}',[StudentDirectoryController::class,'deleteView'])->whereNumber('view')->middleware('permission:users.read');
+        Route::post('student-management/export',[StudentDirectoryController::class,'export'])->middleware('permission:users.export');
+        Route::get('student-management/deletions',[StudentInsightController::class,'deletionQueue'])->middleware('permission:users.privacy.review');
+        Route::post('student-management/deletions/{deletion}/review',[StudentInsightController::class,'reviewDeletion'])->whereNumber('deletion')->middleware('permission:users.privacy.review');
+        Route::get('students/{user}/360',[StudentInsightController::class,'profile'])->whereNumber('user')->middleware('permission:users.read');
+        Route::get('students/{user}/360/{section}',[StudentInsightController::class,'section'])->whereNumber('user')->whereIn('section',['exams','mocks','weakness','coverage','practice','recovery','billing','gsm','security','support','privacy','audit'])->middleware('permission:users.read');
+        Route::post('students/{user}/private-notes',[StudentInsightController::class,'addNote'])->whereNumber('user')->middleware('permission:users.notes.manage');
         Route::get('students',[StudentAccountController::class,'index'])->middleware('permission:users.read');
         Route::get('students/{user}',[StudentAccountController::class,'show'])->middleware('permission:users.read');
         Route::patch('students/{user}/status',[StudentAccountController::class,'updateStatus'])->middleware('permission:users.manage');
         Route::post('students/{user}/revoke-sessions',[StudentAccountController::class,'revokeSessions'])->middleware('permission:users.manage');
+        Route::post('students/{user}/premium-grant',[StudentAccountController::class,'grantPremium'])->middleware('permission:users.premium.manage');
+        Route::post('students/{user}/premium-revoke',[StudentAccountController::class,'revokePremium'])->middleware('permission:users.premium.manage');
         Route::post('media',[MediaController::class,'store'])->middleware('permission:media.manage');
         Route::get('media/{media}/download',[MediaController::class,'download'])->middleware('permission:media.manage');
     });
+});
+
+// SDUI-03: anonymous, CDN-cacheable PUBLIC config only; no admin drafts or user entitlements.
+Route::prefix('v2/app')->middleware('throttle:student-api')->group(function():void {
+    // Random, one-time preview code in POST body; never CDN-cache a draft.
+    Route::post('preview/redeem',[DynamicAppPreviewRedemptionController::class,'redeem']);
+    Route::get('bootstrap',[DynamicAppPublicController::class,'bootstrap']);
+    Route::get('manifest',[DynamicAppPublicController::class,'manifest']);
+    Route::get('screens/{screen}',[DynamicAppPublicController::class,'screen'])->where('screen','HOME');
+    Route::get('presentations/manifest',[DynamicAppPresentationsController::class,'manifest']);
+    Route::get('presentations/bundle',[DynamicAppPresentationsController::class,'bundle']);
+    Route::get('presentations/assets/{asset}/{sha}',[DynamicAppPresentationsController::class,'asset'])->whereNumber('asset')->where('sha','[a-f0-9]{64}');
+    Route::get('themes/current',[DynamicAppPublicController::class,'theme']);
 });

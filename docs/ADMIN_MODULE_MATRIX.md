@@ -1,9 +1,9 @@
-# 15-section Advanced Admin — implementation and permission matrix
+# 16-section Advanced Admin — implementation and permission matrix
 
 | Group | Subpages / actions | Domain Part | Sensitive permission |
 |---|---|---:|---|
 | 01 Dashboard | KPIs, activity, alerts, custom dates, drill-downs | 12 | analytics.read |
-| 02 Students | search/filter, profile, plans, attempts, devices, learning history, restricted account tools | 03/12 | student.read/manage |
+| 02 Students Management | Student 360°, masked directory/CSV, exam-wise Mock/Weakness/Coverage/Practice/Recovery, verified Billing/GSM, Support, Notes, Privacy & Audit | 03/12 | users.read/manage; per-tab learning/results/billing/GSM/support/privacy/audit permissions |
 | 03 Exams & Syllabus | exams, subjects, topic/micro graph, prerequisites, versions | 04/12 | content.manage |
 | 04 Question Bank | add/edit/retire, bilingual/import, answer key review, reports | 05/12 | question.review/publish |
 | 05 Mock & Live | draft/preview/publish, blueprint, schedules, monitoring | 06/12 | mock.publish |
@@ -14,6 +14,7 @@
 | 10 Plans & Billing | plan catalog, orders, subscription grants, reconcile, refunds | 15 | billing.manage |
 | 11 GSM | villages, applicants, annual fee, receipts, activation, eligible members | 15 | gsm.manage |
 | 12 Communications | MSG91 sender/templates, push/email, delivery logs, consent and opt-outs | 03/12 | communications.manage |
+| 12a Website Branding | approved logo/favicon, name/tagline, limited colors, SEO and OG, draft/publish/restore | 12/13 | settings.read/write |
 | 13 Content/Website | logos, banners, pages, meta tags, footer, FAQs | 12/13 | web.content.manage |
 | 14 Support & Security | tickets, reported questions, deletion, admin accounts/roles, audit | 12 | security.manage |
 | 15 System Operations | health, queues, errors, backups/restore, secret rotation, job schedules | 02/12/16 | system.manage |

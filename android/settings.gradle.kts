@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "VertexExam2"
-include(":app", ":core:designsystem", ":core:adaptive")
+include(":app", ":core:designsystem", ":core:adaptive", ":core:sdui")

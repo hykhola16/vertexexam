@@ -41,11 +41,16 @@ class PublicFooterAndLegalTests(unittest.TestCase):
    manifest=ROOT/'docs/LEGAL_PUBLICATION_MANIFEST.json'
    self.assertIn('index,follow' if manifest.exists() else 'noindex,follow', d.select_one('meta[name=robots]')['content'])
  def test_mandatory_public_consent_links_to_legal(self):
-  d=BeautifulSoup((WEB/'gsm/register.html').read_text(),'html.parser')
-  agree=d.find('input',{'name':'agree'});self.assertIsNotNone(agree)
-  self.assertTrue(agree.has_attr('required'))
+  # GSM is a session-based wizard. The mandatory consent checkbox is rendered
+  # at the payment step, not in the anonymous registration shell.
+  html=(WEB/'gsm/register.html').read_text()
+  js=(WEB/'gsm/assets/gsm-register.js').read_text()
+  self.assertIn('gsm-register.js',html)
+  self.assertIn('name="agree" value="1" required',js)
   for path in ['/privacy','/terms','/refunds','/delivery']:
-   self.assertTrue(d.select_one(f'a[href="{path}"]'),path)
+   self.assertIn('href="'+path+'"',js)
+  backend=(ROOT/'backend/app/Http/Controllers/Api/V1/Gsm/GsmSupporterController.php').read_text()
+  self.assertIn("'agree'=>'required|accepted'",backend)
  def test_student_signup_and_billing_have_disclosures(self):
   source=(WEB/'assets/student-app.js').read_text()
   for k in ['accepted_terms','/refunds','/privacy','/cancellation']:

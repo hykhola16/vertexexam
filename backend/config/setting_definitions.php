@@ -1,4 +1,5 @@
 <?php
+// Strict allow-list: never accept arbitrary config keys from a browser.
 return [
     'app'=>[
         'support_email'=>['type'=>'email','secret'=>false],
@@ -8,11 +9,36 @@ return [
     'auth'=>[
         'msg91_enabled'=>['type'=>'boolean','secret'=>false,'max'=>5],
         'msg91_auth_key'=>['type'=>'string','secret'=>true,'max'=>2048],
-        'msg91_sender_number'=>['type'=>'string','secret'=>false,'max'=>30],
-        'registration_template'=>['type'=>'string','secret'=>false,'max'=>100],
-        'login_template'=>['type'=>'string','secret'=>false,'max'=>100],
-        'password_reset_template'=>['type'=>'string','secret'=>false,'max'=>100],
-        'gsm_template'=>['type'=>'string','secret'=>false,'max'=>100],
+        'msg91_sender_number'=>['type'=>'phone','secret'=>false,'max'=>20],
+        'registration_template'=>['type'=>'slug','secret'=>false,'max'=>100],
+        'login_template'=>['type'=>'slug','secret'=>false,'max'=>100],
+        'password_reset_template'=>['type'=>'slug','secret'=>false,'max'=>100],
+        'gsm_template'=>['type'=>'slug','secret'=>false,'max'=>100],
+        'msg91_language'=>['type'=>'locale','secret'=>false,'max'=>15],
+        'msg91_otp_component'=>['type'=>'component','secret'=>false,'max'=>20],
+        'otp_expiry_seconds'=>['type'=>'integer','secret'=>false,'min'=>120,'max_value'=>900],
+        'otp_cooldown_seconds'=>['type'=>'integer','secret'=>false,'min'=>60,'max_value'=>600],
+        'msg91_utility_enabled'=>['type'=>'boolean','secret'=>false,'max'=>5],
+        'msg91_utility_template'=>['type'=>'slug','secret'=>false,'max'=>100],
+        'msg91_utility_component'=>['type'=>'component','secret'=>false,'max'=>20],
     ],
-    'mail'=>['sender_address'=>['type'=>'email','secret'=>false]],
+    'mail'=>[
+        'smtp_enabled'=>['type'=>'boolean','secret'=>false,'max'=>5],
+        'smtp_host'=>['type'=>'hostname','secret'=>false,'max'=>191],
+        'smtp_port'=>['type'=>'integer','secret'=>false,'min'=>1,'max_value'=>65535],
+        'smtp_scheme'=>['type'=>'choice','choices'=>['smtp','smtps'],'secret'=>false,'max'=>10],
+        'smtp_username'=>['type'=>'string','secret'=>false,'max'=>191],
+        'smtp_password'=>['type'=>'string','secret'=>true,'max'=>2048],
+        'sender_address'=>['type'=>'email','secret'=>false],
+        'sender_name'=>['type'=>'string','secret'=>false,'max'=>120],
+    ],
+    'cashfree'=>[
+        'environment'=>['type'=>'choice','choices'=>['sandbox','production'],'secret'=>false,'max'=>16],
+        'sandbox_app_id'=>['type'=>'string','secret'=>true,'max'=>250],
+        'sandbox_secret'=>['type'=>'string','secret'=>true,'max'=>250],
+        'sandbox_webhook_secret'=>['type'=>'string','secret'=>true,'max'=>250],
+        'production_app_id'=>['type'=>'string','secret'=>true,'max'=>250],
+        'production_secret'=>['type'=>'string','secret'=>true,'max'=>250],
+        'production_webhook_secret'=>['type'=>'string','secret'=>true,'max'=>250],
+    ],
 ];

@@ -27,10 +27,16 @@ final class MockManager {
             BlueprintRules::validate($bp,$allocations,$manual);
             if($locked->test_type==='subject'&&count(array_unique(array_column($allocations,'exam_subject_id')))!==1)
                 throw new DomainException('SUBJECT_MOCK_NEEDS_ONE_SUBJECT');
-            if($locked->test_type==='topic'&& (count(array_unique(array_column($allocations,'exam_micro_concept_id')))!==1 || empty($allocations[0]['exam_micro_concept_id'])))
-                throw new DomainException('TOPIC_MOCK_NEEDS_ONE_CONCEPT');
+            // Topic Mock can cover one or several Micro Concepts under the same Subject.
+            if($locked->test_type==='topic' && (
+                count(array_unique(array_column($allocations,'exam_subject_id')))!==1 ||
+                collect($allocations)->contains(fn($a)=>empty($a['exam_micro_concept_id']))))
+                throw new DomainException('TOPIC_MOCK_REQUIRES_CONCEPTS_IN_ONE_SUBJECT');
             if($locked->test_type==='pyq'&&(($bp['access_rules']['pyq_only']??false)!==true))throw new DomainException('PYQ_REQUIRES_SOURCE_FILTER');
-            if($locked->test_type==='live'&&($bp['question_order_mode']??'fixed')!=='fixed')throw new DomainException('LIVE_PAPER_MUST_BE_FIXED');
+            // Fixed means the same stored order for every student; Shuffle is per-attempt even for Live/PYQ.
+            $rules=$bp['access_rules']??[];
+            $coolM=(int)($rules['cooldown_mocks']??100);$coolD=(int)($rules['cooldown_days']??30);
+            if($coolM<0||$coolM>100||$coolD<0||$coolD>365)throw new DomainException('MOCK_COOLING_OUT_OF_RANGE');
             $this->validateNodes($exam,$allocations);
             $this->validateFullMockCoverage($exam,$locked->test_type,$allocations,(int)$bp['question_count']);
             foreach($manual as $id){

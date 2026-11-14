@@ -94,6 +94,15 @@ final class GsmSupporterController
             if($draft&&$draft->contribution_id)abort(409,'Payment शुरू होने के बाद गाँव नहीं बदला जा सकता।');
             $values=['district_id'=>$data['district_id'],'block_id'=>$data['block_id'],'village_group_id'=>$data['village_group_id']??null,'custom_village_name'=>isset($data['custom_village_name'])?trim($data['custom_village_name']):null,'status'=>'details_pending','current_step'=>2,'last_activity_at'=>now(),'updated_at'=>now()];
             if($draft){DB::table('gsm_registration_drafts')->where('id',$draft->id)->update($values);return DB::table('gsm_registration_drafts')->where('id',$draft->id)->first();}
+            // Returning supporters only choose the next village and pay. Reuse their latest
+            // verified profile while collecting payment/publicity consent per village.
+            $profile=DB::table('gsm_contributions')->where('supporter_account_id',$account->id)
+                ->where('status','paid')->orderByDesc('paid_at')->orderByDesc('created_at')->first();
+            if($profile)$values=array_merge($values,['supporter_name'=>$profile->supporter_name,
+                'supporter_role'=>$profile->supporter_role,'email'=>$profile->email,
+                'supporter_photo_path'=>$profile->supporter_photo_path,'supporter_photo_mime'=>$profile->supporter_photo_mime,
+                'supporter_photo_size'=>$profile->supporter_photo_size,'status'=>'details_completed','current_step'=>3,
+                'details_completed_at'=>now()]);
             $id=(string)Str::uuid();DB::table('gsm_registration_drafts')->insert($values+['id'=>$id,'supporter_account_id'=>$account->id,'created_at'=>now()]);return DB::table('gsm_registration_drafts')->where('id',$id)->first();
         });
         return response()->json(['ok'=>true,'data'=>$this->draftPayload($draft)]);
@@ -125,6 +134,9 @@ final class GsmSupporterController
             $location=['district_id'=>(int)$locked->district_id,'block_id'=>(int)$locked->block_id,'village_group_id'=>$locked->village_group_id,'custom_village_name'=>$locked->custom_village_name];$this->validateLocation($location);
             $village=$locked->custom_village_name?GsmVillageRequests::resolveOrCreate((int)$locked->district_id,(int)$locked->block_id,$locked->custom_village_name):['is_custom'=>false,'group_id'=>(int)$locked->village_group_id];
             $groupId=(int)$village['group_id'];$additional=GsmPolicy::coverageFunded($groupId);
+            $alreadyAdded=DB::table('gsm_contributions')->where('supporter_account_id',$account->id)
+                ->where('village_group_id',$groupId)->whereIn('status',['pending','provider_error','paid'])->exists();
+            if($alreadyAdded)throw new \DomainException('This village is already added to your GSM dashboard.');
             if(!$additional&&!DB::table('gsm_coverages')->where('village_group_id',$groupId)->exists()&&DB::table('gsm_contributions')->where('village_group_id',$groupId)->where('kind','annual_service')->where('status','paid')->exists())throw new \DomainException('SPONSORSHIP_RECONCILIATION_REQUIRED');
             $id=(string)Str::uuid();$secret=bin2hex(random_bytes(32));$public=(bool)($data['public_recognition_consent']??false);$banner=(bool)($data['banner_photo_consent']??false);$amount=(int)$data['amount_rupees']*100;
             DB::table('gsm_contributions')->insert(['id'=>$id,'supporter_account_id'=>$account->id,'gsm_draft_id'=>$locked->id,'village_group_id'=>$groupId,'supporter_name'=>$locked->supporter_name,'supporter_role'=>$locked->supporter_role,'phone'=>substr($account->phone_e164,-10),'email'=>$locked->email,'supporter_photo_path'=>$locked->supporter_photo_path,'supporter_photo_mime'=>$locked->supporter_photo_mime,'supporter_photo_size'=>$locked->supporter_photo_size,'secret_hash'=>hash('sha256',$secret),'public_recognition_consent'=>$public,'banner_photo_consent'=>$banner,'policy_version'=>config('legal.policy_version'),'terms_accepted_at'=>now(),'public_recognition_consented_at'=>$public?now():null,'banner_photo_consented_at'=>$banner?now():null,'amount_paise'=>$amount,'kind'=>$additional?'additional_support':'annual_service','status'=>'pending','created_at'=>now(),'updated_at'=>now()]);
@@ -152,10 +164,30 @@ final class GsmSupporterController
 
     public function dashboard(Request $request): JsonResponse
     {
-        $account=$this->account($request);$draft=$this->activeDraft((int)$account->id);
-        $rows=DB::table('gsm_contributions as c')->join('gsm_village_groups as g','g.id','=','c.village_group_id')->where('c.supporter_account_id',$account->id)->orderByDesc('c.created_at')->get(['c.id','c.amount_paise','c.kind','c.status','c.cf_order_id','c.cf_payment_id','c.paid_at','c.created_at','c.supporter_name','c.supporter_photo_path','g.display_name as village']);
-        $rows->transform(function($row){$row->has_photo=!empty($row->supporter_photo_path);unset($row->supporter_photo_path);$row->assets_ready=$row->status==='paid';return $row;});
-        return response()->json(['ok'=>true,'data'=>['phone'=>$this->phoneForDisplay($account->phone_e164),'next_step'=>$this->nextStep($draft,(int)$account->id),'draft'=>$this->draftPayload($draft),'contributions'=>$rows]]);
+        $account=$this->account($request);
+        // Provider verification can complete while the dashboard is closed. Sync paid drafts so
+        // a supporter can immediately start the next village instead of being stuck at payment.
+        $paidDraftIds=DB::table('gsm_registration_drafts as x')->join('gsm_contributions as c','c.id','=','x.contribution_id')
+            ->where('x.supporter_account_id',$account->id)->where('c.status','paid')->where('x.status','!=','paid')->pluck('x.id');
+        if($paidDraftIds->isNotEmpty())DB::table('gsm_registration_drafts')->whereIn('id',$paidDraftIds)->update([
+            'status'=>'paid','current_step'=>4,'last_activity_at'=>now(),'updated_at'=>now(),
+        ]);
+        $draft=$this->activeDraft((int)$account->id);
+        $rows=DB::table('gsm_contributions as c')->join('gsm_village_groups as g','g.id','=','c.village_group_id')
+            ->join('gsm_blocks as b','b.id','=','g.block_id')->join('gsm_districts as d','d.id','=','b.district_id')
+            ->leftJoin('gsm_coverages as coverage','coverage.village_group_id','=','g.id')
+            ->where('c.supporter_account_id',$account->id)->orderByDesc('c.created_at')
+            ->get(['c.id','c.village_group_id','c.amount_paise','c.kind','c.status','c.cf_order_id','c.cf_payment_id',
+                'c.paid_at','c.created_at','c.supporter_name','c.supporter_photo_path','g.display_name as village',
+                'b.name as block','d.name as district','coverage.status as coverage_status','coverage.starts_at','coverage.expires_at']);
+        $rows->transform(function($row){$row->has_photo=!empty($row->supporter_photo_path);unset($row->supporter_photo_path);
+            $row->assets_ready=$row->status==='paid';
+            $row->activation_status=$row->status==='paid'?($row->coverage_status?:'payment_verified'):'payment_pending';return $row;});
+        $activeVillages=$rows->filter(fn($row)=>$row->status==='paid'&&$row->coverage_status==='active')
+            ->pluck('village_group_id')->unique()->count();
+        return response()->json(['ok'=>true,'data'=>['phone'=>$this->phoneForDisplay($account->phone_e164),
+            'next_step'=>$this->nextStep($draft,(int)$account->id),'draft'=>$this->draftPayload($draft),
+            'active_villages'=>$activeVillages,'can_add_village'=>$draft===null,'contributions'=>$rows]]);
     }
 
     public function receipt(Request $request,string $id,GsmReceiptNumber $receipts): \Illuminate\Http\Response

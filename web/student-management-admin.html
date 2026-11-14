@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta http-equiv="Cache-Control" content="no-store">
+<title>Students Management — Vertex Exam Admin</title>
+<link rel="stylesheet" href="/assets/student-management-admin.css"><script src="./assets/date-time.js?v=20261114-1"></script></head>
+<body>
+<main class="shell">
+<header class="top"><div><small>STUDENTS / VERIFIED DATA ONLY</small><h1>Students Management</h1>
+<p>Student 360° · Mock · Weakness · Coverage Gap · Practice · Recovery · Billing · GSM · Support · Security</p></div>
+<button type="button" id="reload" class="ghost">↻ Refresh</button></header>
+<div id="notice" class="notice" role="status" aria-live="polite">Secure Admin Console से sign-in करें।</div>
+<section id="app" hidden>
+<div id="metrics" class="metrics" aria-label="Student administration metrics"></div>
+<div class="layout">
+  <section class="directory">
+    <div class="box">
+      <div class="section-title"><h2>Student Directory</h2><span id="total" class="chip">—</span></div>
+      <form id="filter-form" class="filters">
+        <label class="field wide">Name / Mobile / Email / Student ID<input type="search" name="search" maxlength="160" placeholder="Search student"></label>
+        <label class="field">Account Status<select name="status"><option value="">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="deletion_requested">Deletion requested</option></select></label>
+        <label class="field">Paid Access<select name="plan"><option value="">All students</option><option value="paid_premium">Verified Paid Premium</option><option value="free_or_gsm">No active paid purchase</option><option value="expired_paid">Expired paid access</option></select><small>GSM benefits अलग से verify होंगे।</small></label>
+        <label class="field">Payment Provider<select name="provider"><option value="">All</option><option value="cashfree">Cashfree</option><option value="google_play">Google Play</option></select></label>
+        <label class="field">GSM Address<select name="gsm"><option value="">All</option><option value="verified">Verified</option><option value="pending">Pending verification</option><option value="none">Not submitted</option></select></label>
+        <label class="field">Recent Activity<select name="activity"><option value="">Any</option><option value="active_7d">Seen last 7 days</option><option value="inactive_30d">Not seen last 30 days</option></select><small>आखिरी recorded device session पर आधारित।</small></label>
+        <label class="field">Selected Exam<select name="exam" id="exam-filter"><option value="">All Exams</option></select><small>Exam names में से चुनें; technical slug नहीं भरना होगा।</small></label>
+        <label class="field">Haryana District<select name="district_id" id="district-filter"><option value="">All Districts</option></select><small>केवल selected student GSM address के जिला पर आधारित।</small></label>
+        <label class="field">Learning Status<select name="learning"><option value="">All Learning States</option><option value="practice_7d">Practice in last 7 days</option><option value="weakness_available">Weakness evidence available</option><option value="recovery_due">Revision due</option></select><small>Actual student evidence और revision schedules से filter।</small></label>
+        <label class="field">Registered From<input type="date" name="from"></label>
+        <label class="field">Registered To<input type="date" name="to"></label>
+        <div class="actions wide"><button class="primary" type="submit">Apply Filters</button><button type="button" id="clear-filter" class="ghost">Clear</button><button type="button" class="ghost" id="export">Export Masked CSV</button></div>
+      </form>
+      <div class="saved-view-panel"><label class="field">Saved Filter Views<select id="saved-view"><option value="">Select Saved View</option></select></label>
+        <label class="field">New / Existing View Name<input id="view-name" maxlength="60" placeholder="Example: GSM Verification Pending"></label>
+        <div class="actions"><button type="button" id="load-view" class="ghost">Apply View</button><button type="button" id="save-view" class="ghost">Save Current Filters</button><button type="button" id="delete-view" class="ghost">Delete View</button></div>
+        <small class="muted">Saved filters केवल आपके Admin account में उपलब्ध होंगे।</small></div>
+      <div id="directory-loading" class="muted" aria-live="polite"></div>
+      <div id="students" class="student-list"></div>
+      <div class="pager"><button type="button" id="prev" class="ghost">← Prev</button><span id="page-number">Page 1</span><button type="button" id="next" class="ghost">Next →</button></div>
+    </div>
+  </section>
+  <section class="details" id="details" aria-label="Selected student">
+    <div class="box empty" id="empty-student"><h2>Student 360° Profile</h2><p>Directory से कोई Student चुनें। Profile के अंदर सभी permitted subsections दिखाई देंगे।</p></div>
+    <div id="student-profile" hidden>
+      <header class="box profile-header"><div class="profile-main"><span class="avatar">👤</span><div><h2 id="student-name">Student</h2><p id="student-subtitle"></p></div></div>
+      <div id="profile-badges" class="badges"></div></header>
+      <nav id="profile-tabs" class="tabs" aria-label="Student profile subsections"></nav>
+      <div id="profile-content" class="box" aria-live="polite"></div>
+    </div>
+  </section>
+</div>
+</section>
+<dialog id="action-dialog" aria-labelledby="action-heading"><form id="action-form" method="dialog">
+  <h2 id="action-heading">Confirm Action</h2><p id="action-description" class="muted"></p>
+  <div id="action-extra"></div><label class="field">Mandatory Reason<textarea id="action-reason" minlength="8" maxlength="500" rows="3" required placeholder="इस बदलाव की वास्तविक वजह लिखें"></textarea><small>यह reason Admin Audit Log में सुरक्षित रहेगा।</small></label>
+  <div class="actions"><button type="button" id="cancel-action" class="ghost">Cancel</button><button type="submit" class="danger" id="confirm-action">Confirm Action</button></div>
+</form></dialog>
+<script src="/assets/student-management-admin.js?v=20261114-1" defer></script></main></body></html>

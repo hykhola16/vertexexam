@@ -1,0 +1,29 @@
+﻿native_page_route,reference_png,mode,visual_topic,critical_ownership_note
+WELCOME,screen01.png,Native Core,Entry/onboarding,Branding only
+LOGIN,screen02.png,Native Core,Email/mobile login,No dynamic credential fields
+REGISTER,screen03.png,Native Core,Account creation,No dynamic auth validation
+OTP,screen04.png,Native Core,OTP verification,No dynamic verification flow
+FORGOT,screen05.png,Native Core,Password reset,No dynamic recovery logic
+ADDRESS,,Native Core,Initial address completion,NO UI reference PNG
+ADDRESS_CHANGE,,Native Core,Request address change,NO UI reference PNG
+HOME,screen06.png,Full SDUI candidate,"Welcome, picker, active test, learning",SDUI-02 debug-only bundled HOME pilot
+CENTER,screen07.png,Full SDUI candidate,Test Center / category selection,Native discovery and exam filters
+MOCKS,screen08.png,Hybrid,"Mock library, live and categories",Mock access/eligibility via existing backend
+INSTRUCTIONS,screen09.png,Hybrid,Instructions and test terms,Consent & scoring statement native
+PLAYER,screen10.png,Native Core,Mock/live question player,"NO JSON control of state, timer or scoring"
+RESULT,screen11.png,Hybrid,Score and result dashboard,Server scoring retained
+REVIEW,screen12.png,Native Core,Answers and solution review,Release visibility access enforced
+LEADERBOARD,screen13.png,Hybrid,Test ranking list,Trusted API metrics
+HISTORY,screen14.png,Hybrid,Mock attempt history,Existing attempts persisted
+WEAKNESS,screen15.png,Hybrid,Weakness evidence,Distinct from coverage gap
+CONCEPT,screen16.png,Hybrid,Weak concept detail,Existing weak-area evidence
+PRACTICE,screen17.png,Hybrid,Smart practice player/modes,Practice session core native
+RECOVERY,screen18.png,Hybrid,Recovery path,Recovery state protected
+REVISION,screen19.png,Hybrid,Smart revision,Revision logic protected
+ANALYTICS,screen20.png,Hybrid,Performance analytics,Metrics from server
+BOOKMARKS,,Hybrid,Saved question list,NO UI reference PNG
+PROFILE,screen21.png,Hybrid,Profile/dashboard,Private data authenticated
+EDIT_PROFILE,screen22.png,Native Core,Profile editor,Backend validation enforced
+PLANS,screen23.png,Hybrid,Plans & membership,Google Play Billing native & server entitlements
+NOTIFICATIONS,screen24.png,Hybrid,Alerts and recommendations,No arbitrary deep links
+SETTINGS,screen25.png,Hybrid,Settings/help,Safe options only

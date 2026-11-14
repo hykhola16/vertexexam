@@ -1,0 +1,95 @@
+/usr/lib/python3.13/unittest/case.py:606: ResourceWarning: unclosed file <_io.BufferedReader name='/mnt/data/vdae07_work/VertexExam_Source_Parts01-06_Phase08/web/assets/approved/vertexexam-official-logo.png'>
+  if method() is not None:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/vdae07_work/VertexExam_Source_Parts01-06_Phase08/tests/test_vertex_exam_branding.py:26: ResourceWarning: unclosed file <_io.BufferedReader name='/mnt/data/vdae07_work/VertexExam_Source_Parts01-06_Phase08/web/assets/approved/vertexexam-approved-wordmark.png'>
+  self.assertEqual(Image.open(a).size,(478,116))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+----------------------------------------------------------------------
+Ran 341 tests in 4.844s
+
+OK
+{
+  "product": "Vertex Exam",
+  "part": 17,
+  "mode": "source",
+  "checked_at_utc": "2026-11-12T09:41:26.102326+00:00",
+  "source_checks": {
+    "lgd_counts_unique_codes": {
+      "districts": 23,
+      "blocks": 143,
+      "all_villages": 7090,
+      "verified": 6124,
+      "review": 966,
+      "village_panchayat_links": 7594
+    },
+    "merged_backend_and_legal": {
+      "mandatory_components": 7,
+      "lgd_admin_review_api": true
+    },
+    "web_to_backend_public_parity": {
+      "identical_web_public_files": 130
+    },
+    "api_routes_to_methods": {
+      "api_method_references_checked": 344
+    },
+    "public_footer_brand": {
+      "public_pages_with_unified_footer": 16
+    },
+    "source_secret_file_hygiene": {
+      "private_key_or_env_files": 0
+    }
+  },
+  "source_errors": [],
+  "production_evidence": {},
+  "result": "SOURCE_CHECKS_PASS"
+}
+{
+  "product": "Vertex Exam",
+  "part": 17,
+  "mode": "production",
+  "checked_at_utc": "2026-11-12T09:41:27.132347+00:00",
+  "source_checks": {
+    "lgd_counts_unique_codes": {
+      "districts": 23,
+      "blocks": 143,
+      "all_villages": 7090,
+      "verified": 6124,
+      "review": 966,
+      "village_panchayat_links": 7594
+    },
+    "merged_backend_and_legal": {
+      "mandatory_components": 7,
+      "lgd_admin_review_api": true
+    },
+    "web_to_backend_public_parity": {
+      "identical_web_public_files": 130
+    },
+    "api_routes_to_methods": {
+      "api_method_references_checked": 344
+    },
+    "public_footer_brand": {
+      "public_pages_with_unified_footer": 16
+    },
+    "source_secret_file_hygiene": {
+      "private_key_or_env_files": 0
+    }
+  },
+  "source_errors": [],
+  "production_evidence": {
+    "mysql_migrations": "NO VERIFIED EVIDENCE",
+    "lgd_staging": "NO VERIFIED EVIDENCE",
+    "auth_otp": "NO VERIFIED EVIDENCE",
+    "student_admin_e2e": "NO VERIFIED EVIDENCE",
+    "mock_practice": "NO VERIFIED EVIDENCE",
+    "question_concurrency": "NO VERIFIED EVIDENCE",
+    "cashfree_sandbox": "NO VERIFIED EVIDENCE",
+    "play_billing": "NO VERIFIED EVIDENCE",
+    "android_build_device": "NO VERIFIED EVIDENCE",
+    "legacy_reconciliation": "NO VERIFIED EVIDENCE",
+    "security_performance": "NO VERIFIED EVIDENCE",
+    "legal_signoff": "NO VERIFIED EVIDENCE",
+    "backup_rollback": "NO VERIFIED EVIDENCE"
+  },
+  "result": "NO_GO"
+}
+Source checks passed. Production status: NO_GO until independent evidence and approval.

@@ -1,0 +1,35 @@
+{
+  "product": "Vertex Exam",
+  "part": 17,
+  "mode": "source",
+  "checked_at_utc": "2026-11-12T04:11:23.009009+00:00",
+  "source_checks": {
+    "lgd_counts_unique_codes": {
+      "districts": 23,
+      "blocks": 143,
+      "all_villages": 7090,
+      "verified": 6124,
+      "review": 966,
+      "village_panchayat_links": 7594
+    },
+    "merged_backend_and_legal": {
+      "mandatory_components": 7,
+      "lgd_admin_review_api": true
+    },
+    "web_to_backend_public_parity": {
+      "identical_web_public_files": 127
+    },
+    "api_routes_to_methods": {
+      "api_method_references_checked": 308
+    },
+    "public_footer_brand": {
+      "public_pages_with_unified_footer": 16
+    },
+    "source_secret_file_hygiene": {
+      "private_key_or_env_files": 0
+    }
+  },
+  "source_errors": [],
+  "production_evidence": {},
+  "result": "SOURCE_CHECKS_PASS"
+}

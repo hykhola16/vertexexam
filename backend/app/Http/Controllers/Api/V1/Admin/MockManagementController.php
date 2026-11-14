@@ -44,6 +44,8 @@ final class MockManagementController extends Controller {
             'blueprint.is_free'=>'sometimes|boolean','blueprint.show_result_immediately'=>'sometimes|boolean',
             'blueprint.instructions_en'=>'nullable|string|max:15000','blueprint.instructions_hi'=>'nullable|string|max:15000',
             'blueprint.access_rules'=>'sometimes|array','blueprint.access_rules.pyq_only'=>'sometimes|boolean',
+            'blueprint.access_rules.cooldown_mocks'=>'sometimes|integer|min:0|max:100',
+            'blueprint.access_rules.cooldown_days'=>'sometimes|integer|min:0|max:365',
             'blueprint.access_rules.allowed_plan_codes'=>'sometimes|array|max:30',
             'blueprint.access_rules.allowed_plan_codes.*'=>'string|max:64',
             'allocations'=>'required|array|min:1|max:500',

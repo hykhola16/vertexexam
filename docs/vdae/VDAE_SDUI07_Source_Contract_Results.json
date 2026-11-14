@@ -1,0 +1,7 @@
+{
+  "status": "PASS",
+  "checks": 22,
+  "passed": 22,
+  "failed": [],
+  "note": "Source-only; Gradle, MySQL, and physical-device acceptance are separate required gates."
+}

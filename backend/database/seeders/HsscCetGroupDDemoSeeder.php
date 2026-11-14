@@ -219,7 +219,7 @@ final class HsscCetGroupDDemoSeeder extends Seeder
                     $this->topic('data-interpretation', 'Data Interpretation', 'डेटा व्याख्या'),
                 ]),
             ]),
-            $this->subject('english', 'English Language', 'अंग्रेजी भाषा', 1000, 45, 40, 15, [
+            $this->subject('english', 'English', 'अंग्रेजी', 1000, 45, 40, 15, [
                 $this->master('english-grammar', 'Grammar', 'व्याकरण', [
                     $this->topic('parts-of-speech', 'Parts of Speech', 'शब्द-भेद'),
                     $this->topic('tenses', 'Tenses', 'काल'),
@@ -245,7 +245,7 @@ final class HsscCetGroupDDemoSeeder extends Seeder
                     $this->topic('direct-indirect', 'Direct and Indirect Speech', 'प्रत्यक्ष और अप्रत्यक्ष कथन'),
                 ]),
             ]),
-            $this->subject('hindi', 'Hindi Language', 'हिंदी भाषा', 1000, 45, 40, 15, [
+            $this->subject('hindi', 'Hindi', 'हिंदी', 1000, 45, 40, 15, [
                 $this->master('hindi-grammar', 'Hindi Grammar', 'हिंदी व्याकरण', [
                     $this->topic('sandhi-samas', 'Sandhi and Samas', 'संधि और समास'),
                     $this->topic('upsarg-pratyay', 'Prefixes and Suffixes', 'उपसर्ग और प्रत्यय'),
@@ -329,8 +329,10 @@ final class HsscCetGroupDDemoSeeder extends Seeder
     /** @param array<int,array<string,mixed>> $masters */
     private function subject(string $code, string $en, string $hi, int $weight, int $easy, int $medium, int $hard, array $masters): array
     {
+        // The active syllabus contract uses one fixed, published difficulty preset.
+        // Keep the legacy arguments so old fixture declarations remain readable.
         return ['code' => $code, 'name_en' => $en, 'name_hi' => $hi, 'weight_bps' => $weight,
-            'easy_pct' => $easy, 'medium_pct' => $medium, 'hard_pct' => $hard,
+            'easy_pct' => 20, 'medium_pct' => 50, 'hard_pct' => 30,
             'expected_time_seconds' => 55, 'masters' => $masters];
     }
 

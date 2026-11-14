@@ -21,11 +21,17 @@ def run():
    dest=urlparse(urljoin('https://vertexexam.in/'+page,href))
    if dest.scheme not in {'http','https'} or dest.netloc!='vertexexam.in':continue
    rel=dest.path.lstrip('/')
-   aliases={'':'index.html','gsm':'gsm/index.html','gsm/register':'gsm/register.html','student':'student.html'}
+   # Resolve clean, extensionless marketing URLs exactly as the public Laravel
+   # router and static Apache rewrite do, without masking broken links.
+   aliases={'':'index.html','gsm':'gsm/index.html','gsm/register':'gsm/register.html',
+            'gsm/dashboard':'gsm/register.html','student':'student.html'}
    rel=aliases.get(rel,rel)
    if rel.endswith('/'):rel+='index.html'
    tested+=1
-   if not (R/rel).is_file():errors.append({'page':page,'href':href,'missing_target':rel})
+   candidate=R/rel
+   if not candidate.is_file() and not Path(rel).suffix:
+    candidate=R/(rel+'.html')
+   if not candidate.is_file():errors.append({'page':page,'href':href,'missing_target':rel})
  print(json.dumps({'public_pages':len(PAGES),'internal_links_checked':tested,'missing_targets':errors,'status':'PASS' if not errors else 'FAIL'},indent=2))
  return 0 if not errors else 1
 if __name__=='__main__':sys.exit(run())

@@ -93,6 +93,10 @@ final class PracticeSelector {
         if($rows->count()>6000)throw new DomainException('PRACTICE_POOL_TOO_LARGE_REFINE_FILTER');
         $previous=$this->priorHashes((int)$user->id,(int)$exam->id,(int)$rules['repeat_cooldown_days']);
         $candidates=[];$unique=[];$seed=bin2hex(random_bytes(16));
+        // An eligible concept may legitimately have no fresh approved questions after
+        // syllabus, holdout and repeat-window filters. Keep an empty typed bucket so
+        // allocation produces a controlled shortage instead of passing null by reference.
+        foreach($allConcepts as $cid)$candidates[(int)$cid]=[];
         foreach($rows as $assignment){
             $cid=(int)$assignment->exam_micro_concept_id;
             if(!isset($nodes[$cid])||(int)$assignment->exam_subject_id!==$nodes[$cid]['subject_id'])continue;
@@ -134,6 +138,7 @@ final class PracticeSelector {
                     $preferred=$difficulty==='adaptive'?PracticePolicy::difficultyTarget(
                         $profiles[$cid]['severity']??'unknown',($perConcept[$cid]??0),
                         $tree['subjects'][$nodes[$cid]['subject_id']]??[]):null;
+                    if(!isset($candidates[$cid]))continue;
                     $item=$this->takeAdaptive($candidates[$cid],$preferred,$usedAssignments);
                     if(!$item)continue;
                     $usedAssignments[$item->id]=true;$perConcept[$cid]=($perConcept[$cid]??0)+1;
@@ -155,6 +160,7 @@ final class PracticeSelector {
                             $preferred=$difficulty==='adaptive'?PracticePolicy::difficultyTarget(
                                 $profiles[$cid]['severity']??'unknown',($perConcept[$cid]??0),
                                 $tree['subjects'][$nodes[$cid]['subject_id']]??[]):null;
+                            if(!isset($candidates[$cid]))break;
                             $item=$this->takeAdaptive($candidates[$cid],$preferred,$usedAssignments);
                             if(!$item)break;
                             $usedAssignments[$item->id]=true;$perConcept[$cid]=($perConcept[$cid]??0)+1;

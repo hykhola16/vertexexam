@@ -19,7 +19,7 @@ final class DeliverAuthOtp implements ShouldQueue {
     public int $timeout=25;
     public function backoff(): array { return [5,20,60]; }
     public function __construct(public string $challengeId, public int $generation, private string $encryptedOtp) { $this->onQueue('otp'); }
-    public function handle(OtpDeliveryProvider $provider): void {
+    public function handle(OtpDeliveryProvider $provider, \App\Services\Integrations\RuntimeIntegrationConfig $runtime, \App\Services\Integrations\IntegrationActivity $activity): void {
         $challenge=OtpChallenge::find($this->challengeId);
         if(!$challenge || $challenge->generation!==$this->generation || $challenge->consumed_at || $challenge->expires_at->isPast()) return;
         // A verified-email fallback is an accepted delivery too; never retry WhatsApp afterward.
@@ -33,11 +33,13 @@ final class DeliverAuthOtp implements ShouldQueue {
                 'provider'=>'msg91','status'=>'accepted','provider_request_id'=>$result['request_id']??null,'failure_code'=>null,
             ]);
             $this->updateCurrentGeneration('accepted');
+            $activity->record('msg91','otp_authentication','accepted',$challenge->phone_e164,$result['request_id']??null);
         } catch(Throwable $e) {
             OtpDeliveryAttempt::updateOrCreate(['challenge_id'=>$this->challengeId,'generation'=>$this->generation,'channel'=>'whatsapp'],[
                 'provider'=>'msg91','status'=>'failed','failure_code'=>'SEND_FAILED',
             ]);
             $this->updateCurrentGeneration('failed');
+            $activity->record('msg91','otp_authentication','failed',$challenge->phone_e164,null,'PROVIDER_SEND_FAILED');
             // Only a previously verified email of an EXISTING user may act as fallback.
             $current=OtpChallenge::whereKey($this->challengeId)->where('generation',$this->generation)
                 ->whereNull('consumed_at')->where('expires_at','>',now())->exists();
@@ -46,11 +48,14 @@ final class DeliverAuthOtp implements ShouldQueue {
             if(config('auth_flows.verified_email_fallback') && $user && $user->email && $user->email_verified_at) {
                 try {
                     $code=Crypt::decryptString($this->encryptedOtp);
-                    Mail::raw("Vertex Exam verification code: {$code}. Valid for 10 minutes.",fn($m)=>$m->to($user->email)->subject('Your Vertex Exam verification code'));
+                    $runtime->configureForDelivery();
+                    $deadline=$challenge->expires_at->copy()->utc()->format('H:i').' UTC';
+                    Mail::raw("Vertex Exam verification code: {$code}. Valid until {$deadline}.",fn($m)=>$m->to($user->email)->subject('Your Vertex Exam verification code'));
                     OtpDeliveryAttempt::updateOrCreate(['challenge_id'=>$this->challengeId,'generation'=>$this->generation,'channel'=>'email'],[
                         'provider'=>'laravel_mail','status'=>'accepted','failure_code'=>null,
                     ]);
                     $this->updateCurrentGeneration('accepted');
+                    $activity->record('smtp','otp_email_fallback','accepted',$user->email);
                     return;
                 } catch(Throwable) { /* retry WhatsApp; never send to unverified email */ }
             }

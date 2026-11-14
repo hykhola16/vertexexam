@@ -1,0 +1,69 @@
+{
+  "baseline": "VertexExam.zip",
+  "package_type": "FULL ORIGINAL PROJECT + ADDITIVE SDUI-01/02 DEBUG PILOT",
+  "status": "STATIC_CHECKS_ONLY; UNCOMPILED; NOT PRODUCTION RELEASE",
+  "modified_existing_paths": [
+    "android/app/build.gradle.kts",
+    "android/app/src/main/java/in/vertexexam/app/ui/NativeScreens.kt",
+    "android/settings.gradle.kts"
+  ],
+  "new_paths": [
+    "android/app/src/main/assets/vdae/home_pilot.json",
+    "android/app/src/main/java/in/vertexexam/app/ui/SduiHomeHost.kt",
+    "android/core/sdui/build.gradle.kts",
+    "android/core/sdui/src/main/java/in/vertexexam/core/sdui/ComposeRenderer.kt",
+    "android/core/sdui/src/main/java/in/vertexexam/core/sdui/UiSchema.kt",
+    "android/core/sdui/src/test/java/in/vertexexam/core/sdui/SduiSchemaTest.kt",
+    "docs/vdae/SDUI01_02_README.md",
+    "docs/vdae/VDAE_Gradle_Limitations.txt",
+    "docs/vdae/VDAE_SDUI02_Part17_preflight.json",
+    "docs/vdae/VDAE_SDUI02_STATIC_VERIFICATION.json",
+    "docs/vdae/screen_route_reference_mapping.csv",
+    "scripts/vdae_sdui02_static_verify.py"
+  ],
+  "static_verification": {
+    "result": "STATIC_PASS",
+    "checks": {
+      "route_reference_mapping": {
+        "routes": 28,
+        "mapped_reference_pngs": 25,
+        "missing_png_routes": [
+          "ADDRESS",
+          "ADDRESS_CHANGE",
+          "BOOKMARKS"
+        ]
+      },
+      "bundled_home_schema": {
+        "components": [
+          "exam_card",
+          "hero",
+          "native_slot",
+          "section",
+          "vertical_list"
+        ],
+        "nodes": 10,
+        "max_depth": 2,
+        "routes": [
+          "CENTER",
+          "PRACTICE",
+          "WEAKNESS"
+        ],
+        "slots": [
+          "home_active_mocks",
+          "home_continue_learning",
+          "home_exam_picker",
+          "home_learning_tools"
+        ]
+      },
+      "pilot_safety_gates": {
+        "pilot_default_off": true,
+        "release_guard": true,
+        "native_fallback": true
+      }
+    },
+    "errors": []
+  },
+  "part17_source_preflight": "SOURCE_CHECKS_PASS",
+  "enabled_on_release": false,
+  "android_build_and_device_tests": "NOT RUN (Gradle 8.13 unavailable offline)"
+}

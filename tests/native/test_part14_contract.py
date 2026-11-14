@@ -86,7 +86,11 @@ class Part14StaticContract(unittest.TestCase):
         self.assertNotIn('WebView',SCREENS)
         self.assertIn('NavHost(',SCREENS)
     def test_no_fake_billings(self):
-        self.assertIn('Purchase checkout Part 15',SCREENS)
+        # Real billing UI supersedes the original placeholder message.
+        self.assertIn('class PlayGateway',SCREENS)
+        self.assertIn('BillingClient.newBuilder',SCREENS)
+        self.assertIn('billing/google/verify',SCREENS)
+        self.assertIn('purchase',SCREENS.lower())
         self.assertNotIn('Primary("Buy Plan",enabled=true',SCREENS)
         self.assertNotIn('checkout/success',STATE)
     def test_no_removed_v1_modules(self):

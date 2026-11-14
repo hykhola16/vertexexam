@@ -18,6 +18,11 @@ final class StudentWeaknessController extends Controller {
                 return response()->json(['ok'=>true,'data'=>$result],202);
             }
             $data=$result['data'];
+            $weaknessRules=app(\App\Services\Weakness\WeaknessRulesManager::class)->active()->rules_json;
+            $result['data']['evidence_requirements']=[
+                'independent_questions'=>(int)$weaknessRules['minimum_independent_questions'],
+                'distinct_tests'=>(int)$weaknessRules['minimum_distinct_tests'],
+            ];
             $premium=app(\App\Services\Billing\Entitlements::class)->active((int)$r->user()->id);
             if(!$premium){
                 // Never leak concept-level weakness evidence, priorities or practice targets to Free tier.

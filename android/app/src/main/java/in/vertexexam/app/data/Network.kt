@@ -12,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.withTransaction
 import okhttp3.MediaType.Companion.toMediaType
 import dagger.Module
@@ -120,20 +122,26 @@ fun json(vararg fields: Pair<String, Any?>): JSONObject = JSONObject().apply {
 }
 
 @Entity(tableName="exam_catalog")
-data class ExamCache(@PrimaryKey val slug: String, val id: Long, val name: String, val refreshedAt: Long)
+data class ExamCache(@PrimaryKey val slug: String, val id: Long, val name: String,
+                     val nameEn: String="",val nameHi: String="",val refreshedAt: Long){
+    fun localizedName(locale:String):String = if(locale=="en") nameEn.ifBlank{nameHi}.ifBlank{name}
+        else nameHi.ifBlank{nameEn}.ifBlank{name}
+}
 @Dao interface ExamDao {
     @Query("SELECT * FROM exam_catalog ORDER BY name") suspend fun all(): List<ExamCache>
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun put(data: List<ExamCache>)
     @Query("DELETE FROM exam_catalog") suspend fun clear()
 }
-@Database(entities=[ExamCache::class],version=1,exportSchema=false)
+@Database(entities=[ExamCache::class],version=2,exportSchema=false)
 abstract class VertexDb:RoomDatabase(){abstract fun exams():ExamDao}
 
 @Singleton class CatalogRepository @javax.inject.Inject constructor(private val api: ApiClient,private val db: VertexDb) {
     suspend fun refresh():List<ExamCache> {
         val items=api.get("exams").dataList().objects().mapNotNull { e ->
             val slug=e.string("slug")
-            if(slug.isBlank()) null else ExamCache(slug,e.long("id"),e.string("name_hi").ifBlank {e.string("name_en")},System.currentTimeMillis())
+            val en=e.string("name_en").trim()
+            val hi=e.string("name_hi").trim()
+            if(slug.isBlank()) null else ExamCache(slug,e.long("id"),en.ifBlank{hi},en,hi,System.currentTimeMillis())
         }
         // Atomic swap: no observable empty catalog between DELETE and INSERT.
         db.withTransaction {db.exams().clear();db.exams().put(items)}
@@ -144,6 +152,12 @@ abstract class VertexDb:RoomDatabase(){abstract fun exams():ExamDao}
 
 @Module @InstallIn(SingletonComponent::class)
 object NativeModule {
+    private val catalogMigration1To2=object:Migration(1,2){
+        override fun migrate(db:SupportSQLiteDatabase){
+            db.execSQL("ALTER TABLE exam_catalog ADD COLUMN nameEn TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE exam_catalog ADD COLUMN nameHi TEXT NOT NULL DEFAULT ''")
+        }
+    }
     @Provides @Singleton fun http(vault:TokenVault):OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15,TimeUnit.SECONDS).readTimeout(35,TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false)
@@ -157,5 +171,6 @@ object NativeModule {
     @Provides @Singleton fun retrofit(http:OkHttpClient):VertexApi = Retrofit.Builder()
         .baseUrl(BuildConfig.API_BASE_URL).client(http).build().create(VertexApi::class.java)
     @Provides @Singleton fun db(@dagger.hilt.android.qualifiers.ApplicationContext context:Context):VertexDb =
-        Room.databaseBuilder(context,VertexDb::class.java,"vertex_catalog_public.db").build()
+        Room.databaseBuilder(context,VertexDb::class.java,"vertex_catalog_public.db")
+            .addMigrations(catalogMigration1To2).build()
 }

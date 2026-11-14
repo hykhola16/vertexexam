@@ -40,6 +40,12 @@ final class SystemSettings
     {
         $definition = SettingsRegistry::definition($namespace, $key);
         $validated = SettingsRegistry::assertValue($definition, $value);
+        if ($namespace === 'cashfree' && $key === 'environment' && $validated === 'production') {
+            // Never silently reuse sandbox credentials in production.
+            if (!$this->readForServer('cashfree', 'production_app_id') || !$this->readForServer('cashfree', 'production_secret') || !$this->readForServer('cashfree', 'production_webhook_secret')) {
+                throw ValidationException::withMessages(['value'=>'Configure Production Client ID, Secret and Webhook Signature Secret before switching Live.']);
+            }
+        }
         // Seed a version-zero row atomically; unique(namespace,key) prevents duplicate first writes.
         DB::table('system_settings')->insertOrIgnore([
             'namespace'=>$namespace,'key'=>$key,'value'=>null,

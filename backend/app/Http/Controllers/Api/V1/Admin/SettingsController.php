@@ -16,6 +16,9 @@ final class SettingsController
 
     public function update(Request $request, SystemSettings $settings, string $namespace, string $key): JsonResponse
     {
+        if ($namespace === 'cashfree') {
+            return response()->json(['message'=>'Cashfree settings require the dedicated Integration Settings workflow.'],403);
+        }
         $input = $request->validate([
             'value'=>['required','string','max:2048'],
             'expected_version'=>['required','integer','min:0'],

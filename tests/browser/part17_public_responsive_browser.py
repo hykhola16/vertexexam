@@ -38,5 +38,6 @@ with sync_playwright() as p:
       page.close()
   browser.close()
 summary={'tested_pages':len(files),'viewports':[320,390,1280],'total_cases':len(report),'failed_cases':len(fails),'failures':fails,'checks':report}
+(ROOT/'reports').mkdir(parents=True,exist_ok=True)
 (ROOT/'reports/PART17_PUBLIC_LAYOUT.json').write_text(json.dumps(summary,indent=2,ensure_ascii=False))
 print('LAYOUT_STATUS', 'PASS' if not fails else 'FAIL','cases',len(report),'fails',len(fails));print(json.dumps(fails[:25],ensure_ascii=False,indent=2))

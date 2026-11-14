@@ -1,0 +1,42 @@
+{
+  "result": "STATIC_PASS",
+  "checks": {
+    "route_reference_mapping": {
+      "routes": 28,
+      "mapped_reference_pngs": 25,
+      "missing_png_routes": [
+        "ADDRESS",
+        "ADDRESS_CHANGE",
+        "BOOKMARKS"
+      ]
+    },
+    "bundled_home_schema": {
+      "components": [
+        "exam_card",
+        "hero",
+        "native_slot",
+        "section",
+        "vertical_list"
+      ],
+      "nodes": 10,
+      "max_depth": 2,
+      "routes": [
+        "CENTER",
+        "PRACTICE",
+        "WEAKNESS"
+      ],
+      "slots": [
+        "home_active_mocks",
+        "home_continue_learning",
+        "home_exam_picker",
+        "home_learning_tools"
+      ]
+    },
+    "pilot_safety_gates": {
+      "pilot_default_off": true,
+      "release_guard": true,
+      "native_fallback": true
+    }
+  },
+  "errors": []
+}

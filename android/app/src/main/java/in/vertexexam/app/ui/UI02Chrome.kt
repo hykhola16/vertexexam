@@ -1,0 +1,181 @@
+package `in`.vertexexam.app.ui
+
+import `in`.vertexexam.app.BuildConfig
+import `in`.vertexexam.app.R
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** A debug control is accessible from Settings only. Debug toolbars never cover student UI. */
+internal val LocalUI02DeveloperTools = staticCompositionLocalOf { false }
+
+private val sharedMainPages=setOf(Page.HOME,Page.CENTER,Page.WEAKNESS,Page.HISTORY,Page.PROFILE)
+private val contextualDetailPages=setOf(Page.RECOVERY,Page.PRACTICE,Page.RESULT,Page.LEADERBOARD)
+
+internal fun isSharedMainPage(page:Page):Boolean=page in sharedMainPages
+internal fun isContextualDetailPage(page:Page):Boolean=page in contextualDetailPages
+
+private fun sharedMainTitle(page:Page):String=when(page) {
+    Page.HOME->"Vertex Exam"
+    Page.CENTER->"Test Center"
+    Page.WEAKNESS->"Weakness Dashboard"
+    Page.HISTORY->"Result History"
+    Page.PROFILE->"My Profile"
+    else->page.title
+}
+
+private fun contextualDetailTitle(page:Page):String=when(page) {
+    Page.RECOVERY->"Recovery Verification"
+    Page.PRACTICE->"Smart Practice"
+    Page.RESULT->"Mock Result"
+    Page.LEADERBOARD->"Live Test Leaderboard"
+    else->page.title
+}
+
+private fun contextualDetailBack(page:Page):Page=when(page) {
+    Page.RECOVERY,Page.PRACTICE->Page.WEAKNESS
+    Page.LEADERBOARD->Page.RESULT
+    Page.RESULT->Page.HISTORY
+    else->Page.HOME
+}
+
+/** One centered brand header for the five primary bottom-navigation destinations. */
+@Composable
+internal fun SharedMainHeader(page:Page) {
+    Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=2.dp) {
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=64.dp)
+            .padding(horizontal=12.dp,vertical=7.dp)) {
+            val compact=maxWidth<360.dp
+            val logoSize=if(compact)34.dp else 39.dp
+            val maxTitleWidth=(maxWidth-logoSize-12.dp).coerceAtLeast(120.dp)
+            Row(Modifier.align(Alignment.Center),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Image(painterResource(R.drawable.vertex_brand_symbol),contentDescription="Vertex Exam logo",
+                    modifier=Modifier.size(logoSize))
+                Text(sharedMainTitle(page),color=MaterialTheme.colorScheme.onSurface,
+                    fontSize=if(compact)16.sp else 18.sp,fontWeight=FontWeight.ExtraBold,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,
+                    modifier=Modifier.widthIn(max=maxTitleWidth))
+            }
+        }
+    }
+}
+
+/** One back-aware centered brand header for nested learning/result destinations. */
+@Composable
+internal fun ContextualDetailHeader(page:Page,go:(Page)->Unit) {
+    Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=2.dp) {
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=64.dp)
+            .padding(horizontal=8.dp,vertical=7.dp)) {
+            val compact=maxWidth<360.dp
+            val logoSize=if(compact)30.dp else 35.dp
+            val centerWidth=(maxWidth-104.dp).coerceAtLeast(180.dp)
+            val maxTitleWidth=(centerWidth-logoSize-8.dp).coerceAtLeast(130.dp)
+            IconButton(onClick={go(contextualDetailBack(page))},modifier=Modifier.align(Alignment.CenterStart)) {
+                Icon(Icons.Default.ArrowBack,contentDescription="Back",
+                    tint=MaterialTheme.colorScheme.onSurface)
+            }
+            Row(Modifier.align(Alignment.Center).widthIn(max=centerWidth),
+                verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                Image(painterResource(R.drawable.vertex_brand_symbol),contentDescription="Vertex Exam logo",
+                    modifier=Modifier.size(logoSize))
+                Text(contextualDetailTitle(page),color=MaterialTheme.colorScheme.onSurface,
+                    fontSize=if(compact)14.sp else 17.sp,fontWeight=FontWeight.ExtraBold,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,
+                    modifier=Modifier.widthIn(max=maxTitleWidth))
+            }
+        }
+    }
+}
+
+/** Keeps the existing five Page destinations, auth/address gates and Navigation callbacks. */
+@Composable
+internal fun UI02BottomNavigation(current:Page,navigate:(Page)->Unit) {
+    val items=listOf(Page.HOME,Page.CENTER,Page.WEAKNESS,Page.HISTORY,Page.PROFILE)
+    val selected=when(current){
+        Page.MOCKS,Page.INSTRUCTIONS->Page.CENTER
+        Page.CONCEPT,Page.PRACTICE,Page.RECOVERY,Page.REVISION->Page.WEAKNESS
+        Page.RESULT,Page.LEADERBOARD,Page.ANALYTICS->Page.HISTORY
+        Page.EDIT_PROFILE,Page.PLANS,Page.SETTINGS,Page.NOTIFICATIONS->Page.PROFILE
+        else->current
+    }
+    Surface(color=Color.White,shadowElevation=7.dp,
+        shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min=69.dp).padding(horizontal=8.dp,vertical=6.dp),
+            horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically) {
+            items.forEach {page->
+                val active=selected==page
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                    .clickable(role=Role.Tab,onClick={navigate(page)}).padding(vertical=3.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Box(Modifier.fillMaxWidth().height(31.dp)
+                        .background(if(active)Color(0xFFE7F0FF) else Color.Transparent,RoundedCornerShape(15.dp)),
+                        contentAlignment=Alignment.Center) {
+                        Icon(when(page) {
+                            Page.HOME->Icons.Default.Home
+                            Page.CENTER->Icons.Default.Assignment
+                            Page.WEAKNESS->Icons.Default.TrackChanges
+                            Page.HISTORY->Icons.Default.BarChart
+                            else->Icons.Default.PersonOutline
+                        },contentDescription=null,tint=if(active)Color(0xFF075BE8) else Color(0xFF43516F),
+                            modifier=Modifier.size(23.dp))
+                    }
+                    Text(when(page){Page.HOME->"Home";Page.CENTER->"Tests";Page.WEAKNESS->"Weakness";
+                        Page.HISTORY->"Results";else->"Profile"},fontSize=11.sp,
+                        fontWeight=if(active)FontWeight.Bold else FontWeight.Medium,
+                        color=if(active)Color(0xFF075BE8) else Color(0xFF43516F),maxLines=1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun UI02TopHeader(page:Page,exam:String,go:(Page)->Unit,openDevPanel:()->Unit) {
+    if(page in setOf(Page.CENTER,Page.MOCKS,Page.INSTRUCTIONS)) {
+        UI03ExamHeader(page,go)
+        return
+    }
+    Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=1.dp) {
+        Row(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=12.dp,vertical=5.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+            Image(painterResource(R.drawable.vertex_brand_symbol),contentDescription="Vertex Exam",
+                modifier=Modifier.size(42.dp))
+            Column(Modifier.weight(1f)) {
+                Text(page.title,color=MaterialTheme.colorScheme.onSurface,
+                    fontSize=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                if(exam.isNotBlank()) Text(exam,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.66f),
+                    fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if(BuildConfig.DEBUG && page==Page.SETTINGS) {
+                IconButton(onClick=openDevPanel) {
+                    Icon(Icons.Default.DeveloperMode,contentDescription="Developer preview controls",
+                        tint=Color(0xFF475569))
+                }
+            }
+            IconButton(onClick={go(Page.NOTIFICATIONS)}) {
+                Icon(Icons.Default.Notifications,contentDescription="Notifications",tint=Color(0xFF075BE8))
+            }
+            IconButton(onClick={go(Page.SETTINGS)}) {
+                Icon(Icons.Default.Settings,contentDescription="Settings",tint=MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}

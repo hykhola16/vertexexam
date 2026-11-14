@@ -1,0 +1,16 @@
+# UI-06 Intentional Changes & Safety Gate
+
+Base: `VertexExam_Android_UI01_to_UI05_Account_Premium_Source.zip`.
+
+* **UI02Dashboard.kt / UI03ExamDesign.kt / UI04LearningPremium.kt / UI05AccountPremium.kt** — Move the Compose `widthIn(max=...)` modifier ahead of `fillMaxWidth()` on scroll-frame containers. Rationale: avoid a fill-width constraint preventing max-width clamping on tablets/expanded windows. UI02's deliberate layout-only change is reflected in `UI03_Protected_Baseline_Hashes.json` (original archived in `UI06_PreFix_UI03_Baseline_Hashes.json`); UI04's deliberate layout-only change is reflected in `UI05_Protected_Baseline_Hashes.json`; the previous audit hashes remain preserved in `UI06_PreFix_UI05_Baseline_Hashes.json` for independent comparison.
+* **NativeScreens.kt + UI06SafeErrors.kt** — Display student-friendly error messages for non-protected pages instead of raw JSON/exception traces. The original backend error, API response, retry rules and navigation were not modified. `PLAYER`, `PRACTICE`, `RESULT`, `REVIEW` preserve their existing error presentation, according to the user's explicit no-change rule.
+* **AuthScreens.kt** — Add the missing import for the existing `JSONObject.string` helper so the cumulative UI source compiles; authentication methods, payloads and navigation remain unchanged.
+* **UI05AccountPremium.kt** — Correct the selected-language chip's Compose `leadingIcon` lambda shape; this is a compile-only visual fix with no callback or state change.
+* **verification/reference/** — Add the nine previously omitted original approved PNG references (01-05, 10-12, 17), for a full 25-image library. Protected UI is audited visually but not modified.
+* **verification/test_ui06_final_source.py** — Static contracts for all routes, references, resources, preview safety, and exact hashes of protected Kotlin business files.
+* **verification/compare_ui06_screens.py + tools/Test_VertexExam_UI06_Debug.ps1** — Reproducible Windows build, manual device captures, side-by-side comparison and logs. Screenshot parity and UI callbacks must still be tested on a real device; these utilities do not claim such tests passed.
+
+* **Shared primary-tab header** — HOME, CENTER, WEAKNESS, HISTORY and PROFILE now use one centered real-logo + title header. Duplicate HOME wordmark and CENTER/WEAKNESS/HISTORY page-title hero cards were removed; functional cards, callbacks and protected player/result/review flows are unchanged. The intentional presentation-only UI02/UI04 hashes are reflected in the current protected baseline manifests; pre-change manifests remain archived.
+* **Shared contextual detail header** — RECOVERY, PRACTICE, RESULT and LEADERBOARD now use one back-aware centered real-logo + title header. Their repeated title hero cards were removed while Recovery Journey progress, practice modes, result evidence and published ranking content/callbacks remain unchanged. Current protected manifests record these explicitly authorized presentation-only changes; archived pre-change hashes remain untouched.
+
+None of `NativeState.kt`, `TestPlayerScreen.kt`, `ResultScreens.kt`, `UpgradedReviewScreen.kt`, `LearningScreens.kt`, `PlayBillingScreens.kt`, `AccountScreens.kt`, or `data/Network.kt` were edited.

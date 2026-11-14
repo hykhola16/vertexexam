@@ -1,7 +1,7 @@
 <?php
 namespace App\Services\Mocks;
 use App\Domain\Mocks\{BlueprintRules,FrozenPaperHash};
-use App\Models\{Exam,MockTest,MockTestQuestion,MockTestVersion,QuestionExamAssignment,ExamQuestionPatternVersion};
+use App\Models\{Exam,MockTest,MockTestQuestion,MockTestVersion,QuestionExamAssignment,ExamQuestionPatternVersion,MockFixedPaperSession};
 use App\Services\Questions\{ApprovedQuestionPool,PatternManager};
 use App\Services\AuditWriter;
 use DomainException;
@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Storage;
 final class MockAssembler {
     public function __construct(private readonly ApprovedQuestionPool $pool,
         private readonly PatternManager $patterns,private readonly MockManager $manager,private readonly AuditWriter $audit,
-        private readonly FrozenPaperVerifier $verifier){}
+        private readonly FrozenPaperVerifier $verifier,private readonly MockCooling $cooling){}
     /** An admin-only dry run; never returns answers or paper content. */
     public function preview(Exam $exam,MockTest $mock):array {
         $this->manager->owns($mock,$exam);
@@ -102,11 +102,28 @@ final class MockAssembler {
         $allocations=$mock->allocations->map->only(['exam_subject_id','exam_micro_concept_id','difficulty','question_count'])->all();
         $manual=$mock->manualQuestions->pluck('assignment_id')->map(fn($v)=>(int)$v)->all();
         BlueprintRules::validate($bp->toArray(),$allocations,$manual);
+        if(in_array($mock->test_type,['pyq','expert'],true)){
+            // A legacy manual configuration cannot bypass the new independent 100-question
+            // editorial sign-off. Only the exact reviewed ordered paper can be frozen.
+            $sessionId=(int)($bp->access_rules['fixed_paper_session_id']??0);
+            $session=MockFixedPaperSession::whereKey($sessionId)->where('mock_test_id',$mock->id)
+                ->where('status','attached')->first();
+            if(!$session || !$session->reviewed_by || !$session->reviewed_at ||
+                (int)$session->reviewed_by===(int)$session->created_by ||
+                mb_strlen(trim((string)$session->source_reference))<8)
+                throw new DomainException('INDEPENDENT_FIXED_PAPER_REVIEW_REQUIRED');
+            $reviewed=$session->items()->orderBy('position')->pluck('assignment_id')->map(fn($x)=>(int)$x)->all();
+            if(count($reviewed)!==100||$reviewed!==$manual)
+                throw new DomainException('FIXED_PAPER_HAS_CHANGED_SINCE_REVIEW');
+        }
         $this->manager->validateNodes($exam,$allocations);
         $this->manager->validateFullMockCoverage($exam,$mock->test_type,$allocations,(int)$bp->question_count);
         $currentPattern=$this->patterns->current($exam);
         if(!$currentPattern)throw new DomainException('PUBLISHED_PATTERN_REQUIRED');
         $syllabusId=(int)$exam->published_syllabus_version_id;
+        $cooling=(array)($bp->access_rules??[]);
+        $coolM=(int)($cooling['cooldown_mocks']??100);$coolD=(int)($cooling['cooldown_days']??30);
+        if($coolM<0||$coolM>100||$coolD<0||$coolD>365)throw new DomainException('MOCK_COOLING_OUT_OF_RANGE');
         $selections=[];$selected=[];$issues=[];
         // Fetch all manually locked rows in one exam-scoped query; preserve configured order below.
         // Previously this executed one query + eager loads per manual question (up to 500 N+1s).
@@ -114,6 +131,7 @@ final class MockAssembler {
         if($manual){
             $manualQuery=$this->pool->query($exam,$syllabusId,$currentPattern->id);
             if($mock->test_type==='pyq')$manualQuery->where('source_metadata->verified_pyq',true);
+            $manualQuery=$this->cooling->apply($manualQuery,$mock,(int)$exam->id,$coolM,$coolD);
             $manualRows=$manualQuery->whereIn('id',$manual)
                 ->with(['revision.options.asset','revision.media.asset'])
                 ->when($withContent,fn($q)=>$q->lockForUpdate())->get()->keyBy('id');
@@ -133,6 +151,7 @@ final class MockAssembler {
                 (int)$a['exam_subject_id'],isset($a['exam_micro_concept_id'])?(int)$a['exam_micro_concept_id']:null,$a['difficulty']);
             // PYQ uses verified source metadata and never accidentally includes generic practice questions.
             if($mock->test_type==='pyq')$q->where('source_metadata->verified_pyq',true);
+            $q=$this->cooling->apply($q,$mock,(int)$exam->id,$coolM,$coolD);
             if($needed===0)continue;
             $candidates=$q->whereNotIn('id',array_keys($selected))->with(['revision.options.asset','revision.media.asset'])
                 ->orderBy('id')->limit(20001)->when($withContent,fn($q)=>$q->lockForUpdate())->get();
@@ -150,10 +169,8 @@ final class MockAssembler {
         foreach($manual as $id)foreach($selections as $rows)foreach($rows as $row)if($row->id===$id){$paper[$row->id]=$row;break 2;}
         foreach($selections as $rows)foreach($rows as $row)$paper[$row->id]=$row;
         if(count($paper)!==(int)$bp->question_count)throw new DomainException('ASSEMBLED_COUNT_MISMATCH');
-        if($bp->question_order_mode==='shuffle'){
-            $seed=$mock->id.'|'.$mock->revision.'|final';
-            $paper=collect(array_values($paper))->sortBy(fn($r)=>hash('sha256',$seed.'|'.$r->id))->values()->all();
-        }else $paper=array_values($paper);
+        // Frozen version preserves editorial positions. Student shuffle is committed to each attempt.
+        $paper=array_values($paper);
         return ['count'=>count($paper),'exam_id'=>(int)$exam->id,'syllabus_version_id'=>$syllabusId,
             'pattern_version_id'=>$currentPattern->id,'allocation_count'=>count($allocations),
             'selected'=>$withContent?$paper:[], 'shortages'=>[]];

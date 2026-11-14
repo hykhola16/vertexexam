@@ -1,0 +1,1 @@
+Gradle 8.13 distribution not cached; external download blocked: java.net.UnknownHostException: services.gradle.org. Android compile and JUnit tests NOT RUN. Parser Kotlin source compiled successfully against temporary offline org.json signatures; this does not verify Android linkage or runtime behavior.

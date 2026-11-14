@@ -64,6 +64,9 @@ final class PracticeController extends Controller {
             if($e->getMessage()==='PRACTICE_WEAKNESS_REFRESH_REQUIRED')
                 $this->queueRefresh((int)$r->user()->id,(int)$exam->id);
             return $this->error($e);
+        }catch(\Throwable $e){
+            report($e);
+            return response()->json(['ok'=>false,'error'=>'PRACTICE_START_FAILED'],500);
         }
     }
     public function session(Request $r,int $session):JsonResponse {

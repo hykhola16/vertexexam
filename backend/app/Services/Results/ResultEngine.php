@@ -57,18 +57,20 @@ final class ResultEngine {
             ->orderBy('position')->get();
         if($mappings->count()!==(int)$paperVersion->question_count)
             throw new DomainException('INCOMPLETE_ATTEMPT_QUESTION_MAP');
-        $questions=[];
+        $questions=[];$attemptOverrides=[];
         foreach($mappings as $entry){
             $paper=$entry->paperQuestion;
             if(!$paper||(int)$paper->mock_test_version_id!==(int)$paperVersion->id||
-                (int)$paper->exam_id!==(int)$attempt->exam_id||(int)$paper->position!==(int)$entry->position)
+                (int)$paper->exam_id!==(int)$attempt->exam_id)
                 throw new DomainException('CROSS_EXAM_ATTEMPT_PAPER');
+            if(array_key_exists((int)$paper->position,$overrides))
+                $attemptOverrides[(int)$entry->position]=$overrides[(int)$paper->position];
             $questions[]=['position'=>(int)$entry->position,'question_snapshot'=>$paper->question_snapshot,
                 'option_map'=>$entry->option_map,'exam_subject_id'=>(int)$paper->exam_subject_id,
                 'exam_micro_concept_id'=>$paper->exam_micro_concept_id,
                 'effective_difficulty'=>$paper->effective_difficulty,'content_sha256'=>$paper->content_sha256];
         }
-        $calculated=ResultScorer::evaluate($paperVersion->pattern_snapshot,$questions,$receipt->responses_snapshot,$overrides);
+        $calculated=ResultScorer::evaluate($paperVersion->pattern_snapshot,$questions,$receipt->responses_snapshot,$attemptOverrides);
         if(!$result)$result=TestResult::create(['attempt_id'=>$attempt->id,'user_id'=>$attempt->user_id,
             'exam_id'=>$attempt->exam_id,'mock_test_id'=>$attempt->mock_test_id,
             'mock_test_version_id'=>$attempt->mock_test_version_id]);
@@ -255,19 +257,21 @@ final class ResultEngine {
         }elseif($revision->answer_key_overrides)throw new DomainException('RESULT_CORRECTION_LEDGER_MISSING');
         $maps=TestAttemptQuestion::where('attempt_id',$attempt->id)->with('paperQuestion')->orderBy('position')->get();
         if($maps->count()!==(int)$version->question_count)throw new DomainException('RESULT_QUESTION_MAP_MISMATCH');
-        $questions=[];
+        $questions=[];$attemptOverrides=[];
         foreach($maps as $m){
             $paper=$m->paperQuestion;
             if(!$paper ||(int)$paper->mock_test_version_id!==(int)$version->id||
-                (int)$paper->exam_id!==(int)$attempt->exam_id||(int)$paper->position!==(int)$m->position)
+                (int)$paper->exam_id!==(int)$attempt->exam_id)
                 throw new DomainException('RESULT_CROSS_EXAM_QUESTION');
+            if(array_key_exists((int)$paper->position,(array)($revision->answer_key_overrides??[])))
+                $attemptOverrides[(int)$m->position]=$revision->answer_key_overrides[(int)$paper->position];
             $questions[]=['position'=>(int)$m->position,'question_snapshot'=>$paper->question_snapshot,
                 'option_map'=>$m->option_map,'exam_subject_id'=>(int)$paper->exam_subject_id,
                 'exam_micro_concept_id'=>$paper->exam_micro_concept_id,
                 'effective_difficulty'=>$paper->effective_difficulty,'content_sha256'=>$paper->content_sha256];
         }
         $calc=ResultScorer::evaluate($version->pattern_snapshot,$questions,$receipt->responses_snapshot,
-            $revision->answer_key_overrides??[]);
+            $attemptOverrides);
         if(!hash_equals((string)$revision->scoring_sha256,$calc['sha256']))
             throw new DomainException('STORED_RESULT_SCORING_HASH_MISMATCH');
         foreach($calc['summary'] as $field=>$expected){

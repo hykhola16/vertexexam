@@ -69,18 +69,35 @@ final class PracticeSessionService {
         if($exam->status!=='published')throw new DomainException('PUBLISHED_EXAM_REQUIRED');
         $syllabus=$this->selector->syllabus($exam);
         $rules=$this->rules->active();
+        $report=null;
         try{$report=$this->weakness->report($student,$exam);$status=$report['status'];}
         catch(DomainException $e){$status='unavailable';} // Manual subject/topic modes remain usable.
+        $profiles=$status==='ready'?($report['data']['profiles']??[]):[];
+        $weaknessEligible=0;$coverageEligible=0;$mixedEligible=[];
+        foreach($profiles as $profile){
+            $id=(int)($profile['id']??0);if($id<=0)continue;
+            if(PracticePolicy::eligibleProfile($profile,'weakness')){$weaknessEligible++;$mixedEligible[$id]=true;}
+            if(PracticePolicy::eligibleProfile($profile,'coverage_gap')){$coverageEligible++;$mixedEligible[$id]=true;}
+            elseif(PracticePolicy::eligibleProfile($profile,'coverage_revision'))$mixedEligible[$id]=true;
+        }
+        $adaptiveMode=static function(string $key,int $eligible)use($status):array{
+            $enabled=$status==='ready'&&$eligible>0;
+            return ['key'=>$key,'requires_fresh_weakness'=>true,'eligible_concepts'=>$eligible,
+                'enabled'=>$enabled,'disabled_reason'=>$enabled?null:
+                    ($status==='ready'?'NO_ELIGIBLE_CONCEPTS':'WEAKNESS_ANALYSIS_NOT_READY')];
+        };
         return ['exam_id'=>$exam->id,'syllabus_version_id'=>$syllabus['version']->id,
             'default_questions'=>$rules->rules_json['default_questions'],
             'max_questions'=>$rules->rules_json['max_questions'],
             'weakness_status'=>$status,
             'modes'=>[
-                ['key'=>'weakness','requires_fresh_weakness'=>true],
-                ['key'=>'coverage_gap','requires_fresh_weakness'=>true],
-                ['key'=>'subject','requires_fresh_weakness'=>false],
-                ['key'=>'topic','requires_fresh_weakness'=>false],
-                ['key'=>'smart_mixed','requires_fresh_weakness'=>true],
+                $adaptiveMode('weakness',$weaknessEligible),
+                $adaptiveMode('coverage_gap',$coverageEligible),
+                ['key'=>'subject','requires_fresh_weakness'=>false,'eligible_concepts'=>count($syllabus['tree']['nodes']),
+                    'enabled'=>true,'disabled_reason'=>null],
+                ['key'=>'topic','requires_fresh_weakness'=>false,'eligible_concepts'=>count($syllabus['tree']['nodes']),
+                    'enabled'=>true,'disabled_reason'=>null],
+                $adaptiveMode('smart_mixed',count($mixedEligible)),
             ],'subjects'=>array_values($syllabus['tree']['subjects']),
             'topics'=>array_values($syllabus['tree']['topics'])];
     }

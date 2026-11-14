@@ -9,12 +9,17 @@ final class Entitlements {
             ->where('p.user_id',$userId)->where('p.status','active')->whereNull('p.revoked_at')
             ->where('p.expires_at','>',now())->orderByDesc('p.expires_at')
             ->get(['p.id','p.provider','p.expires_at','plan.slug as plan','p.last_verified_at']);
+        $admin=DB::table('admin_premium_grants')->where('user_id',$userId)
+            ->where('status','active')->whereNull('revoked_at')->where('starts_at','<=',now())
+            ->where('expires_at','>',now())->orderByDesc('expires_at')->first();
         $gsm=\App\Services\Gsm\GsmPolicy::studentCoverage($userId);
         $sources=$rows->map(fn($r)=>['provider'=>$r->provider,'plan'=>$r->plan,'expires_at'=>$r->expires_at])->all();
         if($gsm)$sources[]=['provider'=>'gsm_sponsorship','plan'=>'village_sponsored','expires_at'=>$gsm->expires_at];
-        $premium=$rows->isNotEmpty()||$gsm!==null;
+        if($admin)$sources[]=['provider'=>'admin_grant','plan'=>'complimentary_premium','expires_at'=>$admin->expires_at];
+        $premium=$rows->isNotEmpty()||$gsm!==null||$admin!==null;
         $expiry=$rows->first()?->expires_at;
         if($gsm && (!$expiry || strtotime($gsm->expires_at)>strtotime($expiry)))$expiry=$gsm->expires_at;
+        if($admin && (!$expiry || strtotime($admin->expires_at)>strtotime($expiry)))$expiry=$admin->expires_at;
         return ['tier'=>$premium?'premium':'free','premium'=>$premium,'expires_at'=>$expiry,'sources'=>$sources];
     }
     public function active(int $userId):bool {return $this->forUser($userId)['premium'];}

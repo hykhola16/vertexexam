@@ -2,6 +2,7 @@
 namespace App\Services\Attempts;
 
 use App\Domain\Attempts\{AttemptRules,AttemptQuestionPresenter,AttemptEvidence};
+use App\Domain\Mocks\PerAttemptPaperOrder;
 use App\Models\{Exam,MediaAsset,MockTest,MockTestQuestion,MockTestSchedule,MockTestVersion,
     TestAttempt,TestAttemptQuestion,TestAttemptEvent,TestResponse,TestSaveRequest,TestSubmissionReceipt,User,UserExamPreference};
 use App\Services\Mocks\FrozenPaperVerifier;
@@ -16,7 +17,7 @@ use Illuminate\Support\Str;
 final class AttemptEngine {
     public function __construct(private readonly FrozenPaperVerifier $paperVerifier){}
 
-    private function clock():CarbonImmutable{return CarbonImmutable::now('UTC');}
+    private function clock():CarbonImmutable{return CarbonImmutable::now('Asia/Kolkata');}
     private function event(TestAttempt $attempt,string $event,?int $position=null,array $details=[]):void {
         TestAttemptEvent::create(['attempt_id'=>$attempt->id,'event'=>$event,
             'position'=>$position,'details'=>$details,'created_at'=>$this->clock()]);
@@ -110,9 +111,11 @@ final class AttemptEngine {
                 'access_tier_at_start'=>app(\App\Services\Billing\Entitlements::class)->active((int)$user->id)?'premium':'free']);
             $questionRows=$version->questions()->get();
             if($questionRows->count()!==(int)$version->question_count)throw new DomainException('FROZEN_PAPER_INCOMPLETE');
-            foreach($questionRows as $question){
+            $questionRows=PerAttemptPaperOrder::arrange($questionRows->sortBy('position')->values()->all(),
+                (string)($bp['question_order_mode']??'fixed'));
+            foreach($questionRows as $index=>$question){
                 TestAttemptQuestion::create(['attempt_id'=>$attempt->id,'mock_test_version_id'=>$version->id,
-                    'exam_id'=>$exam->id,'mock_test_question_id'=>$question->id,'position'=>$question->position,
+                    'exam_id'=>$exam->id,'mock_test_question_id'=>$question->id,'position'=>$index+1,
                     'option_map'=>$this->options($question->question_snapshot,$version->pattern_snapshot,
                         (bool)($bp['option_shuffle']??false))]);
             }

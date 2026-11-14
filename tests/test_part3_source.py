@@ -33,10 +33,18 @@ class Part03SourceTests(unittest.TestCase):
         self.assertIn("'abilities:admin'",s)
         self.assertIn("'permission:users.manage'",s)
         self.assertIn("'throttle:student-api'",s)
-    def test_release_unchanged(self):
+    def test_release_identity_matches_sdui_native_capability(self):
+        # Legacy Part 03 expected version 36. SDUI-06C intentionally advances to 39;
+        # the important invariant is compatibility parity with the native V4 renderer.
         text=(R/'android/app/build.gradle.kts').read_text()
-        self.assertIn('versionCode = 36',text)
-        self.assertIn('versionName = "2.0.15"',text)
+        schema=(R/'android/core/sdui/src/main/java/in/vertexexam/core/sdui/ScreenPresentationSchema.kt').read_text()
+        server=(B/'app/Services/DynamicApp/PresentationBundleSchema.php').read_text()
+        self.assertIn('versionCode = 39',text)
+        self.assertIn('versionName = "2.0.17"',text)
+        self.assertIn('MIN_ANDROID_VERSION = 39',schema)
+        self.assertIn('MIN_NATIVE_VERSION = 39',server)
+        self.assertIn('screen_widgets.v3',schema)
+        self.assertIn('screen_widgets.v3',server)
     def test_asset_status_honest(self):
         import json
         m=json.loads((R/'assets/reference-25-screens/SCREEN_ASSET_MANIFEST.json').read_text())

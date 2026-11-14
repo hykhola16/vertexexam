@@ -192,6 +192,96 @@ final class QuestionManager {
             return $row;
         },3);
     }
+    /**
+     * Explicit privileged batch publication, NOT independent human verification.
+     * Called only for freshly inserted central-import assignments after an authorized
+     * operator opts into the batch workflow. Ordinary manual reviews are unaffected.
+     */
+    public function publishImportedBatchAssignment(Exam $exam,QuestionExamAssignment $assignment,
+        int $actor,int $batchId,int $rowId,string $reason):QuestionExamAssignment {
+        return DB::transaction(function()use($exam,$assignment,$actor,$batchId,$rowId,$reason){
+            $user=\App\Models\User::findOrFail($actor);
+            if(!$user->hasPermission('questions.batch_publish'))
+                throw new DomainException('BATCH_PUBLISH_PERMISSION_REQUIRED');
+            $locked=Exam::whereKey($exam->id)->lockForUpdate()->firstOrFail();
+            $row=QuestionExamAssignment::whereKey($assignment->id)->where('exam_id',$locked->id)
+                ->lockForUpdate()->firstOrFail();
+            if($row->status!=='draft')throw new DomainException('BATCH_PUBLISH_DRAFT_ONLY');
+            $revision=QuestionRevision::whereKey($row->revision_id)->firstOrFail();
+            $this->assertTaxonomy($locked,(int)$row->exam_subject_id,
+                $row->exam_micro_concept_id===null?null:(int)$row->exam_micro_concept_id);
+            if($row->exam_micro_concept_id===null)
+                throw new DomainException('CONCEPT_MAPPING_REQUIRED_FOR_APPROVAL');
+            $pattern=$this->patterns->current($locked);
+            if(!$pattern || (int)$row->draft_pattern_version_id!==(int)$pattern->id
+                || (int)$row->draft_syllabus_version_id!==(int)$locked->published_syllabus_version_id)
+                throw new DomainException('QUESTION_DRAFT_CONTEXT_STALE_REVISE_REQUIRED');
+            if((int)$revision->choice_count!==(int)$pattern->answer_choice_count)
+                throw new DomainException('QUESTION_PATTERN_INCOMPATIBLE');
+            ResponsePolicy::validate($pattern->fifth_option_mode,(int)$pattern->answer_choice_count);
+            $options=QuestionRevisionOption::where('revision_id',$revision->id)->get();
+            if($options->count()!==(int)$revision->choice_count
+                ||$options->pluck('label')->unique()->count()!==$options->count()
+                ||!$options->contains('label',$revision->correct_label))
+                throw new DomainException('QUESTION_OPTIONS_INCOMPLETE');
+            $subject=ExamSubject::whereKey($row->exam_subject_id)->where('exam_id',$locked->id)->firstOrFail();
+            $languageMode=QuestionImportPolicy::subjectLanguageMode($subject->name_en);
+            if($languageMode==='bilingual'){
+                if(!trim((string)$revision->stem_hi)||!trim((string)$revision->stem_en))
+                    throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_QUESTIONS');
+                if(!trim((string)$revision->explanation_hi)||!trim((string)$revision->explanation_en))
+                    throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_EXPLANATIONS');
+                $seenOptions=['en'=>[],'hi'=>[]];
+                foreach($options as $option){
+                    if(!$option->media_asset_id && (!trim((string)$option->text_hi)
+                        ||!trim((string)$option->text_en)))
+                        throw new DomainException('BATCH_PRODUCTION_REQUIRES_BILINGUAL_OPTIONS');
+                    foreach(['hi','en'] as $lang){
+                        $text=trim((string)$option->{'text_'.$lang});
+                        if($text==='')continue;
+                        $fingerprint=hash('sha256',function_exists('mb_strtolower')
+                            ?mb_strtolower($text,'UTF-8'):strtolower($text));
+                        if(isset($seenOptions[$lang][$fingerprint]))
+                            throw new DomainException('DUPLICATE_QUESTION_OPTION_'.$lang);
+                        $seenOptions[$lang][$fingerprint]=true;
+                    }
+                }
+            }else{
+                QuestionImportPolicy::assertContent([
+                    'stem_en'=>$revision->stem_en,'stem_hi'=>$revision->stem_hi,
+                    'explanation_en'=>$revision->explanation_en,'explanation_hi'=>$revision->explanation_hi,
+                    'options'=>$options->map(fn($option)=>[
+                        'text_en'=>$option->text_en,'text_hi'=>$option->text_hi,
+                        'media_asset_id'=>$option->media_asset_id])->all(),
+                ],$languageMode);
+            }
+            $metadata=(array)($row->source_metadata??[]);
+            $metadata['approval_mode']='batch_automatic_checks';
+            $metadata['independently_verified']=false;
+            $metadata['central_import_batch_id']=$batchId;
+            $metadata['central_import_row_id']=$rowId;
+            $row->source_metadata=$metadata;
+            $row->status='approved';
+            $row->approved_syllabus_version_id=$locked->published_syllabus_version_id;
+            $row->pattern_version_id=$pattern->id;
+            $row->reviewed_by=$actor;
+            $row->reviewed_at=now();$row->save();
+            $question=Question::whereKey($row->question_id)->firstOrFail();
+            if((int)$question->owner_exam_id===(int)$locked->id
+                &&(int)$question->latest_revision_id===(int)$row->revision_id){
+                $question->status='approved';$question->save();
+            }
+            QuestionReviewEvent::create([
+                'assignment_id'=>$row->id,'actor_id'=>$actor,'action'=>'batch_approved',
+                'reason'=>$reason,
+                'details'=>['batch_id'=>$batchId,'row_id'=>$rowId,'revision_id'=>$revision->id,
+                    'approval_mode'=>'batch_automatic_checks','independently_verified'=>false],
+            ]);
+            $this->audit->record($actor,'question.batch_publish','assignment',(string)$row->id,
+                ['batch_id'=>$batchId,'row_id'=>$rowId,'verification'=>'automatic_checks_only']);
+            return $row;
+        },3);
+    }
     public function share(QuestionExamAssignment $source,Exam $target,array $d,int $actor):QuestionExamAssignment {
         return DB::transaction(function()use($source,$target,$d,$actor){
             $locked=Exam::whereKey($target->id)->lockForUpdate()->firstOrFail();

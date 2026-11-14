@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# A release ZIP does not necessarily include an empty reports/ directory.
+mkdir -p reports
 python3 -m unittest discover -s tests -p 'test_*.py' -q
 find backend -name '*.php' -type f -print0 | xargs -0 -n1 php -l > reports/PART17_PHP_SYNTAX.txt
 find web -name '*.js' -type f -print0 | xargs -0 -n1 node --check

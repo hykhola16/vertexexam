@@ -43,7 +43,7 @@ class Reaudit(unittest.TestCase):
         self.assertIn('drafts.clear()',STATE)
     def test_prevent_unsaved_loss_via_navigation(self):
         self.assertIn('pendingNavigation=page',SCREENS['NativeScreens.kt'])
-        self.assertIn('BackHandler(enabled=s.dirty)',SCREENS['TestPlayerScreen.kt'])
+        self.assertIn('BackHandler {if(s.dirty)confirmExit=true else',SCREENS['TestPlayerScreen.kt'])
         self.assertIn('sessionWrite.withLock',STATE)
     def test_paginated_results(self):
         for x in ['nextHistoryPage','nextLeaderboardPage','loadMoreHistory','loadMoreLeaderboard']:
@@ -54,7 +54,7 @@ class Reaudit(unittest.TestCase):
     def test_adaptive_layout_policy_used(self):
         self.assertIn('VertexAdaptivePolicy.sizeClass(maxWidth.value.toInt())',SCREENS['NativeScreens.kt'])
     def test_heartbeat_on_interval(self):
-        self.assertIn('delay(30_000L);vm.heartbeat()',SCREENS['TestPlayerScreen.kt'])
+        self.assertRegex(SCREENS['TestPlayerScreen.kt'],r'delay\(30_000L?\);vm\.heartbeat\(\)')
     def test_otp_countdown_and_validation(self):
         self.assertIn('BasicTextField',SCREENS['AuthScreens.kt'])
         self.assertIn('otpResendAfter',STATE)
@@ -71,7 +71,7 @@ class Reaudit(unittest.TestCase):
     def test_catalog_refresh_atomic(self):
         self.assertIn('db.withTransaction {db.exams().clear();db.exams().put(items)}',NET.read_text())
     def test_e_role_and_server_authority(self):
-        self.assertIn('if(role=="decline_to_attempt")',SCREENS['TestPlayerScreen.kt'])
+        self.assertIn('option.string("role")=="decline_to_attempt"',SCREENS['TestPlayerScreen.kt'])
         self.assertIn('idempotency_key',STATE)
     def test_settings_persisted(self):
         self.assertIn('preferences.saveTheme',STATE)

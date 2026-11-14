@@ -47,7 +47,7 @@ final class GsmPayment {
             throw new \RuntimeException('INVALID_PAYMENT_SESSION');
         DB::table('gsm_contributions')->where('id',$id)->update(['status'=>'pending','updated_at'=>now()]);
         return ['order_id'=>$order,'payment_session_id'=>$session['payment_session_id'],
-            'environment'=>config('billing.cashfree.environment'),'amount_paise'=>$row->amount_paise];
+            'environment'=>app(\App\Services\Billing\CashfreeGateway::class)->environment(),'amount_paise'=>$row->amount_paise];
     }
     /** Never confirm from browser callback, customer screenshot or unsigned webhook. Re-query Cashfree. */
     public function sync(string $order):array {
@@ -63,7 +63,13 @@ final class GsmPayment {
         $payment=$eligible[0];$refundAmount=0;
         foreach($this->gateway->refunds($order) as $refund)if(is_array($refund)&&($refund['refund_status']??'')==='SUCCESS')$refundAmount+=(int)round(((float)($refund['refund_amount']??0))*100);
         if($refundAmount>0 && $refundAmount<(int)$row->amount_paise)throw new \DomainException('GSM_PARTIAL_REFUND_REQUIRES_ADMIN_RECONCILIATION');
-        if($refundAmount>=(int)$row->amount_paise){DB::transaction(function()use($row){DB::table('gsm_contributions')->where('id',$row->id)->update(['status'=>'refunded','refunded_at'=>now(),'updated_at'=>now()]);GsmVillageRequests::markRefunded($row->id);$this->refreshCoverage((int)$row->village_group_id);});return ['status'=>'refunded'];}
+        if($refundAmount>=(int)$row->amount_paise){DB::transaction(function()use($row){
+            DB::table('gsm_contributions')->where('id',$row->id)->update(['status'=>'refunded','refunded_at'=>now(),'updated_at'=>now()]);
+            if($row->gsm_draft_id)DB::table('gsm_registration_drafts')->where('id',$row->gsm_draft_id)
+                ->where('contribution_id',$row->id)->update(['status'=>'refunded','current_step'=>4,
+                    'last_activity_at'=>now(),'updated_at'=>now()]);
+            GsmVillageRequests::markRefunded($row->id);$this->refreshCoverage((int)$row->village_group_id);
+        });return ['status'=>'refunded'];}
         DB::transaction(function()use($row,$payment){
             $locked=DB::table('gsm_contributions')->where('id',$row->id)->lockForUpdate()->first();
             if($locked->status==='refunded')throw new \DomainException('REFUND_REVIEW_REQUIRED');
@@ -72,6 +78,9 @@ final class GsmPayment {
             DB::table('gsm_contributions')->where('id',$locked->id)->update(['status'=>'paid',
                 'paid_at'=>$locked->paid_at?:Carbon::parse($payment['payment_completion_time']??now()),
                 'cf_payment_id'=>(string)$payment['cf_payment_id'],'updated_at'=>now()]);
+            if($locked->gsm_draft_id)DB::table('gsm_registration_drafts')->where('id',$locked->gsm_draft_id)
+                ->where('contribution_id',$locked->id)->update(['status'=>'paid','current_step'=>4,
+                    'last_activity_at'=>now(),'updated_at'=>now()]);
             if($alreadyFundedByAnother) {
                 // A simultaneous provider payment may still settle. Keep financial evidence
                 // and alert administrators; do NOT silently extend the village coverage.

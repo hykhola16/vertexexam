@@ -1,12 +1,15 @@
 <?php
 namespace App\Services\Billing;
 use Illuminate\Support\Facades\Http;
+use App\Services\Integrations\RuntimeIntegrationConfig;
 final class CashfreeGateway {
+    public function __construct(private readonly RuntimeIntegrationConfig $integration) {}
+    public function environment():string {return $this->integration->cashfreeEnvironment();}
     private function endpoint():string {
-        return config('billing.cashfree.environment')==='production'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
+        return $this->environment()==='production'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
     }
     private function call(string $method,string $path,array $body=[]):array {
-        $key=config('billing.cashfree.app_id');$secret=config('billing.cashfree.secret');
+        $creds=$this->integration->cashfreeCredentials();$key=$creds['app_id'];$secret=$creds['secret'];
         if(!$key||!$secret)throw new \RuntimeException('CASHFREE_NOT_CONFIGURED');
         $req=Http::withHeaders(['x-client-id'=>$key,'x-client-secret'=>$secret,
             'x-api-version'=>config('billing.cashfree.api_version'),'x-request-id'=>\Illuminate\Support\Str::uuid()->toString()])
@@ -20,7 +23,7 @@ final class CashfreeGateway {
     public function payments(string $orderId):array {return $this->call('GET','/orders/'.rawurlencode($orderId).'/payments');}
     public function refunds(string $orderId):array {return $this->call('GET','/orders/'.rawurlencode($orderId).'/refunds');}
     public function validWebhook(string $raw,?string $timestamp,?string $signature):bool {
-        $secret=(string)config('billing.cashfree.webhook_secret');
+        $creds=$this->integration->cashfreeCredentials();$secret=(string)($creds['webhook_secret'] ?? '');
         if(!$secret || !ctype_digit((string)$timestamp) || !$signature || abs(time()-(int)$timestamp)>300)return false;
         return hash_equals(base64_encode(hash_hmac('sha256',$timestamp.$raw,$secret,true)),$signature);
     }

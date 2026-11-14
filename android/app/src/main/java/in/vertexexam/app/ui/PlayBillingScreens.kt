@@ -150,7 +150,7 @@ data class BillingUi(
             Badge(if(active)"Premium Active" else "Free Plan",if(active)green else orange)
             Text(if(active)"Premium enabled on Android and Student Website." else "No verified Premium purchase linked to this account.",color=textInk)
             if(active)Text("Buying another subscription while Premium is active may create overlapping charges.",color=inkMuted)
-            state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{Text("Valid until $it",color=inkMuted)}
+            state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{Text("Valid until ${displayDateTime(it)}",color=inkMuted)}
             Outline("Refresh Status",!state.loading){vm.refresh()}
         }
         state.plans.forEach{plan->

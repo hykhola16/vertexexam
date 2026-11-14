@@ -17,7 +17,8 @@ final class TaxonomyController extends Controller {
     private function rules(string $level,bool $create):array {
         $req=$create?'required':'sometimes';
         $rules=[
-            'name_en'=>[$req,'string','max:160'],'name_hi'=>[$req,'string','max:160'],
+            // A single original-language Name; Hindi or English, never mandatory translation.
+            'name'=>[$req,'string','max:160'],
             'weight_bps'=>[$req,'integer','min:0','max:10000'],
             'sort_order'=>'sometimes|integer|min:0|max:100000','is_active'=>'sometimes|boolean',
         ];
@@ -27,9 +28,8 @@ final class TaxonomyController extends Controller {
         }else{$rules['revision']='required|integer|min:1';}
         if($level==='subjects'){
             $rules+=['catalog_subject_id'=>['nullable','integer',Rule::exists('subject_catalog','id')],
-                'easy_pct'=>'sometimes|integer|min:0|max:100',
-                'medium_pct'=>'sometimes|integer|min:0|max:100',
-                'hard_pct'=>'sometimes|integer|min:0|max:100',
+                // Difficulty policy is server-owned: fixed 20 / 50 / 30.
+
                 'expected_time_seconds'=>'nullable|integer|min:10|max:7200'];
         }
         return $rules;

@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "screenId": "HOME",
+  "revision": 1,
+  "minAppVersionCode": 36,
+  "requiredCapabilities": [
+    "vertical_list.v1",
+    "hero.v1",
+    "section.v1",
+    "exam_card.v1",
+    "native_slot.v1",
+    "navigate.v1"
+  ],
+  "layout": {
+    "type": "vertical_list",
+    "id": "home_root",
+    "children": [
+      {
+        "type": "hero",
+        "id": "welcome",
+        "titleHi": "आज की तैयारी",
+        "titleEn": "Prepare smarter",
+        "subtitleHi": "अपनी परीक्षा चुनकर मॉक टेस्ट और अभ्यास शुरू करें",
+        "subtitleEn": "Choose an exam and continue your practice"
+      },
+      {
+        "type": "native_slot",
+        "id": "exam_picker",
+        "slot": "home_exam_picker"
+      },
+      {
+        "type": "native_slot",
+        "id": "active_attempts",
+        "slot": "home_active_mocks"
+      },
+      {
+        "type": "section",
+        "id": "study_sections",
+        "titleHi": "पढ़ाई के सेक्शन",
+        "titleEn": "Explore preparation",
+        "children": [
+          {
+            "type": "exam_card",
+            "id": "mock_tests",
+            "titleHi": "मॉक टेस्ट",
+            "titleEn": "Mock tests",
+            "subtitleHi": "अपनी परीक्षा के टेस्ट देखें",
+            "subtitleEn": "Browse exam tests",
+            "action": {
+              "type": "navigate",
+              "route": "CENTER"
+            }
+          },
+          {
+            "type": "exam_card",
+            "id": "practice",
+            "titleHi": "स्मार्ट प्रैक्टिस",
+            "titleEn": "Smart practice",
+            "subtitleHi": "Topic और Subject के अनुसार अभ्यास",
+            "subtitleEn": "Subject and topic based practice",
+            "action": {
+              "type": "navigate",
+              "route": "PRACTICE"
+            }
+          },
+          {
+            "type": "exam_card",
+            "id": "weakness",
+            "titleHi": "कमज़ोरी पर अभ्यास",
+            "titleEn": "Weakness practice",
+            "subtitleHi": "अपने कमजोर कॉन्सेप्ट सुधारें",
+            "subtitleEn": "Improve weak concepts",
+            "action": {
+              "type": "navigate",
+              "route": "WEAKNESS"
+            }
+          }
+        ]
+      },
+      {
+        "type": "native_slot",
+        "id": "keep_learning",
+        "slot": "home_continue_learning"
+      },
+      {
+        "type": "native_slot",
+        "id": "learning_tools",
+        "slot": "home_learning_tools"
+      }
+    ]
+  }
+}

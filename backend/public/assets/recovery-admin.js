@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const $ = selector => document.querySelector(selector);
+  const fmtDateTime = value => window.VertexDateTime.format(value);
   const state = { token: '', base: '', draft: null, sessionPage: 1, sessionLast: 1, eventPage: 1, eventLast: 1 };
   const make = (tag, className, text) => { const el = document.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
   function note(message, error = false) { $('#notice').textContent = String(message); $('#notice').classList.toggle('error', error); }
@@ -50,7 +51,7 @@
     for (const row of data.data || []) {
       const tr = document.createElement('tr');
       for (const value of [row.id, row.user_id, row.exam_id, row.mode, row.phase, row.question_count]) tr.append(make('td', '', value));
-      const badge = document.createElement('td'); badge.append(status(row.status)); tr.append(badge, make('td', '', row.started_at ? new Date(row.started_at).toLocaleString() : '—')); body.append(tr);
+      const badge = document.createElement('td'); badge.append(status(row.status)); tr.append(badge, make('td', '', fmtDateTime(row.started_at))); body.append(tr);
     }
     table.append(head, body); box.append(table); if (!body.childElementCount) box.append(make('p', 'hint', 'No recovery sessions found.'));
     ensurePager('sessions', box); $('#sessions-page').textContent = `Page ${state.sessionPage} / ${state.sessionLast} · ${data.total || 0} sessions`;
@@ -62,7 +63,7 @@
     for (const row of data.data || []) {
       const item = make('article', 'timeline-event');
       const transition = make('div', 'timeline-transition'); transition.append(status(row.previous_status), make('span', 'timeline-arrow', '→'), status(row.next_status));
-      item.append(transition, make('strong', '', row.reason || 'State transition'), make('p', 'hint', `State #${row.state_id} · Session ${row.session_id || '—'} · ${row.created_at ? new Date(row.created_at).toLocaleString() : '—'}`)); box.append(item);
+      item.append(transition, make('strong', '', row.reason || 'State transition'), make('p', 'hint', `State #${row.state_id} · Session ${row.session_id || '—'} · ${fmtDateTime(row.created_at)}`)); box.append(item);
     }
     if (!box.childElementCount) box.append(make('p', 'hint', 'No recovery state events found.'));
     ensurePager('events', box); $('#events-page').textContent = `Page ${state.eventPage} / ${state.eventLast} · ${data.total || 0} events`;

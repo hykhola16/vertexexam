@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light">
+<title>VertexExam App Builder Pro — Native Studio</title>
+<link rel="stylesheet" href="./assets/app-builder-admin.css?v=20261112-05"><script src="./assets/date-time.js?v=20261114-1"></script></head><body>
+<div id="connection" class="connection" role="status" aria-live="polite">Secure VertexExam Admin Console से App Builder खोलें।</div>
+<div id="studio" hidden>
+  <header class="studio-head">
+    <div class="studio-brand"><div class="brand-mark">V</div><div><strong>App Builder <span>Pro</span></strong><small>NATIVE DESIGN STUDIO · VDAE</small></div></div>
+    <div class="studio-head-main"><div id="screen-crumb" class="crumb">All App Screens</div><span id="status-chip" class="status-chip">Read only</span></div>
+    <div class="head-actions"><button id="undo" class="iconbtn" type="button" aria-label="Undo" title="Undo (Ctrl+Z)">↶</button><button id="redo" class="iconbtn" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)">↷</button><button id="validate" class="btn subtle" type="button">✓ Validate</button><button id="preview-ticket" class="btn outline" type="button" title="Saved screen draft का DEBUG Native Preview">Native Preview Code</button><button id="save" class="btn outline" type="button">Save Draft</button><button id="publish" class="btn primary" type="button">Publish HOME</button></div>
+  </header>
+  <nav class="studio-tabs" aria-label="App Builder workspace">
+    <button type="button" data-view="screens" class="selected">▦ &nbsp; Screens</button>
+    <button type="button" data-view="theme">◈ &nbsp; Theme Studio</button>
+    <button type="button" data-view="navigation">⇄ &nbsp; Navigation Studio</button>
+    <button type="button" data-view="media">▣ &nbsp; Media Studio</button>
+    <button type="button" data-view="templates">▤ &nbsp; Style Templates</button>
+    <button type="button" data-view="components">◫ &nbsp; Components</button>
+    <button type="button" data-view="releases">↻ &nbsp; Releases &amp; History</button>
+    <button type="button" data-view="guide">ⓘ &nbsp; Admin Guide</button>
+  </nav>
+  <div id="workspace" class="studio-workspace">
+    <aside class="screen-sidebar" aria-label="App screen manager">
+      <div class="side-head"><div><strong>App Screens</strong><span id="screen-count" class="mini-count">28</span></div><small>हर Screen का अलग Design Draft</small></div>
+      <label class="vis-label" for="search-screen">Find Android screen</label>
+      <input id="search-screen" type="search" placeholder="Search screens…" autocomplete="off">
+      <div id="screen-list" class="screen-list" role="list"></div>
+      <p class="side-note">HOME पर Native Schema V1 Publish उपलब्ध है। बाकी Screens अभी Design-only Drafts हैं।</p>
+    </aside>
+    <section class="canvas-area" aria-label="Live design preview">
+      <div id="workspace-banner" class="workspace-banner" role="status"></div>
+      <div class="canvas-toolbar"><div class="left-tools"><strong id="canvas-title">Mobile Preview</strong><span class="hint-tag">Browser simulation</span></div><div class="device-tools" role="group" aria-label="Preview viewport"><button data-device="small" type="button">Small</button><button data-device="phone" class="on" type="button">Phone</button><button data-device="tablet" type="button">Tablet</button></div><div class="device-tools" role="group" aria-label="Preview language"><button data-lang="hi" class="on" type="button">हिन्दी</button><button data-lang="en" type="button">EN</button></div></div>
+      <div class="preview-persona"><span>Preview audience:</span><div class="device-tools"><button data-audience="all" class="on" type="button">Everyone</button><button data-audience="free" type="button">Free</button><button data-audience="premium" type="button">Premium</button></div><span class="hint-tag">Demo only · No entitlement change</span></div>
+      <div class="preview-ground"><div id="phone" class="phone device-phone" aria-label="Browser-based phone preview"><div class="phone-top"><div class="camera"></div></div><div class="phone-status"><span>9:41</span><span>● ● ▰</span></div><div class="phone-appbar"><div class="appbar-icon">V</div><div class="appbar-copy"><strong>VertexExam</strong><small id="appbar-subtitle">Prepare Smarter</small></div><span class="appbar-bell" aria-hidden="true">♧</span></div><div id="phone-content" class="phone-content" aria-live="polite"></div><div class="phone-bottom"><span>⌂<small>Home</small></span><span>▦<small>Exams</small></span><span>◎<small>Practice</small></span><span>♙<small>Profile</small></span></div></div></div>
+      <div class="canvas-foot"><span id="draft-info">Draft not loaded</span><span id="compat-info">Local preview only</span></div>
+    </section>
+    <aside class="inspector" aria-label="Inspector and widgets">
+      <div class="inspector-tabs"><button id="tab-properties" class="selected" type="button">Content</button><button id="tab-design" type="button">Design</button><button id="tab-data" type="button">Data</button><button id="tab-compare" type="button">Compare</button><button id="tab-layers" type="button">Layers</button><button id="tab-history" type="button">History</button></div>
+      <div id="inspector-content" class="inspector-content"></div>
+      <div id="widget-palette" class="widget-palette"></div>
+    </aside>
+  </div>
+  <div id="misc-workspace" class="misc-workspace" hidden></div>
+  <footer class="studio-footer"><span id="foot-message">Only approved Native UI schemas are publishable.</span><span>SDUI-06 · Screen Presentation Shells (opt-in)</span></footer>
+</div>
+<dialog id="confirm-dialog" aria-labelledby="dialog-title"><form method="dialog" id="confirm-form"><h2 id="dialog-title">Confirm release</h2><p id="dialog-description">Describe the change for the audit log.</p><label>Reason for this action<textarea id="dialog-reason" required minlength="8" maxlength="250" rows="3" placeholder="What changed, why, and what was tested?"></textarea></label><div class="dialog-actions"><button class="btn outline" value="cancel">Cancel</button><button class="btn primary" value="confirm" id="dialog-confirm">Confirm</button></div></form></dialog>
+<dialog id="preview-code-dialog" aria-labelledby="preview-code-heading">
+  <h2 id="preview-code-heading">Android Native Draft Preview</h2>
+  <p>यह Code केवल DEBUG Test App पर एक बार चलेगा और 10 मिनट में समाप्त हो जाएगा। इसे Public Users से साझा न करें।</p>
+  <label for="preview-secret">One-time Preview Code</label>
+  <input id="preview-secret" readonly autocomplete="off" style="width:100%;margin:10px 0;font-family:monospace" />
+  <p id="preview-expiry" role="status"></p>
+  <div class="dialog-actions"><button class="btn outline" type="button" id="preview-code-close">Close</button><button class="btn primary" type="button" id="preview-code-copy">Copy Code</button></div>
+</dialog>
+<script defer src="./assets/app-builder-admin.js?v=20261114-1"></script>
+</body></html>

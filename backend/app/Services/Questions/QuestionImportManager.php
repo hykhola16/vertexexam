@@ -109,13 +109,14 @@ final class QuestionImportManager {
         foreach(['stem_media_asset_id','explanation_media_asset_id'] as $mediaField){
             if(isset($r[$mediaField])&&$r[$mediaField]!=='')$metadata[$mediaField]=$r[$mediaField];
         }
+        $difficulty=strtolower((string)($r['effective_difficulty']??'medium'));
         return ['metadata'=>$metadata,'exam_subject_id'=>$subjectId,
             'exam_micro_concept_id'=>isset($r['exam_micro_concept_id'])&&$r['exam_micro_concept_id']!==''?(int)$r['exam_micro_concept_id']:null,
             'stem_en'=>$r['stem_en']??null,'stem_hi'=>$r['stem_hi']??null,
             'explanation_en'=>$r['explanation_en']??null,'explanation_hi'=>$r['explanation_hi']??null,
             'correct_label'=>$r['correct_label']??null,'options'=>$options,
-            'effective_difficulty'=>strtolower((string)($r['effective_difficulty']??'medium')),
-            'expected_seconds'=>isset($r['expected_seconds'])&&$r['expected_seconds']!==''?(int)$r['expected_seconds']:null,
+            'effective_difficulty'=>$difficulty,
+            'expected_seconds'=>QuestionImportPolicy::expectedSeconds($difficulty),
             'source_metadata'=>['source_type'=>$r['source_type']??'original','year'=>$r['year']??null,'shift'=>$r['shift']??null],
         ];
     }

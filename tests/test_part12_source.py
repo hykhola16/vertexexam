@@ -5,12 +5,12 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class AdminPart12SourceContracts(unittest.TestCase):
-    def test_exactly_15_sections_and_all_modern_modules(self):
+    def test_unique_sections_and_all_modern_modules(self):
         s=(ROOT/'backend/app/Services/Admin/AdminSections.php').read_text()
         items=re.findall(r"\['id'=>'([a-z]+)'",s)
-        self.assertEqual(len(items),15)
-        self.assertEqual(len(set(items)),15)
-        for key in ('dashboard','students','exams','questions','mocks','weakness','practice','recovery','results','billing','gsm','communications','content','support','operations'):
+        self.assertGreaterEqual(len(items),16)  # Phase 8 adds permission-gated Integrations module
+        self.assertEqual(len(set(items)),len(items))
+        for key in ('dashboard','students','exams','questions','mocks','weakness','practice','recovery','results','billing','gsm','communications','content','support','operations','branding','integrations'):
             self.assertIn(key,items)
     def test_pending_payment_modules_are_not_faked(self):
         s=(ROOT/'backend/app/Services/Admin/AdminSections.php').read_text()

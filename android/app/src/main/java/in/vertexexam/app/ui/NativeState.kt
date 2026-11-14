@@ -30,6 +30,7 @@ enum class Page(val title:String) {
 
 data class NativeUiState(
     val signedIn:Boolean=false, val addressComplete:Boolean=false, val busy:Boolean=false, val error:String?=null, val info:String?=null,
+    val locale:String="hi",
     val examSlug:String="",val examName:String="",val examId:Long=0,
     val exams:List<ExamCache> = emptyList(),
     val subjects:List<JSONObject> = emptyList(), val topics:List<JSONObject> = emptyList(),
@@ -87,7 +88,7 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         pageJob?.cancel()
         drafts.clear()
         val old=_ui.value
-        set { NativeUiState(exams=old.exams,themeMode=old.themeMode,currentPage=old.currentPage) }
+        set { NativeUiState(exams=old.exams,locale=old.locale,themeMode=old.themeMode,currentPage=old.currentPage) }
     }
     private fun paginatorRows(container:JSONObject):List<JSONObject> =
         container.array("data").objects().ifEmpty {container.array("items").objects()}
@@ -109,6 +110,7 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         finally { requestsInFlight=(requestsInFlight-1).coerceAtLeast(0);set{it.copy(busy=requestsInFlight>0)} }
     }
     fun setTheme(mode:String) {preferences.saveTheme(mode);set{it.copy(themeMode=mode)}}
+    fun setLocale(locale:String){set{it.copy(locale=if(locale=="en")"en" else "hi")}}
     init {
         set{it.copy(themeMode=preferences.theme())}
         viewModelScope.launch {
@@ -117,7 +119,9 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
                 task {
                     val me=api.get("auth/me").dataObj()
                     val chosen=me.array("exam_preferences").optString(0,"")
-                    set{it.copy(signedIn=true,addressComplete=me.optBoolean("address_completed",false),accessTokenPresent=true,me=me,examSlug=chosen)}
+                    val locale=if(me.string("locale")=="en")"en" else "hi"
+                    set{it.copy(signedIn=true,addressComplete=me.optBoolean("address_completed",false),
+                        accessTokenPresent=true,me=me,locale=locale,examSlug=chosen)}
                     loadExams()
                 }
             } else task{loadExams()}
@@ -127,7 +131,8 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         val items=catalog.refresh()
         set {it.copy(exams=items)}
         val slug=_ui.value.examSlug
-        if(slug.isNotBlank())items.find{it.slug==slug}?.let{e->set{it.copy(examName=e.name,examId=e.id)}}
+        if(slug.isNotBlank())items.find{it.slug==slug}?.let{e->set{it.copy(
+            examName=e.localizedName(it.locale),examId=e.id)}}
     }
     private var blockLoadEpoch=0
     private var villageLoadEpoch=0
@@ -175,7 +180,9 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         val response=api.post("auth/address",payload).dataObj()
         if(response.string("status")!="saved")throw IllegalStateException("Address needs review")
         val me=api.get("auth/me").dataObj()
-        set{it.copy(addressComplete=me.optBoolean("address_completed",false),me=me,info="Address saved successfully")}
+        val completed=me.optBoolean("address_completed",false)
+        if(!completed)throw IllegalStateException("Address save was not confirmed. Please retry.")
+        set{it.copy(addressComplete=true,me=me,info="Address saved successfully")}
         done()
     }
     fun requestStudentAddressChange(area:String,districtId:Long,blockId:Long,groupId:Long,
@@ -232,7 +239,7 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
             set{it.copy(me=result.dataObj())}
         }
         drafts.clear()
-        set{it.copy(examSlug=e.slug,examId=e.id,examName=e.name,payload=JSONObject(),
+        set{it.copy(examSlug=e.slug,examId=e.id,examName=e.localizedName(it.locale),payload=JSONObject(),
             pagePayloads=emptyMap(),subjects=emptyList(),topics=emptyList(),
             selectedConcept=0,selectedMock=JSONObject(),practiceHistory=emptyList(),
             recoveryActive=JSONObject(),activeMocks=emptyList())}
@@ -307,7 +314,8 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         }
         storePage(page,payload)
         when(page){
-            Page.HOME,Page.PROFILE,Page.EDIT_PROFILE,Page.SETTINGS -> set{it.copy(me=payload)}
+            Page.HOME,Page.PROFILE,Page.EDIT_PROFILE,Page.SETTINGS -> set{it.copy(
+                me=payload,locale=if(payload.string("locale")=="en")"en" else "hi")}
             Page.REVIEW -> set{it.copy(review=payload,reviewImages=emptyMap())}
             Page.PLAYER -> {set{it.copy(session=payload)};fetchQuestionInternal()}
             Page.HISTORY -> {
@@ -331,23 +339,28 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
             else -> Unit
         }
     }
-    fun passwordLogin(identifier:String,password:String,done:()->Unit)=task{
+    fun passwordLogin(identifier:String,password:String,done:(Boolean)->Unit)=task{
         val answer=api.post("auth/login/password",json("identifier" to identifier.trim(),"password" to password,"device_name" to "Vertex Exam Kotlin"))
-        signedIn(answer.dataObj());done()
+        done(signedIn(answer.dataObj()))
     }
-    private suspend fun signedIn(data:JSONObject) {
+    /** Returns the server-authoritative address state used for the immediate post-auth route. */
+    private suspend fun signedIn(data:JSONObject):Boolean {
         val token=data.string("access_token")
         if(token.isBlank())throw IllegalStateException("Server did not issue an access token")
         vault.store(token)
         val me=api.get("auth/me").dataObj()
         val slug=me.array("exam_preferences").optString(0,"")
-        set{it.copy(signedIn=true,addressComplete=me.optBoolean("address_completed",false),accessTokenPresent=true,me=me,examSlug=slug)}
+        val addressComplete=me.optBoolean("address_completed",false)
+        val locale=if(me.string("locale")=="en")"en" else "hi"
+        set{it.copy(signedIn=true,addressComplete=addressComplete,accessTokenPresent=true,
+            me=me,locale=locale,examSlug=slug)}
         loadExams()
+        return addressComplete
     }
-    fun registerStart(name:String,phone:String,password:String,exam:String,done:()->Unit)=task{
+    fun registerStart(name:String,phone:String,password:String,exam:String,locale:String,done:()->Unit)=task{
         val a=api.post("auth/register/start",json("name" to name,"phone" to phone,"password" to password,
             "password_confirmation" to password,"exam_slug" to exam.takeIf{it.isNotBlank()},
-            "locale" to "hi","accepted_terms" to true)).dataObj()
+            "locale" to if(locale=="en")"en" else "hi","accepted_terms" to true)).dataObj()
         set{it.copy(otpChallenge=a.string("challenge_id"),otpPhone=phone,otpPurpose="register",
             otpResendAfter=System.currentTimeMillis()+a.optLong("resend_after_seconds",30L).coerceAtLeast(0L)*1_000L)};done()
     }
@@ -357,13 +370,13 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         set{it.copy(otpChallenge=d.string("challenge_id"),otpPhone=phone,otpPurpose=purpose,
             otpResendAfter=System.currentTimeMillis()+d.optLong("resend_after_seconds",30L).coerceAtLeast(0L)*1_000L)};done()
     }
-    fun verifyOtp(code:String,done:()->Unit)=task{
+    fun verifyOtp(code:String,done:(Boolean)->Unit)=task{
         require(code.matches(Regex("[0-9]{6}"))) {"6 digit OTP डालें"}
         val s=_ui.value
         val p=when(s.otpPurpose){"register"->"auth/register/verify";"forgot"->"auth/password/verify";else->"auth/login/otp/verify"}
         val d=api.post(p,json("challenge_id" to s.otpChallenge,"otp" to code,"device_name" to "Vertex Exam Kotlin")).dataObj()
         if(s.otpPurpose=="forgot")set{it.copy(payload=d,info="OTP verified. New password सेट करें.")}
-        else{signedIn(d);done()}
+        else done(signedIn(d))
     }
     fun resendOtp()=task{
         require(System.currentTimeMillis()>=_ui.value.otpResendAfter){"OTP resend के लिए countdown पूरा होने दें"}
@@ -384,7 +397,8 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     }
     fun editProfile(name:String,locale:String)=task{
         val d=api.patch("auth/me",json("name" to name,"locale" to locale)).dataObj()
-        set{it.copy(me=d,info="Profile updated")}
+        set{it.copy(me=d,locale=if(d.string("locale")=="en")"en" else "hi",info="Profile updated")}
+        loadExams()
     }
     fun selectConcept(conceptId:Long) {
         require(conceptId>0)
@@ -452,6 +466,13 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     fun startMock(done:()->Unit)=task{
         val s=_ui.value;require(s.examSlug.isNotBlank()&&s.selectedMock.long("id")>0)
         val d=api.post("exams/${s.examSlug}/mocks/${s.selectedMock.long("id")}/attempts").dataObj()
+        enterSession(d,SessionKind.MOCK);done()
+    }
+    /** Starts a fresh attempt for the released result's mock; server cooling/eligibility still applies. */
+    fun retryMock(mockId:Long,done:()->Unit)=task{
+        val s=_ui.value
+        require(s.examSlug.isNotBlank()&&mockId>0)
+        val d=api.post("exams/${s.examSlug}/mocks/$mockId/attempts").dataObj()
         enterSession(d,SessionKind.MOCK);done()
     }
     fun startPractice(mode:String,subject:Long?,topic:Long?,done:()->Unit)=task{

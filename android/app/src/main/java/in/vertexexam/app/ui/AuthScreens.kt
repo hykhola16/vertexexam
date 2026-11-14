@@ -1,24 +1,12 @@
 package `in`.vertexexam.app.ui
 
 import `in`.vertexexam.app.R
-import `in`.vertexexam.app.data.*
-import `in`.vertexexam.core.designsystem.*
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import kotlinx.coroutines.delay
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import `in`.vertexexam.app.data.string
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -27,126 +15,328 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import android.os.SystemClock
-import java.time.Instant
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import org.json.JSONArray
-import org.json.JSONObject
 
-@Composable internal fun Welcome(go:(Page)->Unit) { ScrollPage {
-    Spacer(Modifier.height(16.dp))
-    Image(painterResource(R.drawable.vertex_brand_logo),"Official Vertex Exam logo",Modifier.size(114.dp).align(Alignment.CenterHorizontally))
-    PageTitle("Vertex Exam","तैयारी आज, बेहतर कल के लिए")
-    Image(painterResource(R.drawable.welcome_student),"Students studying",Modifier.fillMaxWidth().height(225.dp),contentScale=ContentScale.Fit)
-    Hero("Mock Test • Smart Practice","कमज़ोरी पहचानें, अभ्यास करें, तैयारी बेहतर बनाएँ",R.drawable.feature_mock_test)
-    Primary("Get Started"){go(Page.REGISTER)}
-    Outline("Already have an account? Login"){go(Page.LOGIN)}
-} }
+private data class WelcomeFeature(val title:String,val detail:String,val drawable:Int?,val iconColor:Color)
+private val welcomeFeatures=listOf(
+    WelcomeFeature("Mock Tests","Exam Like Experience",R.drawable.feature_mock_test,Color(0xFF075EF0)),
+    WelcomeFeature("Live Tests","Compete & Improve",R.drawable.feature_live_test,Color(0xFFEF7040)),
+    WelcomeFeature("Find Weakness","Know Your Gaps",R.drawable.feature_weakness,Color(0xFF7952CE)),
+    WelcomeFeature("Smart Practice","Personalized Questions",R.drawable.feature_smart_practice,Color(0xFF13A984)),
+    WelcomeFeature("Detailed Analysis","Track Your Progress",R.drawable.feature_analytics,Color(0xFFFF5471)),
+    WelcomeFeature("Recovery & Revision","Turn Weakness Into Strength",R.drawable.feature_revision,Color(0xFFF0AD1D)),
+    WelcomeFeature("Multiple Exams","SSC, Banking, Railway & More",R.drawable.feature_exams,Color(0xFF075EF0)),
+    WelcomeFeature("Learn from Videos","Coming Soon",null,Color(0xFF13A984))
+)
 
+/** UI-01: current Welcome routes to existing REGISTER / LOGIN, without changing authentication. */
+@Composable internal fun Welcome(locale:String="en",onLocaleChange:(String)->Unit={},go:(Page)->Unit) {
+    UI01Scaffold {
+        UI01BrandHeader(showLanguage=true,locale=locale,onLanguage=onLocaleChange)
+        BoxWithConstraints(Modifier.fillMaxWidth().height(307.dp).clip(RoundedCornerShape(27.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFFF3F8FF),Color(0xFFE5F0FF),Color(0xFFC4DCFF))))) {
+            val fullWidth=maxWidth
+            Box(Modifier.size(270.dp).align(Alignment.TopEnd).offset(x=42.dp,y=(-25).dp)
+                .background(Color(0xFFD5E7FF).copy(alpha=.8f),CircleShape))
+            Image(painterResource(R.drawable.welcome_student),"Students studying",
+                Modifier.align(Alignment.TopEnd).width(fullWidth*.57f).height(300.dp)
+                    .clip(RoundedCornerShape(topStart=110.dp,bottomStart=24.dp)),contentScale=ContentScale.Crop)
+            Column(Modifier.align(Alignment.TopStart).width(fullWidth*.57f).padding(start=15.dp,top=24.dp),
+                verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                Text("Your",fontSize=28.sp,lineHeight=30.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
+                Text("Success",fontSize=30.sp,lineHeight=32.sp,fontWeight=FontWeight.ExtraBold,color=ui01Blue)
+                Text("Our Focus",fontSize=26.sp,lineHeight=29.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
+                Text("Smart Practice. Real Analysis. Better Results.",
+                    fontSize=12.sp,lineHeight=17.sp,color=ui01Muted)
+            }
+            Row(Modifier.align(Alignment.BottomStart).padding(start=12.dp,bottom=14.dp)
+                .widthIn(max=247.dp).clip(RoundedCornerShape(15.dp))
+                .background(Color.White.copy(alpha=.96f)).padding(10.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.TrackChanges,null,Modifier.size(33.dp),tint=ui01Blue)
+                Text("Ace Your\nCompetitive Exams",Modifier.weight(1f),fontSize=12.sp,
+                    lineHeight=15.sp,fontWeight=FontWeight.Bold,color=ui01Navy)
+                Icon(Icons.Default.BarChart,null,Modifier.size(23.dp),tint=ui01Blue)
+            }
+        }
+        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            (0..1).forEach { rowIndex ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                    welcomeFeatures.drop(rowIndex*4).take(4).forEach { f->
+                        Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,
+                            verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            if(f.drawable!=null) {
+                                Image(painterResource(f.drawable),f.title,Modifier.size(48.dp),contentScale=ContentScale.Fit)
+                            } else {
+                                Box(Modifier.size(48.dp).background(Color(0xFFDEF9EF),RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center) {
+                                    Icon(Icons.Default.PlayCircle,f.title,Modifier.size(29.dp),tint=f.iconColor)
+                                }
+                            }
+                            Text(f.title,color=ui01Navy,fontWeight=FontWeight.Bold,fontSize=10.sp,
+                                lineHeight=13.sp,textAlign=TextAlign.Center,minLines=2,maxLines=2)
+                            Text(f.detail,color=ui01Muted,fontSize=9.sp,lineHeight=12.sp,
+                                textAlign=TextAlign.Center,minLines=2,maxLines=3)
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,
+            verticalAlignment=Alignment.CenterVertically) {
+            (0..2).forEach { i->
+                Box(Modifier.padding(horizontal=4.dp).size(if(i==0)9.dp else 7.dp)
+                    .background(if(i==0)ui01Blue else Color(0xFFD6E0EF),CircleShape))
+            }
+        }
+        UI01Action("Get Started"){go(Page.REGISTER)}
+        UI01OutlineAction("Login to Your Account"){go(Page.LOGIN)}
+        UI01Footer()
+    }
+}
+
+/** All seven UI-01 screens preserve the original VM methods / API payloads and route callbacks. */
 @Composable internal fun AuthScreen(page:Page,s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit){
     var name by remember(page){mutableStateOf("")}
     var phone by remember(page){mutableStateOf("")}
     var password by remember(page){mutableStateOf("")}
+    var confirmPassword by remember(page){mutableStateOf("")}
     var otp by remember(page){mutableStateOf("")}
     var newPassword by remember(page){mutableStateOf("")}
+    var confirmNewPassword by remember(page){mutableStateOf("")}
     var otpMode by remember(page){mutableStateOf(false)}
     var accepted by remember(page){mutableStateOf(false)}
-    ScrollPage {
-        Image(painterResource(R.drawable.vertex_brand_logo),"Official Vertex Exam logo",Modifier.size(90.dp).align(Alignment.CenterHorizontally))
-        PageTitle(when(page){Page.LOGIN->"Welcome Back";Page.REGISTER->"Create Account";Page.OTP->"Verify OTP";else->"Reset Password"})
-        when(page){
-            Page.LOGIN -> Panel("") {
-                if(!otpMode) {
-                    SecureInput(phone,{phone=it},"Mobile number or verified email")
-                    SecureInput(password,{password=it},"Password",hidden=true)
-                    Primary("Login",!s.busy && phone.isNotBlank() && password.isNotBlank()){
-                        vm.passwordLogin(phone,password){go(Page.HOME)}
+    val resetVerified = page==Page.OTP && s.otpPurpose=="forgot" && s.payload.string("reset_token").isNotBlank()
+
+    UI01Scaffold {
+        UI01BrandHeader(onBack={
+            go(when(page) {
+                Page.LOGIN,Page.REGISTER -> Page.WELCOME
+                Page.OTP -> when(s.otpPurpose) {"register"->Page.REGISTER;"forgot"->Page.FORGOT;else->Page.LOGIN}
+                else -> Page.LOGIN
+            })
+        })
+        when(page) {
+            Page.LOGIN -> {
+                Row(Modifier.fillMaxWidth().heightIn(min=160.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text("Login to Your",color=ui01Navy,fontSize=26.sp,lineHeight=30.sp,fontWeight=FontWeight.ExtraBold)
+                        Text("Account",color=ui01Blue,fontSize=31.sp,fontWeight=FontWeight.ExtraBold)
+                        Text("Access your tests, practice, results and performance anytime.",
+                            color=ui01Muted,style=MaterialTheme.typography.bodySmall)
                     }
-                } else {
-                    SecureInput(phone,{phone=it},"Mobile number",number=true)
-                    Primary("Send WhatsApp OTP",!s.busy && phone.length>=10){vm.beginOtp(phone,"login"){go(Page.OTP)}}
+                    UI01Illustration(R.drawable.ui01_login_illustration,"Study checklist",
+                        Modifier.weight(.96f).height(178.dp))
                 }
-                Outline(if(otpMode)"Use password login" else "Login with OTP"){otpMode=!otpMode}
-                TextButton({go(Page.FORGOT)}){Text("Forgot password?")}
-                TextButton({go(Page.REGISTER)}){Text("Create new account")}
-            }
-            Page.REGISTER -> Panel("Student Registration") {
-                SecureInput(name,{name=it},"Full name")
-                SecureInput(phone,{phone=it},"Mobile number",number=true)
-                SecureInput(password,{password=it},"Password (8+ characters)",hidden=true)
-                Text("Exam selection can be changed after registration",color=inkMuted,style=MaterialTheme.typography.bodySmall)
-                s.exams.forEach{exam -> Row(Modifier.fillMaxWidth().clickable { vm.chooseExam(exam) }.padding(5.dp),
-                    verticalAlignment=Alignment.CenterVertically){
-                    RadioButton(selected=exam.slug==s.examSlug,onClick={vm.chooseExam(exam)})
-                    Text(exam.name)
-                }}
-                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(accepted,{accepted=it});Text("I accept Terms and Privacy Policy",style=MaterialTheme.typography.bodySmall)}
-                Primary("Register & Send OTP",!s.busy && accepted && name.length>1 && phone.length>=10 && password.length>=8){
-                    vm.registerStart(name,phone,password,s.examSlug){go(Page.OTP)}
-                }
-                TextButton({go(Page.LOGIN)}){Text("Already registered? Login")}
-            }
-            Page.OTP -> Panel("WhatsApp OTP") {
-                Text("6-digit code • ${s.otpPhone}",color=inkMuted)
-                BasicTextField(value=otp,onValueChange={otp=it.filter(Char::isDigit).take(6)},
-                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),
-                    singleLine=true,modifier=Modifier.fillMaxWidth().semantics{contentDescription="6 digit OTP"},
-                    decorationBox={inner ->
-                        Column {
-                            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                                (0..5).forEach {index->
-                                    Box(Modifier.weight(1f).height(56.dp).border(1.dp,fadeBlue,RoundedCornerShape(12.dp)),
-                                        contentAlignment=Alignment.Center){
-                                        Text(otp.getOrNull(index)?.toString() ?: "·",color=textInk,
-                                            style=MaterialTheme.typography.titleLarge)
-                                    }
-                                }
+                UI01Card {
+                    UI01Field(if(otpMode)"Mobile Number" else "Mobile Number or Email",phone,{phone=it.take(160)},
+                        Icons.Default.Person,"Enter your mobile number${if(otpMode)"" else " or email"}",
+                        keyboard=if(otpMode)KeyboardType.Phone else KeyboardType.Text)
+                    if(!otpMode) {
+                        UI01Field("Password",password,{password=it},Icons.Default.Lock,
+                            "Enter your password",secret=true)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.SpaceBetween) {
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle,null,Modifier.size(17.dp),tint=ui01Blue)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Secure sign-in",style=MaterialTheme.typography.bodySmall,color=ui01Navy)
                             }
-                            // The real accessible text field remains in the focus hierarchy.
-                            Box(Modifier.size(1.dp)){inner()}
+                            TextButton(onClick={go(Page.FORGOT)}) {Text("Forgot Password?",color=ui01Blue)}
                         }
-                    })
-                Primary("Verify",!s.busy && otp.length==6){
-                    vm.verifyOtp(otp){go(Page.HOME)}
-                }
-                var remaining by remember(s.otpResendAfter){mutableLongStateOf(0L)}
-                LaunchedEffect(s.otpResendAfter) {
-                    do {remaining=((s.otpResendAfter-System.currentTimeMillis()+999L)/1000L).coerceAtLeast(0L)
-                        if(remaining>0L)delay(1_000L)
-                    } while(remaining>0L)
-                }
-                Outline(if(remaining>0)"Resend after ${remaining}s" else "Resend OTP",
-                    !s.busy && remaining==0L,onClick={vm::resendOtp})
-                if(s.otpPurpose=="forgot" && s.payload.string("reset_token").isNotBlank()){
-                    SecureInput(newPassword,{newPassword=it},"New password",hidden=true)
-                    Primary("Set New Password",newPassword.length>=8){vm.finishPasswordReset(newPassword){go(Page.LOGIN)}}
+                        UI01Action("Login",!s.busy && phone.isNotBlank() && password.isNotBlank()) {
+                            vm.passwordLogin(phone,password){complete->go(if(complete)Page.HOME else Page.ADDRESS)}
+                        }
+                    } else {
+                        Text("Receive a secure one-time password on your registered mobile number.",
+                            color=ui01Muted,style=MaterialTheme.typography.bodySmall)
+                        UI01Action("Send WhatsApp OTP",!s.busy && phone.length>=10) {
+                            vm.beginOtp(phone,"login"){go(Page.OTP)}
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        HorizontalDivider(Modifier.weight(1f),color=ui01Border)
+                        Text("   Or continue with   ",color=ui01Muted,style=MaterialTheme.typography.bodySmall)
+                        HorizontalDivider(Modifier.weight(1f),color=ui01Border)
+                    }
+                    UI01OutlineAction(if(otpMode)"Use Password Login" else "Login with OTP") {
+                        otpMode=!otpMode
+                        if(otpMode && phone.any {!it.isDigit()})phone=""
+                    }
+                    Surface(color=Color(0xFFEDF5FF),shape=RoundedCornerShape(15.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(13.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                            verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Text("New to VertexExam?",fontWeight=FontWeight.Bold,color=ui01Navy)
+                            Text("Create your account and start preparing today.",color=ui01Muted,
+                                style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.Center)
+                            UI01OutlineAction("Create New Account"){go(Page.REGISTER)}
+                        }
+                    }
                 }
             }
-            Page.FORGOT -> Panel("Reset Password") {
-                SecureInput(phone,{phone=it},"Registered mobile number",number=true)
-                Primary("Send Password Reset OTP",!s.busy && phone.length>=10){vm.beginOtp(phone,"forgot"){go(Page.OTP)}}
-                TextButton({go(Page.LOGIN)}){Text("Back to Login")}
+            Page.REGISTER -> {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Create Your",fontSize=25.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
+                        Text("Account",fontSize=30.sp,fontWeight=FontWeight.ExtraBold,color=ui01Blue)
+                        Text("Join VertexExam and begin smarter preparation.",style=MaterialTheme.typography.bodySmall,color=ui01Muted)
+                    }
+                    UI01Illustration(R.drawable.welcome_student,"Student ready to learn",
+                        Modifier.width(125.dp).height(158.dp).clip(RoundedCornerShape(24.dp)))
+                }
+                UI01Progress(listOf("Register","Verify OTP","Address"),0)
+                UI01Card {
+                    UI01Field("Full Name",name,{name=it.take(120)},Icons.Default.Person,"Enter your full name")
+                    UI01Field("Mobile Number",phone,{phone=it.filter{c->c.isDigit()}.take(10)},
+                        Icons.Default.PhoneAndroid,"Enter your 10-digit mobile number",keyboard=KeyboardType.Phone)
+                    UI01Field("Password",password,{password=it},Icons.Default.Lock,"Create a strong password",secret=true,
+                        supporting="Minimum 8 characters")
+                    UI01Field("Confirm Password",confirmPassword,{confirmPassword=it},Icons.Default.Lock,
+                        "Re-enter your password",secret=true,error=confirmPassword.isNotEmpty() && confirmPassword!=password,
+                        supporting=if(confirmPassword.isNotEmpty() && confirmPassword!=password) "Passwords do not match" else null)
+                    Text("Choose Your Target Exam",color=ui01Navy,fontWeight=FontWeight.Bold)
+                    if(s.exams.isEmpty()) Text("Exam catalog is loading. You can choose your exam later.",
+                        style=MaterialTheme.typography.bodySmall,color=ui01Muted)
+                    s.exams.forEach { exam ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .border(1.dp,if(exam.slug==s.examSlug)ui01Blue else ui01Border,RoundedCornerShape(12.dp))
+                            .clickable {vm.chooseExam(exam)}.padding(4.dp),verticalAlignment=Alignment.CenterVertically) {
+                            RadioButton(selected=exam.slug==s.examSlug,onClick={vm.chooseExam(exam)})
+                            Text(exam.localizedName(s.locale).ifBlank {exam.slug},color=ui01Navy,
+                                style=MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Text("Preferred Language",color=ui01Navy,fontWeight=FontWeight.Bold)
+                    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        FilterChip(selected=s.locale=="hi",onClick={vm.setLocale("hi")},label={Text("हिन्दी")})
+                        FilterChip(selected=s.locale=="en",onClick={vm.setLocale("en")},label={Text("English")})
+                    }
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(accepted,{accepted=it})
+                        Text("I accept the Terms and Privacy Policy",style=MaterialTheme.typography.bodySmall,color=ui01Navy)
+                    }
+                    Text("Exam and language can be changed later from profile settings.",
+                        color=ui01Muted,style=MaterialTheme.typography.bodySmall)
+                    UI01Action("Register & Send OTP",!s.busy && accepted && name.length>1 && phone.length>=10
+                        && password.length>=8 && password==confirmPassword) {
+                        vm.registerStart(name,phone,password,s.examSlug,s.locale){go(Page.OTP)}
+                    }
+                    TextButton(onClick={go(Page.LOGIN)},modifier=Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("Already have an account? Login here",color=ui01Blue)
+                    }
+                }
+            }
+            Page.OTP -> {
+                Row(Modifier.fillMaxWidth().heightIn(min=167.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Text(if(resetVerified)"Reset Your" else "Verify Your",color=ui01Navy,
+                            fontWeight=FontWeight.ExtraBold,fontSize=25.sp)
+                        Text(if(resetVerified)"Password" else "Mobile Number",color=ui01Blue,
+                            fontWeight=FontWeight.ExtraBold,fontSize=27.sp,lineHeight=30.sp)
+                        Text(if(resetVerified)"Choose a strong new password." else "Enter the OTP sent to your mobile number.",
+                            color=ui01Muted,style=MaterialTheme.typography.bodySmall)
+                    }
+                    UI01Illustration(R.drawable.ui01_otp_illustration,"Secure mobile OTP",
+                        Modifier.width(145.dp).height(165.dp))
+                }
+                UI01Progress(if(s.otpPurpose=="forgot")listOf("Request OTP","Verify OTP","New Password")
+                    else if(s.otpPurpose=="register")listOf("Account Details","Verify OTP","Address")
+                    else listOf("Login","Verify OTP","Dashboard"),if(resetVerified)2 else 1)
+                UI01Card {
+                    UI01SecurityNote(if(resetVerified)"OTP Verified" else "OTP Sent Successfully!",
+                        if(resetVerified)"Complete the password reset below." else "We sent a six-digit code to ${s.otpPhone}.")
+                    if(!resetVerified) {
+                        Text("Enter OTP",fontWeight=FontWeight.Bold,color=ui01Navy)
+                        val focusRequester=remember {FocusRequester()}
+                        BasicTextField(value=otp,onValueChange={otp=it.filter(Char::isDigit).take(6)},
+                            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),singleLine=true,
+                            modifier=Modifier.fillMaxWidth().focusRequester(focusRequester).semantics{contentDescription="6 digit OTP"},
+                            decorationBox={inner->
+                                Box(Modifier.fillMaxWidth()) {
+                                    Row(Modifier.fillMaxWidth().clickable {focusRequester.requestFocus()},
+                                        horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                        repeat(6){i ->
+                                            Box(Modifier.weight(1f).height(54.dp)
+                                                .border(1.dp,if(i==otp.length)ui01Blue else ui01Border,RoundedCornerShape(10.dp))
+                                                .background(Color.White,RoundedCornerShape(10.dp)),
+                                                contentAlignment=Alignment.Center) {
+                                                Text(otp.getOrNull(i)?.toString() ?: "",color=ui01Navy,fontWeight=FontWeight.Bold,
+                                                    style=MaterialTheme.typography.titleLarge)
+                                            }
+                                        }
+                                    }
+                                    Box(Modifier.size(1.dp)){inner()}
+                                }
+                            })
+                        var remaining by remember(s.otpResendAfter){mutableLongStateOf(
+                            ((s.otpResendAfter-System.currentTimeMillis()+999L)/1000L).coerceAtLeast(0L))}
+                        LaunchedEffect(s.otpResendAfter) {
+                            do {
+                                remaining=((s.otpResendAfter-System.currentTimeMillis()+999L)/1000L).coerceAtLeast(0L)
+                                if(remaining>0L)delay(1_000L)
+                            } while(remaining>0L)
+                        }
+                        Text(if(remaining>0)"Resend OTP in 00:${remaining.toString().padStart(2,'0')}" else "You can request another OTP.",
+                            Modifier.fillMaxWidth(),textAlign=TextAlign.Center,color=ui01Muted,
+                            style=MaterialTheme.typography.bodySmall)
+                        UI01Action("Verify & Continue",!s.busy && otp.length==6) {
+                            vm.verifyOtp(otp){complete->go(if(complete)Page.HOME else Page.ADDRESS)}
+                        }
+                        UI01OutlineAction(if(remaining>0)"Resend after ${remaining}s" else "Resend OTP",
+                            !s.busy && remaining==0L,onClick=vm::resendOtp)
+                    } else {
+                        UI01Field("New Password",newPassword,{newPassword=it},Icons.Default.Lock,
+                            "Create a new password",secret=true)
+                        UI01Field("Confirm New Password",confirmNewPassword,{confirmNewPassword=it},Icons.Default.Lock,
+                            "Re-enter new password",secret=true,
+                            error=confirmNewPassword.isNotEmpty() && confirmNewPassword!=newPassword)
+                        UI01Action("Set New Password",!s.busy && newPassword.length>=8 && newPassword==confirmNewPassword) {
+                            vm.finishPasswordReset(newPassword){go(Page.LOGIN)}
+                        }
+                    }
+                    UI01OutlineAction("Change Mobile Number"){go(if(s.otpPurpose=="forgot")Page.FORGOT else if(s.otpPurpose=="register")Page.REGISTER else Page.LOGIN)}
+                }
+                UI01SecurityNote("Your information is safe with us","OTP is verified through the existing secure backend.")
+            }
+            Page.FORGOT -> {
+                Row(Modifier.fillMaxWidth().heightIn(min=175.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Forgot",color=ui01Navy,fontWeight=FontWeight.ExtraBold,fontSize=28.sp)
+                        Text("Password?",color=ui01Blue,fontWeight=FontWeight.ExtraBold,fontSize=28.sp)
+                        Text("No worries! Reset your password in a few simple steps.",color=ui01Muted,
+                            style=MaterialTheme.typography.bodySmall)
+                    }
+                    UI01Illustration(R.drawable.ui01_reset_illustration,"Password recovery lock",
+                        Modifier.width(143.dp).height(169.dp))
+                }
+                UI01Progress(listOf("Request OTP","Verify OTP","Set Password"),0)
+                UI01Card {
+                    Text("Reset Your Password",fontWeight=FontWeight.Bold,color=ui01Navy,
+                        style=MaterialTheme.typography.titleMedium)
+                    Text("Enter your registered mobile number and we'll send you an OTP to reset your password.",
+                        color=ui01Muted,style=MaterialTheme.typography.bodySmall)
+                    UI01Field("Mobile Number",phone,{phone=it.filter(Char::isDigit).take(10)},
+                        Icons.Default.PhoneAndroid,"Enter your registered mobile",keyboard=KeyboardType.Phone)
+                    UI01Action("Send OTP",!s.busy && phone.length>=10){vm.beginOtp(phone,"forgot"){go(Page.OTP)}}
+                    UI01SecurityNote("Remember?","You can also log in using your existing password.")
+                    UI01OutlineAction("Back to Login"){go(Page.LOGIN)}
+                }
+                UI01SecurityNote("Your account is secure","Password reset requires OTP verification.")
             }
             else -> Unit
         }
+        UI01Footer(if(page==Page.LOGIN)"Secure exam preparation with VertexExam" else "VertexExam · Practice  Analyze  Improve")
     }
 }

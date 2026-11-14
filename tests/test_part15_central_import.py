@@ -41,6 +41,7 @@ class CentralQuestionImport(unittest.TestCase):
         self.assertIn('where($parentColumn,$parent->id)',t)
         self.assertIn('AMBIGUOUS_TAXONOMY_NAME_REVIEW',t)
         self.assertIn('IMPORT_SOURCE_EXAM_CODE_NOT_FOUND',m)
+        self.assertIn("$input['exam_code']=$source->slug",m)
         self.assertIn('PUBLISH_TARGET_SYLLABUS_FIRST_',m)
     def test_multi_exam_api_permissions_and_row_edit(self):
         r=src('backend/routes/api.php')
@@ -61,7 +62,9 @@ class CentralQuestionImport(unittest.TestCase):
         imp=src('web/assets/question-bank.js')
         for v in ['policy_fifth_option_mode','policy_correct_marks','policy_wrong_marks','policy_blank_marks','policy_explicit_skip_marks']:
             self.assertIn(v,exam)
-        for v in ['target_exam_ids[]','partial_import','central-question-imports','data-edit-row','Upload → Validate']:
+        for v in ['target_exam_ids[]','partial_import','central-question-imports','data-edit-row','Upload → Automatic Checks → Preview']:
+            self.assertIn(v,imp)
+        for v in ['Source exam code (auto)',"systemDecline?'Not Attempted'",'प्रयास नहीं किया',"if(importType==='pyq')",'if(fullContract)']:
             self.assertIn(v,imp)
         self.assertEqual(exam,src('backend/public/assets/exam-admin.js'))
         self.assertEqual(imp,src('backend/public/assets/question-bank.js'))

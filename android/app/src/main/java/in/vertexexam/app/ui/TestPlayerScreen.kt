@@ -96,7 +96,7 @@ import org.json.JSONObject
     ModalBottomSheet(onDismissRequest=onDismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max=540.dp).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("Question Palette",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-            Text("Green: Answered  ·  Grey: Unanswered  ·  Purple: Marked  ·  Orange: Explicit Skip  ·  Blue border: Current",
+            Text("Green: Answered  ·  Grey: Unanswered  ·  Purple: Marked  ·  Orange: Not Attempted  ·  Blue border: Current",
                 style=MaterialTheme.typography.bodySmall,color=inkMuted)
             LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 items(entries.chunked(6)){line->
@@ -201,7 +201,6 @@ import org.json.JSONObject
                                 .padding(horizontal=10.dp,vertical=6.dp),fontWeight=FontWeight.Bold,color=textInk)
                             Column(Modifier.weight(1f)) {
                                 BilingualLines(option,"text")
-                                if(option.string("role")=="decline_to_attempt")Badge("Explicit Skip",orange)
                                 PrivateQuestionMedia(s.questionImages[option.long("media_asset_id")],"Option $choice diagram")
                             }
                             if(correct)Icon(Icons.Default.CheckCircle,"Correct answer",tint=green)
@@ -274,7 +273,7 @@ import org.json.JSONObject
             TextButton(onClick={confirmExit=false}){Text("Stay")}
         }})
     if(confirmSubmit)AlertDialog(onDismissRequest={confirmSubmit=false},title={Text("Submit confirmation")},
-        text={Text("Answered: ${s.session.obj("counts").optInt("answered")} · Explicit Skip: ${s.session.obj("counts").optInt("explicit_skip")} · Marked: ${s.session.obj("counts").optInt("marked")}. Final submission cannot be undone.")},
+        text={Text("Answered: ${s.session.obj("counts").optInt("answered")} · Not Attempted: ${s.session.obj("counts").optInt("explicit_skip")} · Marked: ${s.session.obj("counts").optInt("marked")}. Final submission cannot be undone.")},
         confirmButton={TextButton(onClick={confirmSubmit=false;vm.submit{go(Page.RESULT)}}){Text("Submit")}},
         dismissButton={TextButton(onClick={confirmSubmit=false}){Text("Cancel")}})
 }

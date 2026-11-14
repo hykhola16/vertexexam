@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Closure;
 final class ChallengeService {
-    public function __construct(private readonly OTPHasher $hasher) {}
+    public function __construct(private readonly OTPHasher $hasher, private readonly \App\Services\SystemSettings $settings) {}
     /** Caller must normalize phone and validate input. No plaintext registration password is persisted. */
     public function start(string $phone, OtpPurpose $purpose, ?int $userId=null, ?array $payload=null): array {
         $lock=Cache::lock('otp:'.hash('sha256',$phone.'|'.$purpose->value),10);
@@ -20,7 +20,7 @@ final class ChallengeService {
         try {
             return DB::transaction(function()use($phone,$purpose,$userId,$payload){
                 $last=OtpChallenge::where('phone_e164',$phone)->where('purpose',$purpose->value)->latest('created_at')->first();
-                $min=(int)config('auth_flows.phone_cooldown_seconds',120);
+                $min=(int)($this->settings->readForServer('auth','otp_cooldown_seconds') ?? config('auth_flows.phone_cooldown_seconds',120));
                 if($last && $last->last_requested_at->greaterThan(now()->subSeconds($min))) throw ValidationException::withMessages(['phone'=>'Please wait before requesting another code.']);
                 $daily=(int)OtpChallenge::where('phone_e164',$phone)->where('created_at','>=',now()->subDay())->sum('send_count');
                 if($daily >= (int)config('auth_flows.otp_daily_send_limit',12)) throw ValidationException::withMessages(['phone'=>'Daily verification limit reached.']);
@@ -34,7 +34,7 @@ final class ChallengeService {
                     'code_digest'=>$this->hasher->digest($id,1,$code),
                     'payload_ciphertext'=>$payload===null?null:Crypt::encryptString(json_encode($payload,JSON_THROW_ON_ERROR)),
                     'state'=>'queued','generation'=>1,'wrong_attempts'=>0,'send_count'=>1,
-                    'last_requested_at'=>now(),'expires_at'=>now()->addSeconds((int)config('auth_flows.otp_expiry_seconds',600)),
+                    'last_requested_at'=>now(),'expires_at'=>now()->addSeconds((int)($this->settings->readForServer('auth','otp_expiry_seconds') ?? config('auth_flows.otp_expiry_seconds',600))),
                 ]);
                 DB::afterCommit(fn()=>DeliverAuthOtp::dispatch($id,1,Crypt::encryptString($code)));
                 return $this->publicState($challenge);
@@ -53,7 +53,7 @@ final class ChallengeService {
                 'id'=>$id,'phone_e164'=>$phone,'purpose'=>$purpose->value,
                 'code_digest'=>$this->hasher->digest($id,1,$code),'state'=>'accepted',
                 'generation'=>1,'wrong_attempts'=>0,'send_count'=>1,'last_requested_at'=>now(),
-                'expires_at'=>now()->addSeconds((int)config('auth_flows.otp_expiry_seconds',600)),
+                'expires_at'=>now()->addSeconds((int)($this->settings->readForServer('auth','otp_expiry_seconds') ?? config('auth_flows.otp_expiry_seconds',600))),
             ]);
             return $this->publicState($challenge)+['demo'=>true];
         });
@@ -66,7 +66,7 @@ final class ChallengeService {
             $challenge=OtpChallenge::whereKey($id)->lockForUpdate()->first();
             if(!$challenge||$challenge->consumed_at||$challenge->expires_at->isPast())throw ValidationException::withMessages(['challenge_id'=>'Verification request is no longer valid.']);
             $generation=(int)$challenge->generation+1;
-            $challenge->fill(['generation'=>$generation,'code_digest'=>$this->hasher->digest($challenge->id,$generation,$code),'state'=>'accepted','wrong_attempts'=>0,'send_count'=>(int)$challenge->send_count+1,'last_requested_at'=>now(),'expires_at'=>now()->addSeconds((int)config('auth_flows.otp_expiry_seconds',600))]);
+            $challenge->fill(['generation'=>$generation,'code_digest'=>$this->hasher->digest($challenge->id,$generation,$code),'state'=>'accepted','wrong_attempts'=>0,'send_count'=>(int)$challenge->send_count+1,'last_requested_at'=>now(),'expires_at'=>now()->addSeconds((int)($this->settings->readForServer('auth','otp_expiry_seconds') ?? config('auth_flows.otp_expiry_seconds',600)))]);
             $challenge->save();
             return $this->publicState($challenge)+['demo'=>true];
         });

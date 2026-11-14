@@ -30,7 +30,7 @@ final class CashfreeCheckout {
         DB::table('billing_orders')->where('id',$id)->update(['status'=>'pending',
             'cf_payment_session_ciphertext'=>Crypt::encryptString($result['payment_session_id']),'updated_at'=>now()]);
         return ['order_id'=>$external,'payment_session_id'=>$result['payment_session_id'],
-            'environment'=>config('billing.cashfree.environment'),'amount_paise'=>$price,'currency'=>'INR'];
+            'environment'=>$this->gateway->environment(),'amount_paise'=>$price,'currency'=>'INR'];
     }
     public function sync(string $external):array {
         $record=DB::table('billing_orders')->where('cf_order_id',$external)->first();

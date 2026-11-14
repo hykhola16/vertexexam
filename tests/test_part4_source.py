@@ -58,7 +58,9 @@ class TestPart04Isolation(unittest.TestCase):
   s=read('backend/database/migrations/2026_11_05_000006_create_exam_scoped_taxonomy.php')
   self.assertIn("$t->unique(['exam_id','code']);",s)
  def test_release_identity(self):
+  # Part 04's version-36 pin is superseded by the explicit V4 Native SDUI contract.
   g=''.join(p.read_text(encoding='utf8') for p in (ROOT/'android').rglob('*.gradle.kts'))
-  self.assertIn('2.0.15',g)
-  self.assertRegex(g,r'versionCode\s*=\s*36')
+  self.assertIn('2.0.17',g)
+  self.assertRegex(g,r'versionCode\s*=\s*39')
+  self.assertIn('VDAE_SCREEN_PRESENTATIONS',g)
 if __name__=='__main__':unittest.main()

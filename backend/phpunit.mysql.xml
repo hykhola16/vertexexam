@@ -16,6 +16,10 @@
         <env name="DB_PORT" value="3306" force="true"/>
         <env name="DB_USERNAME" value="vertexexam_test" force="true"/>
         <env name="DB_PASSWORD" value="ci-test-password" force="true"/>
+        <!-- MariaDB 10.4 defaults legacy TIMESTAMP columns implicitly when
+             explicit_defaults_for_timestamp is OFF. Keep strict mode while
+             omitting only the zero-date modes that block legacy migrations. -->
+        <env name="DB_SQL_MODES" value="ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>
         <env name="SESSION_DRIVER" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
