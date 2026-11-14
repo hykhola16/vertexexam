@@ -23,7 +23,9 @@ final class OtpDeliveryTest extends TestCase {
             'state'=>'queued','generation'=>1,'wrong_attempts'=>0,'send_count'=>1,
             'last_requested_at'=>now(),'expires_at'=>now()->addMinutes(10)]);
         $job=new DeliverAuthOtp($id,1,Crypt::encryptString('123456'));
-        $job->handle(app(\App\Domain\Auth\Contracts\OtpDeliveryProvider::class));
+        $job->handle(app(\App\Domain\Auth\Contracts\OtpDeliveryProvider::class),
+            app(\App\Services\Integrations\RuntimeIntegrationConfig::class),
+            app(\App\Services\Integrations\IntegrationActivity::class));
         $this->assertSame('accepted',OtpChallenge::find($id)->state);
         Http::assertSent(function($req){
             return $req->hasHeader('authkey','fixture-key-do-not-use') &&

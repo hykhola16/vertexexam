@@ -27,8 +27,10 @@ final class Part12AdminConsoleTest extends TestCase
     }
     public function test_all_fifteen_sections_and_permissions_are_backend_driven():void {
         $r=$this->getJson('/api/v1/admin/navigation')->assertOk();
-        $this->assertCount(15,$r->json('data'));
-        $this->assertContains('part15',array_column($r->json('data'),'status'));
+        $this->assertCount(18,$r->json('data'));
+        $this->assertContains('appbuilder',array_column($r->json('data'),'id'));
+        $this->assertContains('billing',array_column($r->json('data'),'id'));
+        $this->assertContains('gsm',array_column($r->json('data'),'id'));
         $this->getJson('/api/v1/admin/me')->assertOk()->assertJsonPath('data.name','Admin');
         $this->getJson('/api/v1/admin/dashboard')->assertOk()->assertJsonStructure(['data'=>['cards','generated_at']]);
     }
@@ -87,8 +89,10 @@ final class Part12AdminConsoleTest extends TestCase
             'status'=>'resolved','resolution_note'=>'Confirmed client issue and fixed the server config',
         ])->assertOk();
         Sanctum::actingAs($student,['student']);
+        $this->completeStudentAddress($student);
         $this->getJson('/api/v1/student/support/tickets')->assertOk()->assertJsonCount(1,'data.data');
         $another=$this->account('Other student','+919850000125');
+        $this->completeStudentAddress($another);
         Sanctum::actingAs($another,['student']);
         $this->getJson('/api/v1/student/support/tickets')->assertOk()->assertJsonCount(0,'data.data');
     }

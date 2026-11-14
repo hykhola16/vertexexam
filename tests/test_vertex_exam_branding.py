@@ -9,7 +9,9 @@ class VertexExamBrandingTests(unittest.TestCase):
    self.assertNotRegex(s,r'(?i)vertex\s*exam\s*(?:v?2\.0)')
  def test_android_welcome(self):
   s=(ROOT/'android/app/src/main/java/in/vertexexam/app/ui/AuthScreens.kt').read_text()
-  self.assertIn('PageTitle("Vertex Exam",',s)
+  self.assertIn('UI01BrandHeader(',s)
+  design=(ROOT/'android/app/src/main/java/in/vertexexam/app/ui/UI01Design.kt').read_text()
+  self.assertIn('Text("Vertex Exam"',design)
  def test_android_app_label(self):
   s=(ROOT/'android/app/src/main/AndroidManifest.xml').read_text()
   self.assertIn('android:label="Vertex Exam"',s)

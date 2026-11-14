@@ -16,7 +16,9 @@ final class LiveScheduleManager {
         $reformatted=$parsed->format('Y-m-d\TH:i:sP');
         $normalised=str_ends_with($date,'Z')?substr($date,0,-1).'+00:00':$date;
         if($reformatted!==$normalised)throw new DomainException('INVALID_LIVE_CALENDAR_DATE');
-        return $parsed->utc();
+        // Persist operational time as IST wall-clock data. DATETIME avoids both
+        // server timezone conversion and MariaDB's implicit ON UPDATE behavior.
+        return $parsed->setTimezone(config('app.timezone','Asia/Kolkata'));
     }
     public function schedule(Exam $exam,MockTest $mock,array $data,int $actor,bool $reschedule=false):MockTestSchedule {
         return DB::transaction(function()use($exam,$mock,$data,$actor,$reschedule){

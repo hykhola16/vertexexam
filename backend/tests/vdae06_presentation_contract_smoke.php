@@ -32,7 +32,7 @@ foreach($all as $spec){
 good(count($full)===16 && count($protected)===11,'16+11 split');
 $bundle=Schema::encode(1,$full+$protected);
 $data=json_decode($bundle,true,512,JSON_THROW_ON_ERROR);
-good($data['schemaVersion']===4&&$data['minAppVersionCode']===39,'V4 version');
+good($data['schemaVersion']===4&&$data['minAppVersionCode']===37,'V4 version');
 good(count($data['screens'])===27,'All non-HOME routes');
 good(strlen($bundle)<Schema::MAX_BYTES,'Size ceiling');
 $doc=Catalog::defaultDocument('WEAKNESS');

@@ -6,7 +6,7 @@
 - `assets/branding/vertexexam-logo-192.png` (original `public/images/brand/logo-192.png`)
 - `assets/branding/legacy-app-icon.png`, `legacy-adaptive-icon.png`, `legacy-splash-icon.png` (source `mobile-app/assets/*`)
 - Exam logo SVGs in `assets/branding/exams/`; these can be migrated only where official/usage requirements are met.
-- Android resource `android/app/src/main/res/drawable-nodpi/vertex_brand_logo.png` and web `web/assets/vertexexam-logo.png` are copied brand resources.
+- Android resources `android/app/src/main/res/drawable-nodpi/vertex_brand_logo.jpg` and `vertex_brand_symbol.png`, plus web `web/assets/vertexexam-logo.png`, are copied brand resources.
 
 ## All 25 original user-uploaded reference PNGs are now embedded
 

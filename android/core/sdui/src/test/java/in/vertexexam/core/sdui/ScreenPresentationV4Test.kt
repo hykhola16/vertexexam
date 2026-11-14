@@ -27,22 +27,22 @@ class ScreenPresentationV4Test {
             .put("settings",JSONObject().put("accent","indigo").put("layoutPreset","compact"))
             .put("widgets",JSONArray()).put("sourceDraftRevision",1)
         return JSONObject().put("schemaVersion",4).put("releaseVersion",1)
-            .put("minAppVersionCode",39).put("screens",JSONObject().put("WEAKNESS",weakness).put("LOGIN",login))
+            .put("minAppVersionCode",37).put("screens",JSONObject().put("WEAKNESS",weakness).put("LOGIN",login))
     }
     private fun rejected(obj:JSONObject) {
-        try {ScreenPresentationSchema.parse(obj.toString(),39);fail("Must reject invalid projection")}
+        try {ScreenPresentationSchema.parse(obj.toString(),37);fail("Must reject invalid projection")}
         catch(_:IllegalArgumentException) { }
         catch(_:IllegalStateException) { }
     }
     @Test fun validProtectedAndHybrid() {
-        val parsed=ScreenPresentationSchema.parse(bundle().toString(),39)
+        val parsed=ScreenPresentationSchema.parse(bundle().toString(),37)
         assertEquals(2,parsed.screens.size)
         assertEquals("protected",parsed.screens["LOGIN"]!!.mode)
         assertTrue(parsed.screens["LOGIN"]!!.widgets.isEmpty())
         assertEquals("weakness_summary",parsed.screens["WEAKNESS"]!!.widgets[0].dataSource)
     }
     @Test fun oldBuildRejected() {
-        try { ScreenPresentationSchema.parse(bundle().toString(),37);fail("Old app") }
+        try { ScreenPresentationSchema.parse(bundle().toString(),36);fail("Old app") }
         catch(_:IllegalArgumentException) { }
     }
     @Test fun unapprovedRouteRejected() {

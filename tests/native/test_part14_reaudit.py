@@ -42,7 +42,7 @@ class Reaudit(unittest.TestCase):
         self.assertIn('drafts.save(',STATE)
         self.assertIn('drafts.clear()',STATE)
     def test_prevent_unsaved_loss_via_navigation(self):
-        self.assertIn('pendingNavigation=page',SCREENS['NativeScreens.kt'])
+        self.assertIn('pendingNavigation=destination',SCREENS['NativeScreens.kt'])
         self.assertIn('BackHandler {if(s.dirty)confirmExit=true else',SCREENS['TestPlayerScreen.kt'])
         self.assertIn('sessionWrite.withLock',STATE)
     def test_paginated_results(self):
@@ -71,13 +71,13 @@ class Reaudit(unittest.TestCase):
     def test_catalog_refresh_atomic(self):
         self.assertIn('db.withTransaction {db.exams().clear();db.exams().put(items)}',NET.read_text())
     def test_e_role_and_server_authority(self):
-        self.assertIn('option.string("role")=="decline_to_attempt"',SCREENS['TestPlayerScreen.kt'])
+        self.assertIn('label=="E" && role=="decline_to_attempt"',POLICY)
         self.assertIn('idempotency_key',STATE)
     def test_settings_persisted(self):
         self.assertIn('preferences.saveTheme',STATE)
         self.assertIn('FilterChip(selected=s.themeMode',SCREENS['AccountScreens.kt'])
     def test_launcher_logo(self):
-        self.assertIn('android:icon="@drawable/vertex_brand_logo"',(ROOT/'android/app/src/main/AndroidManifest.xml').read_text())
+        self.assertIn('android:icon="@drawable/vertex_brand_symbol"',(ROOT/'android/app/src/main/AndroidManifest.xml').read_text())
     def test_device_tests_are_sources_only(self):
         self.assertTrue((ROOT/'android/app/src/androidTest/java/in/vertexexam/app/ui/ApprovedScreenSmokeTest.kt').is_file())
         self.assertTrue((ROOT/'.github/workflows/android-part14-release-gates.yml').is_file())

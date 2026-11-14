@@ -16,6 +16,7 @@ final class RecoveryPart11Test extends TestCase {
         $this->seed(RecoveryRuleSeeder::class);
         $this->student=User::create(['name'=>'Recovery Learner','phone_e164'=>'+919988889111',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
+        $this->completeStudentAddress($this->student);
         $this->admin=User::create(['name'=>'Recovery Manager','phone_e164'=>'+919988889112',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->admin->roles()->attach(Role::where('slug','content_manager')->firstOrFail()->id);
@@ -51,6 +52,6 @@ final class RecoveryPart11Test extends TestCase {
         $this->postJson('/api/v1/exams/unknown/recovery/sessions',[
             'concept_id'=>1,'mode'=>'recovery'])->assertNotFound();
         $this->postJson('/api/v1/exams/unknown/recovery/sessions',[
-            'concept_id'=>1,'mode'=>'test'])->assertStatus(422);
+            'concept_id'=>1,'mode'=>'test'])->assertNotFound();
     }
 }

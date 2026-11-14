@@ -13,13 +13,17 @@ class ScreenPresentationSchemaTest {
                 .put("subtitleHi","").put("subtitleEn","")
             val style = JSONObject().put("variant","card").put("accent","teal")
                 .put("density","balanced").put("align","start").put("paddingDp",12).put("radiusDp",12)
-            widgets.put(JSONObject().put("id",id).put("visible",true).put("content",text).put("style",style))
+            val visibility = JSONObject().put("audience","all").put("device","all").put("language","all")
+            widgets.put(JSONObject().put("id",id).put("visible",true).put("content",text).put("style",style)
+                .put("visibilityRule",visibility)
+                .put("dataSource",if(id=="weak_topics" || id=="evidence")"weakness_summary" else "sample")
+                .put("media",JSONObject.NULL))
         }
         val settings=JSONObject().put("titleHi","कमजोर विषय").put("titleEn","Weak Topics")
             .put("subtitleHi","").put("subtitleEn","").put("accent","teal").put("layoutPreset","balanced")
-        val doc=JSONObject().put("screenId","WEAKNESS").put("settings",settings)
+        val doc=JSONObject().put("screenId","WEAKNESS").put("mode","widgets").put("settings",settings)
             .put("widgets",widgets).put("sourceDraftRevision",1)
-        return JSONObject().put("schemaVersion",3).put("releaseVersion",1)
+        return JSONObject().put("schemaVersion",4).put("releaseVersion",1)
             .put("minAppVersionCode",37).put("screens",JSONObject().put("WEAKNESS",doc)).toString()
     }
     private fun reject(raw:String) {

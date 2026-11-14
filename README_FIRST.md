@@ -12,7 +12,7 @@ new Bookmarks/Report APIs and tests. All legacy Part 15 billing/entitlement/migr
 
 # Part 14 — Native Kotlin Android implementation (source delivery)
 
-**Entry:** `android/` is now a 25-route Kotlin/Jetpack Compose student app source project, not the inherited Part 01 showcase. Uses the user's approved **blue glowing book/V** logo at `android/app/src/main/res/drawable-nodpi/vertex_brand_logo.png`, with original image preserved at `assets/branding/vertexexam-user-approved-original.png`. The original 25 reference PNGs remain under `assets/reference-screens/`.
+**Entry:** `android/` is now a 25-route Kotlin/Jetpack Compose student app source project, not the inherited Part 01 showcase. Uses the user's approved logo at `android/app/src/main/res/drawable-nodpi/vertex_brand_logo.jpg`, with the app symbol at `vertex_brand_symbol.png` and original image preserved at `assets/branding/vertexexam-user-approved-original.png`. The original 25 reference PNGs remain under `assets/reference-screens/`.
 
 **Do not describe this as a verified APK or production-ready release.** This offline environment has Kotlin CLI but no Android SDK, Android Gradle Plugin artifacts, Gradle executable or emulator. Real Android compile, native device screenshots, 25/25 visual pixel matching, live Laravel/MySQL OTP, and device lifecycle/security tests remain mandatory. See `docs/PART_14_NATIVE_IMPLEMENTATION.md`, `docs/ANDROID_BUILD_GUIDE.md`, `reports/PART_14_IMPLEMENTATION_AND_GATES.md`.
 

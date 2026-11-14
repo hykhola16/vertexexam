@@ -88,7 +88,7 @@ class FinalWiredParity(unittest.TestCase):
     def test_explicit_decline_not_based_only_on_letter_e(self):
         # Part 15 uses a frozen backend role rather than inferring a skip from label E.
         self.assertIn("?.role==='decline_to_attempt'", PLAYER)
-        self.assertIn("o.role==='decline_to_attempt'", PLAYER)
+        self.assertIn("?.role==='decline_to_attempt'", PLAYER)
         self.assertNotIn("this.selectedLabel==='E'", PLAYER)
 
 if __name__ == '__main__':

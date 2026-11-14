@@ -49,8 +49,8 @@ final class ExamSyllabusIsolationTest extends TestCase {
         $this->publish('cet-group-d')->assertOk()->assertJsonPath('data.version',1);
         $p=$this->getJson('/api/v1/exams/haryana-police/syllabus')->assertOk()->json('data');
         $g=$this->getJson('/api/v1/exams/cet-group-d/syllabus')->assertOk()->json('data');
-        $this->assertSame(15,$p['syllabus']['subjects'][0]['easy_pct']);
-        $this->assertSame(65,$g['syllabus']['subjects'][0]['easy_pct']);
+        $this->assertSame(20,$p['syllabus']['subjects'][0]['easy_pct']);
+        $this->assertSame(20,$g['syllabus']['subjects'][0]['easy_pct']);
         $this->assertSame($police['concept'],$p['syllabus']['subjects'][0]['masters'][0]['categories'][0]['concepts'][0]['id']);
         $this->assertSame($groupD['concept'],$g['syllabus']['subjects'][0]['masters'][0]['categories'][0]['concepts'][0]['id']);
         $this->getJson('/api/v1/exams/haryana-police/concepts/'.$groupD['concept'])->assertNotFound();

@@ -48,7 +48,8 @@ final class WeaknessAnalysisService {
                             *(int)$category['weight_bps']*(int)$concept['weight_bps']/1000000000000);
                         $nodes[$cid]=['id'=>$cid,'subject_id'=>$sid,
                             'category_id'=>(int)$category['id'],
-                            'name_en'=>(string)$concept['name_en'],'name_hi'=>(string)$concept['name_hi'],
+                            'name_en'=>(string)($concept['name_en']??$concept['name_hi']??''),
+                            'name_hi'=>(string)($concept['name_hi']??$concept['name_en']??''),
                             'weight_bps'=>max(0,min(10000,$combined))];
                     }
                 }

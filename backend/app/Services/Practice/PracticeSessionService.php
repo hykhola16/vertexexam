@@ -162,7 +162,7 @@ final class PracticeSessionService {
                     'option_map'=>self::optionMap($snapshot,$pattern)];
             }
             $hash=PracticePaperIntegrity::sha($frozen);
-            $now=now('UTC');
+            $now=now();
             $session=PracticeSession::create([
                 'user_id'=>$user->id,'exam_id'=>$exam->id,'syllabus_version_id'=>$syllabus['version']->id,
                 'pattern_version_id'=>$pattern->id,'rule_version_id'=>$rulesRow->id,

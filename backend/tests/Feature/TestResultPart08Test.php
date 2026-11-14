@@ -22,7 +22,7 @@ final class TestResultPart08Test extends TestCase {
     protected function tearDown():void{Carbon::setTestNow();parent::tearDown();}
     private function asEditor():void{Sanctum::actingAs($this->editor,['admin','student']);}
     private function asReviewer():void{Sanctum::actingAs($this->reviewer,['admin','student']);}
-    private function asStudent(?User $user=null):void{Sanctum::actingAs($user??$this->student,['student']);}
+    private function asStudent(?User $user=null):void{$account=$user??$this->student;$this->completeStudentAddress($account);$this->grantStudentPremium($account);Sanctum::actingAs($account,['student']);}
     private function fixture(string $slug='part7-police',string $mode='decline',bool $free=true,string $type='subject',int $questions=2,bool $immediate=true):array {
         $examId=(int)$this->postJson('/api/v1/admin/exams',['slug'=>$slug,'name_en'=>$slug,'name_hi'=>'परीक्षा '.$slug])->assertCreated()->json('data.id');
         $subject=(int)$this->postJson("/api/v1/admin/exams/$slug/taxonomy/subjects",[
@@ -76,8 +76,8 @@ final class TestResultPart08Test extends TestCase {
         UserExamPreference::create(['user_id'=>$this->student->id,'exam_slug'=>$slug,'is_primary'=>true]);
         return ['exam'=>$examId,'mock'=>$mockId,'slug'=>$slug];
     }
-    private function start(array $f):int {
-        $this->asStudent();
+    private function start(array $f,?User $user=null):int {
+        $this->asStudent($user);
         return (int)$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[])
             ->assertCreated()->assertJsonPath('data.status','active')->json('data.attempt_id');
     }
@@ -179,7 +179,7 @@ final class TestResultPart08Test extends TestCase {
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         UserExamPreference::create(['user_id'=>$other->id,'exam_slug'=>$f['slug'],'is_primary'=>true]);
         $this->asStudent($other);
-        $second=$this->start($f);
+        $second=$this->start($f,$other);
         $opts=$this->getJson("/api/v1/attempts/$second/questions/1")->assertOk()->json('data.options');
         $answerB=null;
         foreach($opts as $o)if(($o['text_hi']??null)==='दूसरा')$answerB=$o['label'];

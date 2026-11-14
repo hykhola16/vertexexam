@@ -14,9 +14,10 @@ screens=json.loads((ROOT/'manifests/screen_registry.json').read_text())
 check(contract['parts']==16 and contract['screens']==25,'16 parts / 25 screens locked')
 check(len(screens['screens'])==25 and [s['id'] for s in screens['screens']]==[f'{i:02d}' for i in range(1,26)],'25 unique ordered screen references')
 app=(ROOT/'android/app/build.gradle.kts').read_text()
-check('versionCode = 36' in app and 'versionName = "2.0.15"' in app,'Native Android versionName 2.0.15 / versionCode 36')
+check('versionCode = 37' in app and 'versionName = "2.0.15"' in app,'Native Android versionName 2.0.15 / versionCode 37')
 check('applicationId = "in.vertexexam.app"' in app and 'namespace = "in.vertexexam.app"' in app,'Existing package identity maintained')
-check('include(":app", ":core:designsystem", ":core:adaptive")' in (ROOT/'android/settings.gradle.kts').read_text(), 'Compose modular foundation wired')
+settings=(ROOT/'android/settings.gradle.kts').read_text()
+check(all(module in settings for module in ('":app"','":core:designsystem"','":core:adaptive"','":core:sdui"')), 'Compose modular foundation wired')
 for path in ['android/core/designsystem/src/main/java/in/vertexexam/core/designsystem/VertexTheme.kt','android/core/adaptive/src/main/java/in/vertexexam/core/adaptive/VertexAdaptive.kt','android/app/src/main/java/in/vertexexam/app/MainActivity.kt','web/index.html','web/assets/styles.css','web/assets/app.js','backend/bootstrap/app.php','backend/routes/api.php','backend/composer.json']:
  check((ROOT/path).is_file() and (ROOT/path).stat().st_size>80,f'File present: {path}')
 for name in ['community','jobs','vini_chat','referrals','partners','youtube_video_v1']:
@@ -33,7 +34,7 @@ try:
 except (ValueError,KeyError) as exc: errors.append('Composer json invalid: '+str(exc))
 try:
  from PIL import Image
- for name in ['assets/branding/vertexexam-logo-192.png','assets/branding/vertexexam-logo-512.png','android/app/src/main/res/drawable-nodpi/vertex_brand_logo.png','web/assets/vertexexam-logo.png']:
+ for name in ['assets/branding/vertexexam-logo-192.png','assets/branding/vertexexam-logo-512.png','android/app/src/main/res/drawable-nodpi/vertex_brand_logo.jpg','android/app/src/main/res/drawable-nodpi/vertex_brand_symbol.png','web/assets/vertexexam-logo.png']:
   with Image.open(ROOT/name) as i: ok=i.width>=192 and i.height>=192
   check(ok,f'Real legacy brand asset: {name}')
 except ImportError:

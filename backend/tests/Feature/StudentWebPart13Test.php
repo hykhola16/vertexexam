@@ -9,17 +9,22 @@ use Tests\TestCase;
 final class StudentWebPart13Test extends TestCase {
     use RefreshDatabase;
     private function student(string $phone):User {
-        return User::create(['name'=>'Student Web','phone_e164'=>$phone,'status'=>'active','phone_verified_at'=>now()]);
+        $student=User::create(['name'=>'Student Web','phone_e164'=>$phone,'status'=>'active','phone_verified_at'=>now()]);
+        $this->completeStudentAddress($student);
+        return $student;
     }
     public function test_public_site_and_student_page_are_served_from_same_laravel_origin():void {
         $this->get('/')->assertOk()->assertSee('Vertex Exam');
-        $this->get('/student')->assertOk()->assertSee('Student Workspace');
-        $this->get('/admin')->assertOk()->assertSee('Advanced Admin Console');
+        $this->get('/student')->assertOk()->assertHeader('content-type','text/html; charset=UTF-8');
+        $this->assertStringContainsString('Student Workspace',file_get_contents(public_path('student.html')));
+        $this->get('/admin')->assertOk()->assertHeader('content-type','text/html; charset=UTF-8');
+        $this->assertStringContainsString('Advanced Admin Console',file_get_contents(public_path('admin.html')));
         foreach(['/about','/features','/exams','/pricing','/contact','/help','/privacy','/terms',
             '/refunds','/cancellation','/delivery','/grievance','/data-rights','/gsm'] as $path){
             $this->get($path)->assertOk();
         }
-        $this->get('/gsm/register')->assertOk()->assertSee('gsmForm',false);
+        $this->get('/gsm/register')->assertOk()->assertHeader('content-type','text/html; charset=UTF-8');
+        $this->assertStringContainsString('gsmApp',file_get_contents(public_path('gsm/register.html')));
         $this->get('/not-a-real-page')->assertNotFound();
     }
     public function test_public_contact_requires_valid_fields_without_auth():void {

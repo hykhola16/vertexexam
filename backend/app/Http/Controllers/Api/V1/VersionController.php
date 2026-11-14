@@ -10,7 +10,7 @@ final class VersionController
     {
         return response()->json(['data'=>[
             'api_version'=>'v1', 'app_version'=>config('foundation.version'),
-            'android_version_name'=>'2.0.15','android_version_code'=>36,
+            'android_version_name'=>'2.0.15','android_version_code'=>37,
         ]]);
     }
 }

@@ -3,7 +3,7 @@
 No live provider or production claim is inferred from static results.
 """
 from __future__ import annotations
-import argparse, csv, hashlib, json, re, sys
+import argparse, csv, hashlib, json, re, subprocess, sys
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -104,8 +104,17 @@ def source_checks():
     verify('public_footer_brand',public)
     def security():
         dangerous=[]
-        for p in ROOT.rglob('*'):
-            if p.is_file() and (p.name=='.env' or p.suffix.lower() in {'.pem','.p12','.jks'} or p.name=='google-services.json'):
+        # In a Git working tree, local ignored keystores/.env files are expected and
+        # must never make a source-commit audit fail. Audit the packaged/tracked source.
+        # An extracted source archive has no .git metadata, so scan every file there.
+        tracked=None
+        if (ROOT/'.git').exists():
+            result=subprocess.run(['git','ls-files','-z'],cwd=ROOT,capture_output=True)
+            if result.returncode==0:
+                tracked=[ROOT/item.decode('utf-8') for item in result.stdout.split(b'\0') if item]
+        candidates=tracked if tracked is not None else ROOT.rglob('*')
+        for p in candidates:
+            if p.is_file() and (p.name=='.env' or p.suffix.lower() in {'.pem','.p12','.pfx','.jks','.keystore','.key'} or p.name=='google-services.json'):
                 dangerous.append(str(p.relative_to(ROOT)))
         assert not dangerous,'Private config/credentials packaged: '+', '.join(dangerous)
         return {'private_key_or_env_files':0}

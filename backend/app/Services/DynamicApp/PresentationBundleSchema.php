@@ -6,7 +6,7 @@ namespace App\Services\DynamicApp;
 final class PresentationBundleSchema
 {
     public const SCHEMA = 4;
-    public const MIN_NATIVE_VERSION = 39;
+    public const MIN_NATIVE_VERSION = 37;
     public const MAX_BYTES = 262144;
     public const CAPABILITY = 'screen_widgets.v3';
 

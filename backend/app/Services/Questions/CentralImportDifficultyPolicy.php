@@ -44,7 +44,4 @@ final class CentralImportDifficultyPolicy {
         return self::assess($buckets);
     }
 
-    public function requireProductionReady(CentralQuestionImportBatch $batch):void {
-        // Difficulty counts are informational. Any Easy/Medium/Hard mix may be submitted.
-    }
 }

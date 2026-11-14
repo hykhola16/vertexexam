@@ -74,8 +74,8 @@ return new class extends Migration {
         Schema::create('mock_test_schedules',function(Blueprint $t):void {
             $t->id();$t->unsignedBigInteger('mock_test_id');$t->unsignedBigInteger('exam_id');
             $t->unsignedBigInteger('mock_test_version_id');
-            $t->timestamp('starts_at');$t->timestamp('join_closes_at');$t->timestamp('ends_at');
-            $t->timestamp('result_releases_at')->nullable();$t->string('status',18)->default('scheduled');
+            $t->dateTime('starts_at');$t->dateTime('join_closes_at');$t->dateTime('ends_at');
+            $t->dateTime('result_releases_at')->nullable();$t->string('status',18)->default('scheduled');
             $t->boolean('allow_late_join')->default(true);$t->unsignedInteger('revision')->default(1);
             $t->foreign(['mock_test_id','exam_id'],'fk_schedule_mock_exam')->references(['id','exam_id'])->on('mock_tests')->restrictOnDelete();
             $t->foreign(['mock_test_version_id','mock_test_id','exam_id'],'fk_schedule_version_test_exam')

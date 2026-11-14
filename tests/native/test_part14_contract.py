@@ -35,7 +35,7 @@ class Part14StaticContract(unittest.TestCase):
     def test_every_reference_preserved(self):
         for i in range(1,26): self.assertTrue((ROOT/f'assets/reference-screens/screen{i:02}.png').is_file())
     def test_official_image_byte_equal(self):
-        actual=ROOT/'android/app/src/main/res/drawable-nodpi/vertex_brand_logo.png'
+        actual=ROOT/'android/app/src/main/res/drawable-nodpi/vertex_brand_logo.jpg'
         self.assertEqual(hashlib.sha256(actual.read_bytes()).hexdigest(),hashlib.sha256(USER_LOGO.read_bytes()).hexdigest())
     def test_drawing_resources_present(self):
         resources=set(re.findall(r'R\.drawable\.(\w+)',SCREENS))
@@ -50,7 +50,7 @@ class Part14StaticContract(unittest.TestCase):
             self.assertIn(part,VAULT)
     def test_network_prohibits_absolute_urls(self):
         self.assertIn('Only relative allow-listed API paths',NET)
-        self.assertIn('require(baseUrl.startsWith("https://")', (ROOT/'android/app/build.gradle.kts').read_text())
+        self.assertIn('require(releaseBaseUrl.startsWith("https://")', (ROOT/'android/app/build.gradle.kts').read_text())
     def test_no_cleartext_token_log(self):
         self.assertNotRegex(VAULT, r'Log\.(?:d|i|e|w)')
     def test_actual_apis(self):
@@ -115,7 +115,7 @@ class Part14StaticContract(unittest.TestCase):
         self.assertIn('fun loadSessions()',STATE)
     def test_official_logo_is_portable_in_zip(self):
         self.assertTrue(USER_LOGO.is_file())
-        self.assertEqual(USER_LOGO.read_bytes(),(ROOT/'android/app/src/main/res/drawable-nodpi/vertex_brand_logo.png').read_bytes())
+        self.assertEqual(USER_LOGO.read_bytes(),(ROOT/'android/app/src/main/res/drawable-nodpi/vertex_brand_logo.jpg').read_bytes())
     def test_no_redundant_android_dummy_showcase(self):
         self.assertNotIn('Part01DesignShowcase', (APP/'MainActivity.kt').read_text())
 

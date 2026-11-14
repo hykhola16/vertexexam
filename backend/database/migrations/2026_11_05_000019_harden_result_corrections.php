@@ -31,8 +31,8 @@ return new class extends Migration {
         });
         Schema::create('test_result_live_windows',function(Blueprint $t):void {
             $t->id();$t->foreignId('mock_test_version_id')->unique()->constrained('mock_test_versions')->restrictOnDelete();
-            $t->timestamp('starts_at');$t->timestamp('ends_at');
-            $t->timestamp('result_releases_at')->nullable();
+            $t->dateTime('starts_at');$t->dateTime('ends_at');
+            $t->dateTime('result_releases_at')->nullable();
             $t->string('status',18)->default('scheduled');
             $t->unsignedInteger('schedule_revision');
             $t->timestamps();

@@ -6,9 +6,9 @@
     "applicationId": "in.vertexexam.app",
     "namespace": "in.vertexexam.app",
     "versionName": "2.0.15",
-    "versionCode": 36,
+    "versionCode": 37,
     "minSdk": 26,
-    "compileSdk": 35
+    "compileSdk": 36
   },
   "excluded_v1": [
     "community",

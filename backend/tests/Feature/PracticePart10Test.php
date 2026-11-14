@@ -24,6 +24,8 @@ final class PracticePart10Test extends TestCase {
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
         $this->admin=User::create(['name'=>'Practice Admin','phone_e164'=>'+919988887003',
             'status'=>'active','phone_verified_at'=>now(),'password'=>'TestStrong!234']);
+        $this->completeStudentAddress($this->student);$this->completeStudentAddress($this->other);
+        $this->grantStudentPremium($this->student);$this->grantStudentPremium($this->other);
         $this->admin->roles()->attach(Role::where('slug','content_manager')->firstOrFail()->id);
         $rules=PracticePolicy::DEFAULTS;$rules['recovery_holdout_bps']=0;
         $rules['max_questions_per_concept']=50;
@@ -83,15 +85,17 @@ final class PracticePart10Test extends TestCase {
             'mode'=>'topic','subject_id'=>$b['subject']->id,'topic_id'=>$b['topic']->id,
             'question_count'=>1])->assertStatus(422)
             ->assertJsonPath('error','SUBJECT_OUTSIDE_PUBLISHED_SYLLABUS');
-        $this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
-            'mode'=>'weakness','question_count'=>1])->assertStatus(409)
-            ->assertJsonPath('error','PRACTICE_WEAKNESS_REFRESH_REQUIRED');
-        $this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
-            'mode'=>'coverage_gap','question_count'=>1])->assertStatus(409);
+        $weakness=$this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
+            'mode'=>'weakness','question_count'=>1]);
+        $this->assertSame(422,$weakness->status(),$weakness->getContent());
+        $weakness->assertJsonPath('error','PRACTICE_NO_ELIGIBLE_CONCEPTS');
+        $coverage=$this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
+            'mode'=>'coverage_gap','question_count'=>1])->assertCreated();
+        $this->postJson('/api/v1/student/practice/sessions/'.$coverage->json('data.session.id').'/submit',[])->assertOk();
         $this->postJson('/api/v1/exams/p10-cet/practice/sessions',[
             'mode'=>'subject','subject_id'=>$a['subject']->id,'question_count'=>1])->assertCreated()
             ->assertJsonPath('data.session.mode','subject');
-        $this->assertDatabaseCount('practice_sessions',1);
+        $this->assertDatabaseCount('practice_sessions',2);
     }
     public function test_topic_session_E_skip_autosave_receipt_and_private_review():void {
         $f=$this->fixture('p10-haryana-skip');

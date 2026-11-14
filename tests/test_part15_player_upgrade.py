@@ -60,7 +60,7 @@ class UpgradedPlayerContracts(unittest.TestCase):
   self.assertIn("$testType==='expert'",POLICY)
   self.assertIn('PREMIUM_REQUIRED_FOR_EXPERT_MOCK',POLICY)
   self.assertIn('premium_only',src('backend/app/Http/Controllers/Api/V1/MockCatalogController.php'))
-  self.assertIn('Expert Mock • Premium Only',src('android/app/src/main/java/in/vertexexam/app/ui/TestCatalogScreens.kt'))
+  self.assertIn('Expert Mock · Premium',src('android/app/src/main/java/in/vertexexam/app/ui/UI03ExamDesign.kt'))
  def test_free_quota_and_weakness(self):
   self.assertIn("now('Asia/Kolkata')->startOfDay()->utc()",POLICY)
   self.assertIn("free_practice_daily_questions",POLICY)
@@ -83,7 +83,7 @@ class UpgradedPlayerContracts(unittest.TestCase):
   self.assertIn('reviewLimited',src('android/app/src/main/java/in/vertexexam/app/ui/NativeState.kt'))
  def test_native_bookmarks_premium_library(self):
   self.assertIn('premiumAccess',src('android/app/src/main/java/in/vertexexam/app/ui/NativeState.kt'))
-  self.assertIn('BookmarksScreen',src('android/app/src/main/java/in/vertexexam/app/ui/NativeScreens.kt'))
+  self.assertIn('BookmarksScreen',src('android/app/src/main/java/in/vertexexam/app/ui/UpgradedReviewScreen.kt'))
   self.assertIn('My Bookmarks',src('android/app/src/main/java/in/vertexexam/app/ui/AccountScreens.kt'))
  def test_no_gsm_in_part15(self):
   self.assertNotIn('billing/gsm',API)

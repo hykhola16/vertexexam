@@ -15,8 +15,8 @@ jobs:
         with: {node-version: '22'}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
+      - run: pip install -r requirements-ci.txt playwright
       - run: bash scripts/verify_part11.sh
-      - run: pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser/recovery_part11_browser.py
   mysql-feature:

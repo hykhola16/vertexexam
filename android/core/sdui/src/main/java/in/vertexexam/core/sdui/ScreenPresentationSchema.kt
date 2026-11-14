@@ -22,7 +22,7 @@ data class PresentationBundle(val version: Long, val screens: Map<String, Screen
 
 object ScreenPresentationSchema {
     const val MAX_BYTES = 262144
-    const val MIN_ANDROID_VERSION = 39
+    const val MIN_ANDROID_VERSION = 37
     const val CAPABILITY = "screen_widgets.v3"
     private val widgets: Map<String, Set<String>> = mapOf(
         "CENTER" to setOf("categories", "filters", "exam_cards", "help"),

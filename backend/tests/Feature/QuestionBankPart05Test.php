@@ -98,7 +98,7 @@ final class QuestionBankPart05Test extends TestCase {
         $this->postJson('/api/v1/admin/exams/dup-content/questions',$payload)->assertCreated();
         $payload['explanation_hi']='Different explanation but identical prompt and options';
         $this->postJson('/api/v1/admin/exams/dup-content/questions',$payload)
-            ->assertUnprocessable()->assertJsonPath('error','DUPLICATE_IN_EXAM');
+            ->assertUnprocessable()->assertJsonPath('error','SAME_QUESTION_EXPLANATION_CONFLICT_REVIEW');
     }
     public function test_new_pattern_makes_old_question_draft_stale_for_submit():void {
         $exam=$this->createExam('pattern-stale');$this->pattern('pattern-stale');
@@ -121,7 +121,7 @@ final class QuestionBankPart05Test extends TestCase {
         $this->postJson("/api/v1/admin/exams/import-stale/question-imports/$batch/commit",[])
             ->assertUnprocessable()->assertJsonPath('error','IMPORT_CONTEXT_CHANGED_RESTAGE');
     }
-    public function test_students_can_report_approved_questions_without_answer_leakage():void {
+    public function test_legacy_raw_question_reporting_route_is_not_exposed():void {
         $exam=$this->createExam('report-me');$this->pattern('report-me');
         $id=$this->postJson('/api/v1/admin/exams/report-me/questions',
             $this->payload($exam['subject'],$exam['concept']))->assertCreated()->json('data.id');
@@ -130,12 +130,12 @@ final class QuestionBankPart05Test extends TestCase {
         $this->postJson("/api/v1/admin/exams/report-me/questions/$id/review",['action'=>'approve'])->assertOk();
         $student=User::create(['name'=>'Reporter','phone_e164'=>'+919900001189','status'=>'active',
             'phone_verified_at'=>now(),'password'=>'TestStrong!234']);
+        $this->completeStudentAddress($student);
         Sanctum::actingAs($student,['student']);
         $url="/api/v1/exams/report-me/questions/$id/report";
-        $first=$this->postJson($url,['reason'=>'wrong_answer','description'=>'Answer key looks wrong'])
-            ->assertCreated()->assertJsonMissing(['correct_label'=>'A']);
-        $second=$this->postJson($url,['reason'=>'wrong_answer','description'=>'duplicate report'])
-            ->assertOk()->assertJsonPath('data.id',$first->json('data.id'));
+        $this->postJson($url,['reason'=>'wrong_answer','description'=>'Answer key looks wrong'])
+            ->assertNotFound()->assertDontSee('correct_label');
+        $this->assertDatabaseCount('question_reports',0);
         $this->postJson('/api/v1/exams/report-me/questions/999999/report',['reason'=>'typo'])->assertNotFound();
     }
 

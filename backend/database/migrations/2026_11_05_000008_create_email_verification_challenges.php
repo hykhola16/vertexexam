@@ -11,7 +11,7 @@ return new class extends Migration {
             $t->char('code_digest',64); // HMAC, NEVER plaintext
             $t->unsignedTinyInteger('wrong_attempts')->default(0);
             $t->string('state',20)->default('queued');
-            $t->timestamp('expires_at');$t->timestamp('consumed_at')->nullable();
+            $t->dateTime('expires_at');$t->dateTime('consumed_at')->nullable();
             $t->timestamps();$t->index(['user_id','created_at']);
         });
     }

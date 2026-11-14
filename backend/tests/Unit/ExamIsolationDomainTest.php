@@ -15,9 +15,9 @@ final class ExamIsolationDomainTest extends TestCase {
         $this->expectException(DomainException::class);
         ExamIsolation::assertQuestionMappingApproved(false);
     }
-    public function test_different_exam_difficulty_profiles_are_valid():void {
-        SyllabusRules::validateDifficulty(15,55,30,'Police Maths');
-        SyllabusRules::validateDifficulty(65,30,5,'Group D Maths');
+    public function test_fixed_exam_difficulty_profile_is_valid():void {
+        SyllabusRules::validateDifficulty(20,50,30,'Police Maths');
+        SyllabusRules::validateDifficulty(20,50,30,'Group D Maths');
         $this->assertTrue(true);
     }
     public function test_bad_difficulty_mix_is_rejected():void {
@@ -30,7 +30,7 @@ final class ExamIsolationDomainTest extends TestCase {
     }
     public function test_multi_level_weights_validated():void {
         SyllabusRules::validateExamTree([['code'=>'maths','weight_bps'=>10000,
-            'easy_pct'=>20,'medium_pct'=>60,'hard_pct'=>20,
+            'easy_pct'=>20,'medium_pct'=>50,'hard_pct'=>30,
             'masters'=>[['code'=>'arithmetic','weight_bps'=>10000,
                 'categories'=>[['code'=>'percentage','weight_bps'=>10000,
                     'concepts'=>[['code'=>'basic','weight_bps'=>7000],['code'=>'advanced','weight_bps'=>3000]]]]]]]]);

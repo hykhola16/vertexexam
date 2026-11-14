@@ -12,8 +12,8 @@ def test(name,condition):
     checks[name] = 'PASS' if condition else 'FAIL'
 
 screens={
-    'CENTER':('TestCatalogScreens.kt','CenterScreen',{'categories','exam_cards'}),
-    'MOCKS':('TestCatalogScreens.kt','MocksScreen',{'live_tests','filters','mock_cards'}),
+    'CENTER':('UI03ExamDesign.kt','UI03CenterScreen',{'categories','exam_cards'}),
+    'MOCKS':('UI03ExamDesign.kt','UI03MocksScreen',{'live_tests','filters','mock_cards'}),
     'RESULT':('ResultScreens.kt','ResultScreen',{'score','analysis','chart','actions'}),
     'LEADERBOARD':('ResultScreens.kt','LeaderboardScreen',{'rank','leaders','filters'}),
     'HISTORY':('ResultScreens.kt','HistoryScreen',{'attempts','filters','empty_state'}),
@@ -39,7 +39,7 @@ for screen,(file,fn,ids) in screens.items():
     test('no_unexpected_functional_id_'+screen,present <= set(ids))
 nav=read(UI/'NativeScreens.kt')
 test('slot_routes_15', all('Page.'+id in nav for id in screens))
-test('protected_billing_kept', 'Page.PLANS -> BillingScreen()' in nav)
+test('protected_billing_kept', 'Page.PLANS -> UI05Billing()' in nav)
 test('safe_compiled_slot_registry', 'nativeFunctionalOrder(document,slots.map{it.id})' in read(UI/'NativeFunctionalSlots.kt'))
 test('native_optional_visibility_never_hides_required', 'if(slot.essential || eligible)' in read(UI/'NativeFunctionalSlots.kt'))
 test('stable_slot_keys','androidx.compose.runtime.key(id)' in read(UI/'NativeFunctionalSlots.kt'))
@@ -68,7 +68,7 @@ test('no_scoring_or_premium_mutations','vm.startMock(' not in read(UI/'NativeFun
 schema=read(R/'android/core/sdui/src/main/java/in/vertexexam/core/sdui/ScreenPresentationSchema.kt')
 project=read(BE/'Services/DynamicApp/PresentationBundleSchema.php')
 build=read(R/'android/app/build.gradle.kts');catalog=read(BE/'Services/DynamicApp/BuilderCatalog.php')
-test('version_39','versionCode = 39' in build and 'MIN_ANDROID_VERSION = 39' in schema and 'MIN_NATIVE_VERSION = 39' in project)
+test('version_37','versionCode = 37' in build and 'MIN_ANDROID_VERSION = 37' in schema and 'MIN_NATIVE_VERSION = 37' in project)
 test('native_capability_v3','screen_widgets.v3' in schema and 'screen_widgets.v3' in project and 'screen_widgets.v3' in catalog)
 test('old_manifest_incompatible','minAppVersionCode' in read(BE/'Http/Controllers/Api/V2/DynamicAppPresentationsController.php'))
 test('server_media_not_executable', 'Unknown visual style property' in php and 'Unapproved data binding' in php)

@@ -18,8 +18,8 @@ return new class extends Migration {
             $t->foreignId('weakness_run_id')->constrained('weakness_analysis_runs')->restrictOnDelete();
             $t->char('weakness_source_sha256',64);$t->char('evidence_lineage_sha256',64);
             $t->string('status',24)->default('ready');$t->unsignedInteger('cycle')->default(1);
-            $t->timestamp('provisional_at')->nullable();$t->timestamp('verified_at')->nullable();
-            $t->timestamp('last_practice_at')->nullable();$t->unsignedSmallInteger('verification_count')->default(0);
+            $t->dateTime('provisional_at')->nullable();$t->dateTime('verified_at')->nullable();
+            $t->dateTime('last_practice_at')->nullable();$t->unsignedSmallInteger('verification_count')->default(0);
             $t->timestamps();
             $t->unique(['user_id','exam_id','syllabus_version_id','concept_id'],'uq_recovery_concept_scope');
             $t->unique(['id','exam_id'],'uq_recovery_state_exam');
@@ -27,8 +27,8 @@ return new class extends Migration {
         });
         Schema::create('recovery_revision_schedules',function(Blueprint $t){
             $t->id();$t->foreignId('state_id')->constrained('student_concept_recovery_states')->restrictOnDelete();
-            $t->unsignedTinyInteger('day_offset');$t->unsignedInteger('cycle')->default(1);$t->timestamp('due_at');
-            $t->string('status',24)->default('pending');$t->timestamp('completed_at')->nullable();
+            $t->unsignedTinyInteger('day_offset');$t->unsignedInteger('cycle')->default(1);$t->dateTime('due_at');
+            $t->string('status',24)->default('pending');$t->dateTime('completed_at')->nullable();
             $t->timestamps();$t->unique(['state_id','cycle','day_offset'],'uq_recovery_due_stage');
             $t->index(['status','due_at']);
         });
@@ -42,8 +42,8 @@ return new class extends Migration {
             $t->foreignId('schedule_id')->nullable()->constrained('recovery_revision_schedules')->restrictOnDelete();
             $t->unsignedBigInteger('concept_id');$t->string('mode',12);$t->string('phase',16);
             $t->string('status',20)->default('active');$t->unsignedInteger('cycle')->default(1);$t->unsignedSmallInteger('question_count');
-            $t->char('paper_sha256',64);$t->timestamp('started_at');$t->timestamp('deadline_at');
-            $t->timestamp('submitted_at')->nullable();$t->unsignedSmallInteger('last_position')->default(1);
+            $t->char('paper_sha256',64);$t->dateTime('started_at');$t->dateTime('deadline_at');
+            $t->dateTime('submitted_at')->nullable();$t->unsignedSmallInteger('last_position')->default(1);
             $t->timestamps();$t->foreign(['state_id','exam_id'],'fk_recovery_session_state_exam')
                 ->references(['id','exam_id'])->on('student_concept_recovery_states')->restrictOnDelete();
             $t->index(['user_id','exam_id','status']);
@@ -68,7 +68,7 @@ return new class extends Migration {
             $t->string('selected_label',1)->nullable();$t->string('canonical_label',1)->nullable();
             $t->string('response_state',20);$t->boolean('marked_for_review')->default(false);
             $t->unsignedInteger('revision')->default(0);$t->unsignedInteger('client_sequence')->default(0);
-            $t->timestamp('visited_at')->nullable();$t->timestamps();
+            $t->dateTime('visited_at')->nullable();$t->timestamps();
         });
         Schema::create('recovery_save_receipts',function(Blueprint $t){
             $t->id();$t->foreignId('session_id')->constrained('recovery_sessions')->restrictOnDelete();

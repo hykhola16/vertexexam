@@ -44,7 +44,7 @@ final class AuthController extends Controller {
         // Never let an unverified registration reserve someone else's unique email.
         $payload=['name'=>trim($d['name']),'email'=>isset($d['email'])?strtolower($d['email']):null,
             'password_hash'=>Hash::make($d['password']),'exam_slug'=>$d['exam_slug']??null,'locale'=>$d['locale']??'hi',
-            'terms_accepted_at'=>now()->toIso8601String()];
+            'terms_accepted_at'=>now()->format('Y-m-d H:i:s')];
         return $this->challengeResponse($this->challenges->start($phone,OtpPurpose::Registration,null,$payload));
     }
     public function registerVerify(Request $request): JsonResponse {

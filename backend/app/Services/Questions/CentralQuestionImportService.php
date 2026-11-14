@@ -16,8 +16,7 @@ final class CentralQuestionImportService {
     public function __construct(private readonly ImportFileReader $reader,
         private readonly QuestionImportManager $legacy,private readonly QuestionManager $questions,
         private readonly PatternManager $patterns,private readonly CentralTaxonomyResolver $taxonomy,
-        private readonly CentralQuestionRegistry $identities,private readonly AuditWriter $audit,
-        private readonly CentralImportDifficultyPolicy $difficultyPolicy){}
+        private readonly CentralQuestionRegistry $identities,private readonly AuditWriter $audit){}
 
     public function stage(Exam $source,UploadedFile $file,array $ids,int $actor,array $settings=[]):CentralQuestionImportBatch {
         $targets=Exam::whereIn('id',array_unique(array_map('intval',$ids)))->orderBy('id')->get();

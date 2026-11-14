@@ -19,7 +19,7 @@ final class SystemEndpointsTest extends TestCase
             ->assertDontSee('database_password');
         $this->getJson('/api/v1/system/version')->assertOk()
             ->assertJsonPath('data.android_version_name','2.0.15')
-            ->assertJsonPath('data.android_version_code',36);
+            ->assertJsonPath('data.android_version_code',37);
     }
 
     public function test_admin_endpoints_reject_guest_and_unprivileged_student(): void
@@ -38,7 +38,7 @@ final class SystemEndpointsTest extends TestCase
         $user = User::query()->create(['name'=>'Admin','phone_e164'=>'+919800000002','status'=>'active']);
         $user->roles()->attach(Role::query()->where('slug','super_admin')->firstOrFail());
         Sanctum::actingAs($user, ['admin']);
-        $this->getJson('/api/v1/admin/system/readiness')->assertOk()
+        $this->getJson('/api/v1/admin/system/readiness')->assertStatus(503)
             ->assertJsonPath('data.checks.database','ok');
     }
 

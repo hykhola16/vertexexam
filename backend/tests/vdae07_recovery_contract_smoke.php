@@ -38,6 +38,6 @@ denied07(fn()=>PresentationBundleSchema::project('WEAKNESS',$draft,fn()=>array_r
     'Reject asset above 2MiB limit');
 $player=PresentationBundleSchema::project('PLAYER',BuilderCatalog::defaultDocument('PLAYER'));
 check07($player['mode']==='protected' && $player['widgets']===[],'Protected player cannot receive interactive JSON');
-check07(PresentationBundleSchema::MIN_NATIVE_VERSION===39 && PresentationBundleSchema::CAPABILITY==='screen_widgets.v3',
+check07(PresentationBundleSchema::MIN_NATIVE_VERSION===37 && PresentationBundleSchema::CAPABILITY==='screen_widgets.v3',
     'Android V4 capability/version contract');
 echo json_encode(['status'=>'PASS','checks'=>$pass,'feature'=>'SDUI-07 release/media/protected safety'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE).PHP_EOL;

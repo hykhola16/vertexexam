@@ -10,6 +10,11 @@ use Illuminate\Validation\Rule;
 final class TaxonomyController extends Controller {
     public function __construct(private readonly TaxonomyWriter $writer) {}
     private function check(string $level):void {abort_unless(in_array($level,['subjects','masters','categories','concepts'],true),404);}
+    private function normalizeLegacyName(Request $request):void {
+        if($request->filled('name'))return;
+        $legacy=$request->input('name_en') ?: $request->input('name_hi');
+        if(is_string($legacy) && trim($legacy)!=='')$request->merge(['name'=>$legacy]);
+    }
     public function index(Exam $exam,string $level):JsonResponse {
         $this->check($level);
         return response()->json(['ok'=>true,'data'=>$this->writer->list($exam,$level)]);
@@ -35,13 +40,13 @@ final class TaxonomyController extends Controller {
         return $rules;
     }
     public function store(Request $request,Exam $exam,string $level):JsonResponse {
-        $this->check($level);$d=$request->validate($this->rules($level,true));
+        $this->check($level);$this->normalizeLegacyName($request);$d=$request->validate($this->rules($level,true));
         try{$record=$this->writer->create($exam,$level,$d,$request->user()->id);}
         catch(DomainException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],422);}
         return response()->json(['ok'=>true,'data'=>$record],201);
     }
     public function update(Request $request,Exam $exam,string $level,int $id):JsonResponse {
-        $this->check($level);$d=$request->validate($this->rules($level,false));
+        $this->check($level);$this->normalizeLegacyName($request);$d=$request->validate($this->rules($level,false));
         try{$record=$this->writer->update($exam,$level,$id,$d,$request->user()->id);}
         catch(DomainException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],$e->getMessage()==='STALE_REVISION'?409:422);}
         return response()->json(['ok'=>true,'data'=>$record]);

@@ -39,15 +39,15 @@ final class WeaknessPart09Test extends TestCase {
         $exam->status='published';$exam->published_syllabus_version_id=$syllabus->id;$exam->save();
         return $exam;
     }
-    private function student(User $u):void {Sanctum::actingAs($u,['student']);}
+    private function student(User $u):void {$this->completeStudentAddress($u);$this->grantStudentPremium($u);Sanctum::actingAs($u,['student']);}
     private function admin():void {Sanctum::actingAs($this->admin,['admin','student']);}
     public function test_student_receives_unknown_not_a_fake_weakness_when_no_results():void {
         $exam=$this->exam('p9-no-evidence');$this->student($this->student);
         $url='/api/v1/exams/'.$exam->slug.'/weakness';
         $this->getJson($url)->assertStatus(202)->assertJsonPath('data.status','refresh_required');
-        $this->getJson($url)->assertOk()->assertJsonPath('data.status','ready')
-            ->assertJsonPath('data.data.profiles.0.severity','unknown')
-            ->assertJsonPath('data.data.profiles.0.independent_questions',0)
+        $ready=$this->getJson($url)->assertOk()->assertJsonPath('data.status','ready');
+        $this->assertSame('unknown',$ready->json('data.data.profiles.0.severity'),$ready->getContent());
+        $ready->assertJsonPath('data.data.profiles.0.independent_questions',0)
             ->assertJsonPath('data.data.coverage_bps',0);
         $this->assertDatabaseCount('weakness_analysis_runs',1);
         $this->assertDatabaseCount('weakness_concept_scores',1);

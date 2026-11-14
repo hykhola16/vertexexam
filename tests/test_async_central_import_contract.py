@@ -17,11 +17,12 @@ class QueuedCentralImportContracts(unittest.TestCase):
   src=read('backend/app/Services/Questions/CentralQuestionImportService.php')
   for marker in ("$chunked=$batch->total_rows>500",'$rows->limit(60)',"if($row->status!=='ready')return",'ProcessCentralQuestionImport::dispatch',"'status'=>'invalid'"):
    self.assertIn(marker,src,marker)
- def test_difficulty_contract_is_real_api_and_blocker(self):
+ def test_difficulty_contract_is_informational_and_never_blocks(self):
   src=read('backend/app/Services/Questions/CentralQuestionImportService.php')
-  self.assertIn('$this->difficultyPolicy->requireProductionReady($b)',src)
+  self.assertNotIn('requireProductionReady(',src)
   src=read('backend/app/Services/Questions/CentralImportDifficultyPolicy.php')
-  self.assertIn('throw new DomainException(',src)
+  self.assertIn("'category_distributions'=>$distributions",src)
+  self.assertNotIn('throw new DomainException(',src)
   r=subprocess.run(['php','tests/portable_category_mix.php'],cwd=ROOT,text=True,capture_output=True)
   self.assertEqual(r.returncode,0,r.stdout+r.stderr)
  def test_preview_poll_and_resume_auth(self):

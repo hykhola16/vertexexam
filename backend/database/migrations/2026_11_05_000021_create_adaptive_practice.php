@@ -22,7 +22,7 @@ return new class extends Migration {
             $t->unsignedBigInteger('concept_id')->nullable();$t->string('difficulty',12);
             $t->unsignedSmallInteger('question_count');$t->json('allocation_json');
             $t->char('paper_sha256',64);$t->string('status',18)->default('active');
-            $t->timestamp('started_at');$t->timestamp('deadline_at');$t->timestamp('submitted_at')->nullable();
+            $t->dateTime('started_at');$t->dateTime('deadline_at');$t->dateTime('submitted_at')->nullable();
             $t->unsignedSmallInteger('last_position')->default(1);$t->timestamps();
             $t->index(['user_id','exam_id','status'],'idx_practice_owner');
             $t->index(['status','deadline_at'],'idx_practice_expire');
@@ -46,7 +46,7 @@ return new class extends Migration {
             $t->string('selected_label',1)->nullable();$t->string('canonical_label',1)->nullable();
             $t->string('response_state',20);$t->boolean('marked_for_review')->default(false);
             $t->unsignedInteger('revision')->default(0);$t->unsignedInteger('client_sequence')->default(0);
-            $t->timestamp('visited_at')->nullable();$t->timestamps();
+            $t->dateTime('visited_at')->nullable();$t->timestamps();
             $t->index(['session_id','question_id']);
         });
         Schema::create('practice_save_receipts',function(Blueprint $t):void {

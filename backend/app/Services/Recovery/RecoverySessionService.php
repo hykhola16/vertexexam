@@ -295,7 +295,7 @@ final class RecoverySessionService {
                     (int)$approved->pattern_version_id!==(int)$pattern->id)
                     throw new DomainException('RECOVERY_QUESTION_APPROVAL_CHANGED');
             }
-            $hash=RecoveryRules::paperHash($picked);$now=now('UTC');
+            $hash=RecoveryRules::paperHash($picked);$now=now();
             $end=$now->copy()->addMinutes($rules['session_minutes']);
             $session=RecoverySession::create(['state_id'=>$s->id,'user_id'=>$u->id,'exam_id'=>$exam->id,
                 'syllabus_version_id'=>$tree['version']->id,'pattern_version_id'=>$pattern->id,

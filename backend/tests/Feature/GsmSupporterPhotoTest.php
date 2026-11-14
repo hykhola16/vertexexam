@@ -6,11 +6,28 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 final class GsmSupporterPhotoTest extends TestCase
 {
     use RefreshDatabase;
+    private string $token;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->token=bin2hex(random_bytes(32));
+        $accountId=DB::table('gsm_supporter_accounts')->insertGetId([
+            'phone_e164'=>'+919876543210','status'=>'active','phone_verified_at'=>now(),
+            'last_login_at'=>now(),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+        DB::table('gsm_supporter_sessions')->insert([
+            'id'=>(string)Str::uuid(),'supporter_account_id'=>$accountId,
+            'token_digest'=>hash('sha256',$this->token),'last_seen_at'=>now(),
+            'expires_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now(),
+        ]);
+    }
 
     private function payload(): array
     {
@@ -43,9 +60,17 @@ final class GsmSupporterPhotoTest extends TestCase
     {
         Storage::fake('local');
         $payload=$this->payload();
-        $payload['supporter_photo']=UploadedFile::fake()->image('supporter.jpg',300,300)->size(250);
-
-        $response=$this->post('/api/v1/gsm/register',$payload)->assertCreated();
+        $this->withToken($this->token)->putJson('/api/v1/gsm/supporter/draft/location',[
+            'district_id'=>$payload['district_id'],'block_id'=>$payload['block_id'],
+            'village_group_id'=>$payload['village_group_id'],
+        ])->assertOk();
+        $this->withToken($this->token)->post('/api/v1/gsm/supporter/draft/details',[
+            'supporter_name'=>$payload['supporter_name'],'supporter_role'=>$payload['supporter_role'],
+            'supporter_photo'=>UploadedFile::fake()->image('supporter.jpg',300,300)->size(250),
+        ])->assertOk();
+        $response=$this->withToken($this->token)->postJson('/api/v1/gsm/supporter/draft/complete',[
+            'agree'=>true,'amount_rupees'=>1500,
+        ])->assertCreated();
         $row=DB::table('gsm_contributions')->where('id',$response->json('data.registration_id'))->first();
 
         $this->assertSame('image/webp',$row->supporter_photo_mime);
@@ -58,9 +83,14 @@ final class GsmSupporterPhotoTest extends TestCase
     {
         Storage::fake('local');
         $payload=$this->payload();
-        $payload['supporter_photo']=UploadedFile::fake()->create('document.pdf',50,'application/pdf');
-
-        $this->post('/api/v1/gsm/register',$payload)
+        $this->withToken($this->token)->putJson('/api/v1/gsm/supporter/draft/location',[
+            'district_id'=>$payload['district_id'],'block_id'=>$payload['block_id'],
+            'village_group_id'=>$payload['village_group_id'],
+        ])->assertOk();
+        $this->withToken($this->token)->post('/api/v1/gsm/supporter/draft/details',[
+            'supporter_name'=>$payload['supporter_name'],'supporter_role'=>$payload['supporter_role'],
+            'supporter_photo'=>UploadedFile::fake()->create('document.pdf',50,'application/pdf'),
+        ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('supporter_photo');
         $this->assertDatabaseCount('gsm_contributions',0);

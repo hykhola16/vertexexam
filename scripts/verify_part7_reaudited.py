@@ -50,5 +50,5 @@ archive=ROOT/'assets/reference-25-screens/Vertex_Exam_25_Screens_PNG.zip'
 check('Nested 25-screen ZIP intentionally excluded',not archive.exists())
 check('Standalone 25-reference set complete',len(manifest['screens'])==25 and not manifest['archive_embedded'])
 check('Native app versionName', '2.0.15' in (ROOT/'android/app/build.gradle.kts').read_text())
-check('Native app versionCode', 'versionCode = 36' in (ROOT/'android/app/build.gradle.kts').read_text())
+check('Native app versionCode', 'versionCode = 37' in (ROOT/'android/app/build.gradle.kts').read_text())
 print('PART07_DEEP_REAUDIT_STATIC_CHECKS='+str(len(checks)))
