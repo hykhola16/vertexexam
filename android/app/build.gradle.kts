@@ -7,14 +7,14 @@ plugins {
 }
 android {
     namespace = "in.vertexexam.app"
-    compileSdk = 35
+    compileSdk = 36
     val productionBaseUrl = "https://vertexexam.in/api/v1/"
     val localDebugBaseUrl = "http://192.168.31.128/vertexexamai/backend/public/api/v1/"
     defaultConfig {
         applicationId = "in.vertexexam.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 36
+        targetSdk = 36
+        versionCode = 37
         versionName = "2.0.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$productionBaseUrl\"")
