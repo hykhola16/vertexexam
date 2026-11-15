@@ -16,7 +16,7 @@ final class CentralQuestionImportService {
     public function __construct(private readonly ImportFileReader $reader,
         private readonly QuestionImportManager $legacy,private readonly QuestionManager $questions,
         private readonly PatternManager $patterns,private readonly CentralTaxonomyResolver $taxonomy,
-        private readonly CentralQuestionRegistry $identities,private readonly AuditWriter $audit){}
+        private readonly CentralQuestionRegistry $identities,private readonly AuditWriter $audit,private readonly AutoPublishImportSyllabus $autoSyllabus){}
 
     public function stage(Exam $source,UploadedFile $file,array $ids,int $actor,array $settings=[]):CentralQuestionImportBatch {
         $targets=Exam::whereIn('id',array_unique(array_map('intval',$ids)))->orderBy('id')->get();
@@ -453,6 +453,7 @@ final class CentralQuestionImportService {
                 if(mb_strlen(trim((string)($b->settings['production_reason']??'')))<10)
                     throw new DomainException('PRODUCTION_REASON_REQUIRED');
             }
+            if(!empty($b->settings['production_submit']))$this->autoSyllabus->ensure($b,$actor);
             $this->preflight($b);
             if($b->total_rows>500){
                 if(empty($b->settings['partial_import']))throw new DomainException('LARGE_BATCH_REQUIRES_PARTIAL_MODE');

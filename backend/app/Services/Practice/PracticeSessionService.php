@@ -141,6 +141,7 @@ final class PracticeSessionService {
             }
             $selected=$this->selector->select($exam,$user,$request,$rules,$syllabus['tree'],
                 $syllabus['version'],$pattern,$weakness);
+            $allowedApprovedVersions=app(\App\Services\Questions\ApprovedQuestionPool::class)->allowedSyllabusVersions($exam,(int)$syllabus['version']->id);
             $frozen=[];
             foreach($selected['picked'] as $position=>$chosen){
                 $assignment=$chosen['assignment'];
@@ -148,7 +149,7 @@ final class PracticeSessionService {
                     ->where('exam_id',$exam->id)->lockForUpdate()->first();
                 if(!$lockedAssignment || $lockedAssignment->status!=='approved'||
                     (int)$lockedAssignment->revision_id!==(int)$assignment->revision_id||
-                    (int)$lockedAssignment->approved_syllabus_version_id!==(int)$syllabus['version']->id||
+                    !in_array((int)$lockedAssignment->approved_syllabus_version_id,$allowedApprovedVersions,true)||
                     (int)$lockedAssignment->pattern_version_id!==(int)$pattern->id)
                     throw new DomainException('PRACTICE_APPROVAL_CHANGED_DURING_SELECTION');
                 $snapshot=PracticeSelector::frozen($assignment);

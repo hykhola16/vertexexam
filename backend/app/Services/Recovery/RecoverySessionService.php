@@ -286,12 +286,13 @@ final class RecoverySessionService {
             $picked=$this->selector->choose($exam,(int)$u->id,$concept,(int)$node['subject_id'],
                 $tree['version'],$pattern,$mode,$qty,$rules['max_eligible_pool_scan'],
                 (int)$practiceRules['recovery_holdout_bps']);
+            $allowedApprovedVersions=app(\App\Services\Questions\ApprovedQuestionPool::class)->allowedSyllabusVersions($exam,(int)$tree['version']->id);
             foreach($picked as $item){
                 $approved=\App\Models\QuestionExamAssignment::whereKey($item['assignment_id'])
                     ->where('exam_id',$exam->id)->lockForUpdate()->first();
                 if(!$approved||$approved->status!=='approved'||
                     (int)$approved->revision_id!==(int)$item['revision_id']||
-                    (int)$approved->approved_syllabus_version_id!==(int)$tree['version']->id||
+                    !in_array((int)$approved->approved_syllabus_version_id,$allowedApprovedVersions,true)||
                     (int)$approved->pattern_version_id!==(int)$pattern->id)
                     throw new DomainException('RECOVERY_QUESTION_APPROVAL_CHANGED');
             }
