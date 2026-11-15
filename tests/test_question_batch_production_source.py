@@ -78,6 +78,12 @@ class SmartBatchProductionContracts(unittest.TestCase):
         self.assertIn("S.batch=result;",ui)
         self.assertIn("Batch completed. Eligible questions are now Production Active.",ui)
         self.assertNotIn("Eligible questions will enter Production Active after background processing.",ui)
+    def test_question_editor_opens_at_viewport_top(self):
+        ui=read("web/assets/question-bank.js")
+        css=read("web/assets/question-bank.css")
+        self.assertIn("editor.scrollTop=0;editor.showModal()",ui)
+        self.assertIn("#editor.qb-dialog{position:fixed;top:max(12px,env(safe-area-inset-top))",css)
+        self.assertIn("#editor.qb-dialog>form>.line{position:sticky",css)
     def test_admin_report_and_sharing_forms_have_no_technical_prompts(self):
         ui=read("web/assets/question-bank.js")
         self.assertIn("function reasonDialog(",ui)
