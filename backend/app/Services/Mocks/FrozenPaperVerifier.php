@@ -16,15 +16,22 @@ final class FrozenPaperVerifier {
             'question_snapshot'=>$q->question_snapshot,
         ])->all();
         $paperHash=FrozenPaperHash::paper($paper);
-        if(!hash_equals((string)$version->paper_sha256,$paperHash))throw new DomainException('FROZEN_PAPER_HASH_MISMATCH');
+        $storedPaperHash=(string)$version->paper_sha256;
+        if(!hash_equals($storedPaperHash,$paperHash) &&
+            !hash_equals($storedPaperHash,FrozenPaperHash::legacyPaper($paper)))
+            throw new DomainException('FROZEN_PAPER_HASH_MISMATCH');
         if($version->publication_sha256!==null){
-            $pubHash=FrozenPaperHash::publication($version->only([
+            $publication=$version->only([
                 'mock_test_id','exam_id','version','syllabus_version_id','pattern_version_id',
                 'question_count','duration_seconds','test_type','name_en','name_hi',
-                'blueprint_snapshot','pattern_snapshot','paper_sha256']));
-            if(!hash_equals((string)$version->publication_sha256,$pubHash))throw new DomainException('FROZEN_PUBLICATION_HASH_MISMATCH');
+                'blueprint_snapshot','pattern_snapshot','paper_sha256']);
+            $pubHash=FrozenPaperHash::publication($publication);
+            $storedPublicationHash=(string)$version->publication_sha256;
+            if(!hash_equals($storedPublicationHash,$pubHash) &&
+                !hash_equals($storedPublicationHash,FrozenPaperHash::legacyPublication($publication)))
+                throw new DomainException('FROZEN_PUBLICATION_HASH_MISMATCH');
         }
-        return ['ok'=>true,'paper_sha256'=>$paperHash,
+        return ['ok'=>true,'paper_sha256'=>$storedPaperHash,
             'publication_sha256'=>$version->publication_sha256,'questions'=>$questions->count(),
             'verified_at'=>now()->toIso8601String()];
     }

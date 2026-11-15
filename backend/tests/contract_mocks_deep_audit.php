@@ -49,6 +49,9 @@ $paper=[['position'=>1,'assignment_id'=>4,'revision_id'=>5,'exam_subject_id'=>11
 $hash=FrozenPaperHash::paper($paper);
 $check(strlen($hash)===64,'sha256 length');
 $check($hash===FrozenPaperHash::paper($paper),'stable paper hash');
+$reordered=$paper;
+$reordered[0]['question_snapshot']=array_reverse($reordered[0]['question_snapshot'],true);
+$check($hash===FrozenPaperHash::paper($reordered),'object key order does not change paper hash');
 $tampered=$paper;$tampered[0]['question_snapshot']['media'][0]['sha256']='changed-image';
 $check($hash!==FrozenPaperHash::paper($tampered),'image mutation changes paper hash');
 $version=['mock_test_id'=>9,'exam_id'=>15,'version'=>1,'syllabus_version_id'=>11,
@@ -59,6 +62,9 @@ $version=['mock_test_id'=>9,'exam_id'=>15,'version'=>1,'syllabus_version_id'=>11
 $pub=FrozenPaperHash::publication($version);
 $check(strlen($pub)===64,'publication digest length');
 $check($pub===FrozenPaperHash::publication($version),'publication hash stable');
+$reorderedVersion=$version;
+$reorderedVersion['pattern_snapshot']=array_reverse($reorderedVersion['pattern_snapshot'],true);
+$check($pub===FrozenPaperHash::publication($reorderedVersion),'object key order does not change publication hash');
 $changed=$version;$changed['pattern_snapshot']['blank_marks']='0.000';
 $check($pub!==FrozenPaperHash::publication($changed),'blank penalty immutable');
 $changed=$version;$changed['blueprint_snapshot']['question_count']=2;
