@@ -71,6 +71,13 @@ class SmartBatchProductionContracts(unittest.TestCase):
         self.assertIn("public function resolve",src)
         ui=read("web/assets/question-bank.js")
         self.assertIn("Student Question Reports",ui)
+    def test_batch_submit_progress_refreshes_automatically(self):
+        ui=read("web/assets/question-bank.js")
+        self.assertIn("S.batch=b;",ui)
+        self.assertIn("Progress refreshes automatically every 3 seconds",ui)
+        self.assertIn("S.batch=result;",ui)
+        self.assertIn("Batch completed. Eligible questions are now Production Active.",ui)
+        self.assertNotIn("Eligible questions will enter Production Active after background processing.",ui)
     def test_admin_report_and_sharing_forms_have_no_technical_prompts(self):
         ui=read("web/assets/question-bank.js")
         self.assertIn("function reasonDialog(",ui)

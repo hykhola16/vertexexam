@@ -240,11 +240,14 @@ async function renderBatch(page=1){
  if(S.batchSearch)qp.set('search',S.batchSearch);
  const raw=await api(base()+`/central-question-imports/${S.batch.id}?${qp}`,'GET',undefined,false,true);
  const b=raw.data,r=raw.rows?.data||[],last=raw.rows?.last_page||1;
+ S.batch=b;
  const summary=await api(base()+`/central-question-imports/${b.id}/summary`);
  const prod=summary.production_submit;
  $('batch-result').innerHTML=`<div class="qb-panel"><h3>Central Import Batch #${b.id} — ${esc(b.status)}</h3>
  <p>${b.total_rows} rows · ${summary.counts.pending||0} Waiting Preview · Ready ${summary.counts.ready} · Errors ${summary.counts.invalid} · Processed ${summary.counts.processed} · Skipped ${summary.counts.skipped}</p>
  ${b.status==='preparing'?'<p class="qb-info">Background preview is preparing. This screen refreshes automatically; Submit will enable only after every row has been checked.</p>':''}
+ ${['queued','processing'].includes(b.status)?'<p class="qb-info">Questions are being processed. Progress refreshes automatically every 3 seconds; keep this page open or return later.</p>':''}
+ ${b.status==='completed'?`<p class="qb-info"><strong>Import complete.</strong> ${summary.counts.processed} question row(s) processed successfully${prod?' and moved to Production Active':''}.</p>`:''}
  ${b.status==='failed'?`<p class="qb-warning">Background job failed: ${esc(summary.last_error||'Queue job unavailable')}. Check the queue worker, then resume remaining rows.</p><button id="resume-stage" class="btn ghost small">Retry Pending Preview Rows</button>`:''}
  <div class="qb-grid"><div class="qb-panel"><small>${b.status==='preparing'?'Preview Validation':'Import Completion'}</small><strong>${summary.processing_percent}%</strong><progress value="${summary.processing_percent}" max="100" style="width:100%"></progress></div><div class="qb-panel"><small>Uploaded Question Difficulty</small><strong>Easy ${summary.uploaded_difficulty?.easy||0} · Medium ${summary.uploaded_difficulty?.medium||0} · Hard ${summary.uploaded_difficulty?.hard||0}</strong><p class="qb-mini">Ready / Processed: Easy ${summary.ready_difficulty.easy} · Medium ${summary.ready_difficulty.medium} · Hard ${summary.ready_difficulty.hard}. This is the uploaded file's actual breakdown; no fixed ratio is required.</p></div></div>
  ${summary.counts.invalid>0?`<p class="qb-warning">${summary.counts.invalid} row(s) need correction. Difficulty production checks apply only after rows pass structural and taxonomy validation.</p>`:''}
@@ -295,10 +298,15 @@ async function renderBatch(page=1){
  }));
  $('commit-batch').addEventListener('click',async()=>{
    if(!confirm(prod?'One-click publish all CLEAN rows as Batch Approved — Automatic Checks Only? These questions become available to students and are NOT independently fact-verified.':'Import eligible rows as DRAFT for independent review?'))return;
+   const button=$('commit-batch');button.disabled=true;button.textContent='Processing…';
+   msg('Processing started. This batch panel will update automatically.');
    try{const result=await api(base()+`/central-question-imports/${b.id}/commit`,'POST',{confirm_production:prod});
-     msg('Batch '+result.status+'. '+(prod?'Eligible questions will enter Production Active after background processing.':'Eligible questions imported as Draft.'));
+     S.batch=result;
      await renderBatch(page);
-   }catch(e){fail(e);}
+     if(result.status==='completed')msg(prod?'Batch completed. Eligible questions are now Production Active.':'Batch completed. Eligible questions were imported as Draft.');
+     else if(result.status==='completed_with_errors')msg('Batch completed with errors. Review the failed rows shown below.');
+     else msg('Batch processing continues. Progress refreshes automatically every 3 seconds.');
+   }catch(e){button.disabled=false;button.textContent=prod?'Submit Eligible Questions → Production Active':'Submit Valid Questions → Draft';fail(e);}
  });
 }
 async function renderReports(){
