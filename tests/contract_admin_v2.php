@@ -8,10 +8,10 @@ namespace App\Models {
 }
 namespace {
     require __DIR__.'/../backend/app/Services/Admin/AdminSections.php';
-    $all = ['dashboard.read','users.read','exams.read','questions.read','tests.read','learning.read',
+    $all = ['dashboard.read','dynamic_app.read','users.read','exams.read','questions.read','tests.read','learning.read',
         'results.read','billing.read','gsm.manage','communications.read','content.read','settings.read','support.read','system.read'];
     $nav=\App\Services\Admin\AdminSections::visible(new \App\Models\User($all));
-    assert(count($nav)===16, 'All 16 admin sections including Website Branding present.');
+    assert(count($nav)===18, 'All 18 current admin sections including Website Branding are present.');
     assert(in_array('branding',array_column($nav,'id'),true),'Website Branding is visible with settings.read.');
     foreach($nav as $section){
         assert(in_array($section['status'],['active','part15','internal_only'],true));

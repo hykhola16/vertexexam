@@ -11,16 +11,16 @@ ExamIsolation::assertSameExam(1,1);
 shouldThrow(fn()=>ExamIsolation::assertSameExam(1,2));
 shouldThrow(fn()=>ExamIsolation::assertQuestionMappingApproved(false));
 ExamIsolation::assertQuestionMappingApproved(true);
-SyllabusRules::validateDifficulty(15,55,30,'police');
-SyllabusRules::validateDifficulty(65,30,5,'group-d');
-shouldThrow(fn()=>SyllabusRules::validateDifficulty(20,20,20,'invalid'));
+SyllabusRules::validateDifficulty(20,50,30,'police');
+SyllabusRules::validateDifficulty(20,50,30,'group-d');
+shouldThrow(fn()=>SyllabusRules::validateDifficulty(15,55,30,'invalid'));
 SyllabusRules::validateBpsGroup([4000,6000],'siblings');
 shouldThrow(fn()=>SyllabusRules::validateBpsGroup([6000,6000],'invalid'));
 PrerequisiteGraph::assertAcyclic([[1,2],[2,3],[3,4]]);
 shouldThrow(fn()=>PrerequisiteGraph::assertAcyclic([[1,2],[2,1]]));
 shouldThrow(fn()=>PrerequisiteGraph::assertAcyclic([[1,1]]));
 SyllabusRules::validateExamTree([['code'=>'maths','weight_bps'=>10000,
- 'easy_pct'=>15,'medium_pct'=>55,'hard_pct'=>30,'masters'=>[['code'=>'arithmetic','weight_bps'=>10000,
+ 'easy_pct'=>20,'medium_pct'=>50,'hard_pct'=>30,'masters'=>[['code'=>'arithmetic','weight_bps'=>10000,
  'categories'=>[['code'=>'percentage','weight_bps'=>10000,
  'concepts'=>[['code'=>'successive','weight_bps'=>10000]]]]]]]]);
 echo "11 domain taxonomy assertions passed\n";

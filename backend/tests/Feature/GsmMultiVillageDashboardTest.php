@@ -2,14 +2,14 @@
 
 namespace Tests\Feature;
 
-use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
 final class GsmMultiVillageDashboardTest extends TestCase
 {
-    use DatabaseTransactions;
+    use RefreshDatabase;
 
     private string $token;
     private int $accountId;

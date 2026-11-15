@@ -7,10 +7,14 @@ import json
 from functools import partial
 from threading import Thread
 from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
+from shutil import which
 
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'reports'/'screenshots'
 OUT.mkdir(parents=True,exist_ok=True)
+GUIDE=(ROOT/'web/assets/admin-rule-guides.js').read_text()
+DATETIME=(ROOT/'web/assets/date-time.js').read_text()
+GUIDE_CSS=(ROOT/'web/assets/admin-rule-guides.css').read_text()
 NOW=datetime.now(timezone.utc)
 NOW_ISO=NOW.isoformat()
 DEADLINE=(NOW+timedelta(minutes=30)).isoformat()
@@ -54,6 +58,14 @@ class FakeServer:
   elif p.endswith('/practice/sessions/12') and method=='GET':body=resp(self.info())
   elif p.endswith('/admin/practice/overview'):body=resp({'sessions':2,'active':1,'finished':1,
        'by_mode':{'topic':1,'weakness':1},'evidence_exports':1})
+  elif p.endswith('/admin/practice/rules/schema'):
+   defaults={'default_questions':20,'max_questions':50,'mixed_weakness_bps':6500,'repeat_cooldown_days':30,
+       'recovery_holdout_bps':2000,'max_questions_per_concept':8,'session_duration_minutes':45,
+       'feedback_mode':'after_submit'}
+   fields=[{'key':key,'label':key,'type':'fixed' if key=='feedback_mode' else 'integer',
+       'min':0,'max':10000,'step':1,'readonly':key=='feedback_mode','default':value,'help':'Test schema'}
+       for key,value in defaults.items()]
+   body=resp({'mode':'practice','title':'Smart Practice Rules','schema_version':1,'fields':fields})
   elif p.endswith('/admin/practice/rules'):
    body=resp([{'version':1,'status':'published','rules_json':{'default_questions':20,'max_questions':50,
        'mixed_weakness_bps':6500,'repeat_cooldown_days':30,'recovery_holdout_bps':2000,
@@ -82,7 +94,8 @@ class QuietHandler(SimpleHTTPRequestHandler):
 httpd=ThreadingHTTPServer(('127.0.0.1',0),partial(QuietHandler,directory=str(ROOT/'web')))
 thread=Thread(target=httpd.serve_forever,daemon=True);thread.start()
 with sync_playwright() as pw:
- browser=pw.chromium.launch(headless=True,executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+ chromium=which('chromium') or which('chromium-browser')
+ browser=pw.chromium.launch(headless=True,args=['--no-sandbox'],**({'executable_path':chromium} if chromium else {}))
  for width in widths:
   for name in ['practice-center-dev.html','practice-admin.html']:
    fake=FakeServer()
@@ -92,6 +105,10 @@ with sync_playwright() as pw:
    page.route('**/api/v1/**',fake.handle)
    page.set_content((ROOT/'web'/name).read_text())
    page.add_style_tag(content=(ROOT/'web/assets/practice.css').read_text())
+   if name=='practice-admin.html':page.add_style_tag(content=GUIDE_CSS)
+   if name=='practice-admin.html':
+    page.add_script_tag(content=DATETIME)
+    page.add_script_tag(content=GUIDE)
    page.add_script_tag(content=(ROOT/'web/assets'/('practice-center.js' if name.startswith('practice-center') else 'practice-admin.js')).read_text())
    page.locator('#auth input[name=identifier]' if name.startswith('practice-center') else '#login-form input[name=identifier]').fill('test@example.com')
    page.locator('#auth input[name=password]' if name.startswith('practice-center') else '#login-form input[name=password]').fill('Test123!')
@@ -123,7 +140,7 @@ with sync_playwright() as pw:
     page.locator('[data-tab=rules]').click()
     assert page.locator('#draft [name=rules]').input_value().strip()!='', 'Admin rules not loaded'
     page.locator('[data-tab=overview]').click()
-    assert '"sessions": 2' in page.locator('#overview').inner_text()
+    assert page.locator('#overview .admin-metric').first.locator('strong').inner_text()=='2'
    horizontal=page.evaluate('document.documentElement.scrollWidth > innerWidth + 1')
    assert not horizontal,(width,name,'horizontal overflow')
    assert not errors,(width,name,'JS errors',errors)

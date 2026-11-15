@@ -25,7 +25,7 @@ jobs:
         run: composer validate --no-check-publish && composer install --no-interaction --prefer-dist
       - name: SQLite feature + unit tests
         working-directory: backend
-        run: php artisan test --configuration phpunit.xml
+        run: php vendor/bin/phpunit --configuration phpunit.xml
       - name: Boot, routes and DB migrations
         working-directory: backend
         env:
@@ -67,4 +67,4 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: MySQL schema and PHPUnit integration
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml

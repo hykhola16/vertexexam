@@ -47,7 +47,7 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: Run Part 08 real MySQL Feature Tests
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml --filter TestResultPart08Test
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml --filter TestResultPart08Test
       - name: Run full regression suite
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml

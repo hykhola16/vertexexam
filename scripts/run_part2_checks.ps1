@@ -10,6 +10,6 @@ php "$Root\backend\tests\contract_smoke.php"
 if ($LASTEXITCODE -ne 0) { throw 'OTP domain checks failed' }
 if ((Get-Command composer -ErrorAction SilentlyContinue) -and (Test-Path "$Root\backend\vendor\autoload.php")) {
     Push-Location "$Root\backend"
-    try { php artisan test --configuration phpunit.xml; if ($LASTEXITCODE -ne 0) { throw 'Laravel feature tests failed' } }
+    try { php vendor/bin/phpunit --configuration phpunit.xml; if ($LASTEXITCODE -ne 0) { throw 'Laravel feature tests failed' } }
     finally { Pop-Location }
 } else { Write-Warning 'Laravel feature tests SKIPPED: vendor/Composer missing.' }

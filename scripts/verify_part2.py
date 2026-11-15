@@ -87,6 +87,7 @@ report={'part':'02','cumulative_parts':[1,2], 'passed_count':len(passed),'failed
         'passed':passed,'failed':failed,'warnings':warnings,
         'laravel_runtime_verified':False,'mysql_migrations_verified':False,'phpunit_feature_tests_verified':False,
         'real_queue_worker_verified':False,'database_restore_drill_verified':False,'android_compiled':False}
+(ROOT/'reports').mkdir(parents=True,exist_ok=True)
 (ROOT/'reports/part02_validation.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
 print(f'Part 02 static source: {len(passed)} PASS, {len(failed)} FAIL, {len(warnings)} WARN')
 for f in failed: print('FAIL:', f)

@@ -4,7 +4,15 @@ root=Path(__file__).resolve().parents[1]
 reports=root/'reports';reports.mkdir(exist_ok=True)
 source_exts={'.php','.kt','.kts','.gradle','.html','.js','.css','.json','.yaml','.yml','.md','.txt','.sh','.ps1','.xml','.csv','.py','.properties','.sql','.gitignore','.example'}
 flags=[];rows=[];lines=[]
-allfiles=[p for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.relative_to(root).as_posix() not in {'reports/PART_05_FILE_AUDIT_REVISED.csv','reports/PART_05_LINE_SCAN_REVISED.csv','reports/PART_05_REAUDIT_AUTOMATED.json'}]
+generated_dirs={'.git','.gradle','.idea','__pycache__','build','node_modules','vendor'}
+generated_reports={'reports/PART_05_FILE_AUDIT_REVISED.csv','reports/PART_05_LINE_SCAN_REVISED.csv','reports/PART_05_REAUDIT_AUTOMATED.json'}
+allfiles=[]
+for p in root.rglob('*'):
+  if not p.is_file():continue
+  relative=p.relative_to(root)
+  if any(part in generated_dirs for part in relative.parts[:-1]):continue
+  if relative.as_posix() in generated_reports:continue
+  allfiles.append(p)
 for p in sorted(allfiles):
   name=p.relative_to(root).as_posix();sha=hashlib.sha256(p.read_bytes()).hexdigest();suffix=p.suffix.lower();size=p.stat().st_size
   if name.endswith('/.gitignore'):suffix='.gitignore'

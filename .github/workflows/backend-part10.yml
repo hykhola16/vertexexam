@@ -47,4 +47,4 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: Full MySQL feature suite
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml

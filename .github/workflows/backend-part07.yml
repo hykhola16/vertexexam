@@ -46,10 +46,10 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: Run MySQL migrations and Part 07 Feature tests
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml --filter TestAttemptPart07Test
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml --filter TestAttemptPart07Test
       - name: Run all inherited Feature/Unit tests
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml
 
   browser-interaction:
     runs-on: ubuntu-latest

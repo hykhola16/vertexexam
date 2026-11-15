@@ -50,7 +50,7 @@ jobs:
         working-directory: backend
         run: |
           php artisan route:list --path=api/v1/admin
-          php artisan test --configuration phpunit.mysql.xml --filter Part12AdminConsoleTest
+          php vendor/bin/phpunit --configuration phpunit.mysql.xml --filter Part12AdminConsoleTest
       - name: Full regression
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml

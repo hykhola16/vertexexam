@@ -31,7 +31,7 @@ jobs:
       run: composer install --no-interaction --prefer-dist
     - name: Laravel integration tests SQLite
       working-directory: backend
-      run: php artisan test --configuration phpunit.xml
+      run: php vendor/bin/phpunit --configuration phpunit.xml
     - name: Boot and route inventory
       working-directory: backend
       env:
@@ -71,4 +71,4 @@ jobs:
       run: composer install --no-interaction --prefer-dist
     - name: MySQL migration and feature tests
       working-directory: backend
-      run: php artisan test --configuration phpunit.mysql.xml
+      run: php vendor/bin/phpunit --configuration phpunit.mysql.xml

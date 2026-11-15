@@ -45,7 +45,7 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: Database integration tests (SQLite)
         working-directory: backend
-        run: php artisan test --configuration phpunit.xml
+        run: php vendor/bin/phpunit --configuration phpunit.xml
       - name: Database integration tests (MySQL)
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml

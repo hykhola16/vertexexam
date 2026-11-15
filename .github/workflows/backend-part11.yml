@@ -45,7 +45,7 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: Part 11 MySQL feature tests
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml --filter=Recovery.*Part11Test
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml --filter=Recovery.*Part11Test
       - name: Full MySQL regressions
         working-directory: backend
-        run: php artisan test --configuration phpunit.mysql.xml
+        run: php vendor/bin/phpunit --configuration phpunit.mysql.xml

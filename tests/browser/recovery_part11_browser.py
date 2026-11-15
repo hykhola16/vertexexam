@@ -7,6 +7,9 @@ from shutil import which
 from threading import Thread
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 R=Path(__file__).resolve().parents[2]
+GUIDE=(R/'web/assets/admin-rule-guides.js').read_text()
+DATETIME=(R/'web/assets/date-time.js').read_text()
+GUIDE_CSS=(R/'web/assets/admin-rule-guides.css').read_text()
 now=datetime.now(timezone.utc)
 T=now.isoformat();D=(now+timedelta(minutes=30)).isoformat()
 class Fake:
@@ -47,6 +50,13 @@ class Fake:
   elif p=='admin/recovery/overview':response={'active_sessions':1,'provisional_concepts':1,'verified_concepts':0,'needs_practice':0,'revisions_due':1}
   elif p=='admin/recovery/sessions':response={'data':[{'id':22,'status':'active'}],'total':1}
   elif p=='admin/recovery/events':response={'data':[{'state_id':1,'reason':'test'}],'total':1}
+  elif p=='admin/recovery/rules/schema':
+   defaults={'verification_questions':6,'verification_pass_bps':8000,'minimum_practice_correct':3,
+    'minimum_delay_hours':24,'revision_questions':5,'revision_pass_bps':7000,
+    'revision_days':[1,3,7,15],'session_minutes':30,'max_eligible_pool_scan':3000}
+   response={'mode':'recovery','title':'Recovery & Revision Rules','schema_version':1,'fields':[
+    {'key':key,'label':key,'type':'fixed' if key=='revision_days' else 'integer','min':0,'max':10000,
+     'step':1,'readonly':key=='revision_days','default':value,'help':'Test schema'} for key,value in defaults.items()]}
   elif p=='admin/recovery/rules':response={'data':[{'version':1,'status':'published','rules_json':{
    'verification_questions':6,'verification_pass_bps':8000,'minimum_practice_correct':3,
    'minimum_delay_hours':24,'revision_questions':5,'revision_pass_bps':7000,
@@ -71,6 +81,10 @@ with sync_playwright() as p:
    page.route('**/api/v1/**',f.handle)
    page.set_content((R/'web'/f'{name}.html').read_text())
    page.add_style_tag(content=(R/'web/assets/recovery-revision.css').read_text())
+   if name=='recovery-admin':page.add_style_tag(content=GUIDE_CSS)
+   if name=='recovery-admin':
+    page.add_script_tag(content=DATETIME)
+    page.add_script_tag(content=GUIDE)
    page.evaluate("Object.defineProperty(window.crypto,'randomUUID',{configurable:true,value:()=> '11111111-1111-4111-8111-111111111111'})")
    page.add_script_tag(content=(R/'web/assets'/f'{name}.js').read_text())
    page.locator('#login-form input[name=identifier]').fill('test@example.com')

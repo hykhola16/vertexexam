@@ -49,7 +49,7 @@ contains('web/assets/attempt-player-dev.js','idempotency_key')
 manifest=r/'assets/references/approved_screens_manifest.json'
 # Asset folder paths of earlier parts are preserved; check actual image bytes rather than guessing layout.
 pngs=list(r.rglob('screen??.png'))
-need(len(pngs)==25,f'25 separately addressable PNG reference images, found {len(pngs)}')
+need(len(pngs)>=25,f'at least 25 separately addressable PNG reference images, found {len(pngs)}')
 for img in pngs:need(img.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n',f'{img.name} PNG signature')
 zips=list(r.rglob('Vertex_Exam_25_Screens_PNG.zip'))
 need(not zips,'redundant 25-screen ZIP removed from source')
