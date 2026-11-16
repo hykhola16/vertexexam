@@ -99,13 +99,56 @@ async function billing(){
  for(const [key,value] of Object.entries(overview)){
   const item=create('div','list-item');item.append(create('small','',key.replaceAll('_',' ')),create('strong','',value));metrics.append(item);
  }root.append(metrics);
- const planBox=panel('Google Play Mapping / Website Cashfree Prices');
- root.append(planBox);
- planBox.append(table([['name','Plan'],['play_product_id','Google Play Product ID'],['play_base_plan_id','Base Plan'],['web_price_paise','Cashfree price',x=>'₹'+(Number(x.web_price_paise)/100).toFixed(2)],['action','Edit Cashfree price',p=>can('billing.manage')?button('Change Website Price',async()=>{
-  const raw=prompt('New Cashfree website price in rupees (Google Play price is managed in Play Console):',String(Number(p.web_price_paise)/100));
-  if(raw===null)return;const n=Number(raw);if(!Number.isFinite(n)||n<1||n>100000)throw Error('Invalid price');
-  await api('admin/billing/plans/'+p.slug,'PATCH',{web_price_paise:Math.round(n*100)});msg('Website price updated with audit log.');await show('billing');
- }):'Read only']],plans));
+ const planBox=panel('Billing Plan Management'),planTools=toolbar(planBox),planList=create('div');
+ planBox.append(create('p','muted','Cashfree website prices are managed here. Google Play prices remain controlled by Play Console; this screen stores and audits only Product/Base Plan mapping.'));
+ root.append(planBox);planBox.append(planList);
+ const editor=panel('Create Plan'),form=create('form','form-grid');editor.hidden=true;editor.append(form);root.append(editor);
+ const nameField=field('Plan Name','name','text','',{required:'',minlength:'3',maxlength:'80'});
+ const slugField=field('Unique Slug','slug','text','',{required:'',pattern:'[a-z][a-z0-9_-]{2,31}',maxlength:'32'});
+ const durationField=field('Duration (Days)','duration_days','number','30',{required:'',min:'1',max:'3650'});
+ const priceField=field('Website Cashfree Price (₹)','web_price_rupees','number','',{required:'',min:'1',max:'100000',step:'0.01'});
+ const productField=field('Google Play Product ID','play_product_id','text','',{required:'',pattern:'[a-z0-9][a-z0-9_.]{0,39}',maxlength:'40'});
+ const baseField=field('Google Play Base Plan ID','play_base_plan_id','text','',{required:'',pattern:'[a-z][a-z0-9-]{0,62}',maxlength:'63'});
+ const activeLabel=create('label','field','Active / Inactive Status'),activeInput=document.createElement('input');activeInput.type='checkbox';activeInput.name='active';activeInput.style.width='22px';activeInput.style.height='22px';activeLabel.append(activeInput);
+ const reasonField=field('Audit Reason','reason','textarea','',{required:'',minlength:'8',maxlength:'500'});reasonField.classList.add('full');
+ const formActions=create('div','actions full'),save=create('button','primary','Create Plan'),cancel=button('Cancel',()=>{editor.hidden=true;form.reset();},'outline');save.type='submit';formActions.append(save,cancel);
+ form.append(nameField,slugField,durationField,priceField,productField,baseField,activeLabel,reasonField,formActions);
+ let selected=null;
+ function editPlan(plan=null){selected=plan;form.reset();editor.hidden=false;editor.querySelector('h2').textContent=plan?'Edit Plan: '+plan.name:'Create Plan';save.textContent=plan?'Save Audited Changes':'Create Plan';
+  const values=plan||{duration_days:30,active:false};for(const key of ['name','slug','duration_days','play_product_id','play_base_plan_id'])form.elements.namedItem(key).value=values[key]??'';
+  form.elements.namedItem('web_price_rupees').value=plan?(Number(plan.web_price_paise)/100).toFixed(2):'';form.elements.namedItem('active').checked=Boolean(values.active);
+  for(const key of ['slug','duration_days','play_product_id','play_base_plan_id'])form.elements.namedItem(key).readOnly=Boolean(plan?.identity_locked);
+  editor.querySelector('.plan-safety-note')?.remove();if(plan?.identity_locked){const note=create('p','attention plan-safety-note','This plan has billing history or compiled Android support. Slug, duration and Google Play mapping are locked; create a new plan version to change them.');editor.insertBefore(note,form);}
+  editor.scrollIntoView({behavior:'smooth',block:'start'});
+ }
+ if(can('billing.manage'))planTools.append(button('Create Plan',()=>editPlan(),'primary'));
+ function auditReason(action){const reason=prompt(action+' reason (minimum 8 characters):');if(reason===null)return null;if(reason.trim().length<8)throw Error('Audit reason must be at least 8 characters.');return reason.trim();}
+ async function quickUpdate(plan,active){const reason=auditReason(active?'Reactivate plan':'Deactivate plan');if(reason===null)return;if(!confirm((active?'Reactivate ':'Deactivate ')+plan.name+'? Existing purchases and entitlements will remain unchanged.'))return;
+  await api('admin/billing/plans/'+encodeURIComponent(plan.slug),'PATCH',{active,expected_revision:Number(plan.revision),reason,confirmed:true});msg('Plan status updated and audited.');await show('billing');}
+ async function archive(plan){const reason=auditReason('Archive plan');if(reason===null)return;if(!confirm('Archive '+plan.name+'? It will remain in billing history and cannot be edited.'))return;
+  await api('admin/billing/plans/'+encodeURIComponent(plan.slug)+'/archive','POST',{expected_revision:Number(plan.revision),reason,confirmed:true});msg('Plan archived; billing history retained.');await show('billing');}
+ async function removeUnused(plan){const reason=auditReason('Delete unused plan');if(reason===null)return;if(!confirm('Permanently delete unused plan '+plan.name+'? This cannot be undone.'))return;
+  await api('admin/billing/plans/'+encodeURIComponent(plan.slug),'DELETE',{expected_revision:Number(plan.revision),reason,confirmed:true});msg('Unused plan deleted with audit record.');await show('billing');}
+ function planActions(plan){if(!can('billing.manage'))return 'Read only';const actions=create('div','actions');if(plan.status!=='archived'){
+  actions.append(button('Edit',()=>editPlan(plan)),button(plan.active?'Deactivate':'Reactivate',()=>quickUpdate(plan,!plan.active)));
+  actions.append(button('Archive',()=>archive(plan)));if(plan.hard_delete_allowed)actions.append(button('Delete Unused',()=>removeUnused(plan)));}
+  else actions.append(create('span','muted','Archived · read only'));return actions;}
+ if(plans.length)planList.append(table([
+  ['name','Plan',p=>{const x=create('div');x.append(create('strong','',p.name),create('small','',p.slug+' · '+p.duration_days+' days · revision '+p.revision));return x;}],
+  ['status','Status',p=>status(p.status)],
+  ['web_price_paise','Website Price',p=>'₹'+(Number(p.web_price_paise)/100).toFixed(2)],
+  ['play_product_id','Google Play Mapping',p=>{const x=create('div');x.append(create('span','',p.play_product_id),create('small','',p.play_base_plan_id));return x;}],
+  ['android_client_supported','Android Support',p=>status(p.android_client_supported?'client ready':'release needed')],
+  ['usage_count','Billing Usage',p=>p.order_count+' orders · '+p.purchase_count+' purchases'],
+  ['action','Actions',planActions]
+ ],plans));
+ else{const empty=create('div','empty');empty.append(create('p','','No billing plans exist yet.'));if(can('billing.manage'))empty.append(button('Create First Plan',()=>editPlan(),'primary'));planList.append(empty);}
+ formSubmit(form,async data=>{const price=Number(data.get('web_price_rupees'));if(!Number.isFinite(price)||price<1||price>100000)throw Error('Website price must be between ₹1 and ₹100000.');
+  const payload={name:String(data.get('name')).trim(),slug:String(data.get('slug')).trim(),duration_days:Number(data.get('duration_days')),web_price_paise:Math.round(price*100),play_product_id:String(data.get('play_product_id')).trim(),play_base_plan_id:String(data.get('play_base_plan_id')).trim(),active:form.elements.namedItem('active').checked,reason:String(data.get('reason')).trim(),confirmed:true};
+  if(payload.reason.length<8)throw Error('Audit reason must be at least 8 characters.');if(!confirm((selected?'Save changes to ':'Create ')+payload.name+'? This operation will be audit logged.'))return;
+  if(selected){payload.expected_revision=Number(selected.revision);await api('admin/billing/plans/'+encodeURIComponent(selected.slug),'PATCH',payload);msg('Plan changes saved and audited.');}
+  else{const created=await api('admin/billing/plans','POST',payload);msg(created.android_client_supported?'Plan created. Android client mapping is supported.':'Plan created for website. Android availability requires a client release supporting this Product ID.');}
+  await show('billing');});
  const controls=panel('Free Plan Limits');root.append(controls);
  const freePolicyKeys={free_practice_daily_questions:['Daily Shared Practice Questions',10],
     free_mocks_period_days:['Free Mock Cooldown (Days)',7],free_mocks_per_period:['Free Mocks Per Interval',1],

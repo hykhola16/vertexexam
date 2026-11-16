@@ -53,7 +53,7 @@ check('image/svg+xml' not in (B/'app/Http/Controllers/Api/V1/Admin/MediaControll
 check("->onQueue('diagnostics')" in (B/'app/Jobs/QueueHeartbeatJob.php').read_text(),'Queue probe diagnostics lane') if False else None
 check('diagnostics' in (B/'app/Jobs/QueueHeartbeatJob.php').read_text(),'Queue probe diagnostics lane')
 release=json.loads((ROOT/'manifests/release_contract.json').read_text())
-check(release['android']['versionName']=='2.0.15' and release['android']['versionCode']==37,'Release version 2.0.15 code 37 preserved')
+check(release['android']['versionName']=='2.0.16' and release['android']['versionCode']==38,'Release version 2.0.16 code 38 preserved')
 check(len(json.loads((ROOT/'manifests/screen_registry.json').read_text())['screens'])==25,'All 25 screen references kept')
 check('MSG91_AUTH_KEY=\n' in (B/'.env.example').read_text(),'No MSG91 secret in .env.example')
 tracked_result=subprocess.run(['git','ls-files','-z'],cwd=ROOT,capture_output=True)

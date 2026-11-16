@@ -129,7 +129,10 @@ data class BillingUi(
             val p=api.get("billing/plans").dataObj()
             val ent=api.get("billing/entitlement").dataObj()
             val h=api.get("billing/history").dataObj()
-            _state.value=_state.value.copy(plans=p.array("plans").objects(),entitlement=ent,
+            val supportedPlans=p.array("plans").objects().filter { plan ->
+                plan.string("play_product_id") in approvedProducts && plan.optBoolean("android_client_supported",true)
+            }
+            _state.value=_state.value.copy(plans=supportedPlans,entitlement=ent,
                 history=h.array("data").objects(),message=null)
         }catch(e:Exception){_state.value=_state.value.copy(message=e.message?.take(180) ?: "Billing unavailable")}
         finally{_state.value=_state.value.copy(loading=false)}

@@ -22,6 +22,27 @@ class BillingPart15SourceContracts(unittest.TestCase):
             self.assertIn(item,PLAY)
             self.assertIn(item,source('backend/database/seeders/BillingPlanSeeder.php'))
         self.assertNotIn('ai_coins_',PLAY)
+    def test_admin_plan_crud_and_android_release_guard(self):
+        routes=source('backend/routes/api.php')
+        admin=source('web/assets/admin-panel.js')
+        catalog=source('backend/app/Services/Billing/BillingCatalog.php')
+        student=source('backend/app/Http/Controllers/Api/V1/Billing/StudentBillingController.php')
+        for action in ('createPlan','updatePlan','archivePlan','deletePlan'):
+            self.assertIn(action,routes)
+        for label in ('Create Plan','Edit Plan: ','Delete Unused','Android Support'):
+            self.assertIn(label,admin)
+        self.assertIn('android_client_supported',catalog)
+        self.assertIn('android_client_supported',PLAY)
+        self.assertIn('plan.string("play_product_id") in approvedProducts',PLAY)
+        self.assertNotIn('in:monthly,half_yearly,yearly',student)
+    def test_used_plan_history_and_approved_products_are_protected(self):
+        manager=source('backend/app/Services/Billing/BillingPlanManager.php')
+        verify=source('backend/app/Services/Billing/GoogleSubscriptions.php')
+        for action in ('billing.plan.created','billing.plan.updated','billing.plan.archived','billing.plan.deleted'):
+            self.assertIn(action,manager)
+        self.assertIn('Plans with orders, purchases, renewals or entitlements must be archived',manager)
+        self.assertIn('Used or Android-approved plans require a new plan version',manager)
+        self.assertIn('PLAY_PLAN_NOT_AVAILABLE_FOR_NEW_PURCHASES',verify)
     def test_play_billing_version_nine(self):
         self.assertIn('billing-ktx:9.1.0',source('android/app/build.gradle.kts'))
     def test_android_not_cashfree(self):
@@ -144,7 +165,7 @@ class BillingPart15SourceContracts(unittest.TestCase):
     def test_admin_permissions(self):
         self.assertIn('permission:billing.manage',API)
         self.assertIn('permission:billing.read',API)
-        self.assertIn('billing.plan.updated',source('backend/app/Http/Controllers/Api/V1/Billing/AdminBillingController.php'))
+        self.assertIn('billing.plan.updated',source('backend/app/Services/Billing/BillingPlanManager.php'))
     def test_gsm_excluded_part15(self):
         manifest=source('backend/app/Services/Admin/AdminSections.php')
         self.assertRegex(manifest,r"'id'=>'gsm'.*'kind'=>'editor'.*'status'=>'active'")

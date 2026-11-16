@@ -51,7 +51,7 @@ final class RolePermissionSeeder extends Seeder
             'learning.read' => 'Inspect per-exam weakness analysis and engine status',
             'learning.manage' => 'Configure and recompute versioned weakness intelligence',
             'billing.read' => 'View billing reports and reconciliation',
-            'billing.manage' => 'Manage versioned website plan pricing',
+            'billing.manage' => 'Manage audited website and Google Play billing plan mappings',
             'gsm.manage' => 'Manage Gram Shiksha Mission (Part 16 onward)',
         ];
         foreach ($permissions as $slug => $description) {

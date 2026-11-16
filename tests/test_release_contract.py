@@ -8,8 +8,8 @@ class ReleaseContractTests(unittest.TestCase):
   self.screens=json.loads((ROOT/'manifests/screen_registry.json').read_text())
  def test_identity_and_versions(self):
   self.assertEqual(self.contract['android']['applicationId'],'in.vertexexam.app')
-  self.assertEqual(self.contract['android']['versionName'],'2.0.15')
-  self.assertEqual(self.contract['android']['versionCode'],37)
+  self.assertEqual(self.contract['android']['versionName'],'2.0.16')
+  self.assertEqual(self.contract['android']['versionCode'],38)
  def test_screen_ids_complete(self):
   self.assertEqual([s['id'] for s in self.screens['screens']],[f'{i:02d}' for i in range(1,26)])
   self.assertEqual(len(set(s['reference_filename'] for s in self.screens['screens'])),25)

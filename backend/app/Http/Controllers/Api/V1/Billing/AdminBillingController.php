@@ -1,9 +1,10 @@
 <?php
 namespace App\Http\Controllers\Api\V1\Billing;
-use App\Services\Billing\BillingCatalog;
+use App\Services\Billing\BillingPlanManager;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 final class AdminBillingController {
     public function overview():JsonResponse {
         return response()->json(['ok'=>true,'data'=>[
@@ -13,20 +14,46 @@ final class AdminBillingController {
             'dead_letter_events'=>DB::table('billing_provider_events')->where('status','dead_letter')->count(),
             'legacy_review_count'=>DB::table('billing_legacy_mappings')->where('status','review')->count()]]);
     }
-    public function plans(BillingCatalog $catalog):JsonResponse{return response()->json(['ok'=>true,'data'=>$catalog->plans()]);}
-    public function updatePlan(Request $r,string $slug):JsonResponse {
-        $d=$r->validate(['web_price_paise'=>'sometimes|integer|min:100|max:10000000','active'=>'sometimes|boolean']);
-        if(!$d)return response()->json(['ok'=>false,'error'=>'EMPTY_UPDATE'],422);
-        $id=DB::table('billing_plans')->where('slug',$slug)->value('id');if(!$id)abort(404);
-        DB::transaction(function()use($d,$id,$r){
-            $before=DB::table('billing_plans')->where('id',$id)->lockForUpdate()->first();
-            DB::table('billing_plans')->where('id',$id)->update($d+['updated_at'=>now()]);
-            DB::table('audit_logs')->insert(['actor_type'=>'user','actor_id'=>$r->user()->id,'action'=>'billing.plan.updated',
-                'entity_type'=>'billing_plan','entity_id'=>(string)$id,'metadata'=>json_encode(['from'=>$before->web_price_paise,'to'=>$d['web_price_paise']??$before->web_price_paise]),
-                'created_at'=>now()]);
-        });
-        return response()->json(['ok'=>true,'data'=>['updated'=>true]]);
+    public function plans(BillingPlanManager $plans):JsonResponse {
+        return response()->json(['ok'=>true,'data'=>$plans->all()]);
     }
+    public function createPlan(Request $r,BillingPlanManager $plans):JsonResponse {
+        $d=$r->validate($this->planRules()+[
+            'slug'=>['required','string','max:32','regex:/^[a-z][a-z0-9_-]{2,31}$/',Rule::unique('billing_plans','slug')],
+            'name'=>'required|string|min:3|max:80','duration_days'=>'required|integer|min:1|max:3650',
+            'web_price_paise'=>'required|integer|min:100|max:10000000',
+            'play_product_id'=>['required','string','max:40','regex:/^[a-z0-9][a-z0-9_.]{0,39}$/',Rule::unique('billing_plans','play_product_id')],
+            'play_base_plan_id'=>['required','string','max:63','regex:/^[a-z][a-z0-9-]{0,62}$/'],
+            'active'=>'required|boolean',
+        ]);
+        $reason=$d['reason'];unset($d['reason'],$d['confirmed']);
+        return response()->json(['ok'=>true,'data'=>$plans->create((int)$r->user()->id,$d,$reason)],201);
+    }
+    public function updatePlan(Request $r,string $slug,BillingPlanManager $plans):JsonResponse {
+        $current=$plans->find($slug);
+        $d=$r->validate($this->planRules()+[
+            'expected_revision'=>'required|integer|min:1',
+            'slug'=>['sometimes','required','string','max:32','regex:/^[a-z][a-z0-9_-]{2,31}$/',Rule::unique('billing_plans','slug')->ignore($current->id)],
+            'name'=>'sometimes|required|string|min:3|max:80','duration_days'=>'sometimes|required|integer|min:1|max:3650',
+            'web_price_paise'=>'sometimes|required|integer|min:100|max:10000000',
+            'play_product_id'=>['sometimes','required','string','max:40','regex:/^[a-z0-9][a-z0-9_.]{0,39}$/',Rule::unique('billing_plans','play_product_id')->ignore($current->id)],
+            'play_base_plan_id'=>['sometimes','required','string','max:63','regex:/^[a-z][a-z0-9-]{0,62}$/'],
+            'active'=>'sometimes|required|boolean',
+        ]);
+        $reason=$d['reason'];$revision=(int)$d['expected_revision'];unset($d['reason'],$d['confirmed'],$d['expected_revision']);
+        return response()->json(['ok'=>true,'data'=>$plans->update((int)$r->user()->id,$slug,$revision,$d,$reason)]);
+    }
+    public function archivePlan(Request $r,string $slug,BillingPlanManager $plans):JsonResponse {
+        $d=$r->validate($this->operationRules());
+        return response()->json(['ok'=>true,'data'=>$plans->archive((int)$r->user()->id,$slug,(int)$d['expected_revision'],$d['reason'])]);
+    }
+    public function deletePlan(Request $r,string $slug,BillingPlanManager $plans):JsonResponse {
+        $d=$r->validate($this->operationRules());
+        $plans->deleteUnused((int)$r->user()->id,$slug,(int)$d['expected_revision'],$d['reason']);
+        return response()->json(['ok'=>true,'data'=>['deleted'=>true]]);
+    }
+    private function planRules():array {return ['confirmed'=>'required|accepted','reason'=>'required|string|min:8|max:500'];}
+    private function operationRules():array {return $this->planRules()+['expected_revision'=>'required|integer|min:1'];}
     public function policy():JsonResponse {
         return response()->json(['ok'=>true,'data'=>DB::table('billing_policy')->pluck('value','key')]);
     }

@@ -24,7 +24,7 @@ final class StudentBillingController {
         catch(\Throwable $e){return $this->fail($e);}
     }
     public function cashfreeOrder(Request $r,CashfreeCheckout $service):JsonResponse {
-        $d=$r->validate(['plan'=>'required|in:monthly,half_yearly,yearly']);
+        $d=$r->validate(['plan'=>['required','string','max:32','regex:/^[a-z][a-z0-9_-]{2,31}$/']]);
         try{return response()->json(['ok'=>true,'data'=>$service->create((int)$r->user()->id,$d['plan'])],201);}
         catch(\Throwable $e){return $this->fail($e);}
     }

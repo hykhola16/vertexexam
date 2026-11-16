@@ -14,8 +14,8 @@ android {
         applicationId = "in.vertexexam.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 37
-        versionName = "2.0.15"
+        versionCode = 38
+        versionName = "2.0.16"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$productionBaseUrl\"")
         // SDUI-02 local preview ONLY. This is not a remote release or a production feature.

@@ -43,10 +43,13 @@ final class GoogleSubscriptions {
             throw new \DomainException('PLAY_PURCHASE_ACCOUNT_MISMATCH');
         if($external===null && !$known && !$legacy && !$prior)
             throw new \DomainException('PURCHASE_ACCOUNT_PROOF_REQUIRED');
+        $fresh=!$known && !$legacy && !$prior;
+        if($fresh && (!(bool)$plan->active || $plan->archived_at!==null || !$this->catalog->androidClientSupports((string)$plan->play_product_id)))
+            throw new \DomainException('PLAY_PLAN_NOT_AVAILABLE_FOR_NEW_PURCHASES');
         // Existing historical/renewing purchases keep their original provider terms.
         // A NEW purchase must match the approved Play base plan for this product.
         $basePlan=(string)($line['offerDetails']['basePlanId']??'');
-        if(!$known && !$legacy && !$prior && $basePlan!==(string)$plan->play_base_plan_id)
+        if($fresh && $basePlan!==(string)$plan->play_base_plan_id)
             throw new \DomainException('UNAPPROVED_PLAY_BASE_PLAN');
         $expiry=isset($line['expiryTime'])?Carbon::parse($line['expiryTime']):null;
         $eligible=in_array($state,['SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_CANCELED','SUBSCRIPTION_STATE_IN_GRACE_PERIOD'],true);

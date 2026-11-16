@@ -274,7 +274,10 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         });
         Route::get('billing/overview',[AdminBillingController::class,'overview'])->middleware('permission:billing.read');
         Route::get('billing/plans',[AdminBillingController::class,'plans'])->middleware('permission:billing.read');
+        Route::post('billing/plans',[AdminBillingController::class,'createPlan'])->middleware('permission:billing.manage');
         Route::patch('billing/plans/{slug}',[AdminBillingController::class,'updatePlan'])->middleware('permission:billing.manage');
+        Route::post('billing/plans/{slug}/archive',[AdminBillingController::class,'archivePlan'])->middleware('permission:billing.manage');
+        Route::delete('billing/plans/{slug}',[AdminBillingController::class,'deletePlan'])->middleware('permission:billing.manage');
         Route::get('billing/policy',[AdminBillingController::class,'policy'])->middleware('permission:billing.read');
         Route::patch('billing/policy',[AdminBillingController::class,'updatePolicy'])->middleware('permission:billing.manage');
         Route::get('billing/purchases',[AdminBillingController::class,'purchases'])->middleware('permission:billing.read');

@@ -68,7 +68,7 @@ test('no_scoring_or_premium_mutations','vm.startMock(' not in read(UI/'NativeFun
 schema=read(R/'android/core/sdui/src/main/java/in/vertexexam/core/sdui/ScreenPresentationSchema.kt')
 project=read(BE/'Services/DynamicApp/PresentationBundleSchema.php')
 build=read(R/'android/app/build.gradle.kts');catalog=read(BE/'Services/DynamicApp/BuilderCatalog.php')
-test('version_37','versionCode = 37' in build and 'MIN_ANDROID_VERSION = 37' in schema and 'MIN_NATIVE_VERSION = 37' in project)
+test('version_38_compatible_with_37','versionCode = 38' in build and 'MIN_ANDROID_VERSION = 37' in schema and 'MIN_NATIVE_VERSION = 37' in project)
 test('native_capability_v3','screen_widgets.v3' in schema and 'screen_widgets.v3' in project and 'screen_widgets.v3' in catalog)
 test('old_manifest_incompatible','minAppVersionCode' in read(BE/'Http/Controllers/Api/V2/DynamicAppPresentationsController.php'))
 test('server_media_not_executable', 'Unknown visual style property' in php and 'Unapproved data binding' in php)

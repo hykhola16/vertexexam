@@ -73,7 +73,7 @@ class FinalUiSourceChecks(unittest.TestCase):
         build=(ROOT/'app/build.gradle.kts').read_text()
         self.assertIn('vertexSduiRemoteHome',build)
         self.assertIn('vertexSduiScreenShells',build)
-        self.assertRegex(build,r'versionCode\s*=\s*39')
+        self.assertRegex(build,r'versionCode\s*=\s*38')
         self.assertIn('Page.PLAYER -> PlayerScreen(s,vm,go)',SRC)
         self.assertIn('Page.REVIEW -> UpgradedReviewScreen(s,vm)',SRC)
 
