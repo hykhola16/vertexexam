@@ -67,6 +67,7 @@ reports/
 artifacts/
 test-results/
 playwright-report/
+.adaptive-v3-backups/
 *.tmp
 *.swp
 *.swo
