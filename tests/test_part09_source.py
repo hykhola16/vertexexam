@@ -12,9 +12,11 @@ class Part09SourceRegression(unittest.TestCase):
       with self.subTest(term=term):self.assertIn(term,text)
   def test_isolation_to_user_exam_and_published_syllabus(self):
     s=src('backend/app/Services/Weakness/WeaknessAnalysisService.php')
-    for x in ("where('user_id',$userId)","where('exam_id',$exam->id)","where('syllabus_version_id',$syllabus->id)",
+    for x in ("where('user_id',$userId)","where('exam_id',$exam->id)",
               'PUBLISHED_SYLLABUS_TAMPERED','WEAKNESS_RESULT_SCOPE_MISMATCH','WEAKNESS_CONCEPT_OUTSIDE_FROZEN_SYLLABUS'):
       with self.subTest(x=x):self.assertIn(x,s)
+    self.assertIn("whereIn('syllabus_version_id',$compatible)",s)
+    self.assertIn('allowedSyllabusVersions',s)
   def test_result_hash_and_frozen_content(self):
     s=src('backend/app/Services/Weakness/WeaknessAnalysisService.php')
     for x in ('verifyResult','currentRevision','source_sha256','report_sha256',
