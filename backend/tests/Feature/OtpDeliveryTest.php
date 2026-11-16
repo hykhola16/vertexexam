@@ -31,7 +31,8 @@ final class OtpDeliveryTest extends TestCase {
             app(\App\Services\Integrations\IntegrationActivity::class));
         $this->assertSame('accepted',OtpChallenge::find($id)->state);
         Http::assertSent(function($req){
-            return $req->hasHeader('authkey','fixture-key-do-not-use') &&
+            return $req->url()==='https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/' &&
+                $req->hasHeader('authkey','fixture-key-do-not-use') &&
                 $req['payload']['template']['name']==='vertex_register_otp' &&
                 $req['payload']['messaging_product']==='whatsapp' &&
                 $req['payload']['template']['namespace']==='fixture_namespace' &&

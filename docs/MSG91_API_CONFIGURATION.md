@@ -2,7 +2,7 @@
 
 Provider docs as of 2026-11-05: https://docs.msg91.com/en/whatsapp/template-bulk
 
-Endpoint: `POST https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk`.
+Endpoint: `POST https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/`.
 Authorization: `authkey` HTTP header; `accept: application/json`.
 Payload: `integrated_number`, `content_type=template`, `payload.type=template`, template name/language and `to_and_components`. This is **not** MSG91 SMS SendOTP API.
 

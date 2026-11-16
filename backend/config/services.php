@@ -13,6 +13,6 @@ return [
     'otp_component'=>env('MSG91_OTP_COMPONENT','body_1'),
     'otp_button_enabled'=>(bool)env('MSG91_OTP_BUTTON_ENABLED',true),
     'otp_button_component'=>env('MSG91_OTP_BUTTON_COMPONENT','button_1'),
-    'endpoint'=>'https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk',
+    'endpoint'=>'https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/',
   ],
 ];
