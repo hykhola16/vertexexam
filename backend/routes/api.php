@@ -60,6 +60,7 @@ use App\Http\Controllers\Api\V2\DynamicAppPreviewRedemptionController;
 use App\Http\Controllers\Api\V1\Admin\DynamicAppPreviewIssueController;
 use App\Http\Controllers\Api\V1\Gsm\{GsmPublicController,GsmSupporterController,StudentAddressController,GsmAdminController};
 use App\Http\Controllers\Api\V1\Billing\{StudentBillingController,ProviderWebhookController,AdminBillingController};
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 // Harden numeric route parameters before PHP typed controller dispatch.
 Route::pattern('role','[0-9]+');
 Route::pattern('ticket','[0-9]+');
@@ -73,7 +74,10 @@ Route::pattern('result','[0-9]+');
 Route::pattern('dispute','[0-9]+');
 Route::pattern('concept','[0-9]+');
 Route::pattern('version','[0-9]+');
-Route::prefix('v1')->group(function():void {
+// V1 clients use personal access tokens (Authorization: Bearer) and deliberately
+// omit browser credentials. Do not classify same-origin admin/student requests as
+// Sanctum cookie sessions, because that would incorrectly require a CSRF cookie.
+Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)->group(function():void {
     Route::middleware('throttle:public-health')->group(function():void {
         Route::get('system/health',HealthController::class);
         Route::get('system/version',VersionController::class);

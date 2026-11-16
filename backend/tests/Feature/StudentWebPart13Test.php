@@ -18,7 +18,13 @@ final class StudentWebPart13Test extends TestCase {
         $this->get('/student')->assertOk()->assertHeader('content-type','text/html; charset=UTF-8');
         $this->assertStringContainsString('Student Workspace',file_get_contents(public_path('student.html')));
         $this->get('/admin')->assertOk()->assertHeader('content-type','text/html; charset=UTF-8');
-        $this->assertStringContainsString('Advanced Admin Console',file_get_contents(public_path('admin.html')));
+        $adminHtml=file_get_contents(public_path('admin.html'));
+        $adminScript=file_get_contents(public_path('assets/admin-panel.js'));
+        $this->assertStringContainsString('Advanced Admin Console',$adminHtml);
+        $this->assertStringNotContainsString('Laravel API URL',$adminHtml);
+        $this->assertStringNotContainsString('name="api"',$adminHtml);
+        $this->assertStringContainsString('automaticApiBase()',$adminScript);
+        $this->assertStringNotContainsString("d.get('api')",$adminScript);
         foreach(['/about','/features','/exams','/pricing','/contact','/help','/privacy','/terms',
             '/refunds','/cancellation','/delivery','/grievance','/data-rights','/gsm'] as $path){
             $this->get($path)->assertOk();

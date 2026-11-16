@@ -70,6 +70,18 @@ final class AuthenticationFlowTest extends TestCase {
         app('auth')->forgetGuards();
         $this->withToken($login['access_token'])->getJson('/api/v1/auth/me')->assertUnauthorized();
     }
+    public function test_bearer_api_does_not_require_csrf_for_a_stateful_browser_origin():void {
+        $user=User::create(['name'=>'Browser Admin','phone_e164'=>'+919123456788','phone_verified_at'=>now(),
+            'email'=>'browser-admin@example.com','password'=>'passwordABC123','status'=>'active']);
+        $origin=['Origin'=>'http://localhost','Referer'=>'http://localhost/admin-panel'];
+        $login=$this->withHeaders($origin)->postJson('/api/v1/auth/login/password',[
+            'identifier'=>'9123456788','password'=>'passwordABC123','device_name'=>'admin-browser',
+        ])->assertOk()->json('data');
+        $this->withHeaders($origin)->withToken($login['access_token'])->getJson('/api/v1/auth/me')
+            ->assertOk()->assertJsonPath('data.id',$user->id);
+        $this->withHeaders($origin)->withToken($login['access_token'])->postJson('/api/v1/auth/logout')
+            ->assertOk();
+    }
     public function test_passwordless_login_and_password_reset_grant(): void {
         $user=User::create(['name'=>'Existing','phone_e164'=>'+919876543211','phone_verified_at'=>now(),
             'password'=>'old-password-123','status'=>'active']);
