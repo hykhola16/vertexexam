@@ -46,6 +46,19 @@ final class SystemSettings
                 throw ValidationException::withMessages(['value'=>'Configure Production Client ID, Secret and Webhook Signature Secret before switching Live.']);
             }
         }
+        if($namespace==='auth'&&$key==='msg91_enabled'&&$validated==='true'){
+            $required=[
+                'msg91_auth_key'=>'auth_key','msg91_sender_number'=>'integrated_number',
+                'msg91_template_namespace'=>'template_namespace','registration_template'=>'registration_template',
+                'login_template'=>'login_template','password_reset_template'=>'password_reset_template',
+                'gsm_template'=>'gsm_template',
+            ];$missing=[];
+            foreach($required as $settingKey=>$configKey){
+                if(!($this->readForServer('auth',$settingKey)?:config('services.msg91.'.$configKey)))$missing[]=$settingKey;
+            }
+            if($missing)throw ValidationException::withMessages(['value'=>
+                'Complete MSG91 sender, namespace, auth key and all four OTP templates before enabling: '.implode(', ',$missing)]);
+        }
         // Seed a version-zero row atomically; unique(namespace,key) prevents duplicate first writes.
         DB::table('system_settings')->insertOrIgnore([
             'namespace'=>$namespace,'key'=>$key,'value'=>null,

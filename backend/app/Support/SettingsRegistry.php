@@ -49,6 +49,9 @@ final class SettingsRegistry
         if ($type === 'component' && !preg_match('/^body_[1-9][0-9]*$/D', $value)) {
             throw new InvalidArgumentException('Invalid WhatsApp body component.');
         }
+        if ($type === 'button_component' && !preg_match('/^button_[1-9][0-9]*$/D', $value)) {
+            throw new InvalidArgumentException('Invalid WhatsApp button component.');
+        }
         if ($type === 'email' && !filter_var($value, FILTER_VALIDATE_EMAIL)) {
             throw new InvalidArgumentException('Invalid email.');
         }

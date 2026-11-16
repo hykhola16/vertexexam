@@ -2,6 +2,8 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Jobs\Billing\ProcessBillingEvent;
+use App\Domain\Auth\OtpPurpose;
+use App\Domain\Auth\Contracts\OtpDeliveryProvider;
 use App\Services\AuditWriter;
 use App\Services\Billing\CashfreeGateway;
 use App\Services\Integrations\IntegrationActivity;
@@ -38,7 +40,12 @@ final class IntegrationSettingsController {
                     'status'=>'configuration_only'],
                 'msg91'=>['enabled'=>filter_var($runtime->value('auth','msg91_enabled',config('services.msg91.enabled')),FILTER_VALIDATE_BOOLEAN),
                     'configured'=>(bool)($runtime->value('auth','msg91_auth_key',config('services.msg91.auth_key'))
-                        && $runtime->value('auth','msg91_sender_number',config('services.msg91.integrated_number'))),
+                        && $runtime->value('auth','msg91_sender_number',config('services.msg91.integrated_number'))
+                        && $runtime->value('auth','msg91_template_namespace',config('services.msg91.template_namespace'))
+                        && $runtime->value('auth','registration_template',config('services.msg91.registration_template'))
+                        && $runtime->value('auth','login_template',config('services.msg91.login_template'))
+                        && $runtime->value('auth','password_reset_template',config('services.msg91.password_reset_template'))
+                        && $runtime->value('auth','gsm_template',config('services.msg91.gsm_template'))),
                     'status'=>'configuration_only'],
             ],
             'last_activity'=>$last,
@@ -108,6 +115,28 @@ final class IntegrationSettingsController {
             $audit->record((int)$user->id,'integrations.whatsapp_test','integration','msg91',['result'=>'accepted_not_delivered']);
             return response()->json(['ok'=>true,'data'=>$result]);
         }catch(\Throwable $e){return response()->json(['message'=>'MSG91 WhatsApp test failed. Check approved utility template, sender and opt-in.'],422);}
+    }
+    public function sendTestOtpTemplate(Request $request,OtpDeliveryProvider $provider,
+        IntegrationActivity $activity,AuditWriter $audit):JsonResponse {
+        $data=$request->validate([
+            'purpose'=>['required','in:registration,login,password_reset,gsm_supporter'],
+            'confirm_opt_in'=>['required','accepted'],
+        ]);
+        $user=$request->user();$phone=(string)$user->phone_e164;
+        if(!$user->phone_verified_at||!preg_match('/^\\+91[6-9][0-9]{9}$/D',$phone))
+            throw ValidationException::withMessages(['phone'=>'Verify your Admin mobile before testing an OTP template.']);
+        try {
+            // Diagnostic only: this random code is deliberately not stored as an authentication challenge.
+            $result=$provider->send($phone,OtpPurpose::from($data['purpose']),(string)random_int(100000,999999));
+            $activity->record('msg91','otp_template_test','accepted',$phone,$result['request_id']??null,null,(int)$user->id);
+            $audit->record((int)$user->id,'integrations.whatsapp_otp_test','integration','msg91',[
+                'purpose'=>$data['purpose'],'result'=>'accepted_not_delivered']);
+            return response()->json(['ok'=>true,'data'=>['status'=>'accepted','request_id'=>$result['request_id']??null,
+                'purpose'=>$data['purpose'],'note'=>'MSG91 accepted a non-login test code; check provider delivery logs.']]);
+        }catch(\Throwable $e){
+            $activity->record('msg91','otp_template_test','failed',$phone,null,'OTP_TEMPLATE_TEST_FAILED',(int)$user->id);
+            return response()->json(['message'=>'MSG91 OTP template test failed. Check sender, namespace, language, template and components.'],422);
+        }
     }
     public function whatsappDelivery(Request $request,Msg91WhatsAppUtility $provider):JsonResponse {
         $data=$request->validate(['request_id'=>['required','string','regex:/^[a-zA-Z0-9_-]{6,128}$/D']]);

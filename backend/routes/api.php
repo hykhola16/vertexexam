@@ -501,6 +501,8 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
             ->middleware(['permission:integrations.manage','throttle:10,1']);
         Route::post('integrations/whatsapp/test',[IntegrationSettingsController::class,'sendTestWhatsApp'])
             ->middleware(['permission:integrations.manage','throttle:2,1']);
+        Route::post('integrations/whatsapp/otp-test',[IntegrationSettingsController::class,'sendTestOtpTemplate'])
+            ->middleware(['permission:integrations.manage','throttle:2,1']);
         Route::get('integrations/whatsapp/delivery',[IntegrationSettingsController::class,'whatsappDelivery'])
             ->middleware(['permission:integrations.manage','throttle:15,1']);
         Route::post('integrations/webhook-events/{event}/retry',[IntegrationSettingsController::class,'retryWebhook'])

@@ -23,6 +23,9 @@ expect(SettingsRegistry::assertValue(SettingsRegistry::definition('auth','otp_ex
 expect(invalid(fn()=>SettingsRegistry::assertValue(SettingsRegistry::definition('auth','otp_expiry_seconds'),'45')));
 expect(invalid(fn()=>SettingsRegistry::assertValue(SettingsRegistry::definition('auth','msg91_otp_component'),'header_1')));
 expect(SettingsRegistry::assertValue(SettingsRegistry::definition('auth','msg91_otp_component'),'body_1')==='body_1');
+expect(invalid(fn()=>SettingsRegistry::assertValue(SettingsRegistry::definition('auth','msg91_otp_button_component'),'body_1')));
+expect(SettingsRegistry::assertValue(SettingsRegistry::definition('auth','msg91_otp_button_component'),'button_1')==='button_1');
+expect(SettingsRegistry::assertValue(SettingsRegistry::definition('auth','msg91_template_namespace'),'c1f83359_90b2_4dec_b135_5a597b7b6f34')==='c1f83359_90b2_4dec_b135_5a597b7b6f34');
 expect(invalid(fn()=>SettingsRegistry::definition('cashfree','unknown_secret')));
 expect(invalid(fn()=>SettingsRegistry::assertValue(SettingsRegistry::definition('auth','msg91_utility_template'),'../../etc/passwd')));
 expect(invalid(fn()=>SettingsRegistry::assertValue(SettingsRegistry::definition('mail','smtp_enabled'),'maybe')));

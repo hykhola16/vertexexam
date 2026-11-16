@@ -22,13 +22,13 @@ Source implementation and PHP syntax checks present. Laravel Runtime/Composer/Da
 - API registration account-exists response provides limited enumeration; login-OTP/forgot-password start responses use fake challenge IDs for unknown numbers.
 - **Known gap:** credentials/passwords should be reconciled with previously registered legacy users via migration; legacy verification status cannot be assumed.
 - **Known gap:** webhook-based MSG91 delivered/read/failed receipt reconciliation is future integration pending verified webhook contract and signatures. `accepted` means MSG91 accepted API call, NOT user delivery.
-- **Known gap:** fully approved MSG91 AUTHENTICATION template and its exact parameter mapping must be verified against your provider configuration.
+- Four purpose-specific MSG91 AUTHENTICATION template mappings are implemented, including configurable namespace, body variable and optional URL-button variable. Live approval/delivery must still be verified from the provider logs.
 - **Known gap:** `User` account activation occurs on OTP verify; email is optional/unverified, so email-changing later needs separate verification (not implemented here).
 - Admin OTP log is masked and permission-gated, and secret read is masked in Part02 settings catalog.
 
 ## Setup
 1. Set APP_KEY, DB_* and QUEUE_CONNECTION; run `composer install`, `php artisan migrate --seed`.
-2. Confirm sender `MSG91_INTEGRATED_NUMBER` and three approved templates; set `MSG91_AUTH_KEY`, `MSG91_WHATSAPP_ENABLED=true` and `MSG91_OTP_COMPONENT` matching approved BODY variable.
+2. In Admin → Integrations save the sender, auth key, namespace, language, four approved templates, `body_1` and optional `button_1`. Test each template to the verified Admin phone, verify provider delivery, then enable MSG91. The server refuses enablement while any required mapping is missing.
 3. Run `php artisan queue:work --queue=otp,default --tries=3` and scheduler.
 4. `php artisan test --filter=AuthenticationFlowTest`, `--filter=OtpDeliveryTest`, then full suite.
 5. Set HTTPS and secure cookie/CORS/TLS in production; never expose .env or raw OTP. Verify Google Play app identity separately.

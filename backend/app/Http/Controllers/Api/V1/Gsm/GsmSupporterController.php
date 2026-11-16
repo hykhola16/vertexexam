@@ -258,6 +258,7 @@ final class GsmSupporterController
         return filter_var($read('msg91_enabled','enabled'),FILTER_VALIDATE_BOOLEAN)
             && $read('msg91_auth_key','auth_key')!==''
             && $read('msg91_sender_number','integrated_number')!==''
+            && $read('msg91_template_namespace','template_namespace')!==''
             && $read('gsm_template','gsm_template')!=='';
     }
     private function demoOtpFor(string $phone): ?string
