@@ -93,7 +93,7 @@ class Part09SourceRegression(unittest.TestCase):
   def test_android_release_configuration_untouched(self):
     m=src('manifests/release_contract.json')
     self.assertIn('in.vertexexam.app',m)
-    self.assertIn('2.0.16',m)
+    self.assertIn('2.0.17',m)
   def test_no_unsafe_cross_exam_global_mastery(self):
     s=src('backend/app/Domain/Weakness/WeaknessEstimator.php')
     self.assertIn('CROSS_EXAM_CONCEPT_EVIDENCE',s)

@@ -9,7 +9,7 @@ use DomainException;
  * Repeated identical frozen question hashes contribute at most ONE independent answer.
  */
 final class WeaknessEstimator {
-    public const SCHEMA = 2;
+    public const SCHEMA = 3;
     public const DEFAULTS = [
         'minimum_independent_questions'=>6, 'minimum_distinct_tests'=>2,
         'confidence_half_sample'=>12, 'recent_days'=>30, 'half_life_days'=>90,
@@ -98,6 +98,7 @@ final class WeaknessEstimator {
                 $distinct[$o['question_sha256']]=$o;
             }
             $unique=array_values($distinct);$trials=count($unique);
+            $lastEvidenceAt=$unique?max(array_column($unique,'observed_at')):null;
             $tests=[];$correct=0;$wrong=0;$wCorrect=0.0;$wWrong=0.0;
             $recentC=0;$recentN=0;$olderC=0;$olderN=0;
             foreach($unique as $o){
@@ -108,7 +109,9 @@ final class WeaknessEstimator {
                 $recency=pow(0.5,$age/$rules['half_life_days']);
                 $weight=($isCorrect?['easy'=>0.85,'medium'=>1.0,'hard'=>1.15]:
                     ['easy'=>1.15,'medium'=>1.0,'hard'=>0.85])[$o['difficulty']];
-                if($isCorrect)$wCorrect+=$weight*$recency;else $wWrong+=$weight*$recency;
+                $sourceMultiplier=\App\Domain\Learning\EvidencePolicy::weight((string)($o['source_type']??'full'));
+                if($isCorrect)$wCorrect+=$weight*$recency*$sourceMultiplier;
+                else $wWrong+=$weight*$recency*$sourceMultiplier;
                 if($age<=$rules['recent_days']){$recentN++;$recentC+=(int)$isCorrect;}
                 else {$olderN++;$olderC+=(int)$isCorrect;}
             }
@@ -134,13 +137,14 @@ final class WeaknessEstimator {
                 'correct'=>$correct,'wrong'=>$wrong,'explicit_skip'=>$skipped,'visited_blank'=>$blanks,
                 'not_visited'=>$unvisited,'repeated_questions'=>$duplicates,'trend'=>$trend,
                 'evidence_status'=>$sufficient?'sufficient':'insufficient',
+                'last_evidence_at'=>$lastEvidenceAt,
                 'priority_bps'=>0,'recommendation'=>'assessment','potential_prerequisites'=>[]];
         }
         foreach($profiles as $id=>&$p){
             $s=$p['severity'];$weakness=['critical'=>10000,'high'=>8000,'moderate'=>5500,'strong'=>1000,'unknown'=>4500][$s];
             // Confidence low -> assessment priority, not ungrounded weakness diagnosis.
             $p['priority_bps']=(int)round(min(10000,$weakness*(0.4+0.6*$p['confidence_bps']/10000)
-                *(0.8+0.2*$p['weight_bps']/10000)));
+                )); // Dynamic taxonomy weights must not alter student weakness priority.
             $p['recommendation']=$s==='unknown'?'assessment':($s==='strong'?'revision':'targeted_practice');
         }
         unset($p);

@@ -388,6 +388,13 @@ final class PracticeSessionService {
             'exam_id'=>$s->exam_id,'syllabus_version_id'=>$s->syllabus_version_id,
             'evidence_json'=>$evidence,'evidence_sha256'=>hash('sha256',$evidence),
             'created_at'=>now('UTC')]);
+        // Lower-stakes evidence updates the learning-progress companion, not mock mastery.
+        // Dispatch after commit so no worker can read an uncommitted export.
+        DB::afterCommit(function()use($s):void {
+            try{\App\Jobs\RecomputeStudentWeakness::dispatch((int)$s->user_id,(int)$s->exam_id)->onQueue('learning');}
+            catch(\Throwable $e){\Illuminate\Support\Facades\Log::error('PRACTICE_LEARNING_DISPATCH_FAILED',[
+                'exam_id'=>(int)$s->exam_id,'exception'=>get_class($e)]);}
+        });
         return ['receipt_id'=>$uuid,'status'=>$s->status];
     }
     public function submit(int $userId,int $sessionId):array {

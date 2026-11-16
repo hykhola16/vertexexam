@@ -24,7 +24,7 @@ final class TaxonomyController extends Controller {
         $rules=[
             // A single original-language Name; Hindi or English, never mandatory translation.
             'name'=>[$req,'string','max:160'],
-            'weight_bps'=>[$req,'integer','min:0','max:10000'],
+            'weight_bps'=>[$level==='subjects'?$req:'sometimes','integer','min:0','max:10000'],
             'sort_order'=>'sometimes|integer|min:0|max:100000','is_active'=>'sometimes|boolean',
         ];
         if($create){
@@ -41,6 +41,7 @@ final class TaxonomyController extends Controller {
     }
     public function store(Request $request,Exam $exam,string $level):JsonResponse {
         $this->check($level);$this->normalizeLegacyName($request);$d=$request->validate($this->rules($level,true));
+        if($level!=='subjects')$d['weight_bps']=0; // DB-compatible draft placeholder; publish computes effective weights.
         try{$record=$this->writer->create($exam,$level,$d,$request->user()->id);}
         catch(DomainException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],422);}
         return response()->json(['ok'=>true,'data'=>$record],201);

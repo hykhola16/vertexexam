@@ -28,13 +28,15 @@ final class SyllabusPublisher {
                 'name_hi'=>$locked->name_hi,'scope'=>$locked->scope,'state_code'=>$locked->state_code],
                 'subjects'=>$data['subjects'],'prerequisites'=>$data['prerequisites']];
             $last=ExamSyllabusVersion::where('exam_id',$locked->id)->orderByDesc('version')->first();
-            if($autoImport && $last && (int)$locked->published_syllabus_version_id===(int)$last->id){
+            if($last && (int)$locked->published_syllabus_version_id===(int)$last->id){
                 $previous=json_decode((string)$last->snapshot_json,true,512,JSON_THROW_ON_ERROR);
-                if(!self::isAdditive((array)($previous['subjects']??[]),$data['subjects']))
+                if(self::isAdditive((array)($previous['subjects']??[]),$data['subjects'])){
+                    // Safe additive updates (manual or import) keep old approved assignments eligible.
+                    $ancestors=array_map('intval',(array)($previous['question_pool_ancestor_version_ids']??[]));
+                    $snapshot['question_pool_ancestor_version_ids']=array_values(array_unique(array_merge([(int)$last->id],$ancestors)));
+                }elseif($autoImport){
                     throw new DomainException('AUTO_SYLLABUS_NON_ADDITIVE_CHANGE_REVIEW_REQUIRED');
-                // Carry existing approved mappings forward WITHOUT rewriting historical assignments.
-                $ancestors=array_map('intval',(array)($previous['question_pool_ancestor_version_ids']??[]));
-                $snapshot['question_pool_ancestor_version_ids']=array_values(array_unique(array_merge([(int)$last->id],$ancestors)));
+                }
             }
             $json=json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
             $hash=hash('sha256',$json);

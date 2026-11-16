@@ -44,8 +44,8 @@ class Part02SourceTests(unittest.TestCase):
                 db.verify(p)
     def test_release_and_screens_unchanged(self):
         c=json.loads((ROOT/'manifests/release_contract.json').read_text())
-        self.assertEqual(c['android']['versionName'],'2.0.16')
-        self.assertEqual(c['android']['versionCode'],38)
+        self.assertEqual(c['android']['versionName'],'2.0.17')
+        self.assertEqual(c['android']['versionCode'],39)
         self.assertEqual(len(json.loads((ROOT/'manifests/screen_registry.json').read_text())['screens']),25)
 
 if __name__=='__main__': unittest.main()

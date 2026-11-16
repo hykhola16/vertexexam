@@ -71,8 +71,11 @@ final class WeaknessAnalysisService {
         $syllabus=$this->syllabus($exam);
         $rules=$this->rules->active();
         [$nodes,$edges]=self::flattenSyllabus(json_decode($syllabus->snapshot_json,true,512,JSON_THROW_ON_ERROR));
+        // Only operator-authorized, additive ancestry may carry historical verified evidence.
+        $compatible=app(\App\Services\Questions\ApprovedQuestionPool::class)
+            ->allowedSyllabusVersions($exam,(int)$syllabus->id);
         $versionIds=MockTestVersion::where('exam_id',$exam->id)
-            ->where('syllabus_version_id',$syllabus->id)->pluck('id')->all();
+            ->whereIn('syllabus_version_id',$compatible)->pluck('id')->all();
         if($versionIds&&MockAnswerKeyCorrection::whereIn('mock_test_version_id',$versionIds)
             ->where('status','processing')->exists())throw new DomainException('WEAKNESS_CORRECTION_IN_PROGRESS');
         // Filter release eligibility BEFORE the 200-result evidence cap: an unreleased
@@ -97,7 +100,8 @@ final class WeaknessAnalysisService {
                 return $this->results->visible($attempt,'result');
             },self::MAX_RESULTS);
         $truncated=$scanTruncated||$selection['truncated'];
-        $observations=[];$sources=[];$included=[];$unmapped=0;
+        $observations=[];$sources=[];$included=[];$unmapped=0;$assessmentPercents=[];
+        $assessmentTypes=MockTestVersion::whereIn('id',$versionIds)->pluck('test_type','id')->all();
         foreach($selection['results'] as $result){
             $attempt=$result->attempt;
             $revision=$result->currentRevision;
@@ -110,6 +114,11 @@ final class WeaknessAnalysisService {
                 throw new DomainException('WEAKNESS_CORRECTION_NOT_RECONCILED');
             if($verify)$this->results->verifyResult((int)$result->id);
             $included[]=$result->id;
+            // Score-based predictions are shadow estimates, not guaranteed rank/selection.
+            $maxScore=(int)($revision->maximum_score_milli??0);
+            $achieved=(int)($revision->total_score_milli??-1);
+            if($maxScore>0 && $achieved>=0 && $achieved<=$maxScore)
+                $assessmentPercents[]=100*$achieved/$maxScore;
             $sources[]=[(int)$result->id,(int)$revision->id,(string)$revision->scoring_sha256,
                 (int)$revision->paper_correction_revision,(string)$revision->submission_sha256];
             $items=TestResultItem::where('test_result_revision_id',$revision->id)
@@ -128,6 +137,10 @@ final class WeaknessAnalysisService {
                     'subject_id'=>(int)$item->exam_subject_id,
                     'question_sha256'=>(string)$item->question_sha256,
                     'difficulty'=>(string)$item->effective_difficulty,
+                    // Keep assessment types distinct from lower-stakes practice modes.
+                    'source_type'=>match((string)($assessmentTypes[$result->mock_test_version_id]??'full')){
+                        'expert'=>'expert','live'=>'live','subject'=>'subject_mock',
+                        'topic'=>'topic_mock','pyq'=>'pyq',default=>'full'},
                     'classification'=>(string)$item->classification,
                     'time_confidence'=>(string)$item->time_confidence,
                     'observed_at'=>$observedAt,
@@ -137,6 +150,40 @@ final class WeaknessAnalysisService {
         // Identical newest-first order in estimator and persisted independent-answer flags.
         usort($observations,static fn($a,$b)=>
             [$b['observed_at'],$b['result_item_id']]<=>[$a['observed_at'],$a['result_item_id']]);
+        // Verified practice receipt exports remain separately weighted learning-progress signals.
+        $practiceEvents=[];$practiceSources=[];
+        $exports=\App\Models\PracticeEvidenceExport::where('user_id',$userId)
+            ->where('exam_id',$exam->id)->whereIn('syllabus_version_id',$compatible)
+            ->orderByDesc('id')->limit(200)->get();
+        foreach($exports as $export){
+            $raw=(string)$export->evidence_json;
+            if(!hash_equals((string)$export->evidence_sha256,hash('sha256',$raw)))
+                throw new DomainException('PRACTICE_EVIDENCE_INTEGRITY_FAILED');
+            $payload=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+            if((int)($payload['user_id']??0)!==$userId ||
+                (int)($payload['exam_id']??0)!==(int)$exam->id ||
+                (int)($payload['session_id']??0)!==(int)$export->session_id)
+                throw new DomainException('PRACTICE_EVIDENCE_SCOPE_MISMATCH');
+            $mode=(string)($payload['mode']??'');
+            if(!in_array($mode,\App\Domain\Practice\PracticePolicy::MODES,true))
+                throw new DomainException('PRACTICE_EVIDENCE_INVALID_MODE');
+            $practiceSources[]=[(int)$export->id,(string)$export->evidence_sha256];
+            foreach((array)($payload['observations']??[]) as $item){
+                $cid=(int)($item['concept_id']??0);
+                $sid=(int)($item['subject_id']??0);
+                $hash=(string)($item['question_sha256']??'');
+                $class=(string)($item['classification']??'');
+                $pos=(int)($item['position']??0);
+                if($cid<=0||!isset($nodes[$cid])||$nodes[$cid]['subject_id']!==$sid ||
+                    !preg_match('/^[0-9a-f]{64}$/D',$hash)||$pos<1||
+                    !in_array($class,['correct','wrong','explicit_skip','visited_blank','not_visited'],true))
+                    throw new DomainException('PRACTICE_EVIDENCE_INVALID_ITEM');
+                $practiceEvents[]=['event_id'=>(int)$export->id*1000+$pos,
+                    'concept_id'=>$cid,'question_sha256'=>$hash,
+                    'classification'=>$class,'source'=>$mode,
+                    'at'=>(int)$export->created_at->getTimestamp()];
+            }
+        }
         // DAY-LOCKED as-of anchor makes recomputation bit-for-bit reproducible
         // for the same source fingerprint; no moving sub-second recency weights.
         $asOf=AnalysisClock::endOfUtcDay(time());
@@ -144,8 +191,10 @@ final class WeaknessAnalysisService {
             'syllabus_sha256'=>$syllabus->snapshot_sha256,'engine'=>[$rules->id,$rules->rules_sha256],
             'as_of'=>$asOf,'schema'=>WeaknessEstimator::SCHEMA,
             'max_results'=>self::MAX_RESULTS,'max_scan'=>self::MAX_SCANNED_RESULTS,
-            'truncated'=>$truncated,'unmapped'=>$unmapped,'sources'=>$sources],JSON_THROW_ON_ERROR));
-        return compact('syllabus','rules','nodes','edges','observations','fingerprint','truncated','included','unmapped','asOf','scanned');
+            'truncated'=>$truncated,'unmapped'=>$unmapped,'sources'=>$sources,
+            'practice_sources'=>$practiceSources],JSON_THROW_ON_ERROR));
+        return compact('syllabus','rules','nodes','edges','observations','practiceEvents','assessmentPercents',
+            'fingerprint','truncated','included','unmapped','asOf','scanned');
     }
     /** Read never exposes an older run after a result correction, ruleset or day changed. */
     public function report(int $userId,Exam $exam):array {
@@ -171,6 +220,9 @@ final class WeaknessAnalysisService {
         $data=$this->collect($userId,$exam,true);
         $report=WeaknessEstimator::analyze($data['nodes'],$data['edges'],$data['observations'],
             $data['rules']->rules_json,$data['asOf']);
+        $report['learning_intelligence']=app(\App\Services\Learning\LearningIntelligenceService::class)
+            ->analyze($report['profiles'],$data['practiceEvents'],$data['edges'],
+                $data['asOf'],$data['assessmentPercents']);
         $report['data_quality']=['released_result_revisions'=>count($data['included']),
             'mapped_evidence_items'=>count($data['observations']),'unmapped_result_items'=>$data['unmapped'],
             'newest_released_results_only'=>self::MAX_RESULTS,

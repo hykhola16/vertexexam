@@ -94,9 +94,8 @@ final class AutoPublishImportSyllabus {
         $mastersByParent=$masters->groupBy('exam_subject_id');
         $catsByParent=$categories->groupBy('master_topic_id');
         $conceptsByParent=$concepts->groupBy('category_topic_id');
-        foreach($subjects as $s)$changed+=$this->adjustGroup($mastersByParent->get($s->id,collect()),$exam,$published['master']);
-        foreach($masters as $m)$changed+=$this->adjustGroup($catsByParent->get($m->id,collect()),$exam,$published['category']);
-        foreach($categories as $c)$changed+=$this->adjustGroup($conceptsByParent->get($c->id,collect()),$exam,$published['concept']);
+        // Lower-level effective weights are computed in ExamTreeBuilder on every draft
+        // snapshot; don't rewrite legacy taxonomy rows or force manual normalization.
         return $changed;
     }
 

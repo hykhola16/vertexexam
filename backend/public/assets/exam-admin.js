@@ -60,7 +60,7 @@ function taxonomyName(row){
 }
 function renderRows(level){const list=state.tax[level];
  $('tab-content').innerHTML='<div class="panel-note">Working draft · changes stay private until Publish Version. Unpublishing a node in the working draft does not erase historical published snapshots.</div><div class="row-list" style="margin-top:12px">'+
- (list.map(x=>`<div class="data-row"><div><strong>${esc(taxonomyName(x))}</strong><small>${esc(x.code)} · Weight ${(x.weight_bps/100).toFixed(2)}% · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
+ (list.map(x=>`<div class="data-row"><div><strong>${esc(taxonomyName(x))}</strong><small>${esc(x.code)} · ${level==='subjects'?'Weight '+(x.weight_bps/100).toFixed(2)+'%':'Auto Managed'} · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
  $('tab-content').querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openNodeEditor(level,Number(b.dataset.edit))));
 }
 function field(name,label,value='',type='text',extras=''){return `<label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extras}/></label>`;}
@@ -88,7 +88,7 @@ function openNodeEditor(level,id=0){const e=state.selected;const row=state.tax[l
  let html=creating?field('code','Unique code', '', 'text','required pattern="[a-z][a-z0-9_-]{1,79}"'):'';
  html+=field('name','Name (Hindi OR English, as entered)',row?taxonomyName(row):'','text','required maxlength="160"')+
  '<p class="fine full">एक ही Name भरें। Hindi या English—जो लिखेंगे वही सुरक्षित होगा; translation नहीं होगी।</p>'+ 
- field('weight_pct','Weight (%) · total sibling group must equal 100%',((row?.weight_bps??0)/100).toFixed(2),'number','required min="0" max="100" step="0.01"')+
+ (level==='subjects'?field('weight_pct','Official Subject Weight (%) · total 100%',((row?.weight_bps??0)/100).toFixed(2),'number','required min="0" max="100" step="0.01"'):'<div class="full panel-note">Auto Managed: Master/Category/Concept weights are computed on publication. No manual percentage needed.</div>')+
  field('sort_order','Display order',row?.sort_order??0,'number','min="0"');
  if(creating&&level!=='subjects'){
   const options=state.tax[parents[level]].filter(x=>x.is_active).map(x=>`<option value="${x.id}">${esc(taxonomyName(x))}</option>`).join('');
@@ -117,9 +117,12 @@ async function saveEditor(evt){evt.preventDefault();
    }
    if(ctx.edit){obj.revision=state.selected.revision;await api('admin/exams/'+state.selected.slug,'PATCH',obj);}else await api('admin/exams','POST',obj);
  }else {
-  const pct=Number(obj.weight_pct);
-  if(!Number.isFinite(pct)||pct<0||pct>100)throw Error('Weight must be between 0% and 100%.');
-  obj.weight_bps=Math.round(pct*100);delete obj.weight_pct;
+  if(ctx.level==='subjects'){
+   const pct=Number(obj.weight_pct);
+   if(!Number.isFinite(pct)||pct<0||pct>100)throw Error('Subject weight must be between 0% and 100%.');
+   obj.weight_bps=Math.round(pct*100);
+  }
+  delete obj.weight_pct;
   const path='admin/exams/'+state.selected.slug+'/taxonomy/'+ctx.level;
   if(ctx.id){obj.revision=ctx.row.revision;obj.is_active=f.has('is_active');await api(path+'/'+ctx.id,'PATCH',obj);}
   else await api(path,'POST',obj);

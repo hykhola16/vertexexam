@@ -45,6 +45,7 @@ final class ExamTreeBuilder {
         $edges=ExamConceptPrerequisite::where('exam_id',$exam->id)
             ->orderBy('concept_id')->orderBy('prerequisite_concept_id')->get(['concept_id','prerequisite_concept_id'])
             ->map(fn($e)=>[(int)$e->concept_id,(int)$e->prerequisite_concept_id])->all();
+        $tree=\App\Domain\Taxonomy\AutomaticTaxonomyWeights::normalizeSubjects($tree);
         return ['subjects'=>$tree,'prerequisites'=>$edges,'active_concept_ids'=>$concepts->pluck('id')->map(fn($id)=>(int)$id)->all()];
     }
     private function node($m):array {

@@ -14,8 +14,8 @@ android {
         applicationId = "in.vertexexam.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 38
-        versionName = "2.0.16"
+        versionCode = 39
+        versionName = "2.0.17"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$productionBaseUrl\"")
         // SDUI-02 local preview ONLY. This is not a remote release or a production feature.
@@ -46,6 +46,9 @@ android {
                 "Release HTTPS API URL ending in / required"
             }
             buildConfigField("String", "API_BASE_URL", "\"$releaseBaseUrl\"")
+            ndk {
+                debugSymbolLevel = "FULL"
+            }
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
