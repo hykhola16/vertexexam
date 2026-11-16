@@ -16,12 +16,19 @@ class AdminPart12SourceContracts(unittest.TestCase):
         s=(ROOT/'backend/app/Services/Admin/AdminSections.php').read_text()
         self.assertRegex(s,r"'id'=>'billing'.*'kind'=>'api'.*'status'=>'active'")
         self.assertRegex(s,r"'id'=>'gsm'.*'kind'=>'editor'.*'status'=>'active'")
-    def test_no_browser_token_storage_or_token_url(self):
+    def test_secure_browser_session_without_script_token_storage(self):
         s=(ROOT/'web/assets/admin-panel.js').read_text()
         self.assertNotIn('localStorage',s)
         self.assertNotIn('sessionStorage',s)
-        self.assertIn('credentials:\'omit\'',s)
+        self.assertIn('credentials:\'include\'',s)
+        self.assertIn("'X-Vertex-Session-Scope':'admin'",s)
+        self.assertIn('vertexexam_admin_csrf',s)
+        self.assertIn("api('auth/browser/restore','POST'",s)
         self.assertIn("'vertex-admin-session-v1'",s)
+        cookies=(ROOT/'backend/app/Services/Auth/BrowserSessionCookies.php').read_text()
+        self.assertIn('Crypt::encryptString($plainTextToken)',cookies)
+        self.assertIn("$secure, true, false, 'strict'",cookies)
+        self.assertIn("'strict'",cookies.lower())
     def test_same_origin_restricts_module_token_transfer(self):
         for name in ('exam-admin','question-bank','mock-admin','result-admin','weakness-admin','practice-admin','recovery-admin'):
             s=(ROOT/f'web/assets/{name}.js').read_text()

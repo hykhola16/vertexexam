@@ -11,6 +11,7 @@ use App\Models\AuthSecurityEvent;
 use App\Services\Auth\ChallengeService;
 use App\Services\Auth\SessionIssuer;
 use App\Services\Auth\EmailVerificationService;
+use App\Services\Auth\BrowserSessionCookies;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -21,15 +22,19 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
 final class AuthController extends Controller {
-    public function __construct(private readonly ChallengeService $challenges,private readonly SessionIssuer $sessions) {}
+    public function __construct(private readonly ChallengeService $challenges,private readonly SessionIssuer $sessions,
+        private readonly BrowserSessionCookies $browserCookies) {}
     private function phone(string $raw): string {
         try {return PhoneNormalizer::indianMobile($raw);}catch(\InvalidArgumentException){throw ValidationException::withMessages(['phone'=>'Invalid Indian mobile number.']);}
     }
     private function challengeResponse(array $r): JsonResponse {return response()->json(['ok'=>true,'data'=>$r],202);}
-    private function verified(mixed $out): JsonResponse {
+    private function verified(mixed $out, Request $request): JsonResponse {
         if(is_array($out) && !empty($out['otp_locked'])) abort(429,'Too many verification attempts.');
         if(is_array($out) && isset($out['otp_error'])) throw ValidationException::withMessages(['otp'=>$out['otp_error']]);
-        return response()->json(['ok'=>true,'data'=>$out]);
+        $response=response()->json(['ok'=>true,'data'=>$out]);
+        return is_array($out) && isset($out['access_token'])
+            ? $this->browserCookies->attach($response,(string)$out['access_token'],$request)
+            : $response;
     }
     public function registerStart(Request $request): JsonResponse {
         $d=$request->validate([
@@ -65,7 +70,7 @@ final class AuthController extends Controller {
                 'accepted_at'=>$data['terms_accepted_at'],'created_at'=>now(),'updated_at'=>now()]);
             return $this->sessions->create($user,$request,$d['device_name']??'android');
         });
-        return $this->verified($result);
+        return $this->verified($result,$request);
     }
     public function passwordLogin(Request $request): JsonResponse {
         $d=$request->validate(['identifier'=>'required|string|max:191','password'=>'required|string','device_name'=>'sometimes|string|max:100']);
@@ -79,7 +84,8 @@ final class AuthController extends Controller {
                 'ip_address'=>$request->ip()]);
             throw ValidationException::withMessages(['identifier'=>'Invalid credentials.']);
         }
-        return response()->json(['ok'=>true,'data'=>$this->sessions->create($user,$request,$d['device_name']??'android')]);
+        $session=$this->sessions->create($user,$request,$d['device_name']??'android');
+        return $this->browserCookies->attach(response()->json(['ok'=>true,'data'=>$session]),$session['access_token'],$request);
     }
     private function userChallengeStart(Request $request,OtpPurpose $purpose): JsonResponse {
         $d=$request->validate(['phone'=>'required|string|max:25']);
@@ -107,7 +113,7 @@ final class AuthController extends Controller {
             if(!$user) throw ValidationException::withMessages(['otp'=>'Invalid verification state.']);
             return $this->sessions->create($user,$request,$d['device_name']??'android');
         });
-        return $this->verified($result);
+        return $this->verified($result,$request);
     }
     public function passwordVerify(Request $request): JsonResponse {
         $d=$request->validate(['challenge_id'=>'required|uuid','otp'=>'required|digits:6']);
@@ -120,7 +126,7 @@ final class AuthController extends Controller {
                 'expires_at'=>now()->addSeconds((int)config('auth_flows.reset_grant_expiry_seconds',300))]);
             return ['reset_token'=>$token,'expires_in_seconds'=>(int)config('auth_flows.reset_grant_expiry_seconds',300)];
         });
-        return $this->verified($result);
+        return $this->verified($result,$request);
     }
     public function passwordComplete(Request $request): JsonResponse {
         $d=$request->validate(['reset_token'=>'required|string|size:64', 'password'=>'required|string|min:8|max:128|confirmed']);
@@ -136,7 +142,9 @@ final class AuthController extends Controller {
             \App\Models\OtpChallenge::where('user_id',$user->id)->whereIn('purpose',['login','password_reset'])
                 ->whereNull('consumed_at')->update(['state'=>'superseded','expires_at'=>now()]);
         });
-        return response()->json(['ok'=>true,'message'=>'Password updated. Sign in again.']);
+        $response=response()->json(['ok'=>true,'message'=>'Password updated. Sign in again.']);
+        $this->browserCookies->clear($response,$request);
+        return $response;
     }
     public function emailVerifyStart(Request $request,EmailVerificationService $emails):JsonResponse {
         $d=$request->validate(['email'=>'required|email:rfc|max:191']);
@@ -145,7 +153,18 @@ final class AuthController extends Controller {
     public function emailVerifyComplete(Request $request,EmailVerificationService $emails):JsonResponse {
         $d=$request->validate(['challenge_id'=>'required|uuid','otp'=>'required|digits:6']);
         $result=$emails->verify($request->user(),$d['challenge_id'],$d['otp']);
-        return $this->verified($result);
+        return $this->verified($result,$request);
+    }
+    public function restoreBrowserSession(Request $request): JsonResponse {
+        abort_unless($request->attributes->get('browser_cookie_auth')===true,401,'Browser session unavailable.');
+        $d=$request->validate(['device_name'=>'sometimes|string|max:100']);
+        $oldTokenId=$this->currentTokenId($request);
+        $session=$this->sessions->create($request->user(),$request,$d['device_name']??'vertex-web-restored');
+        if($oldTokenId){
+            AuthDeviceSession::where('personal_access_token_id',$oldTokenId)->where('user_id',$request->user()->id)->delete();
+            $request->user()->tokens()->whereKey($oldTokenId)->delete();
+        }
+        return $this->browserCookies->attach(response()->json(['ok'=>true,'data'=>$session]),$session['access_token'],$request);
     }
     public function me(Request $request): JsonResponse {
         $user=$request->user();
@@ -185,7 +204,9 @@ final class AuthController extends Controller {
             $locked->tokens()->delete();AuthDeviceSession::where('user_id',$locked->id)->delete();
         });
         // Request accepted; final deletion of financial/legal records follows reviewed retention rules.
-        return response()->json(['ok'=>true,'status'=>'deletion_requested']);
+        $response=response()->json(['ok'=>true,'status'=>'deletion_requested']);
+        $this->browserCookies->clear($response,$request);
+        return $response;
     }
     private function currentTokenId(Request $request): ?int {
         $token=$request->user()?->currentAccessToken();
@@ -194,7 +215,9 @@ final class AuthController extends Controller {
     public function logout(Request $request): JsonResponse {
         $id=$this->currentTokenId($request);
         if($id){AuthDeviceSession::where('personal_access_token_id',$id)->where('user_id',$request->user()->id)->delete();$request->user()->currentAccessToken()->delete();}
-        return response()->json(['ok'=>true,'message'=>'Signed out']);
+        $response=response()->json(['ok'=>true,'message'=>'Signed out']);
+        $this->browserCookies->clear($response,$request);
+        return $response;
     }
     public function sessions(Request $request): JsonResponse {
         $items=AuthDeviceSession::where('user_id',$request->user()->id)->orderByDesc('created_at')->get(['id','personal_access_token_id','device_name','last_seen_at','created_at']);

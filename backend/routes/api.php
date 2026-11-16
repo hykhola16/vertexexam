@@ -149,6 +149,7 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
     Route::post('webhooks/cashfree',[ProviderWebhookController::class,'cashfree'])->middleware('throttle:student-api');
     Route::post('auth/login/password',[AuthController::class,'passwordLogin'])->middleware('throttle:auth-password');
     Route::prefix('auth')->middleware(['auth:sanctum','account.active','throttle:student-api'])->controller(AuthController::class)->group(function():void {
+        Route::post('browser/restore','restoreBrowserSession');
         Route::get('me','me');
         Route::get('address',[StudentAddressController::class,'show']);
         Route::post('address',[StudentAddressController::class,'save']);

@@ -5,6 +5,7 @@ use App\Models\AuthDeviceSession;
 use App\Models\OtpChallenge;
 use App\Models\PasswordResetGrant;
 use App\Models\User;
+use App\Services\Auth\BrowserSessionCookies;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
@@ -81,6 +82,38 @@ final class AuthenticationFlowTest extends TestCase {
             ->assertOk()->assertJsonPath('data.id',$user->id);
         $this->withHeaders($origin)->withToken($login['access_token'])->postJson('/api/v1/auth/logout')
             ->assertOk();
+    }
+    public function test_browser_session_survives_refresh_with_csrf_protected_token_rotation():void {
+        $user=User::create(['name'=>'Persistent Browser Student','phone_e164'=>'+919123456787','phone_verified_at'=>now(),
+            'email'=>'persistent@example.com','email_verified_at'=>now(),'password'=>'passwordABC123','status'=>'active']);
+        $login=$this->withHeader('X-Vertex-Session-Scope','student')->postJson('/api/v1/auth/login/password',[
+            'identifier'=>'9123456787','password'=>'passwordABC123','device_name'=>'student-browser',
+        ])->assertOk();
+        $oldToken=$login->json('data.access_token');
+        $cookies=collect($login->baseResponse->headers->getCookies());
+        $session=$cookies->first(fn($cookie)=>$cookie->getName()===BrowserSessionCookies::STUDENT_SESSION_COOKIE);
+        $csrf=$cookies->first(fn($cookie)=>$cookie->getName()===BrowserSessionCookies::STUDENT_CSRF_COOKIE);
+        $this->assertNotNull($session);$this->assertNotNull($csrf);
+        $this->assertTrue($session->isHttpOnly());$this->assertFalse($csrf->isHttpOnly());
+        $this->assertSame('strict',$session->getSameSite());
+
+        $this->withCredentials()->withUnencryptedCookies([
+            BrowserSessionCookies::STUDENT_SESSION_COOKIE=>$session->getValue(),
+            BrowserSessionCookies::STUDENT_CSRF_COOKIE=>$csrf->getValue(),
+        ])->postJson('/api/v1/auth/browser/restore',['device_name'=>'student-browser'])
+            ->assertStatus(419);
+
+        $restored=$this->withHeader('X-XSRF-TOKEN',$csrf->getValue())
+            ->postJson('/api/v1/auth/browser/restore',['device_name'=>'student-browser'])
+            ->assertOk()->json('data');
+        $this->assertNotEmpty($restored['access_token']);
+        $this->assertNotSame($oldToken,$restored['access_token']);
+        app('auth')->forgetGuards();
+        $this->withToken($oldToken)->getJson('/api/v1/auth/me')->assertUnauthorized();
+        app('auth')->forgetGuards();
+        $this->withToken($restored['access_token'])->getJson('/api/v1/auth/me')
+            ->assertOk()->assertJsonPath('data.id',$user->id);
+        $this->assertSame(1,AuthDeviceSession::where('user_id',$user->id)->count());
     }
     public function test_passwordless_login_and_password_reset_grant(): void {
         $user=User::create(['name'=>'Existing','phone_e164'=>'+919876543211','phone_verified_at'=>now(),

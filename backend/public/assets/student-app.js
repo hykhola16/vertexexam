@@ -1,5 +1,5 @@
 /** Vertex Exam Part 13 student application. No sample student records; all learning data from Laravel. */
-import {api,get,post,put,patch,del,segment,unwrapPage,setToken,hasToken,setUnauthorizedHandler} from './student-api.js';
+import {api,get,post,put,patch,del,segment,unwrapPage,setToken,hasToken,setUnauthorizedHandler,restoreBrowserSession} from './student-api.js';
 import {esc,label,printable,bilingual,StudentPlayer} from './student-player.js?v=20261114-2';
 import {mountAddress} from './student-address.js';
 const root=document.querySelector('#root'),toast=document.querySelector('#toast');
@@ -484,5 +484,12 @@ root.addEventListener('click',async event=>{const button=event.target.closest('b
    case 'review-report':{const [kind,id,position]=val.split(':');const reason=root.querySelector(`[data-report-reason="${Number(position)}"]`)?.value;const description=root.querySelector(`[data-report-text="${Number(position)}"]`)?.value||'';await post('/student/question-reports',{source_kind:kind,session_id:Number(id),position:Number(position),reason,description});notify('Question report submitted.');break;}
    case 'dispute':{const [id,position]=val.split(':');const reason=prompt('Explain the issue with this answer (at least 15 characters):');if(reason){await post(`/attempts/${segment(id)}/result-disputes`,{position:Number(position),reason});notify('Dispute submitted for review.');}break;}
  }}catch(err){notify(err.message,true);}finally{ctx.pending=false;button.disabled=false;}});
-// No persistent bearer token: reload intentionally requires re-authentication.
-if(!location.hash)navigate('login');else dispatch();
+async function boot(){
+ try{
+  const restored=await restoreBrowserSession();
+  if(!restored?.access_token)throw new Error('Browser session token missing');
+  setToken(restored.access_token);await refreshIdentity();
+  if(!location.hash||['welcome','login','register','otp','forgot','reset'].includes(route()[0]))navigate('dashboard');else await dispatch();
+ }catch{if(!location.hash)navigate('login');else await dispatch();}
+}
+boot();

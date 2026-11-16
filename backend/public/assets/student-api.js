@@ -1,4 +1,4 @@
-/** Vertex Exam student API contract: never computes test grades, never caches access tokens. */
+/** Vertex Exam student API contract: access tokens stay in memory; refresh uses an HttpOnly browser session. */
 export class ApiError extends Error {
   constructor(message, status=0, payload={}) { super(message); this.name='ApiError'; this.status=status; this.payload=payload; }
 }
@@ -13,6 +13,11 @@ export function resolveApiOrigin() {
 export const apiBase = () => `${resolveApiOrigin()}/api/v1`;
 let accessToken=null;
 let unauthorizedHandler=()=>{};
+function browserCsrfToken(){
+  if(typeof document==='undefined')return '';
+  const row=document.cookie.split('; ').find(x=>x.startsWith('vertexexam_student_csrf='));
+  return row?decodeURIComponent(row.slice(row.indexOf('=')+1)):'';
+}
 export function setToken(value) { accessToken=typeof value==='string'&&value.length>10?value:null; }
 export function hasToken() { return Boolean(accessToken); }
 export function setUnauthorizedHandler(fn) { unauthorizedHandler=typeof fn==='function'?fn:()=>{}; }
@@ -22,9 +27,11 @@ export async function api(path,options={}) {
   if (!/^\/[a-zA-Z0-9/_?&=%.,-]*$/.test(path) || path.startsWith('//')) throw new ApiError('Invalid API path');
   const method=options.method||'GET', timeout=options.timeout||20000;
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),timeout);
-  const headers={Accept:'application/json',...(options.body!==undefined?{'Content-Type':'application/json'}:{}),...(accessToken?{Authorization:`Bearer ${accessToken}`}:{})};
+  const csrf=browserCsrfToken();
+  const headers={Accept:'application/json',...(options.body!==undefined?{'Content-Type':'application/json'}:{}),...(accessToken?{Authorization:`Bearer ${accessToken}`}:{}),...(!accessToken&&csrf&&!['GET','HEAD','OPTIONS'].includes(method)?{'X-XSRF-TOKEN':csrf}:{})};
+  headers['X-Vertex-Session-Scope']='student';
   try {
-    const response=await fetch(`${apiBase()}${path}`,{method,headers,body:options.body===undefined?undefined:JSON.stringify(options.body),signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error'});
+    const response=await fetch(`${apiBase()}${path}`,{method,headers,body:options.body===undefined?undefined:JSON.stringify(options.body),signal:controller.signal,credentials:'include',cache:'no-store',redirect:'error'});
     const contentType=response.headers.get('content-type')||'';
     const json=contentType.includes('application/json')?await response.json():{};
     if(!response.ok || json.ok===false){
@@ -45,5 +52,6 @@ export const post = (path,body={})=>api(path,{method:'POST',body});
 export const put = (path,body)=>api(path,{method:'PUT',body});
 export const patch = (path,body)=>api(path,{method:'PATCH',body});
 export const del = path=>api(path,{method:'DELETE'});
+export const restoreBrowserSession = ()=>api('/auth/browser/restore',{method:'POST',body:{device_name:'vertex-student-web'}});
 export function newIdempotencyKey() { if(!globalThis.crypto?.randomUUID)throw new ApiError('A modern secure browser is required.');return crypto.randomUUID(); }
 export function getBearerTokenForMedia() { return accessToken; }

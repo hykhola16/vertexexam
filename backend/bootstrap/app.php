@@ -3,6 +3,7 @@
 use App\Http\Middleware\AttachRequestId;
 use App\Http\Middleware\RequireActiveAccount;
 use App\Http\Middleware\RequirePermission;
+use App\Http\Middleware\RestoreBrowserBearerSession;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -19,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
+        $middleware->prependToGroup('api', RestoreBrowserBearerSession::class);
         $middleware->appendToGroup('api', AttachRequestId::class);
         $middleware->alias([
             'permission'=>RequirePermission::class,
