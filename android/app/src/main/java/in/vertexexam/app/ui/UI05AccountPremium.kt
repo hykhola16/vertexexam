@@ -43,23 +43,43 @@ import org.json.JSONObject
  * Business operations continue to use existing ViewModel methods, billing gateway,
  * approved routes, entitlement checks and API contracts. No synthetic metrics/prices.
  */
-private val aBlue=Color(0xFF055BEA)
-private val aDeep=Color(0xFF073CAD)
-private val aInk=Color(0xFF101F44)
-private val aSub=Color(0xFF65738E)
-private val aEdge=Color(0xFFD6E2F5)
-private val aBg=Color(0xFFF2F6FF)
+private val aBlue:Color @Composable get()=MaterialTheme.colorScheme.primary
+private val aDeep:Color @Composable get()=MaterialTheme.colorScheme.primaryContainer
+private val aInk:Color @Composable get()=MaterialTheme.colorScheme.onSurface
+private val aSub:Color @Composable get()=MaterialTheme.colorScheme.onSurfaceVariant
+private val aEdge:Color @Composable get()=MaterialTheme.colorScheme.outlineVariant
+private val aBg:Color @Composable get()=MaterialTheme.colorScheme.background
 private val aGreen=Color(0xFF17944A)
 private val aOrange=Color(0xFFF09B20)
 private val aRed=Color(0xFFCF3747)
 private val aPurple=Color(0xFF7657D9)
-private val aGradient=Brush.horizontalGradient(listOf(Color(0xFF087CFF),aDeep))
-private val aPaleGradient=Brush.horizontalGradient(listOf(Color(0xFFE9F4FF),Color(0xFFD3E8FF)))
+private val aGradient:Brush @Composable get()=Brush.horizontalGradient(
+    listOf(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.primaryContainer))
+private val aPaleGradient:Brush @Composable get()=Brush.horizontalGradient(
+    listOf(MaterialTheme.colorScheme.surfaceVariant,MaterialTheme.colorScheme.primaryContainer))
+
+internal fun studentSourceLabel(raw:String,locale:String):String=when(raw.lowercase()){
+    "pyq","previous_year"->if(locale=="hi")"पिछला वर्ष" else "Previous Year"
+    "mock","mock_test"->if(locale=="hi")"मॉक टेस्ट" else "Mock Test"
+    "live","live_test"->if(locale=="hi")"लाइव टेस्ट" else "Live Test"
+    "practice"->if(locale=="hi")"अभ्यास" else "Practice"
+    "recovery"->if(locale=="hi")"रिकवरी" else "Recovery"
+    "revision"->if(locale=="hi")"दोहराव" else "Revision"
+    else->if(locale=="hi")"अन्य स्रोत" else "Other source"
+}
+
+internal fun supportStatusLabel(raw:String,locale:String):String=when(raw.lowercase()){
+    "open","new"->if(locale=="hi")"नया" else "New"
+    "pending"->if(locale=="hi")"लंबित" else "Pending"
+    "in_progress","processing"->if(locale=="hi")"जाँच जारी है" else "In progress"
+    "resolved","closed"->if(locale=="hi")"समाधान हो गया" else "Resolved"
+    else->if(locale=="hi")"अपडेट किया गया" else "Updated"
+}
 
 internal fun isUI05AccountPage(page:Page)=page in setOf(
     Page.BOOKMARKS,Page.PROFILE,Page.EDIT_PROFILE,Page.PLANS,Page.NOTIFICATIONS,Page.SETTINGS)
 
-@Composable internal fun UI05AccountHeader(page:Page,go:(Page)->Unit,openDevPanel:()->Unit) {
+@Composable internal fun UI05AccountHeader(page:Page,locale:String,go:(Page)->Unit,openDevPanel:()->Unit) {
     val title=when(page){
         Page.BOOKMARKS->"मेरे बुकमार्क";Page.PROFILE->"My Profile";Page.EDIT_PROFILE->"प्रोफ़ाइल अपडेट करें"
         Page.PLANS->"प्लान और भुगतान";Page.NOTIFICATIONS->"सूचनाएँ और रिमाइंडर";else->"सेटिंग्स और सहायता"
@@ -80,11 +100,10 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(title,color=Color.White,fontWeight=FontWeight.ExtraBold,fontSize=17.sp,
+                Text(if(locale=="hi")title else en,color=Color.White,fontWeight=FontWeight.ExtraBold,fontSize=17.sp,
                     maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(en,color=Color.White.copy(alpha=.84f),fontSize=10.sp,maxLines=1)
             }
-            if(BuildConfig.DEBUG && page==Page.SETTINGS) {
+            if(vdaeDeveloperToolsEnabled() && page==Page.SETTINGS) {
                 IconButton(onClick=openDevPanel,modifier=Modifier.size(38.dp)) {
                     Icon(Icons.Default.DeveloperMode,"Developer preview controls",tint=Color.White)
                 }
@@ -104,7 +123,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
     }
 }
 @Composable private fun Card05(modifier:Modifier=Modifier,body:@Composable ColumnScope.()->Unit) {
-    Surface(modifier=modifier.fillMaxWidth(),color=Color.White,shape=RoundedCornerShape(19.dp),
+    Surface(modifier=modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(19.dp),
         shadowElevation=3.dp,border=BorderStroke(1.dp,aEdge)) {
         Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=body)
     }
@@ -139,7 +158,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
 }
 @Composable private fun Quiet05(label:String,modifier:Modifier=Modifier,enabled:Boolean=true,
     icon:ImageVector=Icons.Default.ChevronRight,onClick:()->Unit){
-    Surface(modifier=modifier,shape=RoundedCornerShape(13.dp),color=Color.White,
+    Surface(modifier=modifier,shape=RoundedCornerShape(13.dp),color=MaterialTheme.colorScheme.surface,
         border=BorderStroke(1.dp,aBlue.copy(alpha=.45f))){
         Row(Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick)
             .heightIn(min=44.dp).padding(horizontal=10.dp,vertical=5.dp),
@@ -232,7 +251,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                 }
                 if(s.historyRows.isNotEmpty())Card05 {
                     Title05("Loaded Test Activity",Icons.Default.AssignmentTurnedIn)
-                    Chip05("${s.historyRows.size} currently loaded attempts",aGreen)
+                    Chip05("${s.historyRows.size} test attempts",aGreen)
                     Hint05("पूरे टेस्ट इतिहास और सत्यापित परिणाम Results में देखें।")
                     Quiet05("Test History"){go(Page.HISTORY)}
                 }
@@ -276,7 +295,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                 Avatar05(name.ifBlank{"Student"},Modifier.size(86.dp))
                 Column(Modifier.weight(1f)){
                     Text("प्रोफ़ाइल फोटो",color=aInk,fontSize=17.sp,fontWeight=FontWeight.ExtraBold)
-                    Hint05("Photo upload के लिए मौजूदा API उपलब्ध नहीं है। Account avatar सुरक्षित रखा गया है।")
+                    Hint05("Profile photo update is not available yet. Your account initials are shown instead.")
                 }
             }
         }
@@ -284,6 +303,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             Title05("Personal Information",Icons.Default.PersonOutline)
             OutlinedTextField(value=name,onValueChange={name=it.take(100)},modifier=Modifier.fillMaxWidth(),
                 singleLine=true,label={Text("Full Name *")},leadingIcon={Icon(Icons.Default.Person,null)},
+                colors=vertexOutlinedFieldColors(),
                 supportingText={Text("कम से कम 2 अक्षर")})
             val phone=s.me.string("phone_e164").ifBlank{s.me.string("mobile")}
             Cell05(Icons.Default.Phone,aBlue,"Mobile Number",phone.ifBlank{"Not provided"})
@@ -347,15 +367,16 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                     Hint05("अपने सुरक्षित Bookmark किए प्रश्न")
                 }
             }
-            if(!locked)Chip05("${s.bookmarkRows.size} currently loaded",aGreen)
+            if(!locked)Chip05("${s.bookmarkRows.size} saved questions",aGreen)
         }
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("filters") {
                 if(!locked)Card05 {
                     OutlinedTextField(value=query,onValueChange={query=it.take(80)},
                         modifier=Modifier.fillMaxWidth(),singleLine=true,
-                        leadingIcon={Icon(Icons.Default.Search,null)},label={Text("Search saved questions")})
-                    Hint05("Search by question text or source. All records remain on the server.")
+                        leadingIcon={Icon(Icons.Default.Search,null)},label={Text("Search saved questions")},
+                        colors=vertexOutlinedFieldColors())
+                    Hint05("Search by question text or source. Your saved questions stay available on this account.")
                 }
             },
             NativeFunctionalSlot("empty_state") {
@@ -376,10 +397,10 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                             Chip05("Question ${index+1}")
                             Spacer(Modifier.weight(1f))
                             val from=item.string("source_kind")
-                            if(from.isNotBlank())Chip05(from,aPurple)
+                            if(from.isNotBlank())Chip05(studentSourceLabel(from,s.locale),aPurple)
                         }
                         BilingualLines(item,"stem")
-                        item.optInt("source_position").takeIf{it>0}?.let{Hint05("Source position: $it")}
+                        item.optInt("source_position").takeIf{it>0}?.let{Hint05("Question reference: $it")}
                         Action05("Open Saved Question",enabled=!s.busy,
                             icon=Icons.Default.OpenInNew){vm.openBookmark(item){go(it)}}
                     }
@@ -405,8 +426,8 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             Title05("आपकी तैयारी से जुड़ी सूचनाएँ",Icons.Default.NotificationsActive,
                 "Tests, Revision, Account और Support")
             Row(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
-                if(notifications.isNotEmpty())Chip05("${unreadCount} unread in loaded page",aBlue)
-                else Hint05("Notifications load from server")
+                if(notifications.isNotEmpty())Chip05("${unreadCount} unread",aBlue)
+                    else Hint05(if(s.locale=="hi")"नई सूचनाएँ उपलब्ध होने पर यहाँ दिखेंगी।" else "New notifications will appear here when available.")
                 Spacer(Modifier.weight(1f))
                 Quiet05("Refresh",icon=Icons.Default.Refresh,enabled=!s.busy){vm.load(Page.NOTIFICATIONS)}
             }
@@ -466,7 +487,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                 }
             }
         ))
-        Hint05("इन सूचनाओं के Source और Read Status Backend द्वारा नियंत्रित होते हैं।")
+        Hint05("Notifications are verified and updated automatically.")
     }
 }
 
@@ -520,14 +541,16 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                 Card05 {
                     Title05("सहायता और समर्थन",Icons.Default.SupportAgent,"Help & Support")
                     OutlinedTextField(value=subject,onValueChange={subject=it.take(120)},
-                        modifier=Modifier.fillMaxWidth(),label={Text("Support ticket subject")},singleLine=true)
+                        modifier=Modifier.fillMaxWidth(),label={Text("Support ticket subject")},singleLine=true,
+                        colors=vertexOutlinedFieldColors())
                     OutlinedTextField(value=detail,onValueChange={detail=it.take(2000)},
-                        modifier=Modifier.fillMaxWidth(),label={Text("Describe the issue")},minLines=3)
+                        modifier=Modifier.fillMaxWidth(),label={Text("Describe the issue")},minLines=3,
+                        colors=vertexOutlinedFieldColors())
                     Action05("Submit Support Ticket",enabled=!s.busy && subject.trim().length>=4 && detail.trim().length>=10,
                         icon=Icons.Default.Send){vm.support(subject.trim(),detail.trim())}
                     Quiet05("My Support Tickets",enabled=!s.busy,icon=Icons.Default.Refresh){vm.loadSupport()}
                     s.supportTickets.take(10).forEach{ticket->
-                        if(ticket.has("subject"))Hint05("#${ticket.long("id")}  ${ticket.string("subject")} · ${ticket.string("status")}")
+                        if(ticket.has("subject"))Hint05("#${ticket.long("id")}  ${ticket.string("subject")} · ${supportStatusLabel(ticket.string("status"),s.locale)}")
                     }
                 }
             },
@@ -536,7 +559,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                     Title05("सुरक्षा और गोपनीयता",Icons.Default.Security,"Security & Privacy")
                     Cell05(Icons.Default.Place,aBlue,"Address Change","Requires Admin Approval") {go(Page.ADDRESS_CHANGE)}
                     Divider05()
-                    Cell05(Icons.Default.Lock,aGreen,"Account Data","Verified server-side account protection")
+                    Cell05(Icons.Default.Lock,aGreen,"Account Data",if(s.locale=="hi")"आपके account की सुरक्षा सुरक्षित रखी गई है।" else "Your account data is securely protected.")
                     Divider05()
                     Cell05(Icons.Default.DeleteForever,aRed,"Delete Account","Requires password reauthentication") {
                         deleteExpanded=!deleteExpanded
@@ -548,7 +571,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                         OutlinedTextField(value=deletionPassword,onValueChange={deletionPassword=it},
                             modifier=Modifier.fillMaxWidth(),singleLine=true,
                             visualTransformation=PasswordVisualTransformation(),
-                            label={Text("Current Password")})
+                            label={Text("Current Password")},colors=vertexOutlinedFieldColors())
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Checkbox(confirmDeletion,onCheckedChange={confirmDeletion})
                             Text("I confirm the account deletion request",fontSize=12.sp,color=aInk)
@@ -578,7 +601,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
 /** Google Play subscription presentation. PlayGateway/BillingViewModel are unchanged.
  * Every displayed purchase price is taken from Google Play ProductDetails, not the server.
  */
-@Composable internal fun UI05Billing(vm:BillingViewModel=hiltViewModel()) {
+@Composable internal fun UI05Billing(locale:String="en",vm:BillingViewModel=hiltViewModel()) {
     val state by vm.state.collectAsState()
     val ctx=LocalContext.current
     val activity=ctx as? Activity
@@ -601,18 +624,20 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{
                 Hint05("Verified valid until: ${displayDateTime(it)}")
             }
-            Hint05("Google Play Products और Verified Server Entitlements से ही Membership निर्धारित होगी।")
-            if(active)Hint05("Premium पहले से सक्रिय होने पर नया Subscription खरीदने से overlapping charges हो सकते हैं।")
+            Hint05(if(locale=="hi")"Membership केवल purchase verification के बाद सक्रिय होगी।"
+                else "Membership is activated only after purchase verification.")
+            if(active)Hint05(if(locale=="hi")"आपका Premium सक्रिय है। बदलाव Google Play में करें।"
+                else "Your Premium membership is active. Manage changes in Google Play.")
             Quiet05("Refresh Entitlement",Modifier.fillMaxWidth(),enabled=!state.loading,
                 icon=Icons.Default.Refresh){vm.refresh()}
         }
         state.message?.let{Card05 {Text(it,color=aInk,fontSize=12.sp)}}
-        Card05 {
+        if(!active) Card05 {
             Title05("उपलब्ध प्लान चुनें",Icons.Default.WorkspacePremium,"Choose Your Plan")
             if(state.loading)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(state.plans.isEmpty())Hint05("अभी कोई Verified Purchase Plan उपलब्ध नहीं है। Google Play और Server Connection जाँचें।")
         }
-        state.plans.forEach{plan->
+        if(!active) state.plans.forEach{plan->
             val productId=plan.string("play_product_id")
             val base=plan.string("play_base_plan_id")
             val product:ProductDetails?=state.products[productId]
@@ -626,10 +651,10 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                     horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Icon(Icons.Default.Stars,null,tint=aBlue,modifier=Modifier.size(28.dp))
                     Column(Modifier.weight(1f)){
-                        Text(plan.string("name").ifBlank{"Premium plan"},color=aInk,
+                        Text(billingPlanDisplayName(plan.string("name").ifBlank{plan.string("slug")}),color=aInk,
                             fontSize=16.sp,fontWeight=FontWeight.ExtraBold)
                         val days=plan.long("duration_days")
-                        if(days>0)Hint05("${days} day reference · actual billing cycle from Google Play")
+                        if(days>0)Hint05("Google Play billing cycle")
                     }
                     price?.let{Chip05(it,aGreen)}
                 }
@@ -642,12 +667,28 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                     else vm.refresh()
                 }
             }
+        } else {
+            val source=state.entitlement.array("sources").objects().maxByOrNull { it.string("expires_at") }
+            val sourcePlan=source?.string("plan").orEmpty()
+            val catalogName=state.plans.firstOrNull{it.string("slug")==sourcePlan}?.string("name").orEmpty()
+            Card05 {
+                Title05("Current Plan",Icons.Default.VerifiedUser,"Active Membership")
+                Text(billingPlanDisplayName(catalogName.ifBlank{sourcePlan}),color=aInk,
+                    fontSize=18.sp,fontWeight=FontWeight.ExtraBold)
+                state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{
+                    Hint05("Valid until: ${displayDateTime(it)}")
+                }
+                Hint05("Manage or cancel your subscription in Google Play.")
+            }
         }
         Card05 {
-            Title05("Premium & Free",Icons.Default.Star,"Verified access, controlled by server")
-            Cell05(Icons.Default.VerifiedUser,aGreen,"Premium Access", "Only after verified Google Play purchase")
+            Title05(if(locale=="hi")"Premium और Free" else "Premium & Free",Icons.Default.Star,
+                if(locale=="hi")"सुरक्षित access" else "Secure access")
+            Cell05(Icons.Default.VerifiedUser,aGreen,if(locale=="hi")"Premium Access" else "Premium Access",
+                if(locale=="hi")"Verified Google Play purchase के बाद" else "After verified Google Play purchase")
             Divider05()
-            Cell05(Icons.Default.Security,aBlue,"Protected Billing", "Products and entitlements cannot be changed by UI layout")
+            Cell05(Icons.Default.Security,aBlue,if(locale=="hi")"सुरक्षित Billing" else "Protected Billing",
+                if(locale=="hi")"Purchase status सुरक्षित रूप से verify होता है।" else "Purchase status is securely verified.")
         }
         Card05 {
             Title05("Payment & Subscription",Icons.Default.ReceiptLong)
@@ -661,10 +702,10 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             if(state.history.isEmpty())Hint05("No verified purchase history yet.")
             state.history.forEach{h->
                 Divider05()
-                Text("${h.string("plan_name")} · ${h.string("provider")} · ${h.string("status")}",
+                Text("${billingPlanDisplayName(h.string("plan_name"))} · ${billingProviderDisplayName(h.string("provider"))} · ${billingStatusDisplayName(h.string("status"))}",
                     color=aInk,fontSize=12.sp)
             }
         }
-        Hint05("Actual prices and billing cycles may differ from reference PNGs. Google Play controls purchase confirmation.")
+        Hint05("Prices and billing cycles are shown by Google Play.")
     }
 }

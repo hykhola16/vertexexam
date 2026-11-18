@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.VertexExam" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.VertexExam" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:statusBarColor">#F5F7FC</item>
         <item name="android:navigationBarColor">#F5F7FC</item>
         <item name="android:windowLightStatusBar">true</item>

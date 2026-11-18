@@ -68,6 +68,14 @@ internal val background:Color
 private val authPages=setOf(Page.WELCOME,Page.LOGIN,Page.REGISTER,Page.OTP,Page.FORGOT)
 private val bottomTabs=listOf(Page.HOME,Page.CENTER,Page.WEAKNESS,Page.HISTORY,Page.PROFILE)
 
+/**
+ * Developer preview controls are opt-in even in a debug APK.  This keeps
+ * App Builder wiring available for an explicitly enabled preview build while
+ * preventing VDAE labels, codes and diagnostics from leaking into student UI.
+ */
+internal fun vdaeDeveloperToolsEnabled(): Boolean =
+    BuildConfig.DEBUG && (BuildConfig.VDAE_HOME_PILOT || BuildConfig.VDAE_SCREEN_PRESENTATIONS)
+
 /** One mandatory gate shared by post-auth callbacks, taps and deep/native navigation. */
 internal fun guardedStudentDestination(signedIn:Boolean,addressComplete:Boolean,requested:Page):Page =
     if(signedIn && !addressComplete && requested!=Page.ADDRESS)Page.ADDRESS else requested
@@ -137,7 +145,7 @@ fun NativeApp(vm:NativeViewModel) {
         else if(state.signedIn && state.addressComplete && (current in authPages || current==Page.ADDRESS))go(Page.HOME)
         else if(!state.signedIn && current !in authPages)go(Page.LOGIN)
     }
-    if(BuildConfig.DEBUG && showVdaePreviewDialog) AlertDialog(
+    if(vdaeDeveloperToolsEnabled() && showVdaePreviewDialog) AlertDialog(
         onDismissRequest={showVdaePreviewDialog=false},
         title={Text("Preview any saved App Builder screen")},
         text={Column {
@@ -157,14 +165,14 @@ fun NativeApp(vm:NativeViewModel) {
         contentWindowInsets=WindowInsets(0,0,0,0),
         containerColor=background,
         topBar={if(current !in authPages && current !in setOf(Page.PLAYER,Page.REVIEW,Page.ADDRESS,Page.ADDRESS_CHANGE))
-            if(isSharedMainPage(current)) SharedMainHeader(current)
-            else if(isContextualDetailPage(current)) ContextualDetailHeader(current,::go)
-            else if(isUI05AccountPage(current)) UI05AccountHeader(current,::go) {showDeveloperTools=!showDeveloperTools}
-            else if(isUI04PremiumPage(current)) UI04PremiumHeader(current,::go)
-            else UI02TopHeader(current,state.examName,::go) {showDeveloperTools=!showDeveloperTools}},
+            if(isSharedMainPage(current)) SharedMainHeader(current,state.locale)
+            else if(isContextualDetailPage(current)) ContextualDetailHeader(current,state.locale,::go)
+            else if(isUI05AccountPage(current)) UI05AccountHeader(current,state.locale,::go) {showDeveloperTools=!showDeveloperTools}
+            else if(isUI04PremiumPage(current)) UI04PremiumHeader(current,state.locale,::go)
+            else UI02TopHeader(current,state.locale,state.examName,::go) {showDeveloperTools=!showDeveloperTools}},
         bottomBar={if(current !in authPages && current !in setOf(Page.PLAYER,Page.REVIEW,Page.ADDRESS,Page.ADDRESS_CHANGE,Page.INSTRUCTIONS)) {
             if(current in setOf(Page.CENTER,Page.MOCKS)) UI03ExamBottomNavigation(current,::go)
-            else UI02BottomNavigation(current,::go)
+            else UI02BottomNavigation(current,state.locale,::go)
         }}
     ) {padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -175,7 +183,7 @@ fun NativeApp(vm:NativeViewModel) {
                 AlertBar(if (protectedErrorUi) message else ui06StudentError(message),true,vm::clearError)
             }
             state.info?.let{AlertBar(it,false,vm::clearError)}
-            if(BuildConfig.DEBUG && showDeveloperTools && current !in authPages && current !in setOf(Page.ADDRESS,Page.ADDRESS_CHANGE)) {
+            if(vdaeDeveloperToolsEnabled() && showDeveloperTools && current !in authPages && current !in setOf(Page.ADDRESS,Page.ADDRESS_CHANGE)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Text("VDAE v4",style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
@@ -185,7 +193,7 @@ fun NativeApp(vm:NativeViewModel) {
                     if(draftPreview!=null)TextButton(onClick=shellVm::closePreview){Text("Exit preview")}
                 }
             }
-            if(BuildConfig.DEBUG && draftPreview!=null) {
+            if(vdaeDeveloperToolsEnabled() && draftPreview!=null) {
                 val doc=draftPreview!!
                 if(doc.mode=="protected") {
                     SduiProtectedTheme(doc) {
@@ -305,7 +313,7 @@ fun NativeApp(vm:NativeViewModel) {
     OutlinedTextField(value=value,onValueChange=onChange,label={Text(label)},singleLine=true,
         visualTransformation=if(hidden)PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions=KeyboardOptions(keyboardType=if(number)KeyboardType.Number else if(hidden)KeyboardType.Password else KeyboardType.Text),
-        shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth())
+        shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth(),colors=vertexOutlinedFieldColors())
 }
 internal fun JSONObject.list(key:String="data"):List<JSONObject> =
     (optJSONArray(key) ?: optJSONObject(key)?.optJSONArray("data") ?: optJSONArray("items") ?: JSONArray()).objects()
@@ -370,7 +378,7 @@ internal fun JSONObject.localizedName(locale:String):String = if(locale=="en")
         Page.BOOKMARKS -> UI05Bookmarks(s,vm,go,presentation)
         Page.PROFILE -> UI05Profile(s,vm,go,presentation)
         Page.EDIT_PROFILE -> UI05EditProfile(s,vm,go)
-        Page.PLANS -> UI05Billing()
+        Page.PLANS -> UI05Billing(s.locale)
         Page.NOTIFICATIONS -> UI05Notifications(s,vm,presentation)
         Page.SETTINGS -> UI05Settings(s,vm,go,presentation)
     }

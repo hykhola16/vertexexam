@@ -53,6 +53,20 @@ import kotlinx.coroutines.isActive
 import org.json.JSONArray
 import org.json.JSONObject
 
+private fun resultLabel(locale:String,en:String,hi:String):String=if(locale=="hi")hi else en
+private fun resultModeLabel(raw:String,locale:String):String=when(raw.lowercase()){
+    "smart_mixed","smart_practice","practice"->resultLabel(locale,"Smart Practice","स्मार्ट अभ्यास")
+    "recovery"->resultLabel(locale,"Recovery Verification","रिकवरी सत्यापन")
+    "revision"->resultLabel(locale,"Revision","दोहराव")
+    "mock"->resultLabel(locale,"Mock Test","मॉक टेस्ट")
+    else->resultLabel(locale,"Practice","अभ्यास")
+}
+private fun resultRecoveryLabel(raw:String,locale:String):String=when(raw.lowercase()){
+    "verified","passed"->resultLabel(locale,"Verified","सत्यापित")
+    "failed","needs_practice"->resultLabel(locale,"Keep Practicing","अभ्यास जारी रखें")
+    else->resultLabel(locale,"In review","समीक्षा में")
+}
+
 @Composable internal fun ResultScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
     presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null){
     val summary=s.payload.obj("summary").takeIf{it.length()>0} ?: s.payload
@@ -70,9 +84,9 @@ import org.json.JSONObject
                         val grade=summary.obj("score")
                         Badge(if(grade.optBoolean("passed"))"Recovery Verified" else "Keep Practicing",
                             if(grade.optBoolean("passed"))green else orange)
-                        Text("Recovery status: ${summary.string("recovery_status")}",color=textInk)
+                        Text("${resultLabel(s.locale,"Recovery status","रिकवरी स्थिति")}: ${resultRecoveryLabel(summary.string("recovery_status"),s.locale)}",color=textInk)
                     } else if(s.sessionKind==SessionKind.PRACTICE){
-                        Text("Practice session • ${summary.string("mode")}",color=brightBlue,
+                        Text("${resultLabel(s.locale,"Practice session","अभ्यास सत्र")} • ${resultModeLabel(summary.string("mode"),s.locale)}",color=brightBlue,
                             fontWeight=FontWeight.Bold)
                         if(summary.has("accuracy_bps") && !summary.isNull("accuracy_bps"))
                             Badge("Accuracy: ${summary.optInt("accuracy_bps")/100}%",green)
@@ -116,13 +130,13 @@ import org.json.JSONObject
     }
 }
 
-private val resultNavy=Color(0xFF17233E)
-private val resultBlue=Color(0xFF2D5BE3)
+private val resultNavy:Color @Composable get()=MaterialTheme.colorScheme.onSurface
+private val resultBlue:Color @Composable get()=MaterialTheme.colorScheme.primary
 private val resultGreen=Color(0xFF19A85B)
 private val resultRed=Color(0xFFE6424E)
 private val resultAmber=Color(0xFFE8A11D)
-private val resultMuted=Color(0xFF68748A)
-private val resultEdge=Color(0xFFE2E7F0)
+private val resultMuted:Color @Composable get()=MaterialTheme.colorScheme.onSurfaceVariant
+private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outlineVariant
 
 /**
  * Mock-only result dashboard. Every number shown here comes from the released result payload.
@@ -140,7 +154,7 @@ private val resultEdge=Color(0xFFE2E7F0)
         }
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("score") {
-                MockResultOverview(summary,s.payload){go(Page.LEADERBOARD)}
+                MockResultOverview(summary,s.payload,s.locale){go(Page.LEADERBOARD)}
             },
             NativeFunctionalSlot("chart") {
                 MockResultCounts(summary)
@@ -159,28 +173,29 @@ private val resultEdge=Color(0xFFE2E7F0)
 
 @Composable private fun ResultSurface(modifier:Modifier=Modifier,
     content:@Composable ColumnScope.()->Unit){
-    Surface(modifier=modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),color=Color.White,
+    Surface(modifier=modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surface,
         border=BorderStroke(1.dp,resultEdge),shadowElevation=2.dp){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
     }
 }
 
-@Composable private fun MockResultOverview(summary:JSONObject,payload:JSONObject,onLeaderboard:()->Unit){
+@Composable private fun MockResultOverview(summary:JSONObject,payload:JSONObject,locale:String,onLeaderboard:()->Unit){
     val accuracy=summary.optDouble("accuracy_pct",Double.NaN).takeUnless{it.isNaN()}?.toFloat()
     val message=when{
-        accuracy==null->"Your verified result is ready"
-        accuracy>=80f->"Excellent control across this mock"
-        accuracy>=60f->"Good control with a few weak spots"
-        accuracy>=40f->"A solid start — focus on weak areas"
-        else->"Build the fundamentals and practise weak areas"
+        accuracy==null->resultLabel(locale,"Your verified result is ready","आपका सत्यापित परिणाम तैयार है")
+        accuracy>=80f->resultLabel(locale,"Excellent control across this mock","इस मॉक पर बहुत अच्छा नियंत्रण")
+        accuracy>=60f->resultLabel(locale,"Good control with a few weak spots","अच्छी तैयारी, कुछ कमजोर विषयों पर ध्यान दें")
+        accuracy>=40f->resultLabel(locale,"A solid start — focus on weak areas","अच्छी शुरुआत — कमजोर विषयों का अभ्यास करें")
+        else->resultLabel(locale,"Build the fundamentals and practise weak areas","बुनियादी विषयों को मजबूत करें और अभ्यास करें")
     }
     val rank=payload.opt("your_rank")?.takeUnless{it==JSONObject.NULL}?.toString()
         ?:summary.opt("your_rank")?.takeUnless{it==JSONObject.NULL}?.toString()
     val percentile=payload.opt("your_percentile_pct")?.takeUnless{it==JSONObject.NULL}?.toString()
         ?:summary.opt("your_percentile_pct")?.takeUnless{it==JSONObject.NULL}?.toString()
     Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),color=Color.Transparent,
-        border=BorderStroke(1.dp,Color(0xFFF2D9D2)),shadowElevation=2.dp){
-        Column(Modifier.background(Brush.horizontalGradient(listOf(Color(0xFFFFF0F3),Color(0xFFFFF6DE))))
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=2.dp){
+        Column(Modifier.background(Brush.horizontalGradient(listOf(
+            MaterialTheme.colorScheme.surfaceVariant,MaterialTheme.colorScheme.primaryContainer)))
             .padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
             BoxWithConstraints(Modifier.fillMaxWidth()){
                 if(maxWidth<340.dp){
@@ -197,7 +212,7 @@ private val resultEdge=Color(0xFFE2E7F0)
                     }
                 }
             }
-            HorizontalDivider(color=Color.White.copy(alpha=.85f))
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.75f))
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 ResultPublishedMetric("Rank",rank?.let{"#$it"} ?: "Not published",
                     Icons.Default.Leaderboard,Modifier.weight(1f))
@@ -214,9 +229,10 @@ private val resultEdge=Color(0xFFE2E7F0)
 }
 
 @Composable private fun ResultAccuracyRing(accuracy:Float?){
+    val ringTrack=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.75f)
     Box(Modifier.size(112.dp),contentAlignment=Alignment.Center){
         Canvas(Modifier.fillMaxSize()){
-            drawArc(Color.White.copy(alpha=.75f),-90f,360f,false,
+            drawArc(ringTrack,-90f,360f,false,
                 style=Stroke(11.dp.toPx(),cap=StrokeCap.Round))
             if(accuracy!=null)drawArc(if(accuracy>=60f)resultGreen else resultRed,-90f,
                 360f*accuracy.coerceIn(0f,100f)/100f,false,
@@ -335,9 +351,9 @@ private val resultEdge=Color(0xFFE2E7F0)
     Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(8.dp))){
         if(correct>0)Spacer(Modifier.weight(correct.toFloat()).fillMaxHeight().background(resultGreen))
         if(wrong>0)Spacer(Modifier.weight(wrong.toFloat()).fillMaxHeight().background(resultRed))
-        if(remaining>0)Spacer(Modifier.weight(remaining.toFloat()).fillMaxHeight().background(Color(0xFFD7DDE7)))
+        if(remaining>0)Spacer(Modifier.weight(remaining.toFloat()).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
         val missing=(safeTotal-correct-wrong-remaining).coerceAtLeast(0)
-        if(missing>0)Spacer(Modifier.weight(missing.toFloat()).fillMaxHeight().background(Color(0xFFD7DDE7)))
+        if(missing>0)Spacer(Modifier.weight(missing.toFloat()).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
     }
 }
 
@@ -409,7 +425,7 @@ private val resultEdge=Color(0xFFE2E7F0)
             Badge("Result-based",purple)
         }
         insights.forEachIndexed{index,text->
-            Surface(shape=RoundedCornerShape(13.dp),color=Color(0xFFFFF8E7)){
+            Surface(shape=RoundedCornerShape(13.dp),color=MaterialTheme.colorScheme.surfaceVariant){
                 Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.spacedBy(9.dp),
                     verticalAlignment=Alignment.CenterVertically){
                     Icon(listOf(Icons.Default.TipsAndUpdates,Icons.Default.Schedule,Icons.Default.Bolt)[index%3],

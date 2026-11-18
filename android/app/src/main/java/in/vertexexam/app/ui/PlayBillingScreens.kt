@@ -30,6 +30,36 @@ import javax.inject.Inject
 
 private val approvedProducts=listOf("premium_monthly_129","premium_half_yearly","premium_yearly")
 
+/** Convert backend/catalog identifiers into a student-facing plan label. */
+internal fun billingPlanDisplayName(raw:String):String {
+    val value=raw.trim()
+    if(value.isBlank())return "Premium Plan"
+    return when(value.lowercase()) {
+        "premium_monthly_129","premium_monthly","monthly_premium" -> "Monthly Premium"
+        "premium_half_yearly","half_yearly_premium","half-yearly premium" -> "Half-yearly Premium"
+        "premium_yearly","yearly_premium","annual_premium" -> "Yearly Premium"
+        "village_sponsored","gsm_sponsorship" -> "GSM Sponsored Premium"
+        "complimentary_premium","admin_grant" -> "Complimentary Premium"
+        else -> if(value.any{it=='_' || it=='-'}) "Premium Plan" else value
+    }
+}
+
+internal fun billingProviderDisplayName(raw:String):String=when(raw.lowercase()) {
+    "google_play"->"Google Play"
+    "cashfree"->"Website Payment"
+    "admin_grant"->"Admin Premium"
+    "gsm_sponsorship"->"GSM Sponsorship"
+    else->"Payment provider"
+}
+
+internal fun billingStatusDisplayName(raw:String):String=when(raw.lowercase()) {
+    "active"->"Active"
+    "pending"->"Verification Pending"
+    "inactive","expired"->"Expired"
+    "revoked"->"Revoked"
+    else->"Status updated"
+}
+
 /** Google Play purchases only; premium activation is always verified by Laravel. */
 class PlayGateway @Inject constructor(@ApplicationContext context:Context) : PurchasesUpdatedListener {
     private val client:BillingClient=BillingClient.newBuilder(context)
@@ -96,7 +126,7 @@ data class BillingUi(
     val state=_state.asStateFlow()
     init{
         play.onCatalog={products->_state.value=_state.value.copy(products=products.associateBy{it.productId})}
-        play.onError={error->_state.value=_state.value.copy(message=error.take(180),submitting=false)}
+        play.onError={_->_state.value=_state.value.copy(message="Google Play billing is temporarily unavailable. Please try again.",submitting=false)}
         play.onPurchase={purchase->
             if(purchase.purchaseState==Purchase.PurchaseState.PURCHASED){
                 viewModelScope.launch{
@@ -107,7 +137,7 @@ data class BillingUi(
                         api.post("billing/google/verify",json("purchase_token" to purchase.purchaseToken,"product_id" to product))
                         _state.value=_state.value.copy(message="Purchase verified. Premium refreshed.")
                         refresh()
-                    }catch(e:Exception){_state.value=_state.value.copy(message="Verification pending: ${e.message?.take(140)}")}
+                    }catch(_:Exception){_state.value=_state.value.copy(message="Purchase verification is still pending. Please refresh after a moment.")}
                     finally{_state.value=_state.value.copy(submitting=false)}
                 }
             } else if(purchase.purchaseState==Purchase.PurchaseState.PENDING){
@@ -119,6 +149,10 @@ data class BillingUi(
     fun connect(){play.connect()}
     fun restore(){play.restore()}
     fun buy(activity:Activity,productId:String,basePlan:String,userId:Long){
+        if(_state.value.entitlement.optBoolean("premium",false)) {
+            _state.value=_state.value.copy(message="Premium is already active. Manage your subscription in Google Play.")
+            return
+        }
         val product=_state.value.products[productId]
         if(product==null){_state.value=_state.value.copy(message="Google Play has no eligible price for this plan.");return}
         play.purchase(activity,product,basePlan,userId)
@@ -134,7 +168,7 @@ data class BillingUi(
             }
             _state.value=_state.value.copy(plans=supportedPlans,entitlement=ent,
                 history=h.array("data").objects(),message=null)
-        }catch(e:Exception){_state.value=_state.value.copy(message=e.message?.take(180) ?: "Billing unavailable")}
+        }catch(_:Exception){_state.value=_state.value.copy(message="Billing status is temporarily unavailable. Please refresh and try again.")}
         finally{_state.value=_state.value.copy(loading=false)}
     }}
     override fun onCleared(){super.onCleared();play.close()}
@@ -152,11 +186,23 @@ data class BillingUi(
             val active=state.entitlement.optBoolean("premium",false)
             Badge(if(active)"Premium Active" else "Free Plan",if(active)green else orange)
             Text(if(active)"Premium enabled on Android and Student Website." else "No verified Premium purchase linked to this account.",color=textInk)
-            if(active)Text("Buying another subscription while Premium is active may create overlapping charges.",color=inkMuted)
+            if(active)Text("Your Premium membership is active. Manage changes in Google Play.",color=inkMuted)
             state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{Text("Valid until ${displayDateTime(it)}",color=inkMuted)}
             Outline("Refresh Status",!state.loading){vm.refresh()}
         }
-        state.plans.forEach{plan->
+        val active=state.entitlement.optBoolean("premium",false)
+        if(active) {
+            val source=state.entitlement.array("sources").objects().maxByOrNull { it.string("expires_at") }
+            val sourcePlan=source?.string("plan").orEmpty()
+            val catalogName=state.plans.firstOrNull{it.string("slug")==sourcePlan}?.string("name").orEmpty()
+            Panel("Current Membership") {
+                Text(billingPlanDisplayName(catalogName.ifBlank{sourcePlan}),color=textInk)
+                state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{
+                    Text("Valid until ${displayDateTime(it)}",color=inkMuted)
+                }
+                Text("Manage or cancel your subscription in Google Play.",color=inkMuted)
+            }
+        } else state.plans.forEach{plan->
             val product=state.products[plan.string("play_product_id")]
             val base=plan.string("play_base_plan_id")
             val eligible=product?.subscriptionOfferDetails.orEmpty().firstOrNull{it.basePlanId==base && it.offerId==null}
@@ -164,10 +210,10 @@ data class BillingUi(
             val phases=eligible?.pricingPhases?.pricingPhaseList.orEmpty()
             val price=phases.lastOrNull()?.formattedPrice
             val intro=phases.firstOrNull()?.takeIf{phases.size>1}?.formattedPrice
-            Panel(plan.string("name")) {
+            Panel(billingPlanDisplayName(plan.string("name").ifBlank{plan.string("slug")})) {
                 Text(price ?: "Price available only via Google Play",color=textInk)
                 if(intro!=null)Text("Introductory phase: $intro; regular price: $price",color=inkMuted)
-                Text("${plan.long("duration_days")} days reference · Google Play controls actual billing cycle",color=inkMuted)
+                Text("Google Play billing cycle",color=inkMuted)
                 Primary("Subscribe with Google Play",!state.submitting && activity!=null && price!=null){
                     val userInfo=state.entitlement.obj("account")
                     val accountId=userInfo.long("id")
@@ -183,7 +229,7 @@ data class BillingUi(
                 ctx.startActivity(Intent(Intent.ACTION_VIEW,uri))
             }
             if(state.history.isEmpty())Text("No verified purchase history yet.",color=inkMuted)
-            state.history.forEach{h->Text("${h.string("plan_name")} · ${h.string("provider")} · ${h.string("status")}",color=textInk)}
+            state.history.forEach{h->Text("${billingPlanDisplayName(h.string("plan_name"))} · ${billingProviderDisplayName(h.string("provider"))} · ${billingStatusDisplayName(h.string("status"))}",color=textInk)}
         }
     }
 }

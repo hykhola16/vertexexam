@@ -41,17 +41,18 @@ import org.json.JSONObject
  *  All user actions call the pre-existing NativeViewModel and Page routes.
  *  Reference artwork is cropped from user-provided approved PNGs; no full screenshot is displayed.
  */
-private val examNavy=Color(0xFF08164D)
-private val examBlue=Color(0xFF055CF5)
-private val examMuted=Color(0xFF566383)
-private val examPale=Color(0xFFF3F8FF)
-private val examStroke=Color(0xFFD6E6FC)
-private val examBrush=Brush.horizontalGradient(listOf(Color(0xFF0068F7),Color(0xFF113DA9)))
+private val examNavy:Color @Composable get()=MaterialTheme.colorScheme.onSurface
+private val examBlue:Color @Composable get()=MaterialTheme.colorScheme.primary
+private val examMuted:Color @Composable get()=MaterialTheme.colorScheme.onSurfaceVariant
+private val examPale:Color @Composable get()=MaterialTheme.colorScheme.surfaceVariant
+private val examStroke:Color @Composable get()=MaterialTheme.colorScheme.outlineVariant
+private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
+    listOf(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.primaryContainer))
 
 /** Only three UI-03 routes use the approved 2.0 wordmark and contextual back/menu controls. */
-@Composable internal fun UI03ExamHeader(page:Page,go:(Page)->Unit) {
+@Composable internal fun UI03ExamHeader(page:Page,locale:String,go:(Page)->Unit) {
     var menuOpen by remember { mutableStateOf(false) }
-    Surface(color=Color.White,shadowElevation=1.dp) {
+    Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=1.dp) {
         Row(Modifier.fillMaxWidth().heightIn(min=65.dp).padding(horizontal=12.dp),
             verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.width(44.dp)) {
@@ -90,7 +91,7 @@ private val examBrush=Brush.horizontalGradient(listOf(Color(0xFF0068F7),Color(0x
 /** Same five native destinations as UI-02; only the approved Test Center visual differs. */
 @Composable internal fun UI03ExamBottomNavigation(current:Page,go:(Page)->Unit) {
     val destinations=listOf(Page.HOME,Page.CENTER,Page.WEAKNESS,Page.HISTORY,Page.PROFILE)
-    Surface(color=Color.White,shadowElevation=10.dp,
+    Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=10.dp,
         shape=RoundedCornerShape(topStart=25.dp,topEnd=25.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp),
             verticalAlignment=Alignment.CenterVertically) {
@@ -122,7 +123,8 @@ private val examBrush=Brush.horizontalGradient(listOf(Color(0xFF0068F7),Color(0x
 
 @Composable private fun UI03ScrollPage(content:@Composable ColumnScope.()->Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(
-        Brush.verticalGradient(listOf(Color(0xFFF7FBFF),Color(0xFFEAF4FF),Color(0xFFF6FAFF))))) {
+        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background,
+            MaterialTheme.colorScheme.surfaceVariant,MaterialTheme.colorScheme.background)))) {
         val horizontal=if(maxWidth<355.dp)12.dp else if(maxWidth>600.dp)28.dp else 16.dp
         Column(Modifier.widthIn(max=850.dp).fillMaxWidth().align(Alignment.TopCenter)
             .verticalScroll(rememberScrollState())
@@ -173,8 +175,8 @@ private val examBrush=Brush.horizontalGradient(listOf(Color(0xFF0068F7),Color(0x
 
 @Composable private fun UI03Panel(modifier:Modifier=Modifier,
                                   content:@Composable ColumnScope.()->Unit) {
-    Surface(modifier.fillMaxWidth(),color=Color.White,shape=RoundedCornerShape(22.dp),
-        shadowElevation=4.dp,border=BorderStroke(1.dp,Color(0xFFE5EDFC))) {
+    Surface(modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(22.dp),
+        shadowElevation=4.dp,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
     }
 }
@@ -196,13 +198,14 @@ private val examBrush=Brush.horizontalGradient(listOf(Color(0xFF0068F7),Color(0x
 }
 
 @Composable private fun UI03LiveTabs(isLive:Boolean,onMock:()->Unit,onLive:()->Unit) {
-    Surface(shape=RoundedCornerShape(27.dp),color=Color.White,shadowElevation=4.dp) {
+    Surface(shape=RoundedCornerShape(27.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp) {
         Row(Modifier.fillMaxWidth().padding(3.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
             listOf(false to "Mock Test",true to "Live Test").forEach {(live,label)->
                 val active=live==isLive
                 Row(Modifier.weight(1f).heightIn(min=48.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(if(active)examBrush else Brush.horizontalGradient(listOf(Color.White,Color.White)))
+                    .background(if(active)examBrush else Brush.horizontalGradient(listOf(
+                        MaterialTheme.colorScheme.surface,MaterialTheme.colorScheme.surface)))
                     .clickable(role=Role.Tab,onClick=if(live)onLive else onMock),
                     verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.Center) {
@@ -233,9 +236,9 @@ private val types=listOf(
             val selected=active==type.key
             Surface(Modifier.weight(1f).heightIn(min=105.dp)
                 .clickable(role=Role.Button,onClick={onSelect(type.key)}),
-                shape=RoundedCornerShape(20.dp),color=type.bg,
+                shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surfaceVariant,
                 border=BorderStroke(if(selected)1.5.dp else .5.dp,
-                    if(selected)examBlue else Color(0xFFEAF0FA)),shadowElevation=if(selected)3.dp else 1.dp) {
+                    if(selected)examBlue else MaterialTheme.colorScheme.outlineVariant),shadowElevation=if(selected)3.dp else 1.dp) {
                 Column(Modifier.padding(horizontal=4.dp,vertical=11.dp),
                     horizontalAlignment=Alignment.CenterHorizontally,
                     verticalArrangement=Arrangement.Center) {
@@ -254,11 +257,9 @@ private val types=listOf(
     OutlinedTextField(value=value,onValueChange=onValue,
         modifier=modifier.heightIn(min=50.dp),singleLine=true,
         leadingIcon={Icon(Icons.Default.Search,null,tint=examBlue,modifier=Modifier.size(23.dp))},
-        placeholder={Text(hint,color=examMuted,fontSize=12.sp,maxLines=1)},
+         placeholder={Text(hint,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp,maxLines=1)},
         shape=RoundedCornerShape(30.dp),
-        colors=OutlinedTextFieldDefaults.colors(
-            focusedBorderColor=examBlue,unfocusedBorderColor=examStroke,
-            focusedContainerColor=Color.White,unfocusedContainerColor=Color.White))
+         colors=vertexOutlinedFieldColors())
 }
 
 private fun UI03ExamLogo(e:ExamCache):Int {
@@ -274,7 +275,7 @@ private fun UI03ExamLogo(e:ExamCache):Int {
 
 @Composable private fun UI03ExamRow(exam:ExamCache,locale:String,chosen:Boolean,onSelect:()->Unit) {
     Surface(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=onSelect),
-        shape=RoundedCornerShape(21.dp),color=Color.White,shadowElevation=3.dp,
+        shape=RoundedCornerShape(21.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp,
         border=BorderStroke(if(chosen)1.5.dp else .5.dp,if(chosen)examBlue else examStroke)) {
         Row(Modifier.fillMaxWidth().padding(11.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -365,7 +366,7 @@ private fun UI03ExamLogo(e:ExamCache):Int {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),
             verticalAlignment=Alignment.Top) {
             Box(Modifier.size(58.dp).clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFFE7F1FF)),contentAlignment=Alignment.Center) {
+                .background(MaterialTheme.colorScheme.primaryContainer),contentAlignment=Alignment.Center) {
                 Image(painterResource(R.drawable.feature_mock_test),contentDescription=null,
                     modifier=Modifier.size(50.dp))
             }
@@ -570,7 +571,7 @@ private fun UI03ExamLogo(e:ExamCache):Int {
                 Text(official,fontSize=13.sp,lineHeight=19.sp,color=examNavy)
             }
         }
-        Surface(color=Color.White,shape=RoundedCornerShape(16.dp),
+        Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(16.dp),
             border=BorderStroke(1.dp,examStroke),shadowElevation=2.dp) {
             Row(Modifier.fillMaxWidth().clickable(role=Role.Checkbox,onClick={consent=!consent})
                 .padding(9.dp),verticalAlignment=Alignment.CenterVertically) {

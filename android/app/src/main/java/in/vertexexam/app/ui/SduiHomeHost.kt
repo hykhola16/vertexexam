@@ -47,7 +47,7 @@ internal fun SduiHomeHost(s: NativeUiState, vm: NativeViewModel, go: (Page) -> U
     var showPreviewDialog by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
-        if (BuildConfig.DEBUG && LocalUI02DeveloperTools.current) {
+        if (vdaeDeveloperToolsEnabled() && LocalUI02DeveloperTools.current) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (draft != null) "VDAE draft preview · NOT LIVE" else
@@ -83,7 +83,7 @@ internal fun SduiHomeHost(s: NativeUiState, vm: NativeViewModel, go: (Page) -> U
             })
         }
     }
-    if (BuildConfig.DEBUG && showPreviewDialog) AlertDialog(
+    if (vdaeDeveloperToolsEnabled() && showPreviewDialog) AlertDialog(
         onDismissRequest = { showPreviewDialog = false },
         title = { Text("Native HOME draft preview") },
         text = { Column {

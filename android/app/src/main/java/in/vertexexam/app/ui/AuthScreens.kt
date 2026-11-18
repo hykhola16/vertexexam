@@ -41,33 +41,35 @@ private val welcomeFeatures=listOf(
     WelcomeFeature("Multiple Exams","SSC, Banking, Railway & More",R.drawable.feature_exams,Color(0xFF075EF0)),
     WelcomeFeature("Learn from Videos","Coming Soon",null,Color(0xFF13A984))
 )
+private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")hi else en
 
 /** UI-01: current Welcome routes to existing REGISTER / LOGIN, without changing authentication. */
 @Composable internal fun Welcome(locale:String="en",onLocaleChange:(String)->Unit={},go:(Page)->Unit) {
     UI01Scaffold {
         UI01BrandHeader(showLanguage=true,locale=locale,onLanguage=onLocaleChange)
         BoxWithConstraints(Modifier.fillMaxWidth().height(307.dp).clip(RoundedCornerShape(27.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFFF3F8FF),Color(0xFFE5F0FF),Color(0xFFC4DCFF))))) {
+             .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.background,
+                 MaterialTheme.colorScheme.surfaceVariant,MaterialTheme.colorScheme.primaryContainer)))) {
             val fullWidth=maxWidth
             Box(Modifier.size(270.dp).align(Alignment.TopEnd).offset(x=42.dp,y=(-25).dp)
-                .background(Color(0xFFD5E7FF).copy(alpha=.8f),CircleShape))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha=.8f),CircleShape))
             Image(painterResource(R.drawable.welcome_student),"Students studying",
                 Modifier.align(Alignment.TopEnd).width(fullWidth*.57f).height(300.dp)
                     .clip(RoundedCornerShape(topStart=110.dp,bottomStart=24.dp)),contentScale=ContentScale.Crop)
             Column(Modifier.align(Alignment.TopStart).width(fullWidth*.57f).padding(start=15.dp,top=24.dp),
                 verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                Text("Your",fontSize=28.sp,lineHeight=30.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
-                Text("Success",fontSize=30.sp,lineHeight=32.sp,fontWeight=FontWeight.ExtraBold,color=ui01Blue)
-                Text("Our Focus",fontSize=26.sp,lineHeight=29.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
-                Text("Smart Practice. Real Analysis. Better Results.",
+                Text(authLabel(locale,"Your","आपकी"),fontSize=28.sp,lineHeight=30.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
+                Text(authLabel(locale,"Success","सफलता"),fontSize=30.sp,lineHeight=32.sp,fontWeight=FontWeight.ExtraBold,color=ui01Blue)
+                Text(authLabel(locale,"Our Focus","हमारा लक्ष्य"),fontSize=26.sp,lineHeight=29.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
+                Text(authLabel(locale,"Smart Practice. Real Analysis. Better Results.","स्मार्ट अभ्यास। सही विश्लेषण। बेहतर परिणाम।"),
                     fontSize=12.sp,lineHeight=17.sp,color=ui01Muted)
             }
             Row(Modifier.align(Alignment.BottomStart).padding(start=12.dp,bottom=14.dp)
                 .widthIn(max=247.dp).clip(RoundedCornerShape(15.dp))
-                .background(Color.White.copy(alpha=.96f)).padding(10.dp),
+                 .background(MaterialTheme.colorScheme.surface.copy(alpha=.96f)).padding(10.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.TrackChanges,null,Modifier.size(33.dp),tint=ui01Blue)
-                Text("Ace Your\nCompetitive Exams",Modifier.weight(1f),fontSize=12.sp,
+                Text(authLabel(locale,"Ace Your\nCompetitive Exams","प्रतियोगी परीक्षाओं में सफलता पाएं"),Modifier.weight(1f),fontSize=12.sp,
                     lineHeight=15.sp,fontWeight=FontWeight.Bold,color=ui01Navy)
                 Icon(Icons.Default.BarChart,null,Modifier.size(23.dp),tint=ui01Blue)
             }
@@ -81,7 +83,7 @@ private val welcomeFeatures=listOf(
                             if(f.drawable!=null) {
                                 Image(painterResource(f.drawable),f.title,Modifier.size(48.dp),contentScale=ContentScale.Fit)
                             } else {
-                                Box(Modifier.size(48.dp).background(Color(0xFFDEF9EF),RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center) {
+                                Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.secondaryContainer,RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center) {
                                     Icon(Icons.Default.PlayCircle,f.title,Modifier.size(29.dp),tint=f.iconColor)
                                 }
                             }
@@ -101,8 +103,10 @@ private val welcomeFeatures=listOf(
                     .background(if(i==0)ui01Blue else Color(0xFFD6E0EF),CircleShape))
             }
         }
-        UI01Action("Get Started"){go(Page.REGISTER)}
-        UI01OutlineAction("Login to Your Account"){go(Page.LOGIN)}
+        if(locale=="hi") UI01Action("शुरू करें"){go(Page.REGISTER)}
+        else UI01Action("Get Started"){go(Page.REGISTER)}
+        if(locale=="hi") UI01OutlineAction("अपने खाते में लॉगिन करें"){go(Page.LOGIN)}
+        else UI01OutlineAction("Login to Your Account"){go(Page.LOGIN)}
         UI01Footer()
     }
 }
@@ -132,9 +136,9 @@ private val welcomeFeatures=listOf(
             Page.LOGIN -> {
                 Row(Modifier.fillMaxWidth().heightIn(min=160.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text("Login to Your",color=ui01Navy,fontSize=26.sp,lineHeight=30.sp,fontWeight=FontWeight.ExtraBold)
-                        Text("Account",color=ui01Blue,fontSize=31.sp,fontWeight=FontWeight.ExtraBold)
-                        Text("Access your tests, practice, results and performance anytime.",
+                        Text(authLabel(s.locale,"Login to Your","लॉगिन करें"),color=ui01Navy,fontSize=26.sp,lineHeight=30.sp,fontWeight=FontWeight.ExtraBold)
+                        Text(authLabel(s.locale,"Account","खाता"),color=ui01Blue,fontSize=31.sp,fontWeight=FontWeight.ExtraBold)
+                        Text(authLabel(s.locale,"Access your tests, practice, results and performance anytime.","अपने टेस्ट, अभ्यास और परिणाम कभी भी देखें।"),
                             color=ui01Muted,style=MaterialTheme.typography.bodySmall)
                     }
                     UI01Illustration(R.drawable.ui01_login_illustration,"Study checklist",
@@ -152,15 +156,15 @@ private val welcomeFeatures=listOf(
                             Row(verticalAlignment=Alignment.CenterVertically) {
                                 Icon(Icons.Default.CheckCircle,null,Modifier.size(17.dp),tint=ui01Blue)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Secure sign-in",style=MaterialTheme.typography.bodySmall,color=ui01Navy)
+                                Text(authLabel(s.locale,"Secure sign-in","सुरक्षित लॉगिन"),style=MaterialTheme.typography.bodySmall,color=ui01Navy)
                             }
-                            TextButton(onClick={go(Page.FORGOT)}) {Text("Forgot Password?",color=ui01Blue)}
+                            TextButton(onClick={go(Page.FORGOT)}) {Text(authLabel(s.locale,"Forgot Password?","पासवर्ड भूल गए?"),color=ui01Blue)}
                         }
                         UI01Action("Login",!s.busy && phone.isNotBlank() && password.isNotBlank()) {
                             vm.passwordLogin(phone,password){complete->go(if(complete)Page.HOME else Page.ADDRESS)}
                         }
                     } else {
-                        Text("Receive a secure one-time password on your registered mobile number.",
+                        Text(authLabel(s.locale,"Receive a secure one-time password on your registered mobile number.","आपके पंजीकृत मोबाइल पर सुरक्षित OTP भेजा जाएगा।"),
                             color=ui01Muted,style=MaterialTheme.typography.bodySmall)
                         UI01Action("Send WhatsApp OTP",!s.busy && phone.length>=10) {
                             vm.beginOtp(phone,"login"){go(Page.OTP)}
@@ -168,20 +172,20 @@ private val welcomeFeatures=listOf(
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         HorizontalDivider(Modifier.weight(1f),color=ui01Border)
-                        Text("   Or continue with   ",color=ui01Muted,style=MaterialTheme.typography.bodySmall)
+                        Text(authLabel(s.locale,"   Or continue with   ","   या जारी रखें   "),color=ui01Muted,style=MaterialTheme.typography.bodySmall)
                         HorizontalDivider(Modifier.weight(1f),color=ui01Border)
                     }
                     UI01OutlineAction(if(otpMode)"Use Password Login" else "Login with OTP") {
                         otpMode=!otpMode
                         if(otpMode && phone.any {!it.isDigit()})phone=""
                     }
-                    Surface(color=Color(0xFFEDF5FF),shape=RoundedCornerShape(15.dp)) {
+                    Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(15.dp)) {
                         Column(Modifier.fillMaxWidth().padding(13.dp),horizontalAlignment=Alignment.CenterHorizontally,
                             verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Text("New to VertexExam?",fontWeight=FontWeight.Bold,color=ui01Navy)
-                            Text("Create your account and start preparing today.",color=ui01Muted,
+                            Text(authLabel(s.locale,"New to VertexExam?","VertexExam पर नए हैं?"),fontWeight=FontWeight.Bold,color=ui01Navy)
+                            Text(authLabel(s.locale,"Create your account and start preparing today.","अपना खाता बनाकर आज से तैयारी शुरू करें।"),color=ui01Muted,
                                 style=MaterialTheme.typography.bodySmall,textAlign=TextAlign.Center)
-                            UI01OutlineAction("Create New Account"){go(Page.REGISTER)}
+                            UI01OutlineAction(authLabel(s.locale,"Create New Account","नया खाता बनाएं")){go(Page.REGISTER)}
                         }
                     }
                 }
@@ -189,9 +193,9 @@ private val welcomeFeatures=listOf(
             Page.REGISTER -> {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Create Your",fontSize=25.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
-                        Text("Account",fontSize=30.sp,fontWeight=FontWeight.ExtraBold,color=ui01Blue)
-                        Text("Join VertexExam and begin smarter preparation.",style=MaterialTheme.typography.bodySmall,color=ui01Muted)
+                        Text(authLabel(s.locale,"Create Your","अपना"),fontSize=25.sp,fontWeight=FontWeight.ExtraBold,color=ui01Navy)
+                        Text(authLabel(s.locale,"Account","खाता बनाएं"),fontSize=30.sp,fontWeight=FontWeight.ExtraBold,color=ui01Blue)
+                        Text(authLabel(s.locale,"Join VertexExam and begin smarter preparation.","VertexExam से जुड़कर बेहतर तैयारी शुरू करें।"),style=MaterialTheme.typography.bodySmall,color=ui01Muted)
                     }
                     UI01Illustration(R.drawable.welcome_student,"Student ready to learn",
                         Modifier.width(125.dp).height(158.dp).clip(RoundedCornerShape(24.dp)))
@@ -206,7 +210,7 @@ private val welcomeFeatures=listOf(
                     UI01Field("Confirm Password",confirmPassword,{confirmPassword=it},Icons.Default.Lock,
                         "Re-enter your password",secret=true,error=confirmPassword.isNotEmpty() && confirmPassword!=password,
                         supporting=if(confirmPassword.isNotEmpty() && confirmPassword!=password) "Passwords do not match" else null)
-                    Text("Choose Your Target Exam",color=ui01Navy,fontWeight=FontWeight.Bold)
+                    Text(authLabel(s.locale,"Choose Your Target Exam","अपनी लक्षित परीक्षा चुनें"),color=ui01Navy,fontWeight=FontWeight.Bold)
                     if(s.exams.isEmpty()) Text("Exam catalog is loading. You can choose your exam later.",
                         style=MaterialTheme.typography.bodySmall,color=ui01Muted)
                     s.exams.forEach { exam ->
@@ -218,14 +222,14 @@ private val welcomeFeatures=listOf(
                                 style=MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    Text("Preferred Language",color=ui01Navy,fontWeight=FontWeight.Bold)
+                    Text(authLabel(s.locale,"Preferred Language","पसंदीदा भाषा"),color=ui01Navy,fontWeight=FontWeight.Bold)
                     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                         FilterChip(selected=s.locale=="hi",onClick={vm.setLocale("hi")},label={Text("हिन्दी")})
                         FilterChip(selected=s.locale=="en",onClick={vm.setLocale("en")},label={Text("English")})
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Checkbox(accepted,{accepted=it})
-                        Text("I accept the Terms and Privacy Policy",style=MaterialTheme.typography.bodySmall,color=ui01Navy)
+                        Text(authLabel(s.locale,"I accept the Terms and Privacy Policy","मैं नियम और गोपनीयता नीति स्वीकार करता/करती हूँ"),style=MaterialTheme.typography.bodySmall,color=ui01Navy)
                     }
                     Text("Exam and language can be changed later from profile settings.",
                         color=ui01Muted,style=MaterialTheme.typography.bodySmall)
@@ -234,18 +238,18 @@ private val welcomeFeatures=listOf(
                         vm.registerStart(name,phone,password,s.examSlug,s.locale){go(Page.OTP)}
                     }
                     TextButton(onClick={go(Page.LOGIN)},modifier=Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Already have an account? Login here",color=ui01Blue)
+                    Text(authLabel(s.locale,"Already have an account? Login here","पहले से खाता है? यहाँ लॉगिन करें"),color=ui01Blue)
                     }
                 }
             }
             Page.OTP -> {
                 Row(Modifier.fillMaxWidth().heightIn(min=167.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                        Text(if(resetVerified)"Reset Your" else "Verify Your",color=ui01Navy,
+                        Text(if(resetVerified)authLabel(s.locale,"Reset Your","रीसेट करें") else authLabel(s.locale,"Verify Your","सत्यापित करें"),color=ui01Navy,
                             fontWeight=FontWeight.ExtraBold,fontSize=25.sp)
-                        Text(if(resetVerified)"Password" else "Mobile Number",color=ui01Blue,
+                        Text(if(resetVerified)authLabel(s.locale,"Password","पासवर्ड") else authLabel(s.locale,"Mobile Number","मोबाइल नंबर"),color=ui01Blue,
                             fontWeight=FontWeight.ExtraBold,fontSize=27.sp,lineHeight=30.sp)
-                        Text(if(resetVerified)"Choose a strong new password." else "Enter the OTP sent to your mobile number.",
+                        Text(if(resetVerified)authLabel(s.locale,"Choose a strong new password.","नया मजबूत पासवर्ड चुनें।") else authLabel(s.locale,"Enter the OTP sent to your mobile number.","मोबाइल पर भेजा गया OTP दर्ज करें।"),
                             color=ui01Muted,style=MaterialTheme.typography.bodySmall)
                     }
                     UI01Illustration(R.drawable.ui01_otp_illustration,"Secure mobile OTP",
@@ -270,7 +274,7 @@ private val welcomeFeatures=listOf(
                                         repeat(6){i ->
                                             Box(Modifier.weight(1f).height(54.dp)
                                                 .border(1.dp,if(i==otp.length)ui01Blue else ui01Border,RoundedCornerShape(10.dp))
-                                                .background(Color.White,RoundedCornerShape(10.dp)),
+                                                .background(MaterialTheme.colorScheme.surface,RoundedCornerShape(10.dp)),
                                                 contentAlignment=Alignment.Center) {
                                                 Text(otp.getOrNull(i)?.toString() ?: "",color=ui01Navy,fontWeight=FontWeight.Bold,
                                                     style=MaterialTheme.typography.titleLarge)

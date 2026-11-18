@@ -43,24 +43,26 @@ import kotlin.math.roundToInt
  * All numerical values are server-backed or calculated ONLY from loaded verified rows.
  * All actions delegate to the same existing ViewModel and Page callbacks.
  */
-private val uNavy=Color(0xFF061748)
-private val uBlue=Color(0xFF075CED)
-private val uPale=Color(0xFFF2F7FF)
-private val uEdge=Color(0xFFD6E5FF)
-private val uMuted=Color(0xFF596B89)
+private val uNavy:Color @Composable get()=MaterialTheme.colorScheme.onSurface
+private val uBlue:Color @Composable get()=MaterialTheme.colorScheme.primary
+private val uPale:Color @Composable get()=MaterialTheme.colorScheme.surfaceVariant
+private val uEdge:Color @Composable get()=MaterialTheme.colorScheme.outlineVariant
+private val uMuted:Color @Composable get()=MaterialTheme.colorScheme.onSurfaceVariant
 private val uGreen=Color(0xFF119747)
 private val uRed=Color(0xFFE92C3C)
 private val uOrange=Color(0xFFE98516)
 private val uPurple=Color(0xFF7531E7)
-private val uGrad=Brush.horizontalGradient(listOf(Color(0xFF0874F5),Color(0xFF0536BD)))
-private val uHeader=Brush.horizontalGradient(listOf(Color(0xFF073C9F),Color(0xFF0055E6),Color(0xFF062E9B)))
+private val uGrad:Brush @Composable get()=Brush.horizontalGradient(
+    listOf(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.primaryContainer))
+private val uHeader:Brush @Composable get()=Brush.horizontalGradient(
+    listOf(MaterialTheme.colorScheme.primaryContainer,MaterialTheme.colorScheme.primary))
 private val premiumPages=setOf(Page.LEADERBOARD,Page.HISTORY,Page.WEAKNESS,Page.CONCEPT,
     Page.RECOVERY,Page.REVISION,Page.ANALYTICS)
 
 internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
 
 /** Distinct approved blue title bar for UI04 only; other 21 screen headers remain untouched. */
-@Composable internal fun UI04PremiumHeader(page:Page,go:(Page)->Unit){
+@Composable internal fun UI04PremiumHeader(page:Page,locale:String,go:(Page)->Unit){
     val (hi,en)=when(page){
         Page.LEADERBOARD->"लाइव टेस्ट लीडरबोर्ड" to "Live Test Leaderboard"
         Page.HISTORY->"टेस्ट प्रयास इतिहास" to "Test History"
@@ -85,9 +87,8 @@ internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
             Spacer(Modifier.width(12.dp))
             Box(Modifier.width(1.dp).height(40.dp).background(Color.White.copy(alpha=.7f)))
             Column(Modifier.weight(1f).padding(start=12.dp)){
-                Text(hi,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.ExtraBold,
+                Text(if(locale=="hi")hi else en,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.ExtraBold,
                     maxLines=2,lineHeight=21.sp,overflow=TextOverflow.Ellipsis)
-                Text(en,color=Color.White.copy(alpha=.88f),fontSize=11.sp,maxLines=1)
             }
             Icon(when(page){Page.LEADERBOARD->Icons.Default.EmojiEvents
                 Page.HISTORY->Icons.Default.History
@@ -101,7 +102,7 @@ internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
 
 @Composable private fun Frame04(content:@Composable ColumnScope.()->Unit){
     BoxWithConstraints(Modifier.fillMaxSize().background(
-        Brush.verticalGradient(listOf(Color(0xFFE9F3FF),uPale,Color(0xFFF6F9FF))))) {
+        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background,uPale,MaterialTheme.colorScheme.background)))) {
         val h=if(maxWidth<370.dp)12.dp else if(maxWidth>=600.dp)28.dp else 16.dp
         Column(Modifier.widthIn(max=900.dp).fillMaxWidth().align(Alignment.TopCenter)
             .verticalScroll(rememberScrollState()).padding(horizontal=h,vertical=15.dp),
@@ -109,7 +110,7 @@ internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
     }
 }
 @Composable private fun Card04(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
-    Surface(modifier=modifier.fillMaxWidth(),color=Color.White,shape=RoundedCornerShape(22.dp),
+    Surface(modifier=modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(22.dp),
         border=BorderStroke(1.dp,uEdge),shadowElevation=4.dp){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
     }
@@ -164,6 +165,20 @@ private fun studentRecovery04(raw:String,locale:String):String=when(raw){
     "reassessment_required"->if(locale=="hi")"दोबारा जाँच ज़रूरी" else "Recheck Required"
     else->if(locale=="hi")"पहले अभ्यास करें" else "Practice Needed"
 }
+private fun learningLabel04(locale:String,en:String,hi:String):String=if(locale=="hi")hi else en
+private fun attemptStatus04(raw:String,locale:String):String=when(raw.lowercase()){
+    "active"->learningLabel04(locale,"In progress","जारी है")
+    "submitted","auto_submitted","completed"->learningLabel04(locale,"Completed","पूरा हुआ")
+    "result_pending_release"->learningLabel04(locale,"Result pending","परिणाम बाकी है")
+    else->learningLabel04(locale,"Status update","स्थिति अपडेट")
+}
+private fun practiceMode04(raw:String,locale:String):String=when(raw.lowercase()){
+    "smart_mixed","smart_practice","practice"->learningLabel04(locale,"Smart Practice","स्मार्ट अभ्यास")
+    "recovery"->learningLabel04(locale,"Recovery Verification","रिकवरी सत्यापन")
+    "revision"->learningLabel04(locale,"Revision","दोहराव")
+    "mock"->learningLabel04(locale,"Mock Test","मॉक टेस्ट")
+    else->learningLabel04(locale,"Practice","अभ्यास")
+}
 private fun studentEvidenceDetail04(key:String,raw:String,locale:String):String=when(key to raw){
     "evidence_status" to "sufficient"->studentEvidence04(raw,locale)
     "evidence_status" to "insufficient"->studentEvidence04(raw,locale)
@@ -174,7 +189,7 @@ private fun studentEvidenceDetail04(key:String,raw:String,locale:String):String=
     "recommendation" to "assessment"->if(locale=="hi")"पहले आकलन पूरा करें" else "Complete assessment first"
     "recommendation" to "targeted_practice"->if(locale=="hi")"लक्षित अभ्यास करें" else "Practise this topic"
     "recommendation" to "revision"->if(locale=="hi")"दोहराव करें" else "Revise this topic"
-    else->raw.replace('_',' ').replaceFirstChar{it.uppercase()}
+    else->learningLabel04(locale,"More information needed","अधिक जानकारी चाहिए")
 }
 @Composable private fun Primary04(label:String,enabled:Boolean=true,modifier:Modifier=Modifier,
                                  icon:ImageVector=Icons.Default.ArrowForward,onClick:()->Unit){
@@ -189,7 +204,7 @@ private fun studentEvidenceDetail04(key:String,raw:String,locale:String):String=
     }
 }
 @Composable private fun Secondary04(label:String,modifier:Modifier=Modifier,onClick:()->Unit){
-    Surface(modifier=modifier,shape=RoundedCornerShape(14.dp),color=Color.White,
+    Surface(modifier=modifier,shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surface,
         border=BorderStroke(1.dp,uBlue)){
         Box(Modifier.clickable(role=Role.Button,onClick=onClick).heightIn(min=48.dp)
             .padding(horizontal=12.dp),contentAlignment=Alignment.Center){
@@ -202,13 +217,14 @@ private fun studentEvidenceDetail04(key:String,raw:String,locale:String):String=
     if(value==null){Text("डेटा उपलब्ध नहीं",color=uMuted,fontSize=11.sp);return}
     LinearProgressIndicator(progress={value.coerceIn(0f,100f)/100f},modifier=modifier
         .fillMaxWidth().height(10.dp).clip(RoundedCornerShape(10.dp)),
-        color=color,trackColor=Color(0xFFD9E3F4))
+        color=color,trackColor=MaterialTheme.colorScheme.outlineVariant)
 }
 @Composable private fun Donut04(value:Float?,caption:String,tint:Color=uGreen,
                                modifier:Modifier=Modifier){
+    val donutTrack=MaterialTheme.colorScheme.outlineVariant
     Box(modifier.size(132.dp),contentAlignment=Alignment.Center){
         Canvas(Modifier.fillMaxSize()){
-            drawArc(Color(0xFFD9E2F2),-90f,360f,false,style=Stroke(width=15.dp.toPx(),cap=StrokeCap.Round))
+            drawArc(donutTrack,-90f,360f,false,style=Stroke(width=15.dp.toPx(),cap=StrokeCap.Round))
             if(value!=null)drawArc(tint,-90f,360f*value.coerceIn(0f,100f)/100f,false,
                 style=Stroke(width=15.dp.toPx(),cap=StrokeCap.Round))
         }
@@ -233,7 +249,7 @@ private fun studentEvidenceDetail04(key:String,raw:String,locale:String):String=
     }
 }
 @Composable private fun ExamPill04(s:NativeUiState){
-    Surface(color=Color.White,shape=RoundedCornerShape(28.dp),border=BorderStroke(1.dp,uEdge)){
+    Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(28.dp),border=BorderStroke(1.dp,uEdge)){
         Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
             Icon(Icons.Default.TrackChanges,null,tint=uBlue)
             Spacer(Modifier.width(7.dp))
@@ -247,14 +263,14 @@ private fun studentEvidenceDetail04(key:String,raw:String,locale:String):String=
 }
 private fun number04(data:JSONObject,vararg keys:String):Float?{
     for(k in keys){if(data.has(k)&&!data.isNull(k)){
-        val n=data.opt(k).toString().toFloatOrNull()
+        val n=data.opt(k)?.toString()?.toFloatOrNull()
         if(n!=null && n.isFinite())return n
     }}
     return null
 }
 private fun value04(data:JSONObject,vararg keys:String):String? {
     for(k in keys)if(data.has(k)&&!data.isNull(k)){
-        val v=data.opt(k).toString().trim();if(v.isNotEmpty())return v
+        val v=data.opt(k)?.toString()?.trim().orEmpty();if(v.isNotEmpty())return v
     }
     return null
 }
@@ -272,27 +288,27 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("rank") {
                 Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    Metric04("My Rank",display04(summary,"your_rank"),Icons.Default.EmojiEvents,uBlue,Modifier.weight(1f))
-                    Metric04("Percentile",value04(summary,"your_percentile_pct")?.plus("%") ?: "—",
+                    Metric04(learningLabel04(s.locale,"My Rank","मेरी रैंक"),display04(summary,"your_rank"),Icons.Default.EmojiEvents,uBlue,Modifier.weight(1f))
+                    Metric04(learningLabel04(s.locale,"Percentile","प्रतिशतक"),value04(summary,"your_percentile_pct")?.plus("%") ?: "—",
                         Icons.Default.TrendingUp,uGreen,Modifier.weight(1f))
-                    Metric04("Participants",display04(summary,"total_participants","participants","total"),
+                    Metric04(learningLabel04(s.locale,"Participants","प्रतिभागी"),display04(summary,"total_participants","participants","total"),
                         Icons.Default.Groups,uPurple,Modifier.weight(1f))
                 }
             },
             NativeFunctionalSlot("leaders") {
                 if(rows.isEmpty())Card04{
-                    Heading04("Official Rankings",Icons.Default.EmojiEvents)
+                    Heading04(learningLabel04(s.locale,"Official Rankings","आधिकारिक रैंकिंग"),Icons.Default.EmojiEvents)
                     Text("Leaderboard अभी प्रकाशित नहीं है या इस टेस्ट में कोई पात्र Entry उपलब्ध नहीं है।",
                         color=uMuted,fontSize=13.sp)
                     Secondary04("Refresh leaderboard"){vm.load(Page.LEADERBOARD)}
                 } else {
                     val medal=rows.filter {it.optInt("rank",0) in 1..3}.sortedBy{it.optInt("rank")}
                     if(medal.isNotEmpty())Card04{
-                        Heading04("Top Performers",Icons.Default.EmojiEvents)
+                        Heading04(learningLabel04(s.locale,"Top Performers","शीर्ष प्रदर्शन"),Icons.Default.EmojiEvents)
                         Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
                             medal.forEach {p->
                                 Column(Modifier.weight(1f).background(
-                                    when(p.optInt("rank")){1->Color(0xFFFFF2D0);2->Color(0xFFE7EFFB);else->Color(0xFFFFE9D8)},
+                                    MaterialTheme.colorScheme.surfaceVariant,
                                     RoundedCornerShape(17.dp)).padding(9.dp),
                                     horizontalAlignment=Alignment.CenterHorizontally){
                                     Icon(Icons.Default.EmojiEvents,null,tint=when(p.optInt("rank")){
@@ -307,10 +323,10 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                         }
                     }
                     Card04{
-                        Heading04("Published Ranking List",Icons.Default.Leaderboard)
+                        Heading04(learningLabel04(s.locale,"Published Ranking List","प्रकाशित रैंकिंग सूची"),Icons.Default.Leaderboard)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
                             verticalAlignment=Alignment.CenterVertically){
-                            Text("${rows.size} loaded entries",color=uMuted,fontSize=12.sp)
+                            Text("${rows.size} participants",color=uMuted,fontSize=12.sp)
                             FilterChip(selected=topOnly,onClick={topOnly=!topOnly},label={Text("Top 10")})
                         }
                         rows.filter{!topOnly || it.optInt("rank") in 1..10}.forEach{p->
@@ -348,30 +364,30 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("filters"){
                 Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    Metric04("Loaded Attempts",records.size.toString(),Icons.Default.Assignment,uBlue,Modifier.weight(1f))
-                    Metric04("Completed",records.count{it.string("status") in setOf("submitted","auto_submitted")}.toString(),
+                    Metric04(learningLabel04(s.locale,"Test Attempts","टेस्ट प्रयास"),records.size.toString(),Icons.Default.Assignment,uBlue,Modifier.weight(1f))
+                    Metric04(learningLabel04(s.locale,"Completed","पूरे हुए"),records.count{it.string("status") in setOf("submitted","auto_submitted")}.toString(),
                         Icons.Default.CheckCircle,uGreen,Modifier.weight(1f))
-                    Metric04("Active",records.count{it.string("status")=="active"}.toString(),
+                    Metric04(learningLabel04(s.locale,"Active","जारी"),records.count{it.string("status")=="active"}.toString(),
                         Icons.Default.Schedule,uOrange,Modifier.weight(1f))
                 }
                 Card04{
-                    Heading04("Your Test Records",Icons.Default.FilterList)
+                    Heading04(learningLabel04(s.locale,"Your Test Records","आपके टेस्ट रिकॉर्ड"),Icons.Default.FilterList)
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        listOf("all" to "All Tests","active" to "Active","submitted" to "Completed").forEach{(key,title)->
+                        listOf("all" to learningLabel04(s.locale,"All Tests","सभी टेस्ट"),"active" to learningLabel04(s.locale,"Active","जारी"),"submitted" to learningLabel04(s.locale,"Completed","पूरे हुए")).forEach{(key,title)->
                             FilterChip(selected=filter==key,onClick={filter=key},label={Text(title)})
                         }
                     }
                     Secondary04("View official published results"){vm.loadResults()}
                     val verifiedHistory=records.mapNotNull{pct04(it,"accuracy_pct")}
                     if(verifiedHistory.size>=2){
-                        Heading04("Recent Performance Growth",Icons.Default.ShowChart)
+                        Heading04(learningLabel04(s.locale,"Recent Performance Growth","हाल की प्रगति"),Icons.Default.ShowChart)
                         VerifiedAccuracyTrend(verifiedHistory.takeLast(8))
                     }
                     if(s.showResultHistory){
-                        Heading04("Official Released Results",Icons.Default.Verified)
+                        Heading04(learningLabel04(s.locale,"Official Released Results","प्रकाशित परिणाम"),Icons.Default.Verified)
                         if(s.resultRows.isEmpty())Text("No released results available",color=uMuted)
                         s.resultRows.forEach{r->
-                            Text("Attempt #${r.long("attempt_id")} • ${display04(r,"score","status")}",
+                            Text("Attempt #${r.long("attempt_id")} • ${display04(r,"score")} • ${attemptStatus04(r.string("status"),s.locale)}",
                                 color=uNavy,fontSize=12.sp)
                         }
                     }
@@ -391,9 +407,9 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                         val status=item.string("status")
                         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(7.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){
-                                Text(item.localizedName(s.locale).ifBlank{"Attempt #$id"},
-                                    Modifier.weight(1f),color=uNavy,fontWeight=FontWeight.Bold,fontSize=14.sp)
-                                Tag04(status.ifBlank{"Recorded"},if(status=="active")uOrange else uGreen)
+                            Text(item.localizedName(s.locale).ifBlank{"Attempt #$id"},
+                                Modifier.weight(1f),color=uNavy,fontWeight=FontWeight.Bold,fontSize=14.sp)
+                                Tag04(attemptStatus04(status,s.locale),if(status=="active")uOrange else uGreen)
                             }
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
                                 Icon(Icons.Default.Event,null,tint=uBlue,modifier=Modifier.size(17.dp))
@@ -437,7 +453,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("weak_topics"){
                 Card04{
-                    Heading04("Your Current Preparation",Icons.Default.TrackChanges)
+                    Heading04(learningLabel04(s.locale,"Your Current Preparation","आपकी वर्तमान तैयारी"),Icons.Default.TrackChanges)
                     if(status!="ready")Text(if(status=="refresh_required")
                         "Analysis update हो रहा है" else "कमज़ोरी तय करने के लिए पर्याप्त verified evidence नहीं है।",
                         color=uMuted,fontSize=13.sp)
@@ -458,10 +474,10 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
             },
             NativeFunctionalSlot("evidence"){
                 if(status=="ready" && !locked)Card04{
-                    Heading04("Verified Weakness & Assessment",Icons.Default.EmojiObjects)
+                    Heading04(learningLabel04(s.locale,"Verified Weakness & Assessment","सत्यापित कमजोरी और आकलन"),Icons.Default.EmojiObjects)
                     val subjects=data.array("weak_subject_preview").objects()
                     if(subjects.isNotEmpty()) {
-                        Heading04("Subject-wise Preparation",Icons.Default.BarChart)
+                        Heading04(learningLabel04(s.locale,"Subject-wise Preparation","विषयवार तैयारी"),Icons.Default.BarChart)
                         subjects.take(8).forEach {sub->
                             val accuracy=pct04(sub,"accuracy_pct")
                             Row(verticalAlignment=Alignment.CenterVertically){
@@ -484,7 +500,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                         HorizontalDivider(color=uEdge)
                     }
                     if(needsAssessment.isNotEmpty()){
-                        Heading04(if(s.locale=="hi")"जिन टॉपिक का आकलन बाकी है" else "Topics Needing Assessment",
+                        Heading04(learningLabel04(s.locale,"Topics Needing Assessment","जिन विषयों का आकलन बाकी है"),
                             Icons.Default.Assignment)
                         Text(if(s.locale=="hi")
                             "इन टॉपिक को कमजोरी नहीं माना गया है। सही आकलन के लिए और प्रश्न हल करें।"
@@ -505,14 +521,14 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
             },
             NativeFunctionalSlot("practice_cta"){
                 Card04{
-                    Heading04("Recommended Next Action",Icons.Default.PlayCircleOutline)
+                    Heading04(learningLabel04(s.locale,"Recommended Next Action","अगला सुझाव"),Icons.Default.PlayCircleOutline)
                     Text(if(locked)"Premium access से विस्तृत analysis देखें।"
                          else "अपनी कमजोरी के अनुसार अभ्यास शुरू करें।",color=uMuted,fontSize=12.sp)
                     Primary04(if(locked)"See Premium Plans" else "Start Weakness Practice",
                         modifier=Modifier.fillMaxWidth()){
                         go(if(locked)Page.PLANS else Page.PRACTICE)
                     }
-                    Secondary04("Recovery Progress",Modifier.fillMaxWidth()){go(Page.RECOVERY)}
+                    Secondary04(learningLabel04(s.locale,"Recovery Progress","रिकवरी प्रगति"),Modifier.fillMaxWidth()){go(Page.RECOVERY)}
                 }
             }
         ))
@@ -563,7 +579,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("concept"){
                 Card04{
-                    Heading04("Concept Details",Icons.Default.TrackChanges)
+                    Heading04(learningLabel04(s.locale,"Concept Details","विषय विवरण"),Icons.Default.TrackChanges)
                     if(p.length()==0){
                         Text("Concept data नहीं मिला।",color=uMuted)
                         Secondary04("Retry"){vm.load(Page.CONCEPT)}
@@ -577,7 +593,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                                 horizontalArrangement=Arrangement.spacedBy(16.dp)){
                                 Donut04(mastery,"Mastery",uRed)
                                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
-                                    Text("Current evidence",fontWeight=FontWeight.Bold,color=uNavy)
+                                    Text(learningLabel04(s.locale,"Current evidence","वर्तमान प्रमाण"),fontWeight=FontWeight.Bold,color=uNavy)
                                     Track04(mastery,uRed)
                                     Tag04("Confidence: ${confidence?.roundToInt()?.let{"$it%"} ?: "—"}",uGreen)
                                 }
@@ -594,9 +610,9 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
             NativeFunctionalSlot("evidence"){
                 if(p.length()>0){
                     Card04{
-                        Heading04("Verified Concept Evidence",Icons.Default.Verified)
-                        listOf("evidence_status" to "Evidence status","trend" to "Recent trend",
-                            "recommendation" to "Next recommended step").forEach{(key,label)->
+                        Heading04(learningLabel04(s.locale,"Verified Concept Evidence","सत्यापित विषय प्रमाण"),Icons.Default.Verified)
+                        listOf("evidence_status" to learningLabel04(s.locale,"Evidence status","प्रमाण की स्थिति"),"trend" to learningLabel04(s.locale,"Recent trend","हाल का रुझान"),
+                            "recommendation" to learningLabel04(s.locale,"Next recommended step","अगला सुझाव")).forEach{(key,label)->
                             val value=p.string(key)
                             if(value.isNotBlank())Row{
                                 Text("$label: ",fontWeight=FontWeight.Bold,color=uNavy,fontSize=12.sp)
@@ -610,11 +626,11 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
             },
             NativeFunctionalSlot("learning_cta"){
                 Card04{
-                    Heading04("Your Next Step",Icons.Default.EmojiObjects)
+                    Heading04(learningLabel04(s.locale,"Your Next Step","आपका अगला कदम"),Icons.Default.EmojiObjects)
                     Text("संबंधित Concept पर सुरक्षित, Exam-based अभ्यास करें।",color=uMuted,fontSize=12.sp)
-                    Primary04("Start Smart Practice",enabled=p.length()>0,
+                    Primary04(learningLabel04(s.locale,"Start Smart Practice","स्मार्ट अभ्यास शुरू करें"),enabled=p.length()>0,
                         modifier=Modifier.fillMaxWidth()){go(Page.PRACTICE)}
-                    Secondary04("Recovery Verification",Modifier.fillMaxWidth()){go(Page.RECOVERY)}
+                    Secondary04(learningLabel04(s.locale,"Recovery Verification","रिकवरी सत्यापन"),Modifier.fillMaxWidth()){go(Page.RECOVERY)}
                 }
             }
         ))
@@ -645,24 +661,24 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("progress"){
                 Card04{
-                    Heading04("Recovery Journey",Icons.Default.VerifiedUser)
+                    Heading04(learningLabel04(s.locale,"Recovery Journey","रिकवरी यात्रा"),Icons.Default.VerifiedUser)
                     Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        Metric04("Ready to Verify",eligible.size.toString(),
+                        Metric04(learningLabel04(s.locale,"Ready to Verify","सत्यापन के लिए तैयार"),eligible.size.toString(),
                             Icons.Default.CheckCircle,uGreen,Modifier.weight(1f))
-                        Metric04("Need Practice",needsPractice.toString(),Icons.Default.TrackChanges,
+                        Metric04(learningLabel04(s.locale,"Need Practice","अभ्यास ज़रूरी"),needsPractice.toString(),Icons.Default.TrackChanges,
                             uOrange,Modifier.weight(1f))
-                        Metric04("Recovered",recovered.toString(),Icons.Default.Verified,
+                        Metric04(learningLabel04(s.locale,"Recovered","रिकवरी पूरी"),recovered.toString(),Icons.Default.Verified,
                             uBlue,Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                        listOf("Identified","Practiced","Verify","Recovered").forEachIndexed{idx,label->
+                        listOf(learningLabel04(s.locale,"Identified","पहचान"),learningLabel04(s.locale,"Practiced","अभ्यास"),learningLabel04(s.locale,"Verify","सत्यापन"),learningLabel04(s.locale,"Recovered","रिकवरी पूरी")).forEachIndexed{idx,label->
                             Column(horizontalAlignment=Alignment.CenterHorizontally){
                                 Tag04("${idx+1}",when{idx<currentStage->uGreen;idx==currentStage->uBlue;else->uMuted})
                                 Text(label,color=uMuted,fontSize=10.sp)
                             }
                         }
                     }
-                    if(active!=null)Primary04("Resume ${active.string("mode")} #${active.long("id")}",
+                    if(active!=null)Primary04("${learningLabel04(s.locale,"Resume","जारी रखें")} ${practiceMode04(active.string("mode"),s.locale)} #${active.long("id")}",
                         enabled=!s.busy,modifier=Modifier.fillMaxWidth()){
                         vm.resume(SessionKind.RECOVERY,active.long("id")){go(Page.PLAYER)}
                     }
@@ -674,7 +690,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
             },
             NativeFunctionalSlot("recovery_cards"){
                 Card04{
-                    Heading04("Concept Recovery Verification",Icons.Default.FactCheck)
+                    Heading04(learningLabel04(s.locale,"Concept Recovery Verification","विषय रिकवरी सत्यापन"),Icons.Default.FactCheck)
                     val visible=concepts.filter{it.optBoolean("eligible_for_initial_recovery") ||
                         it.string("recovery_status") in setOf("ready","provisional","verified","needs_practice","reassessment_required")}
                         .take(10)
@@ -719,7 +735,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                 }
             },
             NativeFunctionalSlot("actions"){
-                Secondary04("Scheduled Revision",Modifier.fillMaxWidth()){go(Page.REVISION)}
+                Secondary04(learningLabel04(s.locale,"Scheduled Revision","निर्धारित दोहराव"),Modifier.fillMaxWidth()){go(Page.REVISION)}
             }
         ))
     }
@@ -731,18 +747,18 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
     val due=s.payload.array("due").objects()
     Frame04{
         ExamPill04(s)
-        Hero04("Smart Revision","Due-stage आधारित नियमित दोहराव",R.drawable.ui04_calendar)
+        Hero04(learningLabel04(s.locale,"Smart Revision","स्मार्ट दोहराव"),learningLabel04(s.locale,"Scheduled revision based on due stages","Due stages के अनुसार नियमित दोहराव"),R.drawable.ui04_calendar)
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("progress"){
                 Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    Metric04("Due Items",due.size.toString(),Icons.Default.Today,uBlue,Modifier.weight(1f))
-                    Metric04("Stage 1",due.count{it.optInt("day_offset")==1}.toString(),
+                    Metric04(learningLabel04(s.locale,"Due Items","बाकी प्रश्न"),due.size.toString(),Icons.Default.Today,uBlue,Modifier.weight(1f))
+                    Metric04(learningLabel04(s.locale,"Stage 1","चरण 1"),due.count{it.optInt("day_offset")==1}.toString(),
                         Icons.Default.CalendarToday,uOrange,Modifier.weight(1f))
-                    Metric04("Later Stages",due.count{it.optInt("day_offset")>1}.toString(),
+                    Metric04(learningLabel04(s.locale,"Later Stages","बाद के चरण"),due.count{it.optInt("day_offset")>1}.toString(),
                         Icons.Default.Event,uPurple,Modifier.weight(1f))
                 }
                 Card04{
-                    Heading04("Revision Readiness",Icons.Default.EventAvailable)
+                    Heading04(learningLabel04(s.locale,"Revision Readiness","दोहराव की तैयारी"),Icons.Default.EventAvailable)
                     Text("1 / 3 / 7 / 15 दिन की due stages — वास्तविक Server Schedule के अनुसार",
                         color=uMuted,fontSize=12.sp)
                     if(due.isEmpty()){
@@ -753,7 +769,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                         val groups=due.mapNotNull{it.string("due_at").take(10).takeIf {d-> d.length==10 }}
                             .groupingBy{it}.eachCount().toSortedMap()
                         if(groups.isNotEmpty()){
-                            Heading04("Scheduled Due Dates",Icons.Default.DateRange)
+                            Heading04(learningLabel04(s.locale,"Scheduled Due Dates","निर्धारित तारीखें"),Icons.Default.DateRange)
                             Row(Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 groups.entries.take(7).forEach{(date,count)->
@@ -770,7 +786,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
             },
             NativeFunctionalSlot("due_items"){
                 if(due.isNotEmpty())Card04{
-                    Heading04("Priority Revision Topics",Icons.Default.Star)
+                    Heading04(learningLabel04(s.locale,"Priority Revision Topics","महत्वपूर्ण दोहराव विषय"),Icons.Default.Star)
                     due.forEach{c->
                         val id=c.long("concept_id")
                         Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
@@ -801,23 +817,23 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
     val latest=points.lastOrNull()
     Frame04{
         ExamPill04(s)
-        Hero04("Performance Analytics","वास्तविक Mock Results के आधार पर तैयारी का विश्लेषण",
+        Hero04(learningLabel04(s.locale,"Performance Analytics","प्रदर्शन विश्लेषण"),learningLabel04(s.locale,"Analysis based on verified mock results","सत्यापित मॉक परिणामों पर आधारित विश्लेषण"),
             R.drawable.feature_analytics)
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("metrics"){
                 if(points.isEmpty())Card04{
-                    Heading04("Your Exam Readiness",Icons.Default.Assessment)
+                    Heading04(learningLabel04(s.locale,"Your Exam Readiness","आपकी परीक्षा तैयारी"),Icons.Default.Assessment)
                     Text("पहला Verified Mock पूरा करने के बाद Performance Analytics उपलब्ध होगी।",
                         color=uMuted,fontSize=12.sp)
                     Secondary04("Refresh data"){vm.load(Page.ANALYTICS)}
                 }else{
                     Card04{
-                        Heading04("Latest Verified Performance",Icons.Default.TrendingUp)
+                        Heading04(learningLabel04(s.locale,"Latest Verified Performance","नवीनतम सत्यापित प्रदर्शन"),Icons.Default.TrendingUp)
                         Row(verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(14.dp)){
                             Donut04(latest?.let{pct04(it,"accuracy_pct")},"Latest Accuracy",uGreen)
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                                Text("${points.size} loaded test results",fontWeight=FontWeight.Bold,
+                                Text("${points.size} test results",fontWeight=FontWeight.Bold,
                                     color=uNavy,fontSize=13.sp)
                                 Track04(latest?.let{pct04(it,"accuracy_pct")},uBlue)
                                 Text("Latest score: ${latest?.let{display04(it,"score")} ?: "—"}",
@@ -828,20 +844,20 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                         }
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        Metric04("Results",points.size.toString(),Icons.Default.Assignment,
+                        Metric04(learningLabel04(s.locale,"Results","परिणाम"),points.size.toString(),Icons.Default.Assignment,
                             uBlue,Modifier.weight(1f))
-                        Metric04("Latest Accuracy",latest?.let{pct04(it,"accuracy_pct")}
+                        Metric04(learningLabel04(s.locale,"Latest Accuracy","नवीनतम सटीकता"),latest?.let{pct04(it,"accuracy_pct")}
                             ?.let{"${it.roundToInt()}%"} ?: "—",Icons.Default.TrackChanges,
                             uGreen,Modifier.weight(1f))
-                        Metric04("Latest Score",latest?.let{display04(it,"score")} ?: "—",
+                        Metric04(learningLabel04(s.locale,"Latest Score","नवीनतम स्कोर"),latest?.let{display04(it,"score")} ?: "—",
                             Icons.Default.EmojiEvents,uOrange,Modifier.weight(1f))
                     }
                 }
             },
             NativeFunctionalSlot("charts"){
                 if(points.isNotEmpty())Card04{
-                    Heading04("Performance Growth",Icons.Default.ShowChart,
-                        "Test-wise accuracy trend • verified values only")
+                    Heading04(learningLabel04(s.locale,"Performance Growth","प्रदर्शन प्रगति"),Icons.Default.ShowChart,
+                        learningLabel04(s.locale,"Test-wise accuracy trend · verified values only","टेस्टवार सटीकता · केवल सत्यापित मान"))
                     VerifiedAccuracyTrend(values)
                     points.takeLast(12).forEachIndexed{index,p->
                         val acc=pct04(p,"accuracy_pct")

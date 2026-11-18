@@ -19,6 +19,21 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+private fun reviewLabel(locale:String,en:String,hi:String):String=if(locale=="hi")hi else en
+private fun reviewClassificationLabel(raw:String,locale:String):String=when(raw.lowercase()){
+    "correct"->reviewLabel(locale,"Correct","सही")
+    "incorrect","wrong"->reviewLabel(locale,"Incorrect","गलत")
+    "unattempted","not_attempted"->reviewLabel(locale,"Not attempted","प्रयास नहीं किया")
+    else->reviewLabel(locale,"Review status","समीक्षा स्थिति")
+}
+private fun reviewSourceLabel(raw:String,locale:String):String=when(raw.lowercase()){
+    "mock"->reviewLabel(locale,"Mock test","मॉक टेस्ट")
+    "live"->reviewLabel(locale,"Live test","लाइव टेस्ट")
+    "practice"->reviewLabel(locale,"Practice","अभ्यास")
+    "pyq"->reviewLabel(locale,"Previous year","पिछला वर्ष")
+    else->reviewLabel(locale,"Question","प्रश्न")
+}
+
 /** Read-only review, never reuses the active mock player's answer-saving controls. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun UpgradedReviewScreen(s:NativeUiState,vm:NativeViewModel) {
@@ -38,8 +53,8 @@ import org.json.JSONObject
         Surface(tonalElevation=2.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Answer Review",fontWeight=FontWeight.Bold,color=textInk)
-                    Text("Question ${s.reviewPosition} • Read-only",color=inkMuted,style=MaterialTheme.typography.labelSmall)
+                    Text(reviewLabel(s.locale,"Answer Review","उत्तर समीक्षा"),fontWeight=FontWeight.Bold,color=textInk)
+                    Text("${reviewLabel(s.locale,"Question","प्रश्न")} ${s.reviewPosition} • ${reviewLabel(s.locale,"Read-only","केवल पढ़ने के लिए")}",color=inkMuted,style=MaterialTheme.typography.labelSmall)
                 }
                 IconButton(onClick=vm::toggleBookmark,enabled=hasQuestion && !s.busy) {
                     Icon(if(s.bookmarkSaved)Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
@@ -78,7 +93,7 @@ import org.json.JSONObject
                         }
                     }
                 }
-                Text("Your Answer: ${chosen.ifBlank{"Unattempted"}} · Correct: $correct · ${item.string("classification")}",
+                Text("${reviewLabel(s.locale,"Your Answer","आपका उत्तर")}: ${chosen.ifBlank{reviewLabel(s.locale,"Unattempted","प्रयास नहीं किया")}} · ${reviewLabel(s.locale,"Correct","सही")}: $correct · ${reviewClassificationLabel(item.string("classification"),s.locale)}",
                     color=inkMuted,style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                     listOf("hi" to "Explain with AI HI","en" to "Explain with AI EN").forEach{(lang,label)->
@@ -142,7 +157,8 @@ import org.json.JSONObject
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("filters") {
                 if(!locked)OutlinedTextField(value=query,onValueChange={query=it.take(80)},
-                    label={Text("Search saved questions")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    label={Text("Search saved questions")},singleLine=true,modifier=Modifier.fillMaxWidth(),
+                    colors=vertexOutlinedFieldColors())
             },
             NativeFunctionalSlot("empty_state") {
                 if(locked)Panel("Premium Only") {
@@ -155,7 +171,7 @@ import org.json.JSONObject
                 if(!locked)rows.forEach{item ->
                     Panel("Saved Question") {
                         BilingualLines(item,"stem")
-                        Badge("${item.string("source_kind")} · Q${item.optInt("source_position")}")
+                        Badge("${reviewSourceLabel(item.string("source_kind"),s.locale)} · Q${item.optInt("source_position")}")
                         Primary("Open Saved Question",!s.busy){vm.openBookmark(item){go(it)}}
                     }
                 }

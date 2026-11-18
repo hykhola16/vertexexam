@@ -98,19 +98,24 @@ fun AddressCompletionScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,c
                 SearchableAddressSelect("Village / Panchayat Group *",s.addressVillages,group){group=it}
             } else if(area=="haryana_urban") {
                 OutlinedTextField(value=city,onValueChange={city=it.take(160)},label={Text("City / Town *")},
-                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth())
+                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth(),
+                    colors=vertexOutlinedFieldColors())
                 OutlinedTextField(value=sector,onValueChange={sector=it.take(160)},label={Text("Sector / Colony / Ward")},
-                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth())
+                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth(),
+                    colors=vertexOutlinedFieldColors())
             } else {
                 OutlinedTextField(value=otherState,onValueChange={otherState=it.take(120)},label={Text("State *")},
-                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth())
+                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth(),
+                    colors=vertexOutlinedFieldColors())
                 OutlinedTextField(value=otherDistrict,onValueChange={otherDistrict=it.take(120)},label={Text("District *")},
-                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth())
+                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth(),
+                    colors=vertexOutlinedFieldColors())
             }
             if(change) {
                 OutlinedTextField(value=reason,onValueChange={reason=it.take(500)},label={Text("Address बदलने का कारण *")},
                     supportingText={Text("कम से कम 5 अक्षर; Admin approval required")},minLines=3,
-                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth())
+                    shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth(),
+                    colors=vertexOutlinedFieldColors())
             }
         }
         UI01SecurityNote("Address Verification",
@@ -158,7 +163,7 @@ internal fun SearchableAddressSelect(title:String,items:List<JSONObject>,selecte
             leadingIcon={Icon(Icons.Default.Search,null)},
             trailingIcon={IconButton(onClick={expanded=!expanded},enabled=items.isNotEmpty()) {Icon(Icons.Default.ArrowDropDown,"Show options")}},
             label={Text(title)},placeholder={Text(if(items.isEmpty())"पहले पिछला विकल्प चुनें" else "नाम टाइप कर खोजें")},
-            singleLine=true,modifier=Modifier.fillMaxWidth())
+             singleLine=true,modifier=Modifier.fillMaxWidth(),colors=vertexOutlinedFieldColors())
         DropdownMenu(expanded=expanded && items.isNotEmpty(),onDismissRequest={expanded=false},
             modifier=Modifier.heightIn(max=300.dp)) {
             if(matches.isEmpty())DropdownMenuItem(text={Text("कोई मिलान नहीं · दूसरा नाम खोजें")},enabled=false,onClick={})

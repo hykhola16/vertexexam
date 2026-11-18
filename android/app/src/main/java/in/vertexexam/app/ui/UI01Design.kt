@@ -29,15 +29,45 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // UI-01 deliberately changes presentation only. Auth APIs, VM, tokens, routes and server validation stay native.
-internal val ui01Blue = Color(0xFF075EF0)
-internal val ui01Navy = Color(0xFF0D1B55)
-internal val ui01Muted = Color(0xFF607087)
-internal val ui01Border = Color(0xFFD8E5FC)
-internal val ui01Gradient = Brush.horizontalGradient(listOf(Color(0xFF3788FF), Color(0xFF0758E9)))
+internal val ui01Blue:Color @Composable get()=MaterialTheme.colorScheme.primary
+internal val ui01Navy:Color @Composable get()=MaterialTheme.colorScheme.onSurface
+internal val ui01Muted:Color @Composable get()=MaterialTheme.colorScheme.onSurfaceVariant
+internal val ui01Border:Color @Composable get()=MaterialTheme.colorScheme.outlineVariant
+internal val ui01Gradient:Brush @Composable get()=Brush.horizontalGradient(
+    listOf(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.primaryContainer))
+
+/** Shared contrast-safe input colors for every non-player form field. */
+@Composable
+internal fun vertexOutlinedFieldColors(): TextFieldColors {
+    val scheme=MaterialTheme.colorScheme
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor=scheme.onSurface,
+        unfocusedTextColor=scheme.onSurface,
+        disabledTextColor=scheme.onSurface.copy(alpha=.55f),
+        errorTextColor=scheme.onSurface,
+        cursorColor=scheme.primary,
+        errorCursorColor=scheme.error,
+        focusedLabelColor=scheme.primary,
+        unfocusedLabelColor=scheme.onSurfaceVariant,
+        errorLabelColor=scheme.error,
+        focusedPlaceholderColor=scheme.onSurfaceVariant,
+        unfocusedPlaceholderColor=scheme.onSurfaceVariant,
+        focusedLeadingIconColor=scheme.primary,
+        unfocusedLeadingIconColor=scheme.onSurfaceVariant,
+        errorLeadingIconColor=scheme.error,
+        focusedBorderColor=scheme.primary,
+        unfocusedBorderColor=scheme.outline,
+        errorBorderColor=scheme.error,
+        focusedContainerColor=scheme.surface,
+        unfocusedContainerColor=scheme.surface,
+        disabledContainerColor=scheme.surfaceVariant.copy(alpha=.45f),
+        errorContainerColor=scheme.surface
+    )
+}
 
 @Composable
 internal fun UI01Scaffold(content:@Composable ColumnScope.()->Unit) {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFF3F8FF),Color.White,Color(0xFFF6FAFF))))) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val outerPad = if(maxWidth<355.dp) 14.dp else 20.dp
             Column(
@@ -98,8 +128,8 @@ internal fun UI01Heading(first:String,accent:String,description:String,modifier:
 @Composable
 internal fun UI01Card(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit) {
     Card(modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),
-        colors=CardDefaults.cardColors(containerColor=Color.White),
-        border=BorderStroke(1.dp,Color(0xFFE9F0FF)),
+        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
         elevation=CardDefaults.cardElevation(defaultElevation=3.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(13.dp),content=content)
     }
@@ -124,7 +154,7 @@ internal fun UI01OutlineAction(label:String,enabled:Boolean=true,modifier:Modifi
     OutlinedButton(onClick=onClick,enabled=enabled,
         modifier=modifier.fillMaxWidth().heightIn(min=50.dp),
         shape=RoundedCornerShape(13.dp),border=BorderStroke(1.dp,ui01Border),
-        colors=ButtonDefaults.outlinedButtonColors(containerColor=Color.White)) {
+         colors=ButtonDefaults.outlinedButtonColors(containerColor=MaterialTheme.colorScheme.surface)) {
         Text(label,color=if(enabled)ui01Blue else ui01Muted,fontWeight=FontWeight.SemiBold)
     }
 }
@@ -138,16 +168,15 @@ internal fun UI01Field(label:String,value:String,onChange:(String)->Unit,icon:Im
         Text(label,color=ui01Navy,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelLarge)
         OutlinedTextField(value=value,onValueChange=onChange,singleLine=true,
             placeholder={Text(placeholder,color=ui01Muted,style=MaterialTheme.typography.bodyMedium)},
-            leadingIcon={Icon(icon,null,tint=ui01Navy,modifier=Modifier.size(20.dp))},
+            leadingIcon={Icon(icon,null,tint=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.size(20.dp))},
             trailingIcon=if(secret){{IconButton(onClick={visible=!visible}) {
                 Icon(if(visible)Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    if(visible)"Hide password" else "Show password",tint=ui01Muted)
+                     if(visible)"Hide password" else "Show password",tint=MaterialTheme.colorScheme.onSurfaceVariant)
             }}} else null,
             visualTransformation=if(secret && !visible) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions=KeyboardOptions(keyboardType=if(secret)KeyboardType.Password else keyboard),
             isError=error,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth(),
-            colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=ui01Blue,unfocusedBorderColor=ui01Border,
-                focusedContainerColor=Color.White,unfocusedContainerColor=Color.White))
+             colors=vertexOutlinedFieldColors())
         if(supporting!=null)Text(supporting,color=if(error)Color(0xFFBA3535) else ui01Muted,
             style=MaterialTheme.typography.bodySmall)
     }

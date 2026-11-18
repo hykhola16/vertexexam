@@ -31,7 +31,14 @@ private val contextualDetailPages=setOf(Page.RECOVERY,Page.PRACTICE,Page.RESULT,
 internal fun isSharedMainPage(page:Page):Boolean=page in sharedMainPages
 internal fun isContextualDetailPage(page:Page):Boolean=page in contextualDetailPages
 
-private fun sharedMainTitle(page:Page):String=when(page) {
+private fun sharedMainTitle(page:Page,locale:String):String=if(locale=="hi") when(page) {
+    Page.HOME->"Vertex Exam"
+    Page.CENTER->"परीक्षा केंद्र"
+    Page.WEAKNESS->"कमजोरी डैशबोर्ड"
+    Page.HISTORY->"परिणाम इतिहास"
+    Page.PROFILE->"मेरी प्रोफ़ाइल"
+    else->page.title
+} else when(page) {
     Page.HOME->"Vertex Exam"
     Page.CENTER->"Test Center"
     Page.WEAKNESS->"Weakness Dashboard"
@@ -40,7 +47,13 @@ private fun sharedMainTitle(page:Page):String=when(page) {
     else->page.title
 }
 
-private fun contextualDetailTitle(page:Page):String=when(page) {
+private fun contextualDetailTitle(page:Page,locale:String):String=if(locale=="hi") when(page) {
+    Page.RECOVERY->"रिकवरी सत्यापन"
+    Page.PRACTICE->"स्मार्ट अभ्यास"
+    Page.RESULT->"मॉक परिणाम"
+    Page.LEADERBOARD->"लाइव टेस्ट लीडरबोर्ड"
+    else->page.title
+} else when(page) {
     Page.RECOVERY->"Recovery Verification"
     Page.PRACTICE->"Smart Practice"
     Page.RESULT->"Mock Result"
@@ -57,7 +70,7 @@ private fun contextualDetailBack(page:Page):Page=when(page) {
 
 /** One centered brand header for the five primary bottom-navigation destinations. */
 @Composable
-internal fun SharedMainHeader(page:Page) {
+internal fun SharedMainHeader(page:Page,locale:String) {
     Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=2.dp) {
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=64.dp)
             .padding(horizontal=12.dp,vertical=7.dp)) {
@@ -68,7 +81,7 @@ internal fun SharedMainHeader(page:Page) {
                 horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Image(painterResource(R.drawable.vertex_brand_symbol),contentDescription="Vertex Exam logo",
                     modifier=Modifier.size(logoSize))
-                Text(sharedMainTitle(page),color=MaterialTheme.colorScheme.onSurface,
+                Text(sharedMainTitle(page,locale),color=MaterialTheme.colorScheme.onSurface,
                     fontSize=if(compact)16.sp else 18.sp,fontWeight=FontWeight.ExtraBold,
                     maxLines=1,overflow=TextOverflow.Ellipsis,
                     modifier=Modifier.widthIn(max=maxTitleWidth))
@@ -79,7 +92,7 @@ internal fun SharedMainHeader(page:Page) {
 
 /** One back-aware centered brand header for nested learning/result destinations. */
 @Composable
-internal fun ContextualDetailHeader(page:Page,go:(Page)->Unit) {
+internal fun ContextualDetailHeader(page:Page,locale:String,go:(Page)->Unit) {
     Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=2.dp) {
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=64.dp)
             .padding(horizontal=8.dp,vertical=7.dp)) {
@@ -96,7 +109,7 @@ internal fun ContextualDetailHeader(page:Page,go:(Page)->Unit) {
                 horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                 Image(painterResource(R.drawable.vertex_brand_symbol),contentDescription="Vertex Exam logo",
                     modifier=Modifier.size(logoSize))
-                Text(contextualDetailTitle(page),color=MaterialTheme.colorScheme.onSurface,
+                Text(contextualDetailTitle(page,locale),color=MaterialTheme.colorScheme.onSurface,
                     fontSize=if(compact)14.sp else 17.sp,fontWeight=FontWeight.ExtraBold,
                     maxLines=1,overflow=TextOverflow.Ellipsis,
                     modifier=Modifier.widthIn(max=maxTitleWidth))
@@ -107,7 +120,7 @@ internal fun ContextualDetailHeader(page:Page,go:(Page)->Unit) {
 
 /** Keeps the existing five Page destinations, auth/address gates and Navigation callbacks. */
 @Composable
-internal fun UI02BottomNavigation(current:Page,navigate:(Page)->Unit) {
+internal fun UI02BottomNavigation(current:Page,locale:String,navigate:(Page)->Unit) {
     val items=listOf(Page.HOME,Page.CENTER,Page.WEAKNESS,Page.HISTORY,Page.PROFILE)
     val selected=when(current){
         Page.MOCKS,Page.INSTRUCTIONS->Page.CENTER
@@ -116,7 +129,7 @@ internal fun UI02BottomNavigation(current:Page,navigate:(Page)->Unit) {
         Page.EDIT_PROFILE,Page.PLANS,Page.SETTINGS,Page.NOTIFICATIONS->Page.PROFILE
         else->current
     }
-    Surface(color=Color.White,shadowElevation=7.dp,
+    Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=7.dp,
         shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min=69.dp).padding(horizontal=8.dp,vertical=6.dp),
             horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -126,7 +139,7 @@ internal fun UI02BottomNavigation(current:Page,navigate:(Page)->Unit) {
                     .clickable(role=Role.Tab,onClick={navigate(page)}).padding(vertical=3.dp),
                     horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Box(Modifier.fillMaxWidth().height(31.dp)
-                        .background(if(active)Color(0xFFE7F0FF) else Color.Transparent,RoundedCornerShape(15.dp)),
+                        .background(if(active)MaterialTheme.colorScheme.primaryContainer else Color.Transparent,RoundedCornerShape(15.dp)),
                         contentAlignment=Alignment.Center) {
                         Icon(when(page) {
                             Page.HOME->Icons.Default.Home
@@ -134,13 +147,14 @@ internal fun UI02BottomNavigation(current:Page,navigate:(Page)->Unit) {
                             Page.WEAKNESS->Icons.Default.TrackChanges
                             Page.HISTORY->Icons.Default.BarChart
                             else->Icons.Default.PersonOutline
-                        },contentDescription=null,tint=if(active)Color(0xFF075BE8) else Color(0xFF43516F),
+                        },contentDescription=null,tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier=Modifier.size(23.dp))
                     }
-                    Text(when(page){Page.HOME->"Home";Page.CENTER->"Tests";Page.WEAKNESS->"Weakness";
-                        Page.HISTORY->"Results";else->"Profile"},fontSize=11.sp,
+                     Text(if(locale=="hi") when(page){Page.HOME->"होम";Page.CENTER->"टेस्ट";Page.WEAKNESS->"कमजोरी";
+                         Page.HISTORY->"परिणाम";else->"प्रोफ़ाइल"} else when(page){Page.HOME->"Home";Page.CENTER->"Tests";Page.WEAKNESS->"Weakness";
+                         Page.HISTORY->"Results";else->"Profile"},fontSize=11.sp,
                         fontWeight=if(active)FontWeight.Bold else FontWeight.Medium,
-                        color=if(active)Color(0xFF075BE8) else Color(0xFF43516F),maxLines=1)
+                         color=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1)
                 }
             }
         }
@@ -148,9 +162,9 @@ internal fun UI02BottomNavigation(current:Page,navigate:(Page)->Unit) {
 }
 
 @Composable
-internal fun UI02TopHeader(page:Page,exam:String,go:(Page)->Unit,openDevPanel:()->Unit) {
+internal fun UI02TopHeader(page:Page,locale:String,exam:String,go:(Page)->Unit,openDevPanel:()->Unit) {
     if(page in setOf(Page.CENTER,Page.MOCKS,Page.INSTRUCTIONS)) {
-        UI03ExamHeader(page,go)
+        UI03ExamHeader(page,locale,go)
         return
     }
     Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=1.dp) {
@@ -159,12 +173,12 @@ internal fun UI02TopHeader(page:Page,exam:String,go:(Page)->Unit,openDevPanel:()
             Image(painterResource(R.drawable.vertex_brand_symbol),contentDescription="Vertex Exam",
                 modifier=Modifier.size(42.dp))
             Column(Modifier.weight(1f)) {
-                Text(page.title,color=MaterialTheme.colorScheme.onSurface,
+                Text(if(locale=="hi") page.title else page.title,color=MaterialTheme.colorScheme.onSurface,
                     fontSize=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 if(exam.isNotBlank()) Text(exam,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.66f),
                     fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
-            if(BuildConfig.DEBUG && page==Page.SETTINGS) {
+            if(vdaeDeveloperToolsEnabled() && page==Page.SETTINGS) {
                 IconButton(onClick=openDevPanel) {
                     Icon(Icons.Default.DeveloperMode,contentDescription="Developer preview controls",
                         tint=Color(0xFF475569))

@@ -52,7 +52,7 @@ internal fun nativeFunctionalOrder(document:ScreenPresentation?,ids:List<String>
     val byId=slots.associateBy{it.id}
     require(byId.size==slots.size) {"Duplicate compiled native section"}
     val order=nativeFunctionalOrder(document,slots.map{it.id})
-    val language=if(Locale.getDefault().language=="hi")"hi" else "en"
+    val language=if(state.locale=="hi")"hi" else "en"
     val preview=LocalVdaePreviewMode.current
     val previewImages=LocalVdaePreviewImages.current
     // Layout is responsive based on the current window, never a server-provided absolute size.

@@ -56,35 +56,35 @@ internal fun nativeBindingLabel(source:String,state:NativeUiState):String? {
     val pageLoaded=data.length()>0
     return when(source) {
         "exam_catalog" -> if(state.exams.isNotEmpty())
-            "${state.exams.size} exam categories loaded" else null
+            if(state.locale=="hi") "${state.exams.size} परीक्षाएँ उपलब्ध हैं" else "${state.exams.size} exams available" else null
         "mock_catalog" -> if(pageLoaded && page in setOf(Page.MOCKS,Page.CENTER))
-            "${data.list().size} published mock tests loaded" else null
+            if(state.locale=="hi") "${data.list().size} मॉक टेस्ट उपलब्ध हैं" else "${data.list().size} mock tests available" else null
         "attempt_summary" -> when(page) {
-            Page.HISTORY -> if(pageLoaded) "${state.historyRows.size} attempt records loaded" else null
+            Page.HISTORY -> if(pageLoaded) if(state.locale=="hi") "${state.historyRows.size} टेस्ट पूरे किए गए" else "${state.historyRows.size} tests completed" else null
             Page.RESULT -> if(data.string("status")=="result_pending_release")null
-                else if(data.length()>0)"Verified result available" else null
+                else if(data.length()>0) if(state.locale=="hi") "परिणाम उपलब्ध है" else "Result available" else null
             else -> null
         }
         "weakness_summary" -> if(pageLoaded && page==Page.WEAKNESS)
-            "${data.obj("data").array("profiles").length()} weakness profiles loaded"
+            if(state.locale=="hi") "${data.obj("data").array("profiles").length()} कमजोर क्षेत्र" else "${data.obj("data").array("profiles").length()} weakness areas"
             else if(page==Page.CONCEPT && data.obj("data").obj("concept").length()>0)
-                "Concept evidence loaded" else null
+                if(state.locale=="hi") "अवधारणा प्रगति उपलब्ध है" else "Concept progress available" else null
         "bookmark_summary" -> if(pageLoaded && page==Page.BOOKMARKS && !data.optBoolean("locked",false))
-            "${state.bookmarkRows.size} bookmarked questions loaded" else null
+            if(state.locale=="hi") "${state.bookmarkRows.size} प्रश्न सुरक्षित हैं" else "${state.bookmarkRows.size} saved questions" else null
         "leaderboard_summary" -> if(pageLoaded && page==Page.LEADERBOARD)
-            "${state.leaderboardRows.size} leaderboard entries loaded" else null
+            if(state.locale=="hi") "${state.leaderboardRows.size} रैंक उपलब्ध हैं" else "${state.leaderboardRows.size} rankings available" else null
         "revision_summary" -> if(pageLoaded && page==Page.REVISION)
-            "${data.array("due").length()} due revision items loaded" else null
+            if(state.locale=="hi") "${data.array("due").length()} दोहराने वाले प्रश्न" else "${data.array("due").length()} revision items" else null
         "progress_summary" -> if(!pageLoaded) null else when(page) {
-            Page.ANALYTICS -> "${data.array("progress").length()} verified progress points loaded"
-            Page.RECOVERY -> "${data.array("concepts").length()} recovery concepts loaded"
+            Page.ANALYTICS -> if(state.locale=="hi") "${data.array("progress").length()} प्रगति बिंदु" else "${data.array("progress").length()} progress points"
+            Page.RECOVERY -> if(state.locale=="hi") "${data.array("concepts").length()} सुधार विषय" else "${data.array("concepts").length()} recovery topics"
             else -> null
         }
         "plans_summary" -> if(page==Page.PLANS && data.has("premium"))
             if(data.optBoolean("premium"))"Premium entitlement verified" else "Free plan verified"
             else null
         "notification_summary" -> if(pageLoaded && page==Page.NOTIFICATIONS)
-            "${data.list().size} notifications loaded" else null
+            if(state.locale=="hi") "${data.list().size} सूचनाएँ" else "${data.list().size} notifications" else null
         else -> null
     }
 }
@@ -134,7 +134,7 @@ private fun PublishedWidgetCard(widget:PresentationWidget,language:String,state:
                                          preview:Boolean=false,previewImages:Map<Int,ByteArray> = emptyMap(),
                                          content:@Composable ()->Unit) {
     if(data.mode!="widgets"){content();return}
-    val language=if(Locale.getDefault().language=="hi")"hi" else "en"
+    val language=if(state.locale=="hi")"hi" else "en"
     val heading=if(language=="hi")data.titleHi.ifBlank{data.titleEn} else data.titleEn.ifBlank{data.titleHi}
     val subtitle=if(language=="hi")data.subtitleHi.ifBlank{data.subtitleEn} else data.subtitleEn.ifBlank{data.subtitleHi}
     BoxWithConstraints(Modifier.fillMaxSize()) {

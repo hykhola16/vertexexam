@@ -43,10 +43,34 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.os.SystemClock
 import java.time.Instant
+
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.json.JSONArray
 import org.json.JSONObject
+
+private fun learningStatusLabel(raw:String,locale:String):String=when(raw.lowercase()){
+    "critical"->if(locale=="hi")"बहुत अधिक ध्यान" else "Critical"
+    "high"->if(locale=="hi")"अधिक ध्यान" else "High"
+    "moderate"->if(locale=="hi")"अभ्यास ज़रूरी" else "Needs Practice"
+    "strong"->if(locale=="hi")"अच्छी तैयारी" else "Strong"
+    "sufficient"->if(locale=="hi")"पर्याप्त प्रमाण" else "Evidence Ready"
+    "insufficient"->if(locale=="hi")"और प्रश्न हल करें" else "More Questions Needed"
+    "ready"->if(locale=="hi")"सत्यापन के लिए तैयार" else "Ready for Verification"
+    "not_ready","needs_practice"->if(locale=="hi")"पहले अभ्यास करें" else "Practice Needed"
+    "unknown"->if(locale=="hi")"आकलन बाकी" else "Assessment Needed"
+    else->raw.replace('_',' ').replaceFirstChar{it.uppercase()}
+}
+private fun practiceLabel(locale:String,en:String,hi:String):String=if(locale=="hi")hi else en
+private fun legacyConceptValue(raw:String,locale:String):String=when(raw.lowercase()){
+    "improving"->practiceLabel(locale,"Improving","सुधार हो रहा है")
+    "declining"->practiceLabel(locale,"Needs more practice","अधिक अभ्यास ज़रूरी")
+    "stable"->practiceLabel(locale,"Stable","स्थिर")
+    "assessment"->practiceLabel(locale,"Complete assessment first","पहले आकलन पूरा करें")
+    "targeted_practice"->practiceLabel(locale,"Practise this topic","इस विषय का अभ्यास करें")
+    "revision"->practiceLabel(locale,"Revise this topic","इस विषय को दोहराएँ")
+    else->learningStatusLabel(raw,locale)
+}
 
 @Composable internal fun WeaknessScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
     presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null){
@@ -91,10 +115,10 @@ import org.json.JSONObject
                                 Column(Modifier.weight(1f)) {
                                     Text(p.localizedName(s.locale).ifBlank{"Concept #${p.long("id")}"},
                                         color=textInk,fontWeight=FontWeight.SemiBold)
-                                    Text("Evidence: ${p.string("evidence_status")}",color=inkMuted,
+                                    Text(learningStatusLabel(p.string("evidence_status"),s.locale),color=inkMuted,
                                         style=MaterialTheme.typography.labelSmall)
                                 }
-                                Badge(severity,when(severity){"critical"->red;"high"->orange;
+                                Badge(learningStatusLabel(severity,s.locale),when(severity){"critical"->red;"high"->orange;
                                     "strong"->green;else->purple})
                             }
                         }
@@ -123,7 +147,7 @@ import org.json.JSONObject
             NativeFunctionalSlot("concept") {
                 if(p.length()==0)EmptyState("Concept का विवरण अभी नहीं मिला",{vm.load(Page.CONCEPT)})
                 else Panel(p.localizedName(s.locale).ifBlank{"Concept"}) {
-                    p.string("severity").takeIf{it.isNotBlank()}?.let{Badge(it,purple)}
+                    p.string("severity").takeIf{it.isNotBlank()}?.let{Badge(learningStatusLabel(it,s.locale),purple)}
                 }
             },
             NativeFunctionalSlot("evidence") {
@@ -131,7 +155,7 @@ import org.json.JSONObject
                     listOf("evidence_status" to "प्रमाण की स्थिति",
                         "trend" to "हाल का रुझान","recommendation" to "अगली तैयारी")
                         .forEach{(key,label)->p.string(key).takeIf{it.isNotBlank()}?.let{
-                            Text("$label: $it",color=textInk)
+                            Text("$label: ${legacyConceptValue(it,s.locale)}",color=textInk)
                         }}
                     if(p.has("confidence_bps"))Badge("Confidence: ${p.optInt("confidence_bps")/100}%",purple)
                 }
@@ -148,9 +172,9 @@ import org.json.JSONObject
     val fresh=server.string("weakness_status")=="ready"
     val premium=server.obj("billing_access").optBoolean("premium",false)
     val modeContract=server.array("modes").objects()
-    val modes=listOf("weakness" to "Weakness Practice","coverage_gap" to "Coverage Gap Practice",
-        "subject" to "Subject-wise Practice","topic" to "Topic-wise Practice",
-        "smart_mixed" to "Smart Mixed (13:7)")
+    val modes=listOf("weakness" to practiceLabel(s.locale,"Weakness Practice","कमजोरी का अभ्यास"),"coverage_gap" to practiceLabel(s.locale,"Coverage Gap Practice","कवरेज गैप अभ्यास"),
+        "subject" to practiceLabel(s.locale,"Subject-wise Practice","विषयवार अभ्यास"),"topic" to practiceLabel(s.locale,"Topic-wise Practice","विषय अभ्यास"),
+        "smart_mixed" to practiceLabel(s.locale,"Smart Mixed (13:7)","स्मार्ट मिक्स्ड (13:7)"))
     fun contract(key:String)=modeContract.firstOrNull{it.string("key")==key}
     fun contractEnabled(key:String):Boolean=contract(key)?.optBoolean("enabled",fresh) ?:
         (key !in setOf("weakness","coverage_gap","smart_mixed") || fresh)
@@ -181,12 +205,12 @@ import org.json.JSONObject
                             }
                         }
                     }
-                    if(!premium)Panel("Free Practice") {
-                        Text("Today remaining: ${server.obj("billing_access").long("free_practice_remaining")} questions",color=inkMuted)
-                        Outline("Unlock Adaptive Practice"){go(Page.PLANS)}
+                    if(!premium)Panel(practiceLabel(s.locale,"Free Practice","मुफ्त अभ्यास")) {
+                        Text(practiceLabel(s.locale,"Today remaining: ${server.obj("billing_access").long("free_practice_remaining")} questions","आज ${server.obj("billing_access").long("free_practice_remaining")} प्रश्न बाकी"),color=inkMuted)
+                        Outline(practiceLabel(s.locale,"Unlock Adaptive Practice","Adaptive अभ्यास खोलें")){go(Page.PLANS)}
                     }
                     if(needsEvidence && !fresh)Badge("Weakness assessment अभी ready नहीं है",orange)
-                    Panel("Choose Practice Mode") {
+                    Panel(practiceLabel(s.locale,"Choose Practice Mode","अभ्यास मोड चुनें")) {
                         modes.forEach{(key,label) ->
                             val adaptive=key in setOf("weakness","coverage_gap","smart_mixed")
                             val row=contract(key)
@@ -217,7 +241,7 @@ import org.json.JSONObject
                 }
             },
             NativeFunctionalSlot("subjects") {
-                if(s.examSlug.isNotBlank() && (selected=="subject" || selected=="topic"))Panel("Select Subject") {
+                if(s.examSlug.isNotBlank() && (selected=="subject" || selected=="topic"))Panel(practiceLabel(s.locale,"Select Subject","विषय चुनें")) {
                     if(s.subjects.isEmpty())EmptyState("Subjects अभी उपलब्ध नहीं हैं",vm::refreshSubjects)
                     s.subjects.forEach{entry ->
                         val id=entry.long("id")
@@ -228,7 +252,7 @@ import org.json.JSONObject
                         }
                     }
                 }
-                if(s.examSlug.isNotBlank() && selected=="topic" && subject>0)Panel("Select Topic") {
+                if(s.examSlug.isNotBlank() && selected=="topic" && subject>0)Panel(practiceLabel(s.locale,"Select Topic","विषय चुनें")) {
                     if(s.topics.isEmpty())Text("No published topics in this subject",color=inkMuted)
                     s.topics.forEach{entry ->
                         val id=entry.long("id")
@@ -243,7 +267,7 @@ import org.json.JSONObject
                 val quotaAllowed=premium || server.obj("billing_access").long("free_practice_remaining")>0L
                 val selectedAvailable=contractEnabled(selected) &&
                     !(selected in setOf("weakness","coverage_gap","smart_mixed") && !premium)
-                if(s.examSlug.isNotBlank())Primary("Start Practice",!s.busy && quotaAllowed &&
+                if(s.examSlug.isNotBlank())Primary(practiceLabel(s.locale,"Start Practice","अभ्यास शुरू करें"),!s.busy && quotaAllowed &&
                     active.isEmpty() && selectedAvailable &&
                     !(needsEvidence && (!fresh || !premium)) &&
                     (selected !in listOf("subject","topic") || subject>0) && (selected!="topic" || topic>0)){
@@ -277,8 +301,8 @@ import org.json.JSONObject
                     val id=c.long("concept_id")
                     Panel(c.localizedName(s.locale).ifBlank{"Concept #$id"}) {
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Badge(c.string("recovery_status"),green)
-                            Badge(c.string("severity"),orange)
+                            Badge(learningStatusLabel(c.string("recovery_status"),s.locale),green)
+                            Badge(learningStatusLabel(c.string("severity"),s.locale),orange)
                         }
                         if(c.optBoolean("eligible_for_initial_recovery"))Primary("Verify Recovery",!s.busy){
                             vm.startRecovery(id,"recovery"){go(Page.PLAYER)}

@@ -166,14 +166,14 @@ import org.json.JSONObject
                 Panel("Help & Support") {
                             SecureInput(subject,{subject=it},"Ticket subject")
                             OutlinedTextField(value=detail,onValueChange={detail=it},label={Text("Describe the issue")},
-                                minLines=3,modifier=Modifier.fillMaxWidth())
+                                minLines=3,modifier=Modifier.fillMaxWidth(),colors=vertexOutlinedFieldColors())
                             Primary("Submit Support Ticket",!s.busy && subject.length>=4 && detail.length>=10){
                                 vm.support(subject,detail)
                             }
                             Outline("My Support Tickets"){vm.loadSupport()}
                             val rows=s.supportTickets
                             rows.take(10).forEach{r->
-                                if(r.has("subject"))Text("#${r.long("id")} ${r.string("subject")}: ${r.string("status")}",color=inkMuted)
+                                if(r.has("subject"))Text("#${r.long("id")} ${r.string("subject")}: ${supportStatusLabel(r.string("status"),s.locale)}",color=inkMuted)
                             }
                         }
             },
