@@ -87,7 +87,10 @@ final class CentralQuestionImportController extends Controller {
         $p=$request->validate(['page'=>'sometimes|integer|min:1']);
         return response()->json(['ok'=>true,'data'=>CentralQuestionImportBatch::query()
             ->where('source_exam_id',$exam->id)->where('created_by',$request->user()->id)
-            ->orderByDesc('id')->paginate(15,['id','filename','status','total_rows',
+            // The import screen is a recent-activity summary, not the full
+            // audit history. Keep the complete history available through the
+            // batch id/API, while showing only the latest five here.
+            ->orderByDesc('id')->paginate(5,['id','filename','status','total_rows',
                 'ready_rows','error_rows','processed_rows','new_questions','created_at'])])
             ->header('Cache-Control','private, no-store');
     }
