@@ -218,7 +218,12 @@ final class CentralQuestionImportService {
             $fullContract=QuestionImportPolicy::usesFullContract($input);
             if($fullContract){
                 $input=QuestionImportPolicy::hydrateFullContractOptions($input);
-                QuestionImportPolicy::assertFullContract($input);
+                // Determine the contract language before validating headers. A
+                // Hindi-only legacy sheet may intentionally omit all English
+                // columns; that must not be treated as a broken bilingual file.
+                $inputMode=QuestionImportPolicy::subjectLanguageMode(
+                    $input['subject_name_en']??null,$input['subject_name_hi']??null);
+                QuestionImportPolicy::assertFullContract($input,$inputMode);
             }
             // An XLSX originally exported for Group D may be uploaded while Police is the selected exam.
             // Resolve legacy numeric concept IDs against the original exam_code, NEVER the target exam.
@@ -229,9 +234,14 @@ final class CentralQuestionImportService {
             }
             $path=$this->taxonomy->path($input,$origin,
                 (int)$origin->id===(int)$source->id?$settings['default_subject_id']:null);
-            $mode=QuestionImportPolicy::subjectLanguageMode($path['subject']['en']??null);
+            $inputSubjectEn=trim((string)($input['subject_name_en']??''));
+            $inputSubjectHi=trim((string)($input['subject_name_hi']??''));
+            $mode=QuestionImportPolicy::subjectLanguageMode(
+                $inputSubjectEn!==''?$inputSubjectEn:($inputSubjectHi!==''
+                    ?null:($path['subject']['en']??null)),
+                $inputSubjectHi!==''?$inputSubjectHi:($path['subject']['hi']??null));
             $normalizedSource=QuestionImportPolicy::normalizeRow($input,$path['subject']['en']??null,
-                (string)($settings['question_type']??'legacy'));
+                (string)($settings['question_type']??'legacy'),$path['subject']['hi']??null);
             if((int)($normalizedSource['exam_subject_id']??0)<=0)unset($normalizedSource['exam_subject_id']);
             if((int)($normalizedSource['exam_micro_concept_id']??0)<=0)unset($normalizedSource['exam_micro_concept_id']);
             // Validate the question BEFORE creating taxonomy nodes in the working tree.

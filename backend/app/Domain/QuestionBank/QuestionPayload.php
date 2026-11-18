@@ -19,14 +19,19 @@ final class QuestionPayload {
             if($en===''&&$hi==='')throw new DomainException('EMPTY_OPTION');
             $mediaId=$option['media_asset_id']??null;
             if($mediaId!==null&&(!is_int($mediaId)&&!(is_string($mediaId)&&ctype_digit($mediaId))))throw new DomainException('INVALID_OPTION_MEDIA_ID');
-            $normalized[]=['label'=>$label,'text_en'=>$en?:null,'text_hi'=>$hi?:null,'media_asset_id'=>$mediaId!==null?(int)$mediaId:null];
+            // Do not use `?: null` here: the legitimate text value "0" is
+            // falsey in PHP, but it is still a valid numeric answer option.
+            $normalized[]=['label'=>$label,'text_en'=>$en!==''?$en:null,'text_hi'=>$hi!==''?$hi:null,
+                'media_asset_id'=>$mediaId!==null?(int)$mediaId:null];
         }
         $correct=strtoupper(trim((string)($payload['correct_label']??'')));
         if(!in_array($correct,$labels,true))throw new DomainException('INVALID_ANSWER_KEY');
         // Every new revision is immutable. Metadata is versioned with the content.
-        $content=['stem_en'=>$stemEn?:null,'stem_hi'=>$stemHi?:null,
-            'explanation_en'=>trim((string)($payload['explanation_en']??''))?:null,
-            'explanation_hi'=>trim((string)($payload['explanation_hi']??''))?:null,
+        $explanationEn=trim((string)($payload['explanation_en']??''));
+        $explanationHi=trim((string)($payload['explanation_hi']??''));
+        $content=['stem_en'=>$stemEn!==''?$stemEn:null,'stem_hi'=>$stemHi!==''?$stemHi:null,
+            'explanation_en'=>$explanationEn!==''?$explanationEn:null,
+            'explanation_hi'=>$explanationHi!==''?$explanationHi:null,
             'correct_label'=>$correct,'choice_count'=>$choices,'options'=>$normalized,
             'metadata'=>$payload['metadata']??[]];
         if(!is_array($content['metadata']))throw new DomainException('INVALID_METADATA');

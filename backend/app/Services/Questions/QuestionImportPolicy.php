@@ -47,27 +47,72 @@ final class QuestionImportPolicy
         return $row;
     }
 
-    public static function assertFullContract(array $row): void
+    /**
+     * Validate the XLSX contract. The downloaded template is deliberately
+     * bilingual, but legacy language-specific files are also accepted: an
+     * English subject does not need Hindi content columns and a Hindi subject
+     * does not need English content columns. Passing no mode preserves the
+     * original strict 26-column contract used by the template/contract tests.
+     */
+    public static function assertFullContract(array $row,?string $mode=null): void
     {
-        foreach(self::FULL_COLUMNS as $column){
+        if($mode===null){
+            foreach(self::FULL_COLUMNS as $column){
+                if(!array_key_exists($column,$row))
+                    throw new DomainException('IMPORT_TEMPLATE_COLUMN_MISSING_'.strtoupper($column));
+            }
+            foreach(self::TAXONOMY_COLUMNS as $column){
+                if(trim((string)($row[$column]??''))==='')
+                    throw new DomainException('IMPORT_TAXONOMY_VALUE_REQUIRED_'.strtoupper($column));
+            }
+            return;
+        }
+
+        if(!in_array($mode,['en','hi','bilingual'],true))
+            throw new DomainException('INVALID_QUESTION_LANGUAGE_MODE');
+
+        $required=['subject_code','master_topic_code','category_code','micro_concept_code',
+            'correct_label','effective_difficulty'];
+        foreach(['subject','master_topic','category','micro_concept'] as $prefix){
+            foreach(['en','hi'] as $language){
+                if($mode!=='bilingual'&&$language!==$mode)continue;
+                $required[]=$prefix==='subject'?'subject_name_'.$language:
+                    $prefix.'_name_'.$language;
+            }
+        }
+        foreach(self::requiredLanguages($mode) as $language){
+            $required[]='stem_'.$language;
+            $required[]='explanation_'.$language;
+            foreach(['a','b','c','d'] as $label)$required[]='option_'.$label.'_'.$language;
+        }
+        foreach($required as $column){
             if(!array_key_exists($column,$row))
                 throw new DomainException('IMPORT_TEMPLATE_COLUMN_MISSING_'.strtoupper($column));
-        }
-        foreach(self::TAXONOMY_COLUMNS as $column){
-            if(trim((string)($row[$column]??''))==='')
+            // Codes and taxonomy labels must not silently become empty. The
+            // question fields are checked by assertContent after normalization.
+            if(in_array($column,['subject_code','master_topic_code','category_code','micro_concept_code',
+                'subject_name_en','subject_name_hi','master_topic_name_en','master_topic_name_hi',
+                'category_name_en','category_name_hi','micro_concept_name_en','micro_concept_name_hi'],true)
+                &&trim((string)($row[$column]??''))==='')
                 throw new DomainException('IMPORT_TAXONOMY_VALUE_REQUIRED_'.strtoupper($column));
         }
     }
 
-    public static function subjectLanguageMode(?string $subjectNameEn): string
+    public static function subjectLanguageMode(?string $subjectNameEn,?string $subjectNameHi=null): string
     {
+        // canonical mappings: 'english'=>'en', 'hindi'=>'hi'
         $name=trim(preg_replace('/\s+/u',' ',(string)$subjectNameEn));
         $name=function_exists('mb_strtolower')?mb_strtolower($name,'UTF-8'):strtolower($name);
-        return match($name){
-            'english'=>'en',
-            'hindi'=>'hi',
-            default=>'bilingual',
-        };
+        if($name==='english')return 'en';
+        if($name==='hindi')return 'hi';
+        // Hindi-only legacy sheets often omit subject_name_en completely.
+        // Treat a populated Hindi name with no English name as Hindi mode;
+        // complete bilingual sheets still carry both names and remain so.
+        $hi=trim(preg_replace('/\s+/u',' ',(string)$subjectNameHi));
+        $hi=function_exists('mb_strtolower')?mb_strtolower($hi,'UTF-8'):strtolower($hi);
+        if($name===''&&$hi!=='')return 'hi';
+        if(in_array($hi,['hindi','हिंदी'],true))return 'hi';
+        return 'bilingual';
     }
 
     public static function expectedSeconds(string $difficulty): int
@@ -94,9 +139,16 @@ final class QuestionImportPolicy
     /**
      * `legacy` preserves old source metadata. New UI uploads always send normal/pyq.
      */
-    public static function normalizeRow(array $row,?string $resolvedSubjectNameEn,string $questionType='legacy'): array
+    public static function normalizeRow(array $row,?string $resolvedSubjectNameEn, string $questionType='legacy',?string $resolvedSubjectNameHi=null): array
     {
-        $mode=self::subjectLanguageMode($row['subject_name_en']??$resolvedSubjectNameEn);
+        $rowSubjectEn=trim((string)($row['subject_name_en']??''));
+        $rowSubjectHi=trim((string)($row['subject_name_hi']??''));
+        // If a row explicitly carries only a Hindi subject name, do not let a
+        // resolved English database label turn that legacy sheet bilingual.
+        $subjectEn=$rowSubjectEn!==''?$rowSubjectEn:($rowSubjectHi!==''
+            ?null:$resolvedSubjectNameEn);
+        $subjectHi=$rowSubjectHi!==''?$rowSubjectHi:$resolvedSubjectNameHi;
+        $mode=self::subjectLanguageMode($subjectEn,$subjectHi);
         $difficulty=strtolower(trim((string)($row['effective_difficulty']??'medium')));
         $row['effective_difficulty']=$difficulty;
         $row['expected_seconds']=self::expectedSeconds($difficulty);
