@@ -7,6 +7,11 @@ use App\Services\WebsiteBrandingHtml;
 // No student identity or result data is server-rendered to anonymous visitors.
 Route::get('/', fn() => app(WebsiteBrandingHtml::class)->render(public_path('index.html'), true));
 Route::redirect('/index', '/', 301);
+// Stable Google Play policy URLs. Keep the old legal pages as the canonical
+// source while exposing explicit, human-readable deletion endpoints.
+Route::redirect('/privacy-policy', '/privacy', 301);
+Route::redirect('/delete-account', '/account-deletion', 301);
+Route::redirect('/delete-data', '/data-deletion', 301);
 // Only separately published, sanitized informational pages are routable.
 Route::get('/pages/{slug}', \App\Http\Controllers\Api\V1\PublicCmsPageController::class)
     ->where('slug','[a-z][a-z0-9-]{2,59}');
@@ -30,7 +35,7 @@ Route::get('/gsm/dashboard',fn()=>response()->file(public_path('gsm/register.htm
 Route::get('/{page}', function (string $page) {
     $pages = [
         'about', 'admin', 'app-builder-admin', 'attempt-player-dev', 'cancellation', 'contact',
-        'data-rights', 'delivery', 'exam-syllabus-admin', 'exams', 'features',
+        'account-deletion', 'data-deletion', 'data-rights', 'delivery', 'exam-syllabus-admin', 'exams', 'features',
         'foundation-preview', 'grievance', 'gsm-admin', 'help',
         'integrations-admin', 'mock-builder-admin', 'practice-admin', 'practice-center-dev', 'pricing',
         'privacy', 'question-bank-admin', 'recovery-admin', 'recovery-revision',

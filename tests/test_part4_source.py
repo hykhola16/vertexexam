@@ -60,7 +60,7 @@ class TestPart04Isolation(unittest.TestCase):
  def test_release_identity(self):
   # Release identity must match the current Play build.
   g=''.join(p.read_text(encoding='utf8') for p in (ROOT/'android').rglob('*.gradle.kts'))
-  self.assertIn('2.0.17',g)
-  self.assertRegex(g,r'versionCode\s*=\s*39')
+  self.assertIn('2.0.18',g)
+  self.assertRegex(g,r'versionCode\s*=\s*40')
   self.assertIn('VDAE_SCREEN_PRESENTATIONS',g)
 if __name__=='__main__':unittest.main()
