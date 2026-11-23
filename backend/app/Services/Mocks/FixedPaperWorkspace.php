@@ -43,14 +43,15 @@ final class FixedPaperWorkspace {
             'partial_import'=>true,
             'question_type'=>$mock->test_type==='pyq'?'pyq':'normal',
         ]);
-        return DB::transaction(function()use($mock,$batch,$actor){
+        $rowCount=count($rows);
+        return DB::transaction(function()use($mock,$batch,$actor,$rowCount){
             $s=MockFixedPaperSession::create(['mock_test_id'=>$mock->id,
                 'central_import_batch_id'=>$batch->id,'created_by'=>$actor,'status'=>'editing']);
             foreach($batch->rows()->orderBy('row_no')->get() as $i=>$row){
                 MockFixedPaperItem::create(['session_id'=>$s->id,'import_row_id'=>$row->id,'position'=>$i+1]);
             }
             $this->audit->record($actor,'mock.fixed_upload','mock_fixed_paper_session',(string)$s->id,
-                ['mock_id'=>$mock->id,'rows'=>count($rows)]);
+                ['mock_id'=>$mock->id,'rows'=>$rowCount]);
             return $s->load('items.uploadRow','batch');
         },3);
     }
