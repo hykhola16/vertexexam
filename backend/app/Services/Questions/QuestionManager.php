@@ -225,7 +225,25 @@ final class QuestionManager {
                 ||!$options->contains('label',$revision->correct_label))
                 throw new DomainException('QUESTION_OPTIONS_INCOMPLETE');
             $subject=ExamSubject::whereKey($row->exam_subject_id)->where('exam_id',$locked->id)->firstOrFail();
-            $languageMode=QuestionImportPolicy::subjectLanguageMode($subject->name_en);
+            $languageMode=QuestionImportPolicy::subjectLanguageMode($subject->name_en,$subject->name_hi);
+            if($languageMode==='bilingual'){
+                $normalized=QuestionImportPolicy::normalizeLanguageNeutralOptions([
+                    'options'=>$options->map(fn($option)=>[
+                        'text_en'=>$option->text_en,'text_hi'=>$option->text_hi,
+                        'media_asset_id'=>$option->media_asset_id])->all(),
+                ],$languageMode);
+                foreach($options as $index=>$option){
+                    $values=$normalized['options'][$index]??[];
+                    $changed=false;
+                    foreach(['text_en','text_hi'] as $field){
+                        if(array_key_exists($field,$values)&&$option->$field!==$values[$field]){
+                            $option->$field=$values[$field];$changed=true;
+                        }
+                    }
+                    if($changed)$option->save();
+                }
+                if($options->isNotEmpty())$options=QuestionRevisionOption::where('revision_id',$revision->id)->get();
+            }
             if($languageMode==='bilingual'){
                 if(!trim((string)$revision->stem_hi)||!trim((string)$revision->stem_en))
                     throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_QUESTIONS');

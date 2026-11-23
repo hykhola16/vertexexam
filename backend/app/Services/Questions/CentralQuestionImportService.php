@@ -252,6 +252,7 @@ final class CentralQuestionImportService {
                 $pattern=$this->patterns->current($exam);
                 if(!$pattern)throw new DomainException('TARGET_PATTERN_NOT_PUBLISHED');
                 $content=QuestionPayload::normalize($payload,$pattern->fifth_option_mode,(int)$pattern->answer_choice_count);
+                $content=QuestionImportPolicy::normalizeLanguageNeutralOptions($content,$mode);
                 if($fullContract||!empty($settings['production_submit']))QuestionImportPolicy::assertContent($content,$mode);
                 if($mode==='bilingual'){
                     if(!empty($settings['production_submit']))self::batchProductionChecks($content);

@@ -53,6 +53,28 @@ $content=[
 ];
 Policy::assertContent($content,'bilingual');
 
+// Numeric choices are language-neutral: a single XLSX value must be stored in
+// both bilingual columns, while the player deduplicates identical display text.
+$numeric=$row;
+$numeric['subject_name_en']='General Knowledge';
+$numeric['option_a_en']='1';$numeric['option_b_en']='2';
+$numeric['option_c_en']='3';$numeric['option_d_en']='0';
+$numeric['option_a_hi']='';$numeric['option_b_hi']='';
+$numeric['option_c_hi']='';$numeric['option_d_hi']='';
+$numeric=Policy::normalizeRow($numeric,'General Knowledge','normal');
+$check($numeric['option_a_hi']==='1'&&$numeric['option_d_hi']==='0',
+    'Numeric bilingual options must mirror into the missing language');
+$numericContent=[
+    'stem_en'=>$numeric['stem_en'],'stem_hi'=>$numeric['stem_hi'],
+    'explanation_en'=>$numeric['explanation_en'],'explanation_hi'=>$numeric['explanation_hi'],
+    'options'=>array_map(static fn(string $label):array=>[
+        'text_en'=>$numeric['option_'.strtolower($label).'_en'],
+        'text_hi'=>$numeric['option_'.strtolower($label).'_hi'],
+        'media_asset_id'=>null,
+    ],['A','B','C','D']),
+];
+Policy::assertContent($numericContent,'bilingual');
+
 $pyq=Policy::normalizeRow($row,'English','pyq');
 $check($pyq['source_type']==='pyq'&&$pyq['year']===2025&&$pyq['shift']==='Morning',
     'PYQ year and shift must be preserved');

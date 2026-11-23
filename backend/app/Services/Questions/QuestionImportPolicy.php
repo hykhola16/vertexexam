@@ -168,6 +168,21 @@ final class QuestionImportPolicy
             if($shift==='')unset($row['shift']);else $row['shift']=$shift;
         }
 
+        // Numeric answer choices are language-neutral. Keep the canonical
+        // bilingual storage contract for such choices even when the XLSX has
+        // supplied the number in only one language column. Textual choices
+        // still require their actual Hindi and English values separately.
+        if($mode==='bilingual'){
+            foreach(['a','b','c','d','e'] as $label)
+                self::mirrorNumericPair($row,'option_'.$label.'_en','option_'.$label.'_hi');
+            if(isset($row['options'])&&is_array($row['options'])){
+                foreach($row['options'] as &$option){
+                    if(is_array($option))self::mirrorNumericPair($option,'text_en','text_hi');
+                }
+                unset($option);
+            }
+        }
+
         $ignored=$mode==='en'?'hi':($mode==='hi'?'en':null);
         if($ignored!==null){
             foreach(['stem','explanation'] as $field)$row[$field.'_'.$ignored]='';
@@ -183,6 +198,7 @@ final class QuestionImportPolicy
     /** Validate a normalized QuestionPayload for the subject's allowed language(s). */
     public static function assertContent(array $content,string $mode): void
     {
+        $content=self::normalizeLanguageNeutralOptions($content,$mode);
         foreach(self::requiredLanguages($mode) as $lang){
             if(!trim((string)($content['stem_'.$lang]??'')))
                 throw new DomainException('QUESTION_STEM_'.strtoupper($lang).'_REQUIRED');
@@ -201,5 +217,37 @@ final class QuestionImportPolicy
                 }
             }
         }
+    }
+
+    /**
+     * Mirror a numeric option into the missing language without duplicating it
+     * in the student UI. The persisted bilingual record remains complete.
+     */
+    public static function normalizeLanguageNeutralOptions(array $content,string $mode='bilingual'): array
+    {
+        if($mode!=='bilingual')return $content;
+        if(isset($content['options'])&&is_array($content['options'])){
+            foreach($content['options'] as &$option){
+                if(is_array($option))self::mirrorNumericPair($option,'text_en','text_hi');
+            }
+            unset($option);
+        }
+        return $content;
+    }
+
+    private static function mirrorNumericPair(array &$values,string $enKey,string $hiKey): void
+    {
+        $en=trim((string)($values[$enKey]??''));
+        $hi=trim((string)($values[$hiKey]??''));
+        if($en!==''&&$hi===''&&self::isLanguageNeutralNumber($en))$values[$hiKey]=$en;
+        elseif($hi!==''&&$en===''&&self::isLanguageNeutralNumber($hi))$values[$enKey]=$hi;
+    }
+
+    private static function isLanguageNeutralNumber(string $value): bool
+    {
+        $value=trim($value);
+        if($value==='')return false;
+        $compact=preg_replace('/[\s,]+/u','',$value);
+        return $compact!==null&&is_numeric($compact);
     }
 }
