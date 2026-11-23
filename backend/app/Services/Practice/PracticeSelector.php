@@ -9,6 +9,10 @@ use Illuminate\Support\Facades\Storage;
 
 /** Fully exam-scoped, frozen-version-aligned and duplicate-aware practice selection. */
 final class PracticeSelector {
+    /** Keep adaptive selection bounded without truncating the whole exam to the first rows. */
+    private const MAX_CANDIDATE_SCAN=6000;
+    private const MAX_PER_CONCEPT_SCAN=64;
+
     public function __construct(private readonly ApprovedQuestionPool $approved){}
 
     public function syllabus(Exam $exam):array {
@@ -85,12 +89,29 @@ final class PracticeSelector {
         $groups=$this->groups($nodes,$profiles,$mode);
         $allConcepts=array_unique(array_merge(array_keys($groups['weakness']),array_keys($groups['coverage_revision'])));
         if(!$allConcepts)throw new DomainException('PRACTICE_NO_ELIGIBLE_CONCEPTS');
-        $pool=$this->approved->query($exam,(int)$syllabus->id,(int)$pattern->id);
-        $pool->whereIn('exam_micro_concept_id',$allConcepts)
-            ->when($difficulty!=='adaptive',fn($q)=>$q->where('effective_difficulty',$difficulty));
-        // Bound pool scans instead of accidentally degrading into an unbounded query.
-        $rows=$pool->with(['revision.options.asset','revision.media.asset'])->orderBy('id')->limit(6001)->get();
-        if($rows->count()>6000)throw new DomainException('PRACTICE_POOL_TOO_LARGE_REFINE_FILTER');
+        /*
+         * Do not load the entire exam-wide pool for adaptive modes. A single
+         * `whereIn(...)->limit(6001)` made a perfectly valid 15,000-question
+         * bank fail before the allocator could choose its requested 20 items.
+         * Read a bounded slice per eligible concept instead. This preserves
+         * concept diversity while keeping the total candidate scan bounded.
+         */
+        $conceptIds=array_values(array_map('intval',$allConcepts));
+        $conceptCount=count($conceptIds);
+        $perConcept=min(self::MAX_PER_CONCEPT_SCAN,
+            max(1,intdiv(self::MAX_CANDIDATE_SCAN,max(1,$conceptCount))));
+        $remainder=max(0,self::MAX_CANDIDATE_SCAN-($perConcept*$conceptCount));
+        $rows=collect();
+        foreach($conceptIds as $index=>$conceptId){
+            $subjectId=(int)($nodes[$conceptId]['subject_id']??0);
+            $limit=$perConcept+($index<$remainder?1:0);
+            $query=$this->approved->query($exam,(int)$syllabus->id,(int)$pattern->id);
+            if($subjectId>0)$query->where('exam_subject_id',$subjectId);
+            $query->where('exam_micro_concept_id',$conceptId);
+            if($difficulty!=='adaptive')$query->where('effective_difficulty',$difficulty);
+            foreach($query->with(['revision.options.asset','revision.media.asset'])
+                ->orderBy('id')->limit($limit)->get() as $assignment)$rows->push($assignment);
+        }
         $previous=$this->priorHashes((int)$user->id,(int)$exam->id,(int)$rules['repeat_cooldown_days']);
         $candidates=[];$unique=[];$seed=bin2hex(random_bytes(16));
         // An eligible concept may legitimately have no fresh approved questions after
