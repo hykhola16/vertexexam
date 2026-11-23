@@ -251,8 +251,10 @@ final class QuestionManager {
                     throw new DomainException('BATCH_PRODUCTION_REQUIRES_HINDI_AND_ENGLISH_EXPLANATIONS');
                 $seenOptions=['en'=>[],'hi'=>[]];
                 foreach($options as $option){
-                    if(!$option->media_asset_id && (!trim((string)$option->text_hi)
-                        ||!trim((string)$option->text_en)))
+                    // Do not use boolean negation on trimmed strings here:
+                    // PHP treats the valid numeric answer "0" as false.
+                    if(!$option->media_asset_id && (trim((string)$option->text_hi)===''
+                        ||trim((string)$option->text_en)===''))
                         throw new DomainException('BATCH_PRODUCTION_REQUIRES_BILINGUAL_OPTIONS');
                     foreach(['hi','en'] as $lang){
                         $text=trim((string)$option->{'text_'.$lang});
