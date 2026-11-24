@@ -1,0 +1,7 @@
+<?php
+require __DIR__.'/../backend/sync.php';
+function check($cond){if(!$cond)throw new Exception('Assertion failed');}
+check(vcSyncNumbers(vcSyncList(['data'=>['numbers'=>[['integrated_number'=>'+91 9466496664'],['phone_number'=>'919896882745']]]],['data','numbers']))===['919466496664','919896882745']);
+foreach([['status'=>'fail','data'=>[]],['foo'=>'bar'],['data'=>['unknown'=>'value']]] as $bad){$ok=false;try{vcSyncList($bad,['data']);}catch(RuntimeException $e){$ok=true;}check($ok);}
+$parts=[['type'=>'HEADER','format'=>'TEXT','text'=>'GSM'],['type'=>'BODY','text'=>'Hello {{1}}'],['type'=>'BUTTONS','buttons'=>[['type'=>'URL','text'=>'Register','url'=>'https://vertexexam.in/gsm/registration'],['type'=>'QUICK_REPLY','text'=>'More']]]];$base=['name'=>'gsm','language'=>'hi','status'=>'APPROVED','components'=>$parts];$result=vcSyncTemplates([$base,array_replace($base,['name'=>'pending','status'=>'PENDING'])],'919466496664',[]);$t=$result['templates'][0];check(count($result['templates'])===1&&$result['unapproved']===1&&$t['required_parameters']===['body_1']&&$t['components']===[]&&count($t['buttons'])===2);$saved=$t;$saved['components']=['body_1'=>['type'=>'text','value'=>'Sir']];check(vcSyncTemplates([$base],$t['sender'],[$saved])['templates'][0]['components']===$saved['components']);
+echo "PASS: number/template normalization, approval filtering, unknown/error responses, required variables, CTA mapping, retained local values. Synthetic fixtures only.\n";

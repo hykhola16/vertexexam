@@ -1,0 +1,26 @@
+No syntax errors detected in backend/config.php
+No syntax errors detected in backend/console.php
+No syntax errors detected in backend/migration.php
+No syntax errors detected in backend/operators_migration.php
+No syntax errors detected in backend/reliability.php
+No syntax errors detected in backend/reliability_migration.php
+No syntax errors detected in backend/routes.php
+No syntax errors detected in backend/sync.php
+No syntax errors detected in backend/sync_migration.php
+PASS: number/template normalization, approval filtering, unknown/error responses, required variables, CTA mapping, retained local values. Synthetic fixtures only.
+PASS empty envelope fallback
+PASS read survives late accepted
+PASS delivered survives late failure
+PASS ambiguous outcome visible
+PASS delivery resolves failure
+PASS canonical replay fingerprint
+PASS direction isolates events
+PASS template rendering
+PASS unresolved value visible
+PASS oversize provider ID rejected
+PASS installer fresh install, idempotency, conflict refusal and backed-up upgrade
+PASS mocked browser: locked approved metadata, editable label, quick reply save, live gate, health, event retry, operator issue/revoke, mobile width, auth denial
+PASS: mocked automatic number/template/three-day history sync, invalid key stop, per-number partial failure, saved key clearing and settings refresh.
+PASS backup script shell syntax only
+PASS Python syntax
+PASS JavaScript syntax

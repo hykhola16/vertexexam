@@ -1,0 +1,17 @@
+[Unit]
+Description=Vertex Connect low-latency WhatsApp webhook event processor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Change both values to the existing Laravel service account and actual backend path.
+User=www-data
+WorkingDirectory=/CHANGE-ME/vertexexam/backend
+ExecStart=/usr/bin/php artisan vc:listen
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

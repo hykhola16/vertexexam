@@ -1,0 +1,26 @@
+No syntax errors detected in backend/config.php
+No syntax errors detected in backend/console.php
+No syntax errors detected in backend/migration.php
+No syntax errors detected in backend/notifications.php
+No syntax errors detected in backend/notifications_migration.php
+No syntax errors detected in backend/operators_migration.php
+No syntax errors detected in backend/reliability.php
+No syntax errors detected in backend/reliability_migration.php
+No syntax errors detected in backend/routes.php
+No syntax errors detected in backend/sync.php
+No syntax errors detected in backend/sync_migration.php
+PASS empty envelope fallback
+PASS read survives late accepted
+PASS delivered survives late failure
+PASS ambiguous outcome visible
+PASS delivery resolves failure
+PASS canonical replay fingerprint
+PASS direction isolates events
+PASS template rendering
+PASS unresolved value visible
+PASS oversize provider ID rejected
+PASS: number/template normalization, approval filtering, unknown/error responses, required variables, CTA mapping, retained local values. Synthetic fixtures only.
+PASS installer fresh install, idempotency, conflict refusal and backed-up upgrade
+PASS manifest, permissions, native channel, service lifecycle wiring, deep-link and auth-scope static checks; no Firebase dependency.
+PASS SQLite model: baseline, recent overlap, inbound-only, sender/device isolation, repeat ACK, late ID and >50 record pagination (not actual Laravel query execution).
+PASS backup script syntax

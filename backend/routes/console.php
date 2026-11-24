@@ -171,3 +171,6 @@ Artisan::command('recovery:expire {--limit=100}',function():int {
 // Part 15 — bounded provider reconciliation and retry queue; never treat callbacks as payment proof.
 \Illuminate\Support\Facades\Schedule::command('billing:reconcile --limit=50')
     ->everyFifteenMinutes()->withoutOverlapping(10)->name('billing:provider-reconcile');
+
+// Vertex Connect isolated module
+require __DIR__.'/vertex-connect-console.php';

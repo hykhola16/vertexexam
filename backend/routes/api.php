@@ -559,3 +559,6 @@ Route::prefix('v2/app')->middleware('throttle:student-api')->group(function():vo
     Route::get('presentations/assets/{asset}/{sha}',[DynamicAppPresentationsController::class,'asset'])->whereNumber('asset')->where('sha','[a-f0-9]{64}');
     Route::get('themes/current',[DynamicAppPublicController::class,'theme']);
 });
+
+// Vertex Connect isolated module
+require __DIR__.'/vertex-connect.php';
