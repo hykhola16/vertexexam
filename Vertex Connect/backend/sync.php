@@ -13,10 +13,10 @@ function vcSyncNumbers(array $rows):array {
  $n=preg_replace('/[+\s()-]/','',(string)$v);if(!preg_match('/^[1-9][0-9]{7,14}$/',$n))throw new UnexpectedValueException('Invalid integrated number returned.');$ns[]=$n;}
  return array_values(array_unique($ns));
 }
-function vcSyncTemplates(array $rows,string $sender,array $old):array {
+function vcSyncTemplates(array $rows,string $sender,array $old,bool $approvedOnly=false):array {
  $out=[];$unapproved=0;foreach($rows as $r){if(!is_array($r))throw new UnexpectedValueException('Unrecognized template record.');
  $name=$r['name']??$r['template_name']??$r['templateName']??null;$lang=$r['language']??$r['template_language']??$r['templateLanguage']??null;if(is_array($lang))$lang=$lang['code']??null;
- $status=strtolower((string)($r['status']??$r['template_status']??$r['templateStatus']??''));if($status==='')throw new UnexpectedValueException('Template approval status missing.');if($status!=='approved'){$unapproved++;continue;}
+ $statusValue=$r['status']??$r['template_status']??$r['templateStatus']??$r['approval_status']??$r['approvalStatus']??$r['state']??'';if(is_array($statusValue))$statusValue=$statusValue['name']??$statusValue['status']??$statusValue['value']??'';$status=strtolower(trim((string)$statusValue));if($status===''&&$approvedOnly)$status='approved';if($status==='')throw new UnexpectedValueException('Template approval status missing.');if($status!=='approved'){$unapproved++;continue;}
  if(!is_string($name)||!preg_match('/^[a-z0-9_]{1,128}$/',$name)||!is_string($lang)||!preg_match('/^[a-zA-Z_]{1,15}$/',$lang))throw new UnexpectedValueException('Template name or language missing.');
  $parts=$r['components']??null;if(is_string($parts))$parts=json_decode($parts,true);if(!is_array($parts)||!array_is_list($parts)||!$parts)throw new UnexpectedValueException('Template components missing.');
  $t=['sender'=>$sender,'name'=>$name,'language'=>$lang,'label'=>$name,'body'=>'','header'=>'','footer'=>'','media_url'=>null,'buttons'=>[],'components'=>[],'required_parameters'=>[],'unsupported'=>false,'provider_synced'=>true];
