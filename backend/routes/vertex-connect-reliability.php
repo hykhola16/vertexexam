@@ -10,6 +10,20 @@ function vcDecodeContent($value):array {
  $decoded=json_decode($value,true);
  return is_array($decoded)?$decoded:[];
 }
+function vcPayloadLayers(array $payload):array {
+ $layers=[$payload];
+ foreach(['data','payload','message','event'] as $key){$value=$payload[$key]??null;if(is_array($value)&&!array_is_list($value))$layers[]=$value;}
+ return $layers;
+}
+function vcPickPayload(array $layers,array $keys){foreach($layers as $layer)foreach($keys as $key){if(array_key_exists($key,$layer)&&$layer[$key]!==null&&$layer[$key]!=='')return $layer[$key];}return null;}
+function vcInboundMessages(array $payload):array {
+ $layers=vcPayloadLayers($payload);
+ foreach($layers as $layer){
+  foreach(['messages','message'] as $key){$value=$layer[$key]??null;if(is_string($value))$value=json_decode($value,true)?:null;if(is_array($value)&&$value){return array_is_list($value)?array_values(array_filter($value,'is_array')):[$value];}}
+ }
+ foreach($layers as $layer){foreach(['id','message_id','messageId','wamid','from','text','body','caption','interactive','button','timestamp'] as $key){if(array_key_exists($key,$layer))return [$layer];}}
+ return [];
+}
 function vcTextValue($value):string {
  if(is_string($value)||is_numeric($value))return trim((string)$value);
  if(!is_array($value))return '';
@@ -27,6 +41,7 @@ function vcMessageBody(array $payload,array $message,array $content,array $inter
   $payload['text']??null,$payload['body']??null,$payload['caption']??null,
   $content['text']??null,$content['body']??null,$content['body_text']??null,$content['message']??null,
  ];
+ foreach(vcPayloadLayers($payload) as $layer){$candidates[]=$layer['text']??null;$candidates[]=$layer['body']??null;$candidates[]=$layer['caption']??null;$candidates[]=$layer['message']??null;$candidates[]=$layer['data']??null;}
  foreach($candidates as $candidate){$text=vcTextValue($candidate);if($text!=='')return $text;}
  // MSG91 log content is a JSON string such as {"body_1":{"type":"text","text":"..."}}.
  foreach($content as $key=>$candidate){if(preg_match('/^(body|message|text)(?:_[0-9]+)?$/i',(string)$key)){$text=vcTextValue($candidate);if($text!=='')return $text;}}
