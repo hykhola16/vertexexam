@@ -176,7 +176,6 @@ fun NativeApp(vm:NativeViewModel) {
         }}
     ) {padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=brightBlue)
             state.error?.let { message ->
                 // UI-06: do not alter protected Player, Practice, Result or Review presentation.
                 val protectedErrorUi = current in setOf(Page.PLAYER, Page.RESULT, Page.REVIEW)

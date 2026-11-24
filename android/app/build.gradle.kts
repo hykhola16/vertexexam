@@ -8,14 +8,23 @@ plugins {
 android {
     namespace = "in.vertexexam.app"
     compileSdk = 36
+    // Release signing is supplied only through ignored local properties or the
+    // VERTEX_* environment variables. Never commit passwords or keystores.
+    fun signingValue(property: String, environment: String): String? =
+        (project.findProperty(property) as? String)?.takeIf { it.isNotBlank() }
+            ?: System.getenv(environment)?.takeIf { it.isNotBlank() }
+    val releaseStoreFile = signingValue("vertexStoreFile", "VERTEX_STORE_FILE")
+    val releaseStorePassword = signingValue("vertexStorePassword", "VERTEX_STORE_PASSWORD")
+    val releaseKeyAlias = signingValue("vertexKeyAlias", "VERTEX_KEY_ALIAS")
+    val releaseKeyPassword = signingValue("vertexKeyPassword", "VERTEX_KEY_PASSWORD")
     val productionBaseUrl = "https://vertexexam.in/api/v1/"
     val localDebugBaseUrl = "http://192.168.31.128/vertexexamai/backend/public/api/v1/"
     defaultConfig {
         applicationId = "in.vertexexam.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 40
-        versionName = "2.0.18"
+        versionCode = 41
+        versionName = "2.0.19"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$productionBaseUrl\"")
         // SDUI-02 local preview ONLY. This is not a remote release or a production feature.
@@ -40,6 +49,12 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"$debugBaseUrl\"")
         }
         release {
+            signingConfig = signingConfigs.create("release") {
+                storeFile = releaseStoreFile?.let { rootProject.file(it) }
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
             val releaseBaseUrl = (project.findProperty("vertexApiBaseUrl") as? String)
                 ?: productionBaseUrl
             require(releaseBaseUrl.startsWith("https://") && releaseBaseUrl.endsWith("/")) {

@@ -52,6 +52,7 @@ final class PracticeSessionService {
         return $p;
     }
     private function active(PracticeSession $s):void {
+        if($s->status==='paused')throw new DomainException('PRACTICE_SESSION_PAUSED');
         if($s->status!=='active')throw new DomainException('PRACTICE_SESSION_FINALIZED');
         if(now('UTC')->gte($s->deadline_at))throw new DomainException('PRACTICE_SESSION_EXPIRED');
     }
@@ -116,8 +117,18 @@ final class PracticeSessionService {
                 (string)$request['difficulty'],(int)$rules['max_questions']);
             // Exactly one active session per student+exam. Locked User row prevents start races.
             $previous=PracticeSession::where('user_id',$user->id)->where('exam_id',$exam->id)
-                ->where('status','active')->orderByDesc('id')->lockForUpdate()->first();
+                ->whereIn('status',['active','paused'])->orderByDesc('id')->lockForUpdate()->first();
             if($previous){
+                if($previous->status==='paused'){
+                    if($previous->mode===$request['mode'] &&
+                        (int)$previous->question_count===(int)$request['question_count'] &&
+                        $previous->difficulty===$request['difficulty'] &&
+                        (int)$previous->subject_id===(int)$request['subject_id'] &&
+                        (int)$previous->topic_id===(int)$request['topic_id'] &&
+                        (int)$previous->concept_id===(int)$request['concept_id'])
+                        return ['resumed'=>true,'session'=>$this->stateData($previous)];
+                    throw new DomainException('PRACTICE_ACTIVE_SESSION_RESUME_OR_FINISH');
+                }
                 if(now('UTC')->gte($previous->deadline_at))$this->submitLocked($previous,'deadline');
                 elseif($previous->mode===$request['mode'] &&
                     (int)$previous->question_count===(int)$request['question_count'] &&
@@ -201,6 +212,7 @@ final class PracticeSessionService {
         }
         return ['id'=>$session->id,'exam_id'=>$session->exam_id,'mode'=>$session->mode,
             'question_count'=>$session->question_count,'status'=>$session->status,
+            'paused_remaining_seconds'=>$session->status==='paused'?(int)$session->paused_remaining_seconds:null,
             'subject_id'=>$session->subject_id,'topic_id'=>$session->topic_id,'concept_id'=>$session->concept_id,
             'started_at'=>$session->started_at?->toIso8601String(),
             'deadline_at'=>$session->deadline_at?->toIso8601String(),
@@ -397,6 +409,32 @@ final class PracticeSessionService {
         });
         return ['receipt_id'=>$uuid,'status'=>$s->status];
     }
+    public function pause(int $userId,int $sessionId):array {
+        return DB::transaction(function()use($userId,$sessionId){
+            $s=$this->own($userId,$sessionId,true);
+            if($s->status==='paused')return $this->stateData($s);
+            if($s->status!=='active')throw new DomainException('PRACTICE_SESSION_FINALIZED');
+            if(now('UTC')->gte($s->deadline_at)){
+                $this->submitLocked($s,'deadline');
+                throw new DomainException('PRACTICE_SESSION_EXPIRED');
+            }
+            $remaining=max(1,now('UTC')->diffInSeconds($s->deadline_at,false));
+            $s->status='paused';$s->paused_remaining_seconds=$remaining;$s->save();
+            return $this->stateData($s->fresh());
+        },3);
+    }
+    public function resume(int $userId,int $sessionId):array {
+        return DB::transaction(function()use($userId,$sessionId){
+            $s=$this->own($userId,$sessionId,true);
+            if($s->status==='active')return $this->stateData($s);
+            if($s->status!=='paused')throw new DomainException('PRACTICE_SESSION_FINALIZED');
+            $remaining=(int)$s->paused_remaining_seconds;
+            if($remaining<1)throw new DomainException('PRACTICE_SESSION_EXPIRED');
+            $s->deadline_at=now('UTC')->addSeconds($remaining);
+            $s->paused_remaining_seconds=null;$s->status='active';$s->save();
+            return $this->stateData($s->fresh());
+        },3);
+    }
     public function submit(int $userId,int $sessionId):array {
         return DB::transaction(function()use($userId,$sessionId){
             $s=$this->own($userId,$sessionId,true);
@@ -410,6 +448,7 @@ final class PracticeSessionService {
     }
     public function result(int $userId,int $sessionId):array {
         $s=$this->finalized($userId,$sessionId);
+        if($s->status==='paused')throw new DomainException('PRACTICE_SESSION_PAUSED');
         if($s->status==='active')throw new DomainException('PRACTICE_RESULT_NOT_READY');
         $this->verifyPaper($s,$this->questions($s));
         $r=PracticeSubmissionReceipt::where('session_id',$s->id)->first();

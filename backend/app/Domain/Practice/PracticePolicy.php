@@ -35,7 +35,10 @@ final class PracticePolicy {
         if(!in_array($difficulty,['adaptive','easy','medium','hard'],true))throw new DomainException('INVALID_PRACTICE_DIFFICULTY');
         if(($mode==='subject'||$mode==='topic') && !$subject)throw new DomainException('SUBJECT_REQUIRED');
         if($mode==='topic' && !$topic && !$concept)throw new DomainException('TOPIC_REQUIRED');
-        if(($mode==='weakness'||$mode==='coverage_gap'||$mode==='smart_mixed') && ($subject||$topic||$concept))
+        // Adaptive modes may be narrowed to one server-verified concept from
+        // the Weakness/Assessment screen. Subject/topic filters remain invalid
+        // here because their taxonomy semantics belong to the explicit modes.
+        if(($mode==='weakness'||$mode==='coverage_gap'||$mode==='smart_mixed') && ($subject||$topic))
             throw new DomainException('MODE_DOES_NOT_ACCEPT_SUBJECT_FILTER');
         if($mode==='subject' && ($topic||$concept))throw new DomainException('SUBJECT_MODE_UNEXPECTED_FILTER');
     }

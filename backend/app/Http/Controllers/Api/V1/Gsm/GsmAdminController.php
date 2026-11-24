@@ -69,6 +69,10 @@ final class GsmAdminController {
             ->join('gsm_village_groups as g','g.id','=','c.village_group_id')
             ->join('gsm_blocks as b','b.id','=','g.block_id')
             ->join('gsm_districts as d','d.id','=','b.district_id');
+        // This endpoint is the verified contribution ledger. Payment-pending and
+        // provider-error records remain visible through the Registration Drafts
+        // endpoint and must never appear in the paid contribution list.
+        $q->where('c.status','paid');
         if(isset($d['status']))$q->where('c.status',$d['status']);
         if(isset($d['group_id']))$q->where('g.id',$d['group_id']);
         $rows=$q->orderByDesc('c.created_at')->paginate(50,[

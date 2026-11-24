@@ -127,6 +127,11 @@ data class ExamCache(@PrimaryKey val slug: String, val id: Long, val name: Strin
     fun localizedName(locale:String):String = if(locale=="en") nameEn.ifBlank{nameHi}.ifBlank{name}
         else nameHi.ifBlank{nameEn}.ifBlank{name}
 }
+data class RegistrationExam(val slug:String,val id:Long,val nameEn:String,val nameHi:String,
+                            val selectable:Boolean,val availability:String){
+    fun localizedName(locale:String):String = if(locale=="en") nameEn.ifBlank{nameHi}.ifBlank{slug}
+        else nameHi.ifBlank{nameEn}.ifBlank{slug}
+}
 @Dao interface ExamDao {
     @Query("SELECT * FROM exam_catalog ORDER BY name") suspend fun all(): List<ExamCache>
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun put(data: List<ExamCache>)
@@ -146,6 +151,11 @@ abstract class VertexDb:RoomDatabase(){abstract fun exams():ExamDao}
         // Atomic swap: no observable empty catalog between DELETE and INSERT.
         db.withTransaction {db.exams().clear();db.exams().put(items)}
         return items
+    }
+    suspend fun registration():List<RegistrationExam> = api.get("exams/registration-catalog").dataList().objects().mapNotNull { e ->
+        val slug=e.string("slug")
+        if(slug.isBlank()) null else RegistrationExam(slug,e.long("id"),e.string("name_en"),e.string("name_hi"),
+            e.optBoolean("selectable",false),e.string("availability"))
     }
     suspend fun cached()=db.exams().all()
 }

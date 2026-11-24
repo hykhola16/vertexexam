@@ -39,7 +39,7 @@ final class WebsiteCmsController
         $data=$request->validate(['expected_revision'=>'required|integer|min:0','reason'=>'required|string|min:8|max:250',
             'scheduled_at'=>['required','date_format:Y-m-d\TH:i:s.v\Z']]);
         $at=CarbonImmutable::createFromFormat('!Y-m-d\TH:i:s.v\Z',$data['scheduled_at'],'UTC');
-        if(!$at)throw ValidationException::withMessages(['scheduled_at'=>'Invalid UTC schedule.']);
+        if(!$at)throw ValidationException::withMessages(['scheduled_at'=>'Invalid schedule time. Please choose it using the IST date picker.']);
         return response()->json(['ok'=>true,'data'=>$cms->schedule(
             (int)$data['expected_revision'],(int)$request->user()->id,$data['reason'],$at,
             $request->attributes->get('request_id')

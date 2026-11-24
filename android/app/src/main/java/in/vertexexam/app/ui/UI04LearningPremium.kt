@@ -629,7 +629,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                     Heading04(learningLabel04(s.locale,"Your Next Step","आपका अगला कदम"),Icons.Default.EmojiObjects)
                     Text("संबंधित Concept पर सुरक्षित, Exam-based अभ्यास करें।",color=uMuted,fontSize=12.sp)
                     Primary04(learningLabel04(s.locale,"Start Smart Practice","स्मार्ट अभ्यास शुरू करें"),enabled=p.length()>0,
-                        modifier=Modifier.fillMaxWidth()){go(Page.PRACTICE)}
+                        modifier=Modifier.fillMaxWidth()){vm.preparePractice(if(p.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",p.long("id").takeIf{it>0}?:p.long("concept_id"));go(Page.PRACTICE)}
                     Secondary04(learningLabel04(s.locale,"Recovery Verification","रिकवरी सत्यापन"),Modifier.fillMaxWidth()){go(Page.RECOVERY)}
                 }
             }

@@ -298,8 +298,19 @@ final class ResultEngine {
     }
     public function summary(TestResult $result):array {
         $r=$result->relationLoaded('currentRevision')?$result->currentRevision:TestResultRevision::findOrFail($result->current_revision_id);
+        $attempt=TestAttempt::find($result->attempt_id);
+        $version=MockTestVersion::find($result->mock_test_version_id);
+        $mock=$version?null:MockTest::find($result->mock_test_id);
+        $mockNameEn=$version?->name_en ?: $mock?->name_en;
+        $mockNameHi=$version?->name_hi ?: $mock?->name_hi;
+        $attemptNumber=$attempt?TestAttempt::where('user_id',$attempt->user_id)
+            ->where('mock_test_id',$result->mock_test_id)->where('id','<=',$attempt->id)->count():null;
         return ['result_id'=>$result->id,'attempt_id'=>$result->attempt_id,'exam_id'=>$result->exam_id,
             'mock_test_id'=>$result->mock_test_id,'mock_test_version_id'=>$result->mock_test_version_id,
+            // Frozen version names keep historical results readable after a mock is renamed.
+            'name_en'=>$mockNameEn,'name_hi'=>$mockNameHi,
+            'mock_name_en'=>$mockNameEn,'mock_name_hi'=>$mockNameHi,
+            'mock_attempt_number'=>$attemptNumber,
             'revision'=>$r->revision_no,'paper_correction_revision'=>(int)$r->paper_correction_revision,
             'score'=>ResultScorer::format((int)$r->total_score_milli),
             'maximum_score'=>ResultScorer::format((int)$r->maximum_score_milli),

@@ -5,7 +5,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -27,7 +26,9 @@ fun displayDateTime(raw: String?, fallback: String = "—"): String {
     val normalized = value.replace(' ', 'T')
     val instant = runCatching { Instant.parse(normalized) }
         .recoverCatching { OffsetDateTime.parse(normalized).toInstant() }
-        .recoverCatching { LocalDateTime.parse(normalized).toInstant(ZoneOffset.UTC) }
+        // A zone-less database/API value is an IST wall-clock value. Explicit
+        // Z/offset values above remain true instants and are converted to IST.
+        .recoverCatching { LocalDateTime.parse(normalized).atZone(vertexIstZone).toInstant() }
         .getOrElse { return value }
     return vertexDateTimeFormat.format(instant).uppercase(Locale.ENGLISH)
 }

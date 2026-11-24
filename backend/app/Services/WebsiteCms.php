@@ -214,7 +214,7 @@ final class WebsiteCms
             if(!is_null($banner['end_at']) && !is_string($banner['end_at']))throw ValidationException::withMessages(['banners'=>'Invalid end date.']);
             if(($banner['start_at'] && !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/',$banner['start_at']))
                 ||($banner['end_at'] && !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/',$banner['end_at'])))
-                throw ValidationException::withMessages(['banners'=>'Use an IST date picker to generate ISO UTC timestamps.']);
+                throw ValidationException::withMessages(['banners'=>'Use the IST date picker for banner dates.']);
             try {
                 $start=$banner['start_at']?CarbonImmutable::parse($banner['start_at']):null;
                 $end=$banner['end_at']?CarbonImmutable::parse($banner['end_at']):null;
@@ -223,7 +223,7 @@ final class WebsiteCms
             }
             if(($start && $start->getTimezone()->getName()!=='UTC' && !str_ends_with($banner['start_at'],'Z'))
                || ($end && $end->getTimezone()->getName()!=='UTC' && !str_ends_with($banner['end_at'],'Z')))
-               throw ValidationException::withMessages(['banners'=>'Use ISO UTC timestamps from the IST picker.']);
+               throw ValidationException::withMessages(['banners'=>'Use valid dates from the IST picker.']);
             if($start && $end && $start->greaterThanOrEqualTo($end))
                 throw ValidationException::withMessages(['banners'=>'End time must be later than start time.']);
             $bannerSeen[]=$banner['id'];

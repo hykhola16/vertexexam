@@ -64,8 +64,9 @@ final class AttemptEngine {
                 throw new DomainException('CROSS_EXAM_ATTEMPT');
             // Resume an existing attempt on its originally frozen version instead of consuming a new slot.
             $existing=TestAttempt::where('user_id',$user->id)->where('mock_test_id',$locked->id)
-                ->where('status','active')->lockForUpdate()->latest('id')->first();
+                ->whereIn('status',['active','paused'])->lockForUpdate()->latest('id')->first();
             if($existing){
+                if($existing->status==='paused')return $existing;
                 if($this->clock()->gte($existing->deadline_at))$this->finalizeLocked($existing,'deadline_expired');
                 else {
                     $this->canWork($existing); // A cancelled/changed live schedule cannot bypass eligibility on resume.
@@ -147,10 +148,39 @@ final class AttemptEngine {
         }
         return ['attempt_id'=>$attempt->id,'exam_id'=>$attempt->exam_id,'mock_test_id'=>$attempt->mock_test_id,
             'mock_test_version_id'=>$attempt->mock_test_version_id,'status'=>$attempt->status,
+            'paused_remaining_seconds'=>$attempt->status==='paused'?(int)$attempt->paused_remaining_seconds:null,
             'server_now'=>$this->clock()->toIso8601String(),'deadline_at'=>$attempt->deadline_at->toIso8601String(),
             'started_at'=>$attempt->started_at->toIso8601String(),'last_position'=>$attempt->last_position,
             'counts'=>$counts,'palette'=>$palette,'receipt'=>$attempt->receipt?->only([
                 'receipt_id','reason','answered_count','explicit_skip_count','blank_count','not_visited_count','marked_count','answers_sha256','snapshot_schema_version'])];
+    }
+    public function pause(int $studentId,int $attemptId):array {
+        return DB::transaction(function()use($studentId,$attemptId){
+            $attempt=$this->ownedLocked($studentId,$attemptId);
+            if($attempt->status==='paused')return $this->state($attempt);
+            if($attempt->status!=='active')throw new DomainException('ATTEMPT_NOT_ACTIVE');
+            if($this->clock()->gte($attempt->deadline_at)){
+                $this->finalizeLocked($attempt,'deadline_expired');
+                throw new DomainException('ATTEMPT_DEADLINE_EXPIRED');
+            }
+            $remaining=max(1,$this->clock()->diffInSeconds($attempt->deadline_at,false));
+            $attempt->status='paused';$attempt->paused_remaining_seconds=$remaining;$attempt->revision++;$attempt->save();
+            $this->event($attempt,'paused',null,['remaining_seconds'=>$remaining]);
+            return $this->state($attempt->fresh());
+        },3);
+    }
+    public function resume(int $studentId,int $attemptId):array {
+        return DB::transaction(function()use($studentId,$attemptId){
+            $attempt=$this->ownedLocked($studentId,$attemptId);
+            if($attempt->status==='active')return $this->state($attempt);
+            if($attempt->status!=='paused')throw new DomainException('ATTEMPT_NOT_ACTIVE');
+            $remaining=(int)$attempt->paused_remaining_seconds;
+            if($remaining<1)throw new DomainException('ATTEMPT_DEADLINE_EXPIRED');
+            $attempt->deadline_at=$this->clock()->addSeconds($remaining);
+            $attempt->paused_remaining_seconds=null;$attempt->status='active';$attempt->revision++;$attempt->save();
+            $this->event($attempt,'resumed',null,['remaining_seconds'=>$remaining]);
+            return $this->state($attempt->fresh());
+        },3);
     }
     /** Owner-scoped revision payload for conflict reconciliation; no answer key or explanation. */
     public function currentResponse(int $studentId,int $attemptId,int $position):array {
@@ -285,6 +315,7 @@ final class AttemptEngine {
     public function submit(int $studentId,int $attemptId):array {
         return DB::transaction(function()use($studentId,$attemptId){
             $attempt=$this->ownedLocked($studentId,$attemptId);
+            if($attempt->status==='paused')throw new DomainException('ATTEMPT_NOT_ACTIVE');
             if($attempt->status==='active'){
                 $expired=$this->clock()->gte($attempt->deadline_at);
                 $this->finalizeLocked($attempt,$expired?'deadline_expired':'student_submitted');

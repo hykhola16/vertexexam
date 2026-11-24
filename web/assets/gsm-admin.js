@@ -1,7 +1,7 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id);const S={base:'',token:'',tab:'overview',districts:[],blocks:[],groups:[]};
 const fmtDateTime=value=>window.VertexDateTime.format(value);
-function safe(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function safe(v){const raw=String(v??'');const shown=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(raw)?(fmtDateTime(raw)||raw):raw;return shown.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function note(msg,error=false){$('notice').textContent=msg;$('notice').className='alert'+(error?' error':'');}
 async function api(path,method='GET',body){if(!S.token)throw Error('Admin session required.');const multipart=body instanceof FormData;const headers={Accept:'application/json',Authorization:'Bearer '+S.token};if(body!==undefined&&!multipart)headers['Content-Type']='application/json';const r=await fetch(S.base+'/api/v1/'+path,{method,headers,body:body===undefined?undefined:multipart?body:JSON.stringify(body),credentials:'omit',cache:'no-store'});const j=await r.json().catch(()=>({}));if(!r.ok||j.ok===false)throw Error((j.errors?Object.values(j.errors).flat().join(' • '):'')||j.error||j.message||'HTTP '+r.status);return j.data??j;}
 async function apiBlob(path){if(!S.token)throw Error('Admin session required.');const r=await fetch(S.base+'/api/v1/'+path,{headers:{Accept:'image/*',Authorization:'Bearer '+S.token},credentials:'omit',cache:'no-store'});if(!r.ok)throw Error('Photo could not be loaded (HTTP '+r.status+').');return r.blob();}

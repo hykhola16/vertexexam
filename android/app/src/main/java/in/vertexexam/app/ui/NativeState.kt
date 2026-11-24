@@ -32,7 +32,7 @@ data class NativeUiState(
     val signedIn:Boolean=false, val addressComplete:Boolean=false, val busy:Boolean=false, val error:String?=null, val info:String?=null,
     val locale:String="hi",
     val examSlug:String="",val examName:String="",val examId:Long=0,
-    val exams:List<ExamCache> = emptyList(),
+    val exams:List<ExamCache> = emptyList(), val registrationExams:List<RegistrationExam> = emptyList(),
     val subjects:List<JSONObject> = emptyList(), val topics:List<JSONObject> = emptyList(),
     val mockFilter:String="", val activeMocks:List<JSONObject> = emptyList(),
     val payload:JSONObject=JSONObject(), val me:JSONObject=JSONObject(),
@@ -52,6 +52,7 @@ data class NativeUiState(
     val currentPage:Page=Page.WELCOME, val pagePayloads:Map<Page,JSONObject> = emptyMap(),
     val reviewImages:Map<Long,ByteArray> = emptyMap(),
     val practiceHistory:List<JSONObject> = emptyList(), val recoveryActive:JSONObject=JSONObject(),
+    val practiceModePreset:String?=null, val practiceConceptId:Long=0L,
     val historyRows:List<JSONObject> = emptyList(), val nextHistoryPage:Int?=null,
     val resultRows:List<JSONObject> = emptyList(), val showResultHistory:Boolean=false,
     val supportTickets:List<JSONObject> = emptyList(), val accountSessions:List<JSONObject> = emptyList(),
@@ -88,7 +89,7 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         pageJob?.cancel()
         drafts.clear()
         val old=_ui.value
-        set { NativeUiState(exams=old.exams,locale=old.locale,themeMode=old.themeMode,currentPage=old.currentPage) }
+        set { NativeUiState(exams=old.exams,registrationExams=old.registrationExams,locale=old.locale,themeMode=old.themeMode,currentPage=old.currentPage) }
     }
     private fun paginatorRows(container:JSONObject):List<JSONObject> =
         container.array("data").objects().ifEmpty {container.array("items").objects()}
@@ -115,6 +116,7 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         set{it.copy(themeMode=preferences.theme())}
         viewModelScope.launch {
             runCatching{catalog.cached()}.getOrNull()?.let{list->set{it.copy(exams=list)}}
+            runCatching{catalog.registration()}.getOrNull()?.let{list->set{it.copy(registrationExams=list)}}
             if(vault.read()!=null) {
                 task {
                     val me=api.get("auth/me").dataObj()
@@ -243,6 +245,10 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
             pagePayloads=emptyMap(),subjects=emptyList(),topics=emptyList(),
             selectedConcept=0,selectedMock=JSONObject(),practiceHistory=emptyList(),
             recoveryActive=JSONObject(),activeMocks=emptyList())}
+    }
+    fun chooseRegistrationExam(e:RegistrationExam) {
+        if(!e.selectable)return
+        set{it.copy(examSlug=e.slug,examId=e.id,examName=e.localizedName(it.locale))}
     }
     fun load(page:Page):Job = task {
         val requestEpoch=pageEpoch
@@ -475,12 +481,16 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         val d=api.post("exams/${s.examSlug}/mocks/$mockId/attempts").dataObj()
         enterSession(d,SessionKind.MOCK);done()
     }
-    fun startPractice(mode:String,subject:Long?,topic:Long?,done:()->Unit)=task{
+    fun preparePractice(mode:String="weakness",conceptId:Long=0L){
+        if(mode !in listOf("weakness","coverage_gap","smart_mixed","subject","topic"))return
+        set{it.copy(practiceModePreset=mode,practiceConceptId=conceptId.coerceAtLeast(0L))}
+    }
+    fun startPractice(mode:String,subject:Long?,topic:Long?,concept:Long?=null,done:()->Unit)=task{
         val exam=_ui.value.examSlug;require(exam.isNotBlank())
         if(mode=="subject"&&subject==null)throw IllegalArgumentException("Select a subject first")
         if(mode=="topic"&&topic==null)throw IllegalArgumentException("Select a topic first")
         val d=api.post("exams/$exam/practice/sessions",json("mode" to mode,
-            "subject_id" to subject,"topic_id" to topic,"difficulty" to "adaptive")).dataObj().obj("session")
+            "subject_id" to subject,"topic_id" to topic,"concept_id" to concept,"difficulty" to "adaptive")).dataObj().obj("session")
         enterSession(d,SessionKind.PRACTICE);done()
     }
     fun startRecovery(concept:Long,mode:String,done:()->Unit)=task {
@@ -491,7 +501,12 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     fun resume(kind:SessionKind,id:Long,done:()->Unit)=task{
         require(id>0)
         val path=when(kind){SessionKind.MOCK->"attempts/$id";SessionKind.PRACTICE->"student/practice/sessions/$id";SessionKind.RECOVERY->"student/recovery/sessions/$id"}
-        val d=api.get(path).dataObj();enterSession(d,kind);done()
+        val current=api.get(path).dataObj()
+        // Paused sessions are intentionally resumed through the server command so
+        // their stored remaining time is converted into a fresh deadline atomically.
+        val d=if(current.string("status")=="paused" && kind!=SessionKind.RECOVERY)
+            api.post("$path/resume").dataObj() else current
+        enterSession(d,kind);done()
     }
     private suspend fun enterSession(data:JSONObject,kind:SessionKind){
         val pos=data.optInt("last_position",1).coerceAtLeast(1)
@@ -675,6 +690,11 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
             reviewAt(_ui.value.reviewPosition)
             return@task
         }
+        // A bookmark opens exactly its saved question, not the whole mock review index.
+        if(_ui.value.reviewPositions.size==1 && _ui.value.reviewPositions[0]==_ui.value.reviewPosition) {
+            reviewAt(_ui.value.reviewPosition)
+            return@task
+        }
         val index=api.get("attempts/$id/review?per_page=100").dataObj()
         if(id!=sessionId() || _ui.value.currentPage!=Page.REVIEW)return@task
         val entries=index.array("questions").objects()
@@ -696,7 +716,8 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         require(id>0 && pos>0)
         val path=when(kind){SessionKind.MOCK->"attempts/$id";SessionKind.PRACTICE->"student/practice/sessions/$id";SessionKind.RECOVERY->"student/recovery/sessions/$id"}
         val session=api.get(path).dataObj()
-        set{it.copy(sessionKind=kind,session=session,position=pos,reviewPosition=pos,reviewPositions=emptyList(),review=JSONObject())}
+        set{it.copy(sessionKind=kind,session=session,position=pos,reviewPosition=pos,
+            reviewPositions=if(session.string("status")=="active")emptyList() else listOf(pos),review=JSONObject())}
         if(session.string("status")=="active") {
             fetchQuestionInternal()
             done(Page.PLAYER)
@@ -738,6 +759,15 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
                 })}
             } catch (_:Exception) { /* Preserve current response; no client-side auto-submit */ }
         }
+    }
+    fun togglePause()=task{
+        val kind=_ui.value.sessionKind;val id=sessionId();require(id>0)
+        val paused=_ui.value.session.string("status")=="paused"
+        val path=when(kind){SessionKind.MOCK->"attempts/$id/${if(paused)"resume" else "pause"}"
+            SessionKind.PRACTICE->"student/practice/sessions/$id/${if(paused)"resume" else "pause"}"
+            else->throw IllegalStateException("Pause is not available for this session")}
+        val data=api.post(path).dataObj()
+        set{it.copy(session=data,choice=null,marked=false,dirty=false)}
     }
     fun markNotification(id:Long)=task{
         api.post("student/notifications/$id/read")

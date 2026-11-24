@@ -33,13 +33,33 @@ final class TestAttemptController extends Controller {
         }catch(DomainException $e){return $this->error($e);}
     }
     public function myAttempts(Request $request):JsonResponse {
-        $data=$request->validate(['status'=>'sometimes|in:active,submitted,auto_submitted',
+        $data=$request->validate(['status'=>'sometimes|in:active,paused,submitted,auto_submitted',
             'per_page'=>'sometimes|integer|min:1|max:50']);
         $query=TestAttempt::where('user_id',$request->user()->id)
-            ->select(['id','exam_id','mock_test_id','mock_test_version_id','status',
-                'started_at','deadline_at','finalized_at','last_position']);
-        if(isset($data['status']))$query->where('status',$data['status']);
-        return response()->json(['ok'=>true,'data'=>$query->latest('id')->paginate($data['per_page']??20)]);
+            ->select(['id','user_id','exam_id','mock_test_id','mock_test_version_id','status',
+                'started_at','deadline_at','finalized_at','last_position'])
+            ->with('version:id,name_en,name_hi');
+        if(isset($data['status'])) {
+            // A paused attempt is still resumable and must remain visible in the
+            // student's Continue/Resume surfaces when the client asks for active work.
+            if($data['status']==='active')$query->whereIn('status',['active','paused']);
+            else $query->where('status',$data['status']);
+        }
+        $page=$query->latest('id')->paginate($data['per_page']??20);
+        $page->getCollection()->transform(function(TestAttempt $attempt){
+            $version=$attempt->version;
+            $nameEn=$version?->name_en;
+            $nameHi=$version?->name_hi;
+            $attempt->setAttribute('name_en',$nameEn);
+            $attempt->setAttribute('name_hi',$nameHi);
+            $attempt->setAttribute('mock_name_en',$nameEn);
+            $attempt->setAttribute('mock_name_hi',$nameHi);
+            $attempt->setAttribute('mock_attempt_number',TestAttempt::where('user_id',$attempt->user_id)
+                ->where('mock_test_id',$attempt->mock_test_id)->where('id','<=',$attempt->id)->count());
+            $attempt->unsetRelation('version');
+            return $attempt;
+        });
+        return response()->json(['ok'=>true,'data'=>$page]);
     }
     public function state(Request $request,int $attempt):JsonResponse {
         try{return response()->json(['ok'=>true,'data'=>$this->engine->detail($request->user()->id,$attempt)]);}
@@ -47,6 +67,14 @@ final class TestAttemptController extends Controller {
     }
     public function heartbeat(Request $request,int $attempt):JsonResponse {
         try{return response()->json(['ok'=>true,'data'=>$this->engine->heartbeat($request->user()->id,$attempt)]);}
+        catch(DomainException $e){return $this->error($e);}
+    }
+    public function pause(Request $request,int $attempt):JsonResponse {
+        try{return response()->json(['ok'=>true,'data'=>$this->engine->pause($request->user()->id,$attempt)]);}
+        catch(DomainException $e){return $this->error($e);}
+    }
+    public function resume(Request $request,int $attempt):JsonResponse {
+        try{return response()->json(['ok'=>true,'data'=>$this->engine->resume($request->user()->id,$attempt)]);}
         catch(DomainException $e){return $this->error($e);}
     }
     public function question(Request $request,int $attempt,int $position):JsonResponse {

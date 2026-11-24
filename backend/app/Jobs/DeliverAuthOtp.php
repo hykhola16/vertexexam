@@ -49,7 +49,7 @@ final class DeliverAuthOtp implements ShouldQueue {
                 try {
                     $code=Crypt::decryptString($this->encryptedOtp);
                     $runtime->configureForDelivery();
-                    $deadline=$challenge->expires_at->copy()->utc()->format('H:i').' UTC';
+                    $deadline=$challenge->expires_at->copy()->setTimezone(config('app.timezone','Asia/Kolkata'))->format('H:i').' IST';
                     Mail::raw("Vertex Exam verification code: {$code}. Valid until {$deadline}.",fn($m)=>$m->to($user->email)->subject('Your Vertex Exam verification code'));
                     OtpDeliveryAttempt::updateOrCreate(['challenge_id'=>$this->challengeId,'generation'=>$this->generation,'channel'=>'email'],[
                         'provider'=>'laravel_mail','status'=>'accepted','failure_code'=>null,

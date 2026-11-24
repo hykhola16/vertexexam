@@ -6,8 +6,14 @@ async function api(path,method='GET',payload){const headers={Accept:'application
 const response=await fetch(S.base+'/api/v1/'+path,{method,headers,body:payload===undefined?undefined:JSON.stringify(payload),credentials:'omit'});
 let out;try{out=await response.json();}catch{throw Error('Invalid response from API ('+response.status+')');}
 if(!response.ok||out.ok===false){const errors=out.errors?Object.values(out.errors).flat().join(', '):'';throw Error(out.error||errors||'Request failed: '+response.status);}return out.data;}
-function dateUtc(local){return local?new Date(local+'Z').toISOString():null;}
-function localUtc(iso){return iso?String(iso).replace('Z','').slice(0,16):'';}
+const IST_OFFSET='+05:30';
+function dateUtc(local){return local?new Date(local+':00'+IST_OFFSET).toISOString():null;}
+function localIst(iso){
+ if(!iso)return '';
+ const d=new Date(iso);if(!Number.isFinite(d.getTime()))return '';
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(d).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));
+ return `${parts.year}-${parts.month}-${parts.day}T${parts.hour==='24'?'00':parts.hour}:${parts.minute}`;
+}
 function label(key){return String(key).replace(/_/g,' ').replace(/\b\w/g,x=>x.toUpperCase());}
 function displayValue(value){if(value===null||value===undefined)return '—';if(typeof value==='boolean')return value?'Yes':'No';if(Array.isArray(value))return value.length+' item'+(value.length===1?'':'s');if(typeof value==='object')return Object.keys(value).length+' detail'+(Object.keys(value).length===1?'':'s');return String(value);}
 function renderState(selector,data,title){const target=$(selector);target.classList.remove('json');target.classList.add('operation-state');target.replaceChildren();if(title)target.append(text(document.createElement('h3'),title));
@@ -48,7 +54,7 @@ const next=await api('admin/result-papers/'+S.version+'/process-correction','POS
 renderState('#correction-state',next,'Reconciliation progress');show('Reconciliation processed. Remaining: '+next.remaining);
 await loadResult(S.selected);}catch(e){err(e);}};
 $('#load-release').onclick=async()=>{try{const f=$('#release-form'),id=val(f,'version');const d=await api('admin/result-releases/'+id);f.dataset.revision=d.policy?.revision||'';
-for(const k of ['result_releases_at','review_releases_at','leaderboard_releases_at'])f.elements[k].value=localUtc(d.policy?.[k]);f.elements.leaderboard_enabled.checked=!!d.policy?.leaderboard_enabled;
+for(const k of ['result_releases_at','review_releases_at','leaderboard_releases_at'])f.elements[k].value=localIst(d.policy?.[k]);f.elements.leaderboard_enabled.checked=!!d.policy?.leaderboard_enabled;
 renderState('#release-state',d,'Current release policy');show('Release policy loaded');}catch(e){err(e);}};
 $('#release-form').onsubmit=async e=>{e.preventDefault();try{const f=e.target,id=val(f,'version');const data={leaderboard_enabled:f.elements.leaderboard_enabled.checked};
 if(f.dataset.revision)data.expected_revision=Number(f.dataset.revision);

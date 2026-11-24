@@ -75,6 +75,104 @@ private fun legacyConceptValue(raw:String,locale:String):String=when(raw.lowerca
 @Composable internal fun WeaknessScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
     presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null){
     val report=s.payload
+    val data=report.obj("data")
+    val profiles=data.array("profiles").objects()
+    val subjects=data.array("subjects").objects()
+    val status=report.string("status")
+    fun percent(row:JSONObject,key:String="mastery_bps"):Float? {
+        if(!row.has(key)||row.isNull(key))return null
+        return row.optDouble(key,Double.NaN).takeIf{it.isFinite()}?.div(100.0)?.toFloat()
+    }
+    fun pct(value:Float?):String=value?.let{"${kotlin.math.round(it).toInt()}%"} ?: "—"
+    @Composable fun tint(value:Float?):Color=when{value==null->inkMuted;value<50f->red;value<70f->orange;else->green}
+    val mastery=profiles.mapNotNull{percent(it)}
+    val overall=mastery.takeIf{it.isNotEmpty()}?.average()?.toFloat()
+    val confidence=profiles.mapNotNull{percent(it,"confidence_bps")}.takeIf{it.isNotEmpty()}?.average()?.toFloat()
+    val priorities=profiles.filter{it.string("severity")!="strong"}.take(6)
+    val highPriority=profiles.count{it.string("severity") in setOf("critical","high")}
+    val recovered=profiles.count{it.string("severity")=="strong"}
+    ScrollPage {
+        Hero("Weakness Analysis Dashboard","Practice according to your verified exam evidence",R.drawable.feature_weakness)
+        NativeFunctionalSections(presentation,s,listOf(
+            NativeFunctionalSlot("weak_topics") {
+                if(status!="ready")EmptyState(if(status=="refresh_required")"Analysis update is in progress" else "Complete more verified tests to build your analysis",{vm.load(Page.WEAKNESS)})
+                else if(data.optBoolean("upgrade_required",false)) {
+                    Panel("Detailed Weakness • Premium") {
+                        Text("Concept evidence and Weakness Practice are available with Premium.",color=textInk)
+                        val top=data.array("weak_subject_preview").objects().firstOrNull()
+                        if(top!=null)Text("Top weak subject: ${top.localizedName(s.locale)}  •  Accuracy ${top.optInt("accuracy_pct")}%",color=textInk,fontWeight=FontWeight.SemiBold)
+                        val count=data.long("concept_count")
+                        if(count>0L)Text("$count concepts analysed; detailed evidence is locked",color=inkMuted)
+                    }
+                } else {
+                    Panel("Target Exam: ${s.examName.ifBlank{"Selected exam"}}") {
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            ValueCard("High priority","$highPriority",red,Modifier.weight(1f))
+                            ValueCard("Recovered","$recovered",green,Modifier.weight(1f))
+                            ValueCard("Confidence",pct(confidence),brightBlue,Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally) {
+                                Text(pct(overall),style=MaterialTheme.typography.headlineMedium,color=tint(overall),fontWeight=FontWeight.ExtraBold)
+                                Text("Current Preparation",color=textInk,fontWeight=FontWeight.Bold)
+                                Text(if(overall==null)"Evidence unavailable" else if(overall<65f)"Improvement needed" else "Keep improving",color=inkMuted)
+                            }
+                            Box(Modifier.size(94.dp).clip(CircleShape).background(tint(overall).copy(alpha=.12f)),contentAlignment=Alignment.Center){
+                                Text(pct(overall),color=tint(overall),fontWeight=FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+                }
+            },
+            NativeFunctionalSlot("evidence") {
+                if(status=="ready" && !data.optBoolean("upgrade_required",false)) {
+                    Panel("Subject-wise Mastery") {
+                        if(subjects.isEmpty())Text("Subject-wise scores are not available yet. Complete more verified tests.",color=inkMuted)
+                        subjects.forEach{row ->
+                            val value=percent(row)
+                            Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Text(row.localizedName(s.locale).ifBlank{"Subject ${row.long("subject_id")}"},Modifier.weight(1f),color=textInk,fontWeight=FontWeight.SemiBold)
+                                    Text(pct(value),color=tint(value),fontWeight=FontWeight.Bold)
+                                }
+                                LinearProgressIndicator(progress={(value?:0f).coerceIn(0f,100f)/100f},modifier=Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp)),color=tint(value),trackColor=MaterialTheme.colorScheme.outlineVariant)
+                                Text(if(value==null)"Not available" else if(value<50f)"High priority" else if(value<70f)"Needs practice" else "Good progress",color=inkMuted,style=MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    Panel("Top Weak Topics") {
+                        if(priorities.isEmpty())Text("No weak topics were returned by this analysis.",color=inkMuted)
+                        priorities.forEachIndexed{index,p ->
+                            val value=percent(p)
+                            Row(Modifier.fillMaxWidth().clickable{vm.selectConcept(p.long("id"));go(Page.CONCEPT)}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text("${index+1}",color=red,fontWeight=FontWeight.ExtraBold,modifier=Modifier.width(24.dp))
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                    Text(p.localizedName(s.locale).ifBlank{"Concept #${p.long("id")}"},color=textInk,fontWeight=FontWeight.SemiBold)
+                                    Text(learningStatusLabel(p.string("evidence_status"),s.locale),color=inkMuted,style=MaterialTheme.typography.labelSmall)
+                                }
+                                Text(pct(value),color=tint(value),fontWeight=FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            },
+            NativeFunctionalSlot("practice_cta") {
+                if(status=="ready" && data.optBoolean("upgrade_required",false)) {
+                    Primary("See Premium Plans"){go(Page.PLANS)}
+                    Outline("Subject-wise Practice"){go(Page.PRACTICE)}
+                } else if(status=="ready") {
+                    if(priorities.firstOrNull()!=null)Primary("Practice top weak topic"){val p=priorities.first();vm.preparePractice(if(p.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",p.long("id"));go(Page.PRACTICE)}
+                    else Primary("Weakness Practice"){go(Page.PRACTICE)}
+                    Outline("Recovery Progress"){go(Page.RECOVERY)}
+                }
+            }
+        ))
+    }
+}
+
+@Composable private fun WeaknessScreenLegacy(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
+    presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null){
+    val report=s.payload
     val profiles=report.obj("data").array("profiles").objects()
     val status=report.string("status")
     ScrollPage {
@@ -161,7 +259,7 @@ private fun legacyConceptValue(raw:String,locale:String):String=when(raw.lowerca
                 }
             },
             NativeFunctionalSlot("learning_cta") {
-                if(p.length()>0)Primary("Practice this Weakness"){go(Page.PRACTICE)}
+                if(p.length()>0)Primary("Practice this Weakness"){vm.preparePractice(if(p.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",p.long("id").takeIf{it>0}?:p.long("concept_id"));go(Page.PRACTICE)}
             }
         ))
     }
@@ -183,7 +281,7 @@ private fun legacyConceptValue(raw:String,locale:String):String=when(raw.lowerca
         premium && contractEnabled("coverage_gap")->"coverage_gap"
         else->"subject"
     }
-    var selected by remember(s.examSlug,premium,modeContract.toString()){mutableStateOf(firstMode)}
+    var selected by remember(s.examSlug,premium,modeContract.toString(),s.practiceModePreset){mutableStateOf(s.practiceModePreset?.takeIf{it in modes.map{m->m.first}} ?: firstMode)}
     var subject by remember{mutableLongStateOf(0L)}
     var topic by remember{mutableLongStateOf(0L)}
     val active=s.practiceHistory.filter{it.string("status")=="active" && it.long("exam_id")==s.examId}
@@ -273,7 +371,8 @@ private fun legacyConceptValue(raw:String,locale:String):String=when(raw.lowerca
                     (selected !in listOf("subject","topic") || subject>0) && (selected!="topic" || topic>0)){
                     vm.startPractice(selected,
                         subject.takeIf{it>0 && selected in listOf("subject","topic")},
-                        topic.takeIf{it>0 && selected=="topic"}){go(Page.PLAYER)}
+                        topic.takeIf{it>0 && selected=="topic"},
+                        s.practiceConceptId.takeIf{it>0 && selected in setOf("weakness","coverage_gap","smart_mixed")}){go(Page.PLAYER)}
                 }
             }
         ))

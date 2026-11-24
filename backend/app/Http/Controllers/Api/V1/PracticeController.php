@@ -19,7 +19,7 @@ final class PracticeController extends Controller {
             'PRACTICE_STALE_RESPONSE_SEQUENCE','PRACTICE_IDEMPOTENCY_KEY_REUSED',
             'PRACTICE_SESSION_FINALIZED','PRACTICE_WEAKNESS_REFRESH_REQUIRED'=>409,
             'PRACTICE_STUDENT_OR_EXAM_INACTIVE','EXAM_NOT_SELECTED_BY_STUDENT'=>403,
-            'PRACTICE_SESSION_EXPIRED'=>410,
+            'PRACTICE_SESSION_EXPIRED','PRACTICE_SESSION_PAUSED'=>410,
             'PRACTICE_RESULT_NOT_READY','PRACTICE_FEEDBACK_NOT_RELEASED'=>425,
             'PRACTICE_ANSWER_ALREADY_LOCKED'=>409,
             default=>422,
@@ -71,6 +71,14 @@ final class PracticeController extends Controller {
     }
     public function session(Request $r,int $session):JsonResponse {
         try{return response()->json(['ok'=>true,'data'=>$this->sessions->state((int)$r->user()->id,$session)]);}
+        catch(DomainException $e){return $this->error($e);}
+    }
+    public function pause(Request $r,int $session):JsonResponse {
+        try{return response()->json(['ok'=>true,'data'=>$this->sessions->pause((int)$r->user()->id,$session)]);}
+        catch(DomainException $e){return $this->error($e);}
+    }
+    public function resume(Request $r,int $session):JsonResponse {
+        try{return response()->json(['ok'=>true,'data'=>$this->sessions->resume((int)$r->user()->id,$session)]);}
         catch(DomainException $e){return $this->error($e);}
     }
     public function question(Request $r,int $session,int $position):JsonResponse {

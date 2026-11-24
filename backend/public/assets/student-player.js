@@ -22,8 +22,8 @@ export function bilingual(record,prefix){
   return lines.join('')||'<span class="muted">Question text unavailable</span>';
 }
 const urls={
- mock:{state:id=>`/attempts/${id}`,question:(id,p)=>`/attempts/${id}/questions/${p}`,save:(id,p)=>`/attempts/${id}/responses/${p}`,submit:id=>`/attempts/${id}/submit`},
- practice:{state:id=>`/student/practice/sessions/${id}`,question:(id,p)=>`/student/practice/sessions/${id}/questions/${p}`,save:(id,p)=>`/student/practice/sessions/${id}/responses/${p}`,submit:id=>`/student/practice/sessions/${id}/submit`,feedback:(id,p)=>`/student/practice/sessions/${id}/feedback/${p}`},
+ mock:{state:id=>`/attempts/${id}`,question:(id,p)=>`/attempts/${id}/questions/${p}`,save:(id,p)=>`/attempts/${id}/responses/${p}`,submit:id=>`/attempts/${id}/submit`,pause:id=>`/attempts/${id}/pause`,resume:id=>`/attempts/${id}/resume`},
+ practice:{state:id=>`/student/practice/sessions/${id}`,question:(id,p)=>`/student/practice/sessions/${id}/questions/${p}`,save:(id,p)=>`/student/practice/sessions/${id}/responses/${p}`,submit:id=>`/student/practice/sessions/${id}/submit`,pause:id=>`/student/practice/sessions/${id}/pause`,resume:id=>`/student/practice/sessions/${id}/resume`,feedback:(id,p)=>`/student/practice/sessions/${id}/feedback/${p}`},
  recovery:{state:id=>`/student/recovery/sessions/${id}`,question:(id,p)=>`/student/recovery/sessions/${id}/questions/${p}`,save:(id,p)=>`/student/recovery/sessions/${id}/responses/${p}`,submit:id=>`/student/recovery/sessions/${id}/submit`}
 };
 const isAnswered=s=>['answered','explicit_skip'].includes(String(s||''));
@@ -44,10 +44,12 @@ export class StudentPlayer {
  palette(){return this.state?.palette||[];}
  count(){return this.palette().length||Number(this.state?.question_count||0);}
  active(){return this.state?.status==='active';}
+ paused(){return this.state?.status==='paused';}
  current(){return this.palette().find(x=>Number(x.position)===this.position)||{};}
  locked(){return this.type==='practice'&&isAnswered(mockStatus(this.current()));}
  notify(msg,error=false){this.onToast?.(msg,error);}
  async init(pos){this.state=await get(this.io.state(this.id));if(this.stopped)return;
+  if(this.paused() && this.io.resume)this.state=await post(this.io.resume(this.id),{});
   this.offset=Date.parse(this.state.server_now||new Date().toISOString())-Date.now();
   if(!this.active()){this.onDone(this.type,this.id);return;}
   this.position=Math.max(1,Math.min(this.count(),Number(pos)||Number(this.state.last_position)||1));
@@ -98,7 +100,7 @@ export class StudentPlayer {
  disableButtons(disabled){document.querySelectorAll('[data-player]').forEach(b=>b.disabled=disabled);}
  async navigation(pos){if(!Number.isInteger(pos)||pos<1||pos>this.count())return;
   if(this.dirty && !await this.commit())return;await this.go(pos);}
- async select(label){if(this.stopped||this.busy||this.locked())return;
+ async select(label){if(this.stopped||this.busy||this.locked()||this.paused())return;
   this.selectedLabel=label;this.dirty=true;
   if(this.type==='practice') {if(await this.commit())this.render();else this.render();return;}
   this.updateSelection();}
@@ -136,6 +138,8 @@ export class StudentPlayer {
   this.animation={delay,step:null};container.scrollIntoView({block:'nearest'});
  }
  async perform(action,value){if(this.stopped||this.busy)return;
+  if(action==='pause' && this.io.pause){this.busy=true;this.disableButtons(true);try{this.state=await post(this.paused()?this.io.resume(this.id):this.io.pause(this.id),{});this.offset=Date.parse(this.state.server_now||new Date().toISOString())-Date.now();this.render();}catch(e){this.notify(e.message,true);}finally{this.busy=false;this.disableButtons(false);}return;}
+  if(this.paused() && !['pause','palette'].includes(action))return;
   if(action==='answer')return this.select(String(value));
   if(action==='bookmark')return this.bookmark();
   if(action==='report-open'){this.reportOpen=!this.reportOpen;return this.render();}
@@ -158,14 +162,14 @@ export class StudentPlayer {
  }
  remaining(){if(!this.state?.deadline_at)return null;return Math.max(0,Math.floor((Date.parse(this.state.deadline_at)-Date.now()-this.offset)/1000));}
  renderClock(){const node=document.querySelector('#player-clock');if(!node||this.stopped)return;
-  const s=this.remaining();if(s===null){node.textContent='—';return;}
+  const s=this.paused()?Number(this.state?.paused_remaining_seconds||0):this.remaining();if(s===null){node.textContent='—';return;}
   node.textContent=`${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor(s%3600/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
   node.classList.toggle('urgent',s<120);
   if(s===0){clearInterval(this.tick);this.notify('Time over. Checking server state…');
    get(this.io.state(this.id)).then(state=>{this.state=state;if(!this.active())this.onDone(this.type,this.id);}).catch(e=>this.notify(e.message,true));}
  }
  render(){if(this.stopped||!this.question)return;
-  const q=this.question,row=this.current(),total=this.count(),review=this.feedback;
+  const q=this.question,row=this.current(),total=this.count(),review=this.feedback,paused=this.paused();
   const options=(q.options||[]).map(o=>{
    const selected=this.selectedLabel===o.label,correct=review?.correct_label===o.label,
    wrong=selected&&review&&review.correct_label!==o.label;
@@ -200,7 +204,16 @@ export class StudentPlayer {
     ${this.type==='mock'?`<div class="vx-p-actions"><button type="button" class="btn soft" data-player="mark-next">Mark & Next</button><button type="button" class="btn" data-player="clear">Clear</button><button type="button" class="btn primary" data-player="save-next">Save & Next</button></div>`:''}
     <div class="vx-p-submit"><button type="button" class="btn small" data-player="submit">${this.type==='practice'?'Finish Practice':'Submit Test'}</button></div>
    </footer>${this.paletteOpen?`<div class="vx-p-palette-backdrop"><aside class="vx-p-palette-panel"><div class="vx-p-palette-top"><h2>Question Palette</h2><button type="button" class="btn small" data-player="palette">Close ✕</button></div><p class="vx-p-legend">🟢 Answered · ⚪ Unanswered · 🟣 Marked · 🟠 Not Attempted · 🔵 Current</p><div class="vx-p-palette-grid">${numbers}</div></aside></div>`:''}</div>`);
-  this.renderClock();this.loadMedia(q).catch(e=>this.notify(e.message,true));
+  this.renderClock();
+  const tools=document.querySelector('.vx-p-tools');
+  if(tools && (this.type==='mock'||this.type==='practice')){
+   const pause=document.createElement('button');pause.type='button';pause.className='vx-p-icon';pause.dataset.player='pause';
+   pause.setAttribute('aria-label',paused?'Resume':'Pause');pause.title=paused?'Resume':'Pause';pause.textContent=paused?'▶':'⏸';tools.prepend(pause);
+   document.querySelectorAll('.vx-p-option input').forEach(input=>{input.disabled=paused||this.locked();});
+   document.querySelectorAll('.vx-p-nav [data-player],.vx-p-actions [data-player],.vx-p-submit [data-player],.vx-p-tools [data-player="bookmark"]').forEach(button=>{button.disabled=paused;});
+  }
+  document.querySelector(`.vx-p-number[data-position="${this.position}"]`)?.scrollIntoView({behavior:'smooth',block:'nearest',inline:'center'});
+  this.loadMedia(q).catch(e=>this.notify(e.message,true));
  }
  async loadMedia(q){this.revokeMedia();const generation=this.generation;
   const media=(q.media||[]).filter(m=>Number(m.media_asset_id)>0).map(m=>({asset:m.media_asset_id,target:'#vx-p-media',alt:m.alt_en||m.alt_hi||'Question diagram'}));

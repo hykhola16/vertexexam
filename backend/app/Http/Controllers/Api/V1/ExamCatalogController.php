@@ -26,6 +26,31 @@ final class ExamCatalogController extends Controller {
         }
         return response()->json(['ok'=>true,'data'=>$data]);
     }
+    /**
+     * Registration-only preview catalog. Draft names are public roadmap
+     * metadata; syllabus, taxonomy and question data remain unpublished.
+     */
+    public function registration():JsonResponse {
+        $data=[];
+        $exams=Exam::whereIn('status',['draft','published'])
+            ->orderBy('sort_order')->orderBy('id')->limit(100)->get();
+        foreach($exams as $exam){
+            $published=$exam->status==='published' && $exam->published_syllabus_version_id
+                && ($snapshot=$this->publisher->published($exam))!==null;
+            $syllabus=$published?$snapshot['syllabus']['exam']:null;
+            $data[]=[
+                'id'=>(int)$exam->id,
+                'slug'=>$exam->slug,
+                'name_en'=>$syllabus['name_en']??$exam->name_en,
+                'name_hi'=>$syllabus['name_hi']??$exam->name_hi,
+                'status'=>$published?'published':'draft',
+                'selectable'=>$published,
+                'availability'=>$published?'active':'coming_soon',
+            ];
+        }
+        return response()->json(['ok'=>true,'data'=>$data])
+            ->header('Cache-Control','public, max-age=60');
+    }
     public function show(Exam $exam):JsonResponse {
         $s=$this->readable($exam);
         return response()->json(['ok'=>true,'data'=>['exam'=>$s['syllabus']['exam'],'version'=>$s['version'],'published_at'=>$s['published_at']]]);

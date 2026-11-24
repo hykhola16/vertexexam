@@ -54,6 +54,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private fun resultLabel(locale:String,en:String,hi:String):String=if(locale=="hi")hi else en
+private fun mockResultTitle(record:JSONObject,locale:String,fallback:String="Mock Test"):String {
+    val name=record.localizedName(locale).ifBlank{fallback}
+    val number=record.optInt("mock_attempt_number",record.optInt("attempt_number",1))
+    return if(number>1) "$name - #$number" else name
+}
 private fun resultModeLabel(raw:String,locale:String):String=when(raw.lowercase()){
     "smart_mixed","smart_practice","practice"->resultLabel(locale,"Smart Practice","स्मार्ट अभ्यास")
     "recovery"->resultLabel(locale,"Recovery Verification","रिकवरी सत्यापन")
@@ -574,7 +579,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                 if(s.showResultHistory)Panel("Official published results") {
                     if(s.resultRows.isEmpty())Text("कोई released result उपलब्ध नहीं है",color=inkMuted)
                     s.resultRows.forEach{row ->
-                        Text("Attempt #${row.long("attempt_id")} • ${row.opt("score")?.toString() ?: row.string("status")}",color=textInk)
+                        Text("${mockResultTitle(row,s.locale)} • ${row.opt("score")?.toString() ?: row.string("status")}",color=textInk)
                     }
                 }
             },
@@ -585,7 +590,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                 filtered.forEach{item ->
                     val attempt=item.long("attempt_id").takeIf{it>0} ?: item.long("id")
                     val status=item.string("status")
-                    Panel(item.localizedName(s.locale).ifBlank{"Attempt #$attempt"}) {
+                    Panel(mockResultTitle(item,s.locale)) {
                         Badge(status.ifBlank{"Recorded"},if(status=="active")orange else green)
                         item.opt("score")?.takeIf{it!=JSONObject.NULL}?.let{Text("Score: $it",color=brightBlue)}
                         item.string("started_at").takeIf{it.isNotBlank()}?.let{Text("Started: ${displayDateTime(it)}",color=inkMuted)}

@@ -116,9 +116,11 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
             Route::post('contributions/{id}/checkout',[GsmPublicController::class,'checkout'])->whereUuid('id');
         });
     });
-    // Published syllabus endpoints read immutable snapshots. No unpublished draft leaks.
+    // Student catalog reads immutable published snapshots. Registration may also
+    // show draft exam names as non-selectable roadmap metadata only.
     Route::prefix('exams')->middleware('throttle:student-api')->controller(ExamCatalogController::class)->group(function():void {
         Route::get('/', 'index');
+        Route::get('registration-catalog', 'registration');
         Route::get('{exam:slug}', 'show');
         Route::get('{exam:slug}/syllabus', 'syllabus');
         Route::get('{exam:slug}/subjects', 'subjects');
@@ -185,6 +187,8 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::get('attempts',[TestAttemptController::class,'myAttempts']);
         Route::get('attempts/{attempt}',[TestAttemptController::class,'state']);
         Route::post('attempts/{attempt}/heartbeat',[TestAttemptController::class,'heartbeat']);
+        Route::post('attempts/{attempt}/pause',[TestAttemptController::class,'pause']);
+        Route::post('attempts/{attempt}/resume',[TestAttemptController::class,'resume']);
         Route::get('attempts/{attempt}/questions/{position}',[TestAttemptController::class,'question']);
         Route::post('attempts/{attempt}/visit',[TestAttemptController::class,'visit']);
         Route::put('attempts/{attempt}/responses/{position}',[TestAttemptController::class,'save']);
@@ -195,6 +199,8 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::post('exams/{exam:slug}/practice/sessions',[PracticeController::class,'start']);
         Route::get('student/practice/history',[PracticeController::class,'history']);
         Route::get('student/practice/sessions/{session}',[PracticeController::class,'session']);
+        Route::post('student/practice/sessions/{session}/pause',[PracticeController::class,'pause']);
+        Route::post('student/practice/sessions/{session}/resume',[PracticeController::class,'resume']);
         Route::get('student/practice/sessions/{session}/questions/{position}',[PracticeController::class,'question']);
         Route::put('student/practice/sessions/{session}/responses/{position}',[PracticeController::class,'save']);
         Route::post('student/practice/sessions/{session}/submit',[PracticeController::class,'submit']);

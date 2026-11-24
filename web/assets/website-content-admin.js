@@ -158,7 +158,7 @@ function renderBanners(){
       imageField(p+'.desktop_image','banner-desktop','Desktop Image (required)')+
       imageField(p+'.mobile_image','banner-mobile','Mobile Image (optional)')+
       '<div class="cms-grid two">'+dateField(p+'.start_at','Start Date (IST)')+dateField(p+'.end_at','End Date (IST)')+'</div>'+
-      '<small class="cms-help">Visible only when Active और current server UTC time, Start/End range के अंदर हो।</small></article>';
+      '<small class="cms-help">Visible only when Active और current India Standard Time, Start/End range के अंदर हो।</small></article>';
   }).join('');
   return panel('03 · Home Banner Manager','Desktop/Mobile responsive images, Active, priority, date range और CTA. Scheduling browser के भरोसे नहीं होगी।',
     top+items+'<button type="button" class="secondary" data-add="banners.items"'+(b.items.length>=30?' disabled':'')+'>+ Add Banner</button>');
@@ -166,7 +166,7 @@ function renderBanners(){
 function dateField(path,label){
   const iso=get(path),local=toIst(iso);
   return '<label class="cms-field">'+esc(label)+'<input type="datetime-local" data-datetime="'+esc(path)+'" value="'+esc(local)+'">'+
-    '<small>India Standard Time (UTC+05:30). Empty = no date limit.</small></label>';
+    '<small>India Standard Time (IST). Empty = no date limit.</small></label>';
 }
 function toIst(iso){
   if(!iso)return '';

@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Controllers\Api\V1;
 use App\Jobs\RecomputeStudentWeakness;
-use App\Models\{Exam,WeaknessAnalysisRun};
+use App\Models\{Exam,ExamSubject,WeaknessAnalysisRun};
 use App\Services\Weakness\WeaknessAnalysisService;
 use DomainException;
 use Illuminate\Http\{Request,JsonResponse};
@@ -11,6 +11,39 @@ use Illuminate\Support\Facades\Cache;
 /** Student reads are owner-scoped from auth context; never accept a client-provided user_id. */
 final class StudentWeaknessController extends Controller {
     public function __construct(private readonly WeaknessAnalysisService $engine){}
+    /** Build the same subject-level mastery contract consumed by web and Android. */
+    private function subjectSummaries(array $profiles,Exam $exam):array {
+        $groups=[];
+        foreach($profiles as $profile){
+            $subjectId=(int)($profile['subject_id']??0);
+            if($subjectId<1)continue;
+            $groups[$subjectId]??=['subject_id'=>$subjectId,'concepts'=>0,'assessed'=>0,
+                'critical'=>0,'high'=>0,'moderate'=>0,'unknown'=>0,'strong'=>0,
+                'mastery_values'=>[],'confidence_values'=>[]];
+            $groups[$subjectId]['concepts']++;
+            $severity=(string)($profile['severity']??'unknown');
+            if(isset($groups[$subjectId][$severity]))$groups[$subjectId][$severity]++;
+            if(($profile['evidence_status']??'')==='sufficient')$groups[$subjectId]['assessed']++;
+            if(is_numeric($profile['mastery_bps']??null))$groups[$subjectId]['mastery_values'][]=(int)$profile['mastery_bps'];
+            if(is_numeric($profile['confidence_bps']??null))$groups[$subjectId]['confidence_values'][]=(int)$profile['confidence_bps'];
+        }
+        if(!$groups)return [];
+        $names=ExamSubject::where('exam_id',$exam->id)->whereIn('id',array_keys($groups))
+            ->get(['id','name_en','name_hi'])->keyBy('id');
+        $rows=[];
+        foreach($groups as $id=>$group){
+            $subject=$names->get($id);
+            $group['name_en']=$subject?->name_en;
+            $group['name_hi']=$subject?->name_hi;
+            $m=$group['mastery_values'];$c=$group['confidence_values'];
+            $group['mastery_bps']=$m? (int)round(array_sum($m)/count($m)):null;
+            $group['confidence_bps']=$c? (int)round(array_sum($c)/count($c)):null;
+            unset($group['mastery_values'],$group['confidence_values']);
+            $rows[]=$group;
+        }
+        usort($rows,static fn($a,$b)=>($a['mastery_bps']??10001)<=>($b['mastery_bps']??10001));
+        return $rows;
+    }
     private function respond(Request $r,Exam $exam,?string $section=null,?int $concept=null):JsonResponse {
         try{$result=$this->engine->report((int)$r->user()->id,$exam);
             if($result['status']!=='ready'){
@@ -60,20 +93,16 @@ final class StudentWeaknessController extends Controller {
                     'upgrade_required'=>true];
                 return response()->json(['ok'=>true,'data'=>$result]);
             }
+            // Keep the subject-wise score in the base report so every client
+            // renders the same dashboard without a second, optional request.
+            $result['data']['subjects']=$this->subjectSummaries($data['profiles']??[],$exam);
             if($section==='concept'){
                 $match=null;
                 foreach($data['profiles'] as $p)if($p['id']===$concept){$match=$p;break;}
                 abort_unless($match!==null,404);
                 $result['data']=['concept'=>$match,'method'=>$data['method']];
             }elseif($section==='subjects'){
-                $groups=[];
-                foreach($data['profiles'] as $p){$sid=$p['subject_id'];
-                    $groups[$sid]??=['subject_id'=>$sid,'concepts'=>0,'assessed'=>0,'critical'=>0,'high'=>0,'moderate'=>0,'unknown'=>0,'strong'=>0];
-                    $groups[$sid]['concepts']++;
-                    if($p['evidence_status']==='sufficient')$groups[$sid]['assessed']++;
-                    $groups[$sid][$p['severity']]++;
-                }
-                $result['data']=['subjects'=>array_values($groups),'method'=>$data['method']];
+                $result['data']=['subjects'=>$result['data']['subjects'],'method'=>$data['method']];
             }elseif($section==='priorities'){
                 $result['data']=['priorities'=>array_slice(array_values(array_filter($data['profiles'],
                     fn($p)=>$p['severity']!=='strong')),0,20),'method'=>$data['method']];

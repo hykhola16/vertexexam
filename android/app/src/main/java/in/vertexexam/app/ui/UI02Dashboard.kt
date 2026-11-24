@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import java.util.Locale
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /** UI-02 · Approved screen06 recreation. All actions delegate to the original NativeViewModel.
  * Scores, streaks, countdowns and weak concepts are NEVER invented from the design mockup.
@@ -88,7 +90,7 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
             UI02SectionHeading(homeLabel(s.locale,"Your Progress","आपकी प्रगति"),s.examName.takeIf { it.isNotBlank() })
             UI02Progress(s,dashboard,go,wide)
             UI02SectionHeading(homeLabel(s.locale,"Weak Topics","कमजोर विषय"),actionLabel=homeLabel(s.locale,"Practice All","सभी का अभ्यास"),action={go(Page.PRACTICE)})
-            UI02WeakConcepts(s,dashboard,go,wide)
+            UI02WeakConcepts(s,dashboard,vm,go,wide)
             UI02SectionHeading(homeLabel(s.locale,"Recent Performance","हाल की तैयारी"),actionLabel=homeLabel(s.locale,"View All Results","सभी परिणाम देखें"),action={go(Page.HISTORY)})
             UI02RecentPerformance(s,dashboard,vm,go)
         }
@@ -97,7 +99,7 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
 
 @Composable private fun UI02Greeting(s:NativeUiState,go:(Page)->Unit) {
     val name=s.me.string("name").trim().ifBlank { "Student" }.take(45)
-    val time=remember { java.time.LocalTime.now().hour }
+    val time=remember { ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).hour }
     val greeting=when(time){in 4..11->homeLabel(s.locale,"Good Morning","सुप्रभात"); in 12..16->homeLabel(s.locale,"Good Afternoon","नमस्कार");else->homeLabel(s.locale,"Good Evening","शुभ संध्या")}
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -274,7 +276,7 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
     }
 }
 
-@Composable private fun UI02WeakConcepts(s:NativeUiState,dashboard:UI02HomeSnapshot,go:(Page)->Unit,wide:Boolean) {
+@Composable private fun UI02WeakConcepts(s:NativeUiState,dashboard:UI02HomeSnapshot,vm:NativeViewModel,go:(Page)->Unit,wide:Boolean) {
     val report=dashboard.weakness ?: s.pagePayloads[Page.WEAKNESS]
     val locked=report?.obj("data")?.optBoolean("upgrade_required",false)==true
     val concepts=if(report?.string("status")=="ready" && !locked)
@@ -300,7 +302,7 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
                             val severity=concept.string("severity")
                             if(severity.isNotBlank()) UI02Chip(homeSeverityLabel(severity,s.locale),
                                 if(severity=="critical" || severity=="high")Color(0xFFE75C3E) else Color(0xFFE58A04))
-                            UI02OutlineButton("Practice  →") {go(Page.PRACTICE)}
+                            UI02OutlineButton("Practice  →") {vm.preparePractice(if(concept.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",concept.long("id").takeIf{it>0}?:concept.long("concept_id"));go(Page.PRACTICE)}
                         }
                     }
                 }
@@ -324,7 +326,7 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 UI02IconBox(R.drawable.feature_analytics)
                 Column(Modifier.weight(1f)) {
-                    Text(last.localizedName(s.locale).ifBlank{"Mock Attempt #${last.long("id")}"},
+                    Text(mockAttemptTitle(last,s.locale,"Mock Test"),
                         fontWeight=FontWeight.Bold,fontSize=12.sp,color=homeNavy,maxLines=2)
                     Text(displayDateTime(last.optHuman("submitted_at","created_at")),
                         fontSize=11.sp,color=homeMuted)
@@ -375,4 +377,9 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
             Text(label,color=homeBlue,fontWeight=FontWeight.Bold,fontSize=12.sp,textAlign=TextAlign.Center)
         }
     }
+}
+private fun mockAttemptTitle(record:JSONObject,locale:String,fallback:String):String {
+    val name=record.localizedName(locale).ifBlank{fallback}
+    val number=record.optInt("mock_attempt_number",record.optInt("attempt_number",1))
+    return if(number>1) "$name - #$number" else name
 }

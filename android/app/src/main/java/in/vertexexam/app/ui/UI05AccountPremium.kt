@@ -634,7 +634,6 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
         state.message?.let{Card05 {Text(it,color=aInk,fontSize=12.sp)}}
         if(!active) Card05 {
             Title05("उपलब्ध प्लान चुनें",Icons.Default.WorkspacePremium,"Choose Your Plan")
-            if(state.loading)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(state.plans.isEmpty())Hint05("अभी कोई Verified Purchase Plan उपलब्ध नहीं है। Google Play और Server Connection जाँचें।")
         }
         if(!active) state.plans.forEach{plan->

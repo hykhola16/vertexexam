@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -130,6 +131,7 @@ import org.json.JSONObject
 /** Three fixed regions: header | ONLY scrolling content | bottom navigation/action strips. */
 @Composable internal fun PlayerScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit) {
     val scroll=rememberScrollState()
+    val paletteScroll=rememberLazyListState()
     val scope=rememberCoroutineScope()
     var paletteOpen by remember{mutableStateOf(false)}
     var reportOpen by remember{mutableStateOf(false)}
@@ -139,6 +141,7 @@ import org.json.JSONObject
     var explainReplay by remember(s.position,s.sessionKind){mutableIntStateOf(0)}
     val mock=s.sessionKind==SessionKind.MOCK
     val practice=s.sessionKind==SessionKind.PRACTICE
+    val paused=s.session.string("status")=="paused"
     val q=s.question
     val entries=s.session.array("palette").objects()
     val total=entries.size.coerceAtLeast(s.session.optInt("question_count",0))
@@ -151,8 +154,16 @@ import org.json.JSONObject
     }.getOrNull()?.let{it to SystemClock.elapsedRealtime()}}
     var ticks by remember{mutableIntStateOf(0)}
     LaunchedEffect(deadline,serverNow){while(isActive){delay(1000);ticks++}}
-    val seconds=timeBase?.let{(time,base)->(time-(SystemClock.elapsedRealtime()-base)/1000).coerceAtLeast(0)}
-    LaunchedEffect(mock,s.session.long("attempt_id"),s.session.string("status")) {
+    val seconds:Long?=if(paused)s.session.optInt("paused_remaining_seconds",0).coerceAtLeast(0).toLong()
+        else timeBase?.let{(time,base)->(time-(SystemClock.elapsedRealtime()-base)/1000 + ticks*0).coerceAtLeast(0)}
+    LaunchedEffect(s.position,entries.size){
+        val index=entries.indexOfFirst{it.optInt("position")==s.position}
+        if(index>=0){
+            val visible=paletteScroll.layoutInfo.visibleItemsInfo.size.coerceAtLeast(5)
+            paletteScroll.animateScrollToItem((index-visible/2).coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(mock,practice,s.session.long("attempt_id"),s.session.long("id"),s.session.string("status")) {
         if(mock && s.session.long("attempt_id")>0 && s.session.string("status")=="active")
             while(isActive){delay(30_000);vm.heartbeat()}
     }
@@ -170,8 +181,13 @@ import org.json.JSONObject
                         style=MaterialTheme.typography.labelSmall,color=if(s.dirty)orange else inkMuted)
                 }
                 if(seconds!=null)Text("${seconds/60}:${(seconds%60).toString().padStart(2,'0')}",
-                    color=if(seconds<120)red else brightBlue,fontWeight=FontWeight.Bold)
-                IconButton(onClick=vm::toggleBookmark,enabled=!s.busy) {
+                    color=if(seconds<120L)red else brightBlue,fontWeight=FontWeight.Bold)
+                if(mock||practice)IconButton(onClick=vm::togglePause,enabled=!s.busy&&!s.dirty,
+                    modifier=Modifier.size(40.dp)) {
+                    Icon(if(paused)Icons.Default.PlayArrow else Icons.Default.Pause,
+                        if(paused)"Resume" else "Pause",tint=brightBlue,modifier=Modifier.size(21.dp))
+                }
+                IconButton(onClick=vm::toggleBookmark,enabled=!s.busy&&!paused) {
                     Icon(if(s.bookmarkSaved)Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         if(s.bookmarkSaved)"Remove Bookmark" else "Bookmark question",tint=brightBlue)
                 }
@@ -194,7 +210,7 @@ import org.json.JSONObject
                     val bg=when{correct->green.copy(alpha=.13f);wrong->red.copy(alpha=.13f);selected->fadeBlue;else->MaterialTheme.colorScheme.surface}
                     val outline=when{correct->green;wrong->red;selected->brightBlue;else->MaterialTheme.colorScheme.outlineVariant}
                     Surface(modifier=Modifier.fillMaxWidth().border(1.dp,outline,RoundedCornerShape(13.dp))
-                        .clickable(enabled=!s.busy && !locked){vm.select(choice)},
+                        .clickable(enabled=!s.busy && !locked && !paused){vm.select(choice)},
                         shape=RoundedCornerShape(13.dp),color=bg) {
                         Row(Modifier.padding(10.dp),verticalAlignment=Alignment.Top) {
                             Text(choice,Modifier.padding(top=4.dp,end=12.dp).background(fadeBlue,CircleShape)
@@ -230,40 +246,40 @@ import org.json.JSONObject
         }
         Surface(tonalElevation=2.dp,shadowElevation=3.dp) {
             Column(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                LazyRow(horizontalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(horizontal=4.dp)) {
+                LazyRow(state=paletteScroll,horizontalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(horizontal=4.dp)) {
                     items(entries,key={it.optInt("position")}) {entry->
                         PaletteNumber(entry,entry.optInt("position")==s.position) {
-                            if(!s.busy && !s.dirty)vm.jump(entry.optInt("position"))
+                            if(!s.busy && !s.dirty && !paused)vm.jump(entry.optInt("position"))
                         }
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    OutlinedButton(onClick={vm.jump(s.position-1)},enabled=!s.busy && !s.dirty && s.position>1,
+                    OutlinedButton(onClick={vm.jump(s.position-1)},enabled=!s.busy && !s.dirty && !paused && s.position>1,
                         modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Previous",fontSize=11.sp)}
                     OutlinedButton(onClick={paletteOpen=true},modifier=Modifier.weight(1.3f),
                         contentPadding=PaddingValues(4.dp)){Icon(Icons.Default.GridView,null,Modifier.size(17.dp));Text(" Palette",fontSize=11.sp)}
-                    OutlinedButton(onClick={vm.jump(s.position+1)},enabled=!s.busy && !s.dirty && s.position<total,
+                    OutlinedButton(onClick={vm.jump(s.position+1)},enabled=!s.busy && !s.dirty && !paused && s.position<total,
                         modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Next",fontSize=11.sp)}
                 }
                 if(mock){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                        OutlinedButton(onClick={vm.mark(true);vm.save(next=true)},enabled=!s.busy,
+                        OutlinedButton(onClick={vm.mark(true);vm.save(next=true)},enabled=!s.busy&&!paused,
                             modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text("Mark & Next",fontSize=11.sp)}
-                        OutlinedButton(onClick={vm.select(null);vm.save(next=false)},enabled=!s.busy,
+                        OutlinedButton(onClick={vm.select(null);vm.save(next=false)},enabled=!s.busy&&!paused,
                             modifier=Modifier.weight(.8f),contentPadding=PaddingValues(4.dp)){Text("Clear",fontSize=11.sp)}
-                        Button(onClick={vm.save(next=true)},enabled=!s.busy,
+                        Button(onClick={vm.save(next=true)},enabled=!s.busy&&!paused,
                             modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text("Save & Next",fontSize=11.sp)}
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                    TextButton(onClick={confirmSubmit=true},enabled=!s.busy && !s.dirty && total>0) {
+                    TextButton(onClick={confirmSubmit=true},enabled=!s.busy && !s.dirty && !paused && total>0) {
                         Text(if(practice)"Finish Practice" else "Submit Test",fontSize=12.sp)
                     }
                 }
             }
         }
     }
-    if(paletteOpen)PlayerPalette(s,{n->paletteOpen=false;if(!s.dirty && !s.busy)vm.jump(n)},{paletteOpen=false})
+    if(paletteOpen)PlayerPalette(s,{n->paletteOpen=false;if(!s.dirty && !s.busy && !paused)vm.jump(n)},{paletteOpen=false})
     if(reportOpen)QuestionReportDialog({reportOpen=false},{reason,details->reportOpen=false;vm.reportQuestion(reason,details)})
     if(confirmExit)AlertDialog(onDismissRequest={confirmExit=false},title={Text("Unsaved Answer")},
         text={Text("Save to the server before leaving, or discard local changes.")},

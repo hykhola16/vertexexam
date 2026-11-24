@@ -22,7 +22,7 @@
     if (dateOnly) return dateOnly[3] + '/' + dateOnly[2] + '/' + dateOnly[1];
 
     const normalized = DATE_TIME_WITHOUT_ZONE.test(raw)
-      ? raw.replace(' ', 'T') + 'Z'
+      ? raw.replace(' ', 'T') + '+05:30'
       : raw;
     const date = new Date(normalized);
     if (!Number.isFinite(date.getTime())) return raw;

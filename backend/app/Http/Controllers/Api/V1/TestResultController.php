@@ -102,8 +102,11 @@ final class TestResultController extends Controller {
         foreach($results as $result){
             $a=TestAttempt::findOrFail($result->attempt_id);
             if(!$this->engine->visible($a,'result'))continue;
+            $summary=$this->engine->summary($result);
             $progress[]=['attempt_id'=>$result->attempt_id,'exam_id'=>$result->exam_id,
-                'mock_test_id'=>$result->mock_test_id,'score'=>$this->engine->summary($result)['score'],
+                'mock_test_id'=>$result->mock_test_id,'name_en'=>$summary['name_en'],'name_hi'=>$summary['name_hi'],
+                'mock_name_en'=>$summary['mock_name_en'],'mock_name_hi'=>$summary['mock_name_hi'],
+                'mock_attempt_number'=>$summary['mock_attempt_number'],'score'=>$summary['score'],
                 'accuracy_pct'=>round((int)$result->currentRevision->accuracy_bps/100,2),
                 'finalized_at'=>$a->finalized_at?->toIso8601String()];
         }

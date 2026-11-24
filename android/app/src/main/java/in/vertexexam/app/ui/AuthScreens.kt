@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -211,15 +212,22 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                         "Re-enter your password",secret=true,error=confirmPassword.isNotEmpty() && confirmPassword!=password,
                         supporting=if(confirmPassword.isNotEmpty() && confirmPassword!=password) "Passwords do not match" else null)
                     Text(authLabel(s.locale,"Choose Your Target Exam","अपनी लक्षित परीक्षा चुनें"),color=ui01Navy,fontWeight=FontWeight.Bold)
-                    if(s.exams.isEmpty()) Text("Exam catalog is loading. You can choose your exam later.",
+                    if(s.registrationExams.isEmpty()) Text("Exam catalog is loading. You can choose your exam later.",
                         style=MaterialTheme.typography.bodySmall,color=ui01Muted)
-                    s.exams.forEach { exam ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    s.registrationExams.forEach { exam ->
+                        val selectable=exam.selectable
+                        Row(Modifier.fillMaxWidth().alpha(if(selectable) 1f else .52f).clip(RoundedCornerShape(12.dp))
                             .border(1.dp,if(exam.slug==s.examSlug)ui01Blue else ui01Border,RoundedCornerShape(12.dp))
-                            .clickable {vm.chooseExam(exam)}.padding(4.dp),verticalAlignment=Alignment.CenterVertically) {
-                            RadioButton(selected=exam.slug==s.examSlug,onClick={vm.chooseExam(exam)})
-                            Text(exam.localizedName(s.locale).ifBlank {exam.slug},color=ui01Navy,
-                                style=MaterialTheme.typography.bodyMedium)
+                            .clickable(enabled=selectable) {vm.chooseRegistrationExam(exam)}.padding(8.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            if(selectable) RadioButton(selected=exam.slug==s.examSlug,onClick={vm.chooseRegistrationExam(exam)})
+                            else Icon(Icons.Default.Lock,"Coming Soon",tint=ui01Muted,modifier=Modifier.size(20.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(exam.localizedName(s.locale).ifBlank {exam.slug},color=if(selectable)ui01Navy else ui01Muted,
+                                    style=MaterialTheme.typography.bodyMedium)
+                                Text(if(selectable) authLabel(s.locale,"Active","सक्रिय") else authLabel(s.locale,"Coming Soon","जल्द आ रहा है"),color=if(selectable)ui01Blue else ui01Muted,
+                                    style=MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                     Text(authLabel(s.locale,"Preferred Language","पसंदीदा भाषा"),color=ui01Navy,fontWeight=FontWeight.Bold)

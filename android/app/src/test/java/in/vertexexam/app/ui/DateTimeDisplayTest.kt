@@ -16,4 +16,12 @@ class DateTimeDisplayTest {
     fun dateOnlyValueKeepsItsCalendarDate() {
         assertEquals("14/11/2026", displayDateTime("2026-11-14"))
     }
+
+    @Test
+    fun zoneLessDatabaseTimestampIsAnIstWallClockValue() {
+        assertEquals(
+            "14/11/2026, 08:55 AM",
+            displayDateTime("2026-11-14 08:55:14")
+        )
+    }
 }
