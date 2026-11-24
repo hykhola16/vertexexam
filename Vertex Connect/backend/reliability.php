@@ -4,6 +4,33 @@ function vcRank(string $s):int {return ['sending'=>0,'unknown'=>1,'accepted'=>2,
 function vcStatus(string $old,string $new):string {return vcRank($new)>vcRank($old)?$new:$old;}
 function vcId($value):?string {return is_string($value)&&trim($value)!==''&&strlen($value)<=191?trim($value):null;}
 function vcRender(string $text,array $values,string $prefix):string {return preg_replace_callback('/\{\{\s*([^}]+?)\s*\}\}/',function($m)use($values,$prefix){$p=$values[$prefix.'_'.trim($m[1])]??null;$v=is_array($p)?($p['text']??$p['value']??null):$p;return is_scalar($v)?(string)$v:$m[0];},$text);}
+function vcDecodeContent($value):array {
+ if(is_array($value))return $value;
+ if(!is_string($value)||trim($value)==='')return [];
+ $decoded=json_decode($value,true);
+ return is_array($decoded)?$decoded:[];
+}
+function vcTextValue($value):string {
+ if(is_string($value)||is_numeric($value))return trim((string)$value);
+ if(!is_array($value))return '';
+ foreach(['text','value','body','title','caption','content','data'] as $key){if(array_key_exists($key,$value)){$text=vcTextValue($value[$key]);if($text!=='')return $text;}}
+ return '';
+}
+function vcMessageBody(array $payload,array $message,array $content,array $interactive,array $button):string {
+ $candidates=[
+  $message['text']['body']??null,$message['text']??null,$message['body']??null,$message['caption']??null,
+  $message['interactive']['button_reply']['title']??null,$message['interactive']['list_reply']['title']??null,
+  $message['button']['text']??null,$message['button']['title']??null,
+  $interactive['body']['text']??null,$interactive['text']??null,
+  $interactive['button_reply']['title']??null,$interactive['list_reply']['title']??null,
+  $button['text']??null,$button['title']??null,
+  $payload['text']??null,$payload['body']??null,$payload['caption']??null,
+  $content['text']??null,$content['body']??null,$content['body_text']??null,$content['message']??null,
+ ];
+ foreach($candidates as $candidate){$text=vcTextValue($candidate);if($text!=='')return $text;}
+ foreach($content as $key=>$candidate){if(preg_match('/^(body|message|text)(?:_[0-9]+)?$/i',(string)$key)){$text=vcTextValue($candidate);if($text!=='')return $text;}}
+ return '';
+}
 function vcCanonical($p){if(!is_array($p))return $p;if(!array_is_list($p))ksort($p);foreach($p as &$v)$v=vcCanonical($v);return $p;}
 function vcFingerprint(string $direction,array $payload):string{return hash('sha256',$direction.'|'.json_encode(vcCanonical($payload),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));}
 function vcEvent(string $direction,array $p,string $source):void{
