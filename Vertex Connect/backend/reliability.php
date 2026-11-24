@@ -28,9 +28,9 @@ function vcMessageBody(array $payload,array $message,array $content,array $inter
   $interactive['button_reply']['title']??null,$interactive['list_reply']['title']??null,
   $button['text']??null,$button['title']??null,
   $payload['text']??null,$payload['body']??null,$payload['caption']??null,
-  $content['text']??null,$content['body']??null,$content['body_text']??null,$content['message']??null,
+  $content['text']??null,$content['body']??null,$content['body_text']??null,$content['message']??null,$content['button_reply']??null,
  ];
- foreach(vcPayloadLayers($payload) as $layer){$candidates[]=$layer['text']??null;$candidates[]=$layer['body']??null;$candidates[]=$layer['caption']??null;$candidates[]=$layer['message']??null;$candidates[]=$layer['data']??null;}
+ foreach(vcPayloadLayers($payload) as $layer){$candidates[]=$layer['text']??null;$candidates[]=$layer['body']??null;$candidates[]=$layer['caption']??null;$candidates[]=$layer['message']??null;$candidates[]=$layer['data']??null;$decodedButton=vcDecodeContent($layer['button']??null);$candidates[]=$decodedButton['text']??null;$candidates[]=$decodedButton['title']??null;$candidates[]=$decodedButton['payload']??null;}$decodedContentButton=vcDecodeContent($content['button']??null);$candidates[]=$decodedContentButton['text']??null;$candidates[]=$decodedContentButton['title']??null;$candidates[]=$decodedContentButton['payload']??null;
  foreach($candidates as $candidate){$text=vcTextValue($candidate);if($text!=='')return $text;}
  foreach($content as $key=>$candidate){if(preg_match('/^(body|message|text)(?:_[0-9]+)?$/i',(string)$key)){$text=vcTextValue($candidate);if($text!=='')return $text;}}
  return '';
