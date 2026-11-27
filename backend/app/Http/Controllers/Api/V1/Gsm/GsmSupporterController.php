@@ -180,7 +180,12 @@ final class GsmSupporterController
             ->get(['c.id','c.village_group_id','c.amount_paise','c.kind','c.status','c.cf_order_id','c.cf_payment_id',
                 'c.paid_at','c.created_at','c.supporter_name','c.supporter_photo_path','g.display_name as village',
                 'b.name as block','d.name as district','coverage.status as coverage_status','coverage.starts_at','coverage.expires_at']);
-        $rows->transform(function($row){$row->has_photo=!empty($row->supporter_photo_path);unset($row->supporter_photo_path);
+        $currentFee=(int)(GsmPolicy::settings()->annual_fee_paise??0);
+        $rows->transform(function($row)use($currentFee){
+            // Pending annual checkouts always show the current admin fee. The
+            // contribution amount is persisted/repriced when checkout starts.
+            if($row->kind==='annual_service'&&$row->status!=='paid'&&$currentFee>0)$row->amount_paise=$currentFee;
+            $row->has_photo=!empty($row->supporter_photo_path);unset($row->supporter_photo_path);
             $row->assets_ready=$row->status==='paid';
             $row->activation_status=$row->status==='paid'?($row->coverage_status?:'payment_verified'):'payment_pending';return $row;});
         $activeVillages=$rows->filter(fn($row)=>$row->status==='paid'&&$row->coverage_status==='active')

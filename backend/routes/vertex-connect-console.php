@@ -1,7 +1,9 @@
 <?php
 use Illuminate\Support\Facades\{Artisan,Schedule,DB,Crypt};
+if (!function_exists('vcBootWorker')) {
 function vcBootWorker():void {
  if(!isset($GLOBALS['vc_ingest'])){if(!defined('VC_CONSOLE_ONLY'))define('VC_CONSOLE_ONLY',true);require __DIR__.'/vertex-connect.php';}
+}
 }
 Artisan::command('vc:drain {--limit=500}',function(){vcBootWorker();$result=vcDrain($GLOBALS['vc_ingest'],max(1,min(5000,(int)$this->option('limit'))));$this->info(json_encode($result));});
 Artisan::command('vc:backfill-bodies {--limit=5000}',function(){vcBootWorker();$limit=max(1,min(50000,(int)$this->option('limit')));$events=DB::table('vc_events')->where('state','done')->whereIn('source',['logs','webhook'])->orderBy('id')->limit($limit)->get(['id','direction','payload']);$processed=0;$failed=0;foreach($events as $event){try{$payload=json_decode(Crypt::decryptString($event->payload),true,512,JSON_THROW_ON_ERROR);$result=($GLOBALS['vc_ingest'])($payload,(string)$event->direction);if(!empty($result['processed']))$processed++;}catch(Throwable $e){$failed++;}}$this->info(json_encode(['checked'=>$events->count(),'updated'=>$processed,'failed'=>$failed]));return $failed?1:0;});

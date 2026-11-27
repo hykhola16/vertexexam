@@ -15,12 +15,20 @@ final class GsmPayment {
         // after another supporter funded this village. Ask them to register optional support.
         if($row->kind==='annual_service' && GsmPolicy::coverageFunded((int)$row->village_group_id))
             throw new \DomainException('GROUP_ALREADY_SPONSORED_REGISTER_ADDITIONAL_SUPPORT');
-        $order='gsm_'.str_replace('-','',$id);
+        // The admin fee is the source of truth. If the fee changed after this
+        // contribution was created, replace only the unpaid Cashfree order with
+        // a fresh order at the current fee. Paid/refunded rows are blocked above.
+        $currentFee=(int)(GsmPolicy::settings()->annual_fee_paise??0);
+        if($row->kind==='annual_service' && $currentFee>0 && (int)$row->amount_paise!==$currentFee)
+            $row=$this->repriceAnnual($row,$currentFee);
+        $generation=max(1,(int)($row->cf_order_generation??1));
+        $order=(string)($row->cf_order_id?:$this->orderId((string)$row->id,$generation));
         if($row->cf_order_id && $row->cf_order_id!==$order)throw new \RuntimeException('ORDER_REFERENCE_MISMATCH');
         if(!$row->cf_order_id){
             $updated=DB::table('gsm_contributions')->where('id',$id)->whereNull('cf_order_id')
-                ->update(['cf_order_id'=>$order,'updated_at'=>now()]);
+                ->update(['cf_order_id'=>$order,'cf_order_generation'=>$generation,'updated_at'=>now()]);
             if(!$updated)throw new \DomainException('PAYMENT_INIT_IN_PROGRESS');
+            $row->cf_order_id=$order;
         }
         // A previous create may have succeeded at Cashfree and timed out locally. Requery before retrying.
         $session=null;
@@ -49,9 +57,65 @@ final class GsmPayment {
         return ['order_id'=>$order,'payment_session_id'=>$session['payment_session_id'],
             'environment'=>app(\App\Services\Billing\CashfreeGateway::class)->environment(),'amount_paise'=>$row->amount_paise];
     }
+    private function orderId(string $contributionId,int $generation):string {
+        $plain=str_replace('-','',$contributionId);
+        return 'gsm_'.($generation===1?$plain:substr(hash('sha256',$plain.'|'.$generation),0,32));
+    }
+    /**
+     * Cashfree order IDs and amounts are immutable. Terminate the old unpaid
+     * order, retain its audit row, and switch the contribution to a new ID.
+     */
+    private function repriceAnnual(object $row,int $newAmount):object {
+        $oldOrder=(string)($row->cf_order_id??'');
+        $providerStatus=null;
+        if($oldOrder){
+            try{$existing=$this->gateway->order($oldOrder);$providerStatus=(string)($existing['order_status']??'');}
+            catch(\Throwable $e){
+                if(!str_contains($e->getMessage(),'CASHFREE_PROVIDER_ERROR_404'))throw $e;
+                $existing=null;
+            }
+            if(!$providerStatus && $existing!==null)throw new \RuntimeException('PAYMENT_REPRICE_UNCONFIRMED');
+            if($providerStatus==='PAID'){
+                try{$this->sync($oldOrder);}catch(\Throwable $e){throw new \DomainException('PAYMENT_REPRICE_BLOCKED');}
+                throw new \DomainException('PAYMENT_ALREADY_FINAL');
+            }
+            if(in_array($providerStatus,['ACTIVE','TERMINATION_REQUESTED'],true)){
+                $terminated=$this->gateway->terminateOrder($oldOrder);
+                $providerStatus=(string)($terminated['order_status']??'');
+                if($providerStatus==='PAID')throw new \DomainException('PAYMENT_ALREADY_FINAL');
+                if($providerStatus==='TERMINATION_REQUESTED')throw new \DomainException('PAYMENT_REPRICE_PENDING');
+                if($providerStatus!=='TERMINATED')throw new \RuntimeException('PAYMENT_REPRICE_UNCONFIRMED');
+            }elseif($providerStatus && !in_array($providerStatus,['EXPIRED','TERMINATED'],true)){
+                throw new \RuntimeException('PAYMENT_REPRICE_UNCONFIRMED');
+            }
+        }
+        if(!$oldOrder){
+            DB::table('gsm_contributions')->where('id',$row->id)->update(['amount_paise'=>$newAmount,'updated_at'=>now()]);
+            if($row->gsm_draft_id)DB::table('gsm_registration_drafts')->where('id',$row->gsm_draft_id)->update(['amount_paise'=>$newAmount,'updated_at'=>now()]);
+            $row->amount_paise=$newAmount;
+            return $row;
+        }
+        $generation=max(1,(int)($row->cf_order_generation??1))+1;
+        $newOrder=$this->orderId((string)$row->id,$generation);
+        DB::transaction(function()use($row,$oldOrder,$newOrder,$newAmount,$generation,$providerStatus):void{
+            $updated=DB::table('gsm_contributions')->where('id',$row->id)->where('cf_order_id',$oldOrder)
+                ->whereNotIn('status',['paid','refunded'])->update(['amount_paise'=>$newAmount,'cf_order_id'=>$newOrder,
+                    'cf_order_generation'=>$generation,'cf_payment_id'=>null,'status'=>'pending','updated_at'=>now()]);
+            if(!$updated)throw new \DomainException('PAYMENT_INIT_IN_PROGRESS');
+            DB::table('gsm_payment_order_revisions')->insertOrIgnore(['contribution_id'=>$row->id,'order_id'=>$oldOrder,
+                'amount_paise'=>(int)$row->amount_paise,'provider_status'=>$providerStatus?:null,'reason'=>'admin_fee_changed',
+                'created_at'=>now(),'updated_at'=>now()]);
+            if($row->gsm_draft_id)DB::table('gsm_registration_drafts')->where('id',$row->gsm_draft_id)
+                ->update(['amount_paise'=>$newAmount,'status'=>'payment_pending','updated_at'=>now()]);
+        },3);
+        $row->amount_paise=$newAmount;$row->cf_order_id=$newOrder;$row->cf_order_generation=$generation;
+        return $row;
+    }
     /** Never confirm from browser callback, customer screenshot or unsigned webhook. Re-query Cashfree. */
     public function sync(string $order):array {
-        $row=DB::table('gsm_contributions')->where('cf_order_id',$order)->first();if(!$row)abort(404);
+        $row=DB::table('gsm_contributions')->where('cf_order_id',$order)->first();
+        if(!$row && DB::table('gsm_payment_order_revisions')->where('order_id',$order)->exists())return ['status'=>'superseded'];
+        if(!$row)abort(404);
         $verified=$this->gateway->order($order);
         if(($verified['order_id']??'')!==$order || ($verified['order_currency']??'')!=='INR' ||
             (int)round(((float)($verified['order_amount']??-1))*100)!==(int)$row->amount_paise)throw new \RuntimeException('GSM_CASHFREE_AMOUNT_MISMATCH');

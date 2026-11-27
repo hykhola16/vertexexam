@@ -14,12 +14,21 @@ final class CashfreeGateway {
         $req=Http::withHeaders(['x-client-id'=>$key,'x-client-secret'=>$secret,
             'x-api-version'=>config('billing.cashfree.api_version'),'x-request-id'=>\Illuminate\Support\Str::uuid()->toString()])
             ->acceptJson()->timeout(20);
-        $r=$method==='GET'?$req->get($this->endpoint().$path):$req->post($this->endpoint().$path,$body);
+        $url=$this->endpoint().$path;
+        $r=match($method){
+            'GET'=>$req->get($url),
+            'PATCH'=>$req->patch($url,$body),
+            default=>$req->post($url,$body),
+        };
         if(!$r->successful() || !is_array($r->json()))throw new \RuntimeException('CASHFREE_PROVIDER_ERROR_'.$r->status());
         return $r->json();
     }
     public function createOrder(array $data):array {return $this->call('POST','/orders',$data);}
     public function order(string $orderId):array {return $this->call('GET','/orders/'.rawurlencode($orderId));}
+    /** Cashfree only terminates unpaid orders; a paid order must be reconciled instead. */
+    public function terminateOrder(string $orderId):array {
+        return $this->call('PATCH','/orders/'.rawurlencode($orderId),['order_status'=>'TERMINATE']);
+    }
     public function payments(string $orderId):array {return $this->call('GET','/orders/'.rawurlencode($orderId).'/payments');}
     public function refunds(string $orderId):array {return $this->call('GET','/orders/'.rawurlencode($orderId).'/refunds');}
     public function validWebhook(string $raw,?string $timestamp,?string $signature):bool {

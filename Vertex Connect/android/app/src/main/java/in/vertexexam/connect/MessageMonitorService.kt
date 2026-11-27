@@ -175,7 +175,7 @@ class MessageMonitorService : Service() {
                         if (!result.optBoolean("ok")) throw IOException("Notification ACK failed")
                     }
                     Monitor.success(this); backoff = 10_000L
-                    delay(if (feed.optBoolean("has_more")) 500L else 2_000L)
+                    delay(if (feed.optBoolean("has_more")) 500L else 5_000L)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Unauthorized) { Monitor.status(this, "Operator login expired or revoked"); break }
                 catch (e: Exception) { Monitor.status(this, "Disconnected · retrying"); delay(backoff); backoff = (backoff * 2).coerceAtMost(120_000L) }
