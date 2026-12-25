@@ -14,6 +14,7 @@ final class TestResultController extends Controller {
         return response()->json(['ok'=>false,'error'=>$e->getMessage()],match($e->getMessage()){
             'RESULT_NOT_RELEASED','LEADERBOARD_NOT_PUBLISHED','LEADERBOARD_REPUBLISH_REQUIRED'=>423,
             'LEADERBOARD_PARTICIPANT_ONLY'=>403,
+            'LEADERBOARD_LIVE_ONLY'=>404,
             'DISPUTE_ALREADY_EXISTS'=>409,
             'RESULT_ATTEMPT_NOT_FINALIZED'=>409,
             default=>422});
@@ -22,17 +23,37 @@ final class TestResultController extends Controller {
         try{$a=$this->engine->owner($r->user()->id,$attempt);$this->engine->requireVisible($a,'result');
             $res=$this->engine->ensure($attempt);
             $this->engine->verifyResult((int)$res->id);
+            $data=['summary'=>$this->engine->summary($res)];
+            $isPremium=app(\App\Services\Billing\Entitlements::class)->active((int)$r->user()->id);
+            if(!$a->mock_test_id || $isPremium){
+                $data['score_breakdown']=$this->engine->scoreBreakdown($res);
+                $data['breakdown']=$this->engine->breakdown($res);
+            }else $data['details_locked']=true;
+            return response()->json(['ok'=>true,'data'=>$data]);
+        }catch(DomainException $e){return $this->error($e);}
+    }
+    public function details(Request $r,int $attempt):JsonResponse {
+        try{
+            $a=$this->engine->owner((int)$r->user()->id,$attempt);$this->engine->requireVisible($a,'result');
+            if($a->mock_test_id && !app(\App\Services\Billing\Entitlements::class)->active((int)$r->user()->id))
+                return response()->json(['ok'=>false,'error'=>'PREMIUM_REQUIRED_FOR_DETAILED_RESULT',
+                    'required_entitlement'=>'active_premium'],403);
+            $res=$this->engine->ensure($attempt);$this->engine->verifyResult((int)$res->id);
             return response()->json(['ok'=>true,'data'=>['summary'=>$this->engine->summary($res),
-                'breakdown'=>$this->engine->breakdown($res)]]);
+                'score_breakdown'=>$this->engine->scoreBreakdown($res),'breakdown'=>$this->engine->breakdown($res)]]);
         }catch(DomainException $e){return $this->error($e);}
     }
     public function review(Request $r,int $attempt):JsonResponse {
-        $d=$r->validate(['page'=>'sometimes|integer|min:1|max:100000','per_page'=>'sometimes|integer|min:1|max:100']);
+        $d=$r->validate(['page'=>'sometimes|integer|min:1|max:100000','per_page'=>'sometimes|integer|min:1|max:100',
+            'classification'=>'sometimes|in:correct,wrong,explicit_skip,visited_blank,not_visited']);
         try{
-            if(!app(\App\Services\Billing\Entitlements::class)->active((int)$r->user()->id))
+            if(!app(\App\Services\Billing\Entitlements::class)->active((int)$r->user()->id)){
+                if(isset($d['classification'])&&$d['classification']!=='wrong')return response()->json([
+                    'ok'=>false,'error'=>'PREMIUM_REQUIRED_FOR_FULL_REVIEW','required_entitlement'=>'active_premium'],403);
                 return response()->json(['ok'=>true,'data'=>$this->freeReview($r,$attempt)]);
+            }
             return response()->json(['ok'=>true,'data'=>$this->engine->review($r->user()->id,$attempt,null,
-                $d['page']??1,$d['per_page']??25)]);
+                $d['page']??1,$d['per_page']??25,$d['classification']??null)]);
         }
         catch(DomainException $e){return $this->error($e);}
     }
@@ -96,9 +117,10 @@ final class TestResultController extends Controller {
     }
     public function analytics(Request $r):JsonResponse {
         $d=$r->validate(['exam_id'=>'sometimes|integer|min:1','limit'=>'sometimes|integer|min:1|max:100']);
+        $limit=(int)($d['limit']??30);
         $q=TestResult::where('user_id',$r->user()->id)->with('currentRevision');
         if(isset($d['exam_id']))$q->where('exam_id',$d['exam_id']);
-        $results=$q->orderByDesc('id')->limit($d['limit']??30)->get();$progress=[];
+        $results=$q->orderByDesc('id')->limit($limit)->get();$progress=[];
         foreach($results as $result){
             $a=TestAttempt::findOrFail($result->attempt_id);
             if(!$this->engine->visible($a,'result'))continue;
@@ -110,13 +132,18 @@ final class TestResultController extends Controller {
                 'accuracy_pct'=>round((int)$result->currentRevision->accuracy_bps/100,2),
                 'finalized_at'=>$a->finalized_at?->toIso8601String()];
         }
+        try{
+            $subjects=$this->engine->aggregateStudent($r->user()->id,'subjects',$d['exam_id']??null,$limit);
+            $topics=$this->engine->aggregateStudent($r->user()->id,'topics',$d['exam_id']??null,$limit);
+        }catch(DomainException $e){return $this->error($e);}
         return response()->json(['ok'=>true,'data'=>['progress'=>array_reverse($progress),
-            'samples'=>count($progress),'timing_precision'=>'not_available_until_verified_timing_evidence']]);
+            'samples'=>count($progress),'sample_limit'=>$limit,'subjects'=>$subjects,'topics'=>$topics,
+            'timing_precision'=>'not_available_until_verified_timing_evidence']]);
     }
     public function breakdownAnalytics(Request $r,string $dimension):JsonResponse {
         $d=$r->validate(['exam_id'=>'sometimes|integer|min:1','sample_limit'=>'sometimes|integer|min:1|max:100']);
         try{return response()->json(['ok'=>true,'data'=>$this->engine->aggregateStudent(
-            $r->user()->id,$dimension,$d['exam_id']??null,$d['sample_limit']??50)]);
+            $r->user()->id,$dimension,$d['exam_id']??null,$d['sample_limit']??30)]);
         }catch(DomainException $e){return $this->error($e);}
     }
     public function leaderboard(Request $r,Exam $exam,MockTest $mock):JsonResponse {

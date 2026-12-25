@@ -17,6 +17,32 @@ final class MockAssembler {
         if(!$mock->blueprint)throw new DomainException('BLUEPRINT_REQUIRED');
         return $this->assemble($exam,$mock,false);
     }
+    private function publicationMatches(Exam $exam,MockTest $mock):?MockTestVersion {
+        if(!$mock->active_version_id)return null;
+        $active=$mock->versions()->whereKey($mock->active_version_id)->where('state','published')->first();
+        if(!$active || $active->syllabus_version_id!==(int)$exam->published_syllabus_version_id ||
+            $active->pattern_version_id!==(int)$this->patterns->current($exam)?->id)return null;
+        $bp=$mock->blueprint;
+        if(!$bp)return null;
+        $snapshot=$active->blueprint_snapshot;
+        $manual=$mock->manualQuestions->pluck('assignment_id')->map(fn($id)=>(int)$id)->all();
+        $previous=$snapshot['manual_assignment_ids']??null;
+        if($previous===null){
+            $previous=$bp->selection_mode==='auto'?[]:$active->questions()->orderBy('position')
+                ->limit(count($manual))->pluck('assignment_id')->map(fn($id)=>(int)$id)->all();
+        }
+        if($manual!==$previous)return null;
+        $current=$bp->only(['question_count','duration_seconds','selection_mode','question_order_mode','option_shuffle',
+            'max_attempts','is_free','show_result_immediately','instructions_en','instructions_hi','access_rules']);
+        $current['allocations']=$mock->allocations->map->only(['exam_subject_id','exam_micro_concept_id','difficulty','question_count'])->all();
+        unset($snapshot['manual_assignment_ids']);
+        $defaults=['cooldown_mocks'=>100,'cooldown_days'=>30,'pyq_only'=>false];
+        $current['access_rules']=array_replace($defaults,$current['access_rules']??[]);
+        $snapshot['access_rules']=array_replace($defaults,$snapshot['access_rules']??[]);
+        if($active->name_en!==$mock->name_en || $active->name_hi!==$mock->name_hi || $current!=$snapshot)return null;
+        $this->verifier->verify($active);
+        return $active;
+    }
     public function publish(Exam $exam,MockTest $mock,int $expectedRevision,int $actor):MockTestVersion {
         return DB::transaction(function()use($exam,$mock,$expectedRevision,$actor){
             $lockedExam=Exam::whereKey($exam->id)->lockForUpdate()->firstOrFail();
@@ -26,6 +52,7 @@ final class MockAssembler {
             if((int)$locked->revision!==$expectedRevision)throw new DomainException('STALE_MOCK_REVISION');
             if($locked->schedule && $locked->schedule->status==='scheduled')throw new DomainException('CANNOT_REPUBLISH_SCHEDULED_LIVE_TEST');
             if($lockedExam->status!=='published')throw new DomainException('PUBLISHED_EXAM_REQUIRED');
+            if($same=$this->publicationMatches($lockedExam,$locked))return $same;
             $assembled=$this->assemble($lockedExam,$locked,true);
             $versions=MockTestVersion::where('mock_test_id',$locked->id)->orderByDesc('version')->get();
             $next=(int)($versions->first()?->version??0)+1;
@@ -69,7 +96,7 @@ final class MockAssembler {
                     'question_snapshot'=>$snapshot];
             }
             $hash=FrozenPaperHash::paper($paper);
-            $bpSnapshot=['question_count'=>$bp->question_count,'duration_seconds'=>$bp->duration_seconds,
+            $bpSnapshot=['manual_assignment_ids'=>$locked->manualQuestions->pluck('assignment_id')->map(fn($id)=>(int)$id)->all(),'question_count'=>$bp->question_count,'duration_seconds'=>$bp->duration_seconds,
                 'selection_mode'=>$bp->selection_mode,'question_order_mode'=>$bp->question_order_mode,
                 'option_shuffle'=>$bp->option_shuffle,'max_attempts'=>$bp->max_attempts,
                 'is_free'=>$bp->is_free,'show_result_immediately'=>$bp->show_result_immediately,
@@ -124,6 +151,15 @@ final class MockAssembler {
         $cooling=(array)($bp->access_rules??[]);
         $coolM=(int)($cooling['cooldown_mocks']??100);$coolD=(int)($cooling['cooldown_days']??30);
         if($coolM<0||$coolM>100||$coolD<0||$coolD>365)throw new DomainException('MOCK_COOLING_OUT_OF_RANGE');
+        // Retain eligible assignments and their order when only metadata changes.
+        $priorities=[];
+        if($mock->active_version_id){
+            $prior=$mock->versions()->whereKey($mock->active_version_id)->where('state','published')->first();
+            if($prior && $prior->syllabus_version_id===$syllabusId && $prior->pattern_version_id===(int)$currentPattern->id
+                && ($prior->blueprint_snapshot['allocations']??[])==$allocations){
+                $priorities=array_flip($prior->questions()->pluck('assignment_id')->all());
+            }
+        }
         $selections=[];$selected=[];$issues=[];
         // Fetch all manually locked rows in one exam-scoped query; preserve configured order below.
         // Previously this executed one query + eager loads per manual question (up to 500 N+1s).
@@ -160,7 +196,7 @@ final class MockAssembler {
                 'subject_id'=>$a['exam_subject_id'],'difficulty'=>$a['difficulty'],'concept_id'=>$a['exam_micro_concept_id']??null];
             // Deterministic, unpredictable-to-students ordering with a stable publisher-side seed.
             $seed=$exam->id.'|'.$mock->id.'|'.$mock->revision.'|'.$slot.'|'.$syllabusId.'|'.$currentPattern->id;
-            $ordered=$candidates->sortBy(fn($r)=>hash('sha256',$seed.'|'.$r->id))->take(max(0,$needed));
+            $ordered=$candidates->sortBy(fn($r)=>isset($priorities[$r->id])?sprintf('A%06d',$priorities[$r->id]):'B'.hash('sha256',$seed.'|'.$r->id))->take(max(0,$needed));
             foreach($ordered as $row){$selections[$slot][]=$row;$selected[$row->id]=true;}
         }
         if($issues)throw new MockShortageException($issues);

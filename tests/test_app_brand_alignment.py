@@ -32,7 +32,8 @@ class AppApprovedBrandContract(unittest.TestCase):
   css=(WEB/'assets/student-parity.css').read_text()
   self.assertNotIn('screen01.png',css)
   self.assertNotIn('reference-screens/',css)
-  self.assertIn('test-center-illustration.png',css)
+  self.assertNotIn('.screen--test-center .pagehead',css)
+  self.assertNotIn('pagehead',(WEB/'assets/test-center.js').read_text())
  def test_no_fake_scores_or_billing_added(self):
   js=(WEB/'assets/student-app.js').read_text()
   self.assertIn('Promise.allSettled(tasks)',js)

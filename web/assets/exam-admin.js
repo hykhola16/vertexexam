@@ -68,6 +68,9 @@ function openEditor(title,markup,ctx){state.editing=ctx;$('editor-title').textCo
 function openExamEditor(edit=false){const e=state.selected;
  const html=(edit?'':'<p class="fine full">Exam code will be generated automatically from the English name. Existing codes remain immutable.</p>')+
  field('name_en','Exam Name (English only)',edit?e.name_en:'','text','required maxlength="160" pattern="[A-Za-z0-9][A-Za-z0-9 .()&/+,\x27:-]*"')+
+ field('name_hi','Exam name (Hindi, optional)',edit?e.name_hi:'','text','maxlength="160"')+
+ `<fieldset class="full"><legend>Test Center logo</legend><label><input type="radio" name="logo_id" value="" ${!edit||!Number(e.logo_id)?'checked':''}>Default</label>
+ ${[1,2,3,4,5].map(id=>`<label style="display:inline-flex;align-items:center"><input type="radio" name="logo_id" value="${id}" ${edit&&Number(e.logo_id)===id?'checked':''}><img width="46" height="46" alt="Logo ${id}" src="./assets/exam-logos/${id}.png"></label>`).join('')}</fieldset>`+
  '<label class="full">Exam Description (English only)<textarea name="description_en" rows="3" maxlength="8000">'+esc(edit?e.description_en||'':'')+'</textarea></label>'+
  '<label>Exam Scope<select name="scope"><option value="state" '+((!edit || e.scope==='state')?'selected':'')+'>State</option><option value="national" '+(edit&&e.scope==='national'?'selected':'')+'>National</option><option value="other" '+(edit&&e.scope==='other'?'selected':'')+'>Other</option></select></label>'+
  field('state_code','State Code (optional)',edit?e.state_code:'')+
@@ -283,11 +286,11 @@ async function renderImpact(){
 }
 
 function showError(e){setNotice(e?.message||'Unexpected error',true);}
-$('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const d=new FormData(e.currentTarget);state.api=String(d.get('api')).replace(/\/$/,'');
+$('login-form').addEventListener('submit',async e=>{e.preventDefault();try{const form=e.currentTarget;const d=new FormData(form);state.api=String(d.get('api')).replace(/\/$/,'');
  const host=new URL(state.api);if(!['https:','http:'].includes(host.protocol))throw Error('Invalid backend URL');
  if(host.protocol==='http:'&&!['localhost','127.0.0.1',window.location.hostname].includes(host.hostname))throw Error('Use HTTPS except on local development');
  const login=await api('auth/login/password','POST',{identifier:d.get('identifier'),password:d.get('password'),device_name:'web-admin-part04'});
- state.token=login.access_token;e.currentTarget.querySelector('[name="password"]').value='';
+ state.token=login.access_token;form.querySelector('[name="password"]').value='';
  await refresh();$('login-panel').hidden=true;$('admin').hidden=false;$('logout').hidden=false;setNotice('Authenticated. All changes are recorded by the Laravel API.');
  }catch(err){state.token='';showError(err);}});
 $('logout').addEventListener('click',async()=>{try{await api('auth/logout','POST');}catch{} state.token='';$('login-panel').hidden=false;$('admin').hidden=true;$('logout').hidden=true;setNotice('Signed out.');});

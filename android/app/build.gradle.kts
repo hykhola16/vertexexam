@@ -101,6 +101,7 @@ dependencies {
     kapt("androidx.room:room-compiler:2.7.2")
     implementation("androidx.work:work-runtime-ktx:2.10.3")
     implementation("com.android.billingclient:billing-ktx:9.1.0")
+    implementation("com.cashfree.pg:api:2.8.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

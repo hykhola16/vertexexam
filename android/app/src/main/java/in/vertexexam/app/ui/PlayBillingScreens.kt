@@ -18,6 +18,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.billingclient.api.*
+import com.cashfree.pg.api.CFPaymentGatewayService
+import com.cashfree.pg.core.api.CFSession
+import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
+import com.cashfree.pg.core.api.exception.CFException
+import com.cashfree.pg.core.api.utils.CFErrorResponse
+import com.cashfree.pg.core.api.webcheckout.CFWebCheckoutPayment
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import `in`.vertexexam.app.data.*
@@ -46,10 +52,24 @@ internal fun billingPlanDisplayName(raw:String):String {
 
 internal fun billingProviderDisplayName(raw:String):String=when(raw.lowercase()) {
     "google_play"->"Google Play"
-    "cashfree"->"Website Payment"
+    "cashfree"->"Cashfree"
     "admin_grant"->"Admin Premium"
     "gsm_sponsorship"->"GSM Sponsorship"
     else->"Payment provider"
+}
+
+internal fun billingRenewalDisplayName(provider:String,autoRenew:Boolean,locale:String=UiLocale.code):String=when(provider.lowercase()) {
+    "cashfree"->if(locale=="hi")"One-time prepaid · ऑटो-डेबिट नहीं" else "One-time prepaid · No auto-debit"
+    "google_play"->if(autoRenew)"Auto-renewing subscription" else if(locale=="hi")"Google Play subscription" else "Google Play subscription"
+    else->if(locale=="hi")"Renewal terms unavailable" else "Renewal terms unavailable"
+}
+
+internal fun billingHistorySummary(row:JSONObject,locale:String=UiLocale.code):String {
+    val amount=row.optLong("amount_paise",-1L)
+    val money=if(amount>=0L)"${row.string("currency").ifBlank{"INR"}} ${"%.2f".format(java.util.Locale.US,amount/100.0)}" else ""
+    val date=row.string("purchase_date")
+    return listOfNotNull(money.takeIf{it.isNotBlank()},date.takeIf{it.isNotBlank()},
+        billingRenewalDisplayName(row.string("provider"),row.optBoolean("auto_renew",false),locale)).joinToString(" · ")
 }
 
 internal fun billingStatusDisplayName(raw:String):String=when(raw.lowercase()) {
@@ -60,43 +80,64 @@ internal fun billingStatusDisplayName(raw:String):String=when(raw.lowercase()) {
     else->"Status updated"
 }
 
-/** Google Play purchases only; premium activation is always verified by Laravel. */
+/** Play User Choice and purchase verification; premium activation is always verified by Laravel. */
 class PlayGateway @Inject constructor(@ApplicationContext context:Context) : PurchasesUpdatedListener {
-    private val client:BillingClient=BillingClient.newBuilder(context)
-        .setListener(this).enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
-        .enableAutoServiceReconnection().build()
+    private val appContext=context.applicationContext
+    private var client:BillingClient?=null
+    private var userChoiceEnabled=false
+    private var activity:Activity?=null
     var onPurchase:((Purchase)->Unit)?=null
+    var onAlternative:((Activity,String,String)->Unit)?=null
     var onError:((String)->Unit)?=null
     var onCatalog:((List<ProductDetails>)->Unit)?=null
     private var connected=false
+    fun configure(enableUserChoice:Boolean){
+        if(client!=null && userChoiceEnabled==enableUserChoice)return
+        client?.endConnection();connected=false;userChoiceEnabled=enableUserChoice
+        val builder=BillingClient.newBuilder(appContext).setListener(this)
+            .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
+            .enableAutoServiceReconnection()
+        if(enableUserChoice)builder.enableUserChoiceBilling(UserChoiceBillingListener { details ->
+            val product=details.products.firstOrNull()?.id.orEmpty()
+            val token=details.externalTransactionToken.orEmpty()
+            val owner=activity
+            if(owner==null||product !in approvedProducts||token.isBlank())onError?.invoke("Cashfree checkout could not start. Please retry.")
+            else onAlternative?.invoke(owner,product,token)
+        })
+        client=builder.build()
+    }
     fun connect(){
-        if(client.isReady){connected=true;loadCatalog();restore();return}
-        client.startConnection(object:BillingClientStateListener {
-            override fun onBillingServiceDisconnected(){connected=false;onError?.invoke("Play connection lost. Retry.")}
+        val billing=client?:run{configure(false);client!!}
+        if(billing.isReady){connected=true;loadCatalog();restore();return}
+        billing.startConnection(object:BillingClientStateListener {
+            override fun onBillingServiceDisconnected(){connected=false;onCatalog?.invoke(emptyList());onError?.invoke("Play connection lost. Retry.")}
             override fun onBillingSetupFinished(result:BillingResult){
                 connected=result.responseCode==BillingClient.BillingResponseCode.OK
-                if(connected){loadCatalog();restore()}else onError?.invoke(result.debugMessage)
+                if(connected){loadCatalog();restore()}else{onCatalog?.invoke(emptyList());onError?.invoke(result.debugMessage)}
             }
         })
     }
     fun loadCatalog(){
-        if(!client.isReady)return
+        val billing=client?:return
+        if(!billing.isReady)return
         val products=approvedProducts.map { QueryProductDetailsParams.Product.newBuilder()
             .setProductId(it).setProductType(BillingClient.ProductType.SUBS).build() }
-        client.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(products).build()){result,details->
+        billing.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(products).build()){result,details->
             if(result.responseCode==BillingClient.BillingResponseCode.OK)onCatalog?.invoke(details.productDetailsList)
-            else onError?.invoke("Play product catalog unavailable: ${result.debugMessage}")
+            else{onCatalog?.invoke(emptyList());onError?.invoke("Play product catalog unavailable: ${result.debugMessage}")}
         }
     }
     fun restore(){
-        if(!client.isReady){connect();return}
-        client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()){r,purchases->
+        val billing=client?:run{connect();return}
+        if(!billing.isReady){connect();return}
+        billing.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()){r,purchases->
             if(r.responseCode==BillingClient.BillingResponseCode.OK)purchases.forEach{onPurchase?.invoke(it)}
             else onError?.invoke("Restore purchases unavailable: ${r.debugMessage}")
         }
     }
     fun purchase(activity:Activity,product:ProductDetails,basePlan:String,userId:Long){
-        if(!client.isReady){onError?.invoke("Google Play not connected");connect();return}
+        val billing=client?:run{onError?.invoke("Google Play not connected");connect();return}
+        if(!billing.isReady){onError?.invoke("Google Play not connected");connect();return}
         val offer=product.subscriptionOfferDetails.orEmpty().firstOrNull {it.basePlanId==basePlan && it.offerId==null}
             ?:product.subscriptionOfferDetails.orEmpty().firstOrNull{it.basePlanId==basePlan}
         if(offer==null){onError?.invoke("This base plan is not available for your Play account.");return}
@@ -105,7 +146,8 @@ class PlayGateway @Inject constructor(@ApplicationContext context:Context) : Pur
             .joinToString(""){ "%02x".format(it) }
         val param=BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(product)
             .setOfferToken(offer.offerToken).build()
-        val result=client.launchBillingFlow(activity,BillingFlowParams.newBuilder()
+        this.activity=activity
+        val result=billing.launchBillingFlow(activity,BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(param)).setObfuscatedAccountId(opaque).build())
         if(result.responseCode!=BillingClient.BillingResponseCode.OK)onError?.invoke(result.debugMessage)
     }
@@ -113,20 +155,62 @@ class PlayGateway @Inject constructor(@ApplicationContext context:Context) : Pur
         if(result.responseCode==BillingClient.BillingResponseCode.OK)purchases.orEmpty().forEach{onPurchase?.invoke(it)}
         else if(result.responseCode!=BillingClient.BillingResponseCode.USER_CANCELED)onError?.invoke(result.debugMessage)
     }
-    fun close(){onPurchase=null;onError=null;onCatalog=null;client.endConnection()}
+    fun close(){onPurchase=null;onAlternative=null;onError=null;onCatalog=null;client?.endConnection();client=null;activity=null}
 }
 
 data class BillingUi(
     val loading:Boolean=false,val submitting:Boolean=false,val message:String?=null,
+    val catalogLoading:Boolean=true,
     val plans:List<JSONObject> = emptyList(),val products:Map<String,ProductDetails> = emptyMap(),
-    val entitlement:JSONObject=JSONObject(),val history:List<JSONObject> = emptyList()
+    val entitlement:JSONObject=JSONObject(),val history:List<JSONObject> = emptyList(),val cashfreeAndroidEnabled:Boolean=false
 )
 @HiltViewModel class BillingViewModel @Inject constructor(private val api:ApiClient,private val play:PlayGateway):ViewModel(){
     private val _state=MutableStateFlow(BillingUi())
     val state=_state.asStateFlow()
     init{
-        play.onCatalog={products->_state.value=_state.value.copy(products=products.associateBy{it.productId})}
+        play.onCatalog={products->
+            val catalog=products.associateBy{it.productId}
+            _state.value=_state.value.copy(products=catalog,catalogLoading=false)
+        }
         play.onError={_->_state.value=_state.value.copy(message="Google Play billing is temporarily unavailable. Please try again.",submitting=false)}
+        play.onAlternative={activity,productId,token->
+            viewModelScope.launch {
+                try {
+                    val plan=_state.value.plans.firstOrNull{it.string("play_product_id")==productId}
+                        ?:throw IllegalStateException("Plan unavailable")
+                    _state.value=_state.value.copy(submitting=true,message="Preparing secure Cashfree checkout…")
+                    val order=api.post("billing/android/cashfree/orders",json("plan" to plan.string("slug"),"external_transaction_token" to token)).dataObj()
+                    val orderId=order.string("order_id");val sessionId=order.string("payment_session_id")
+                    if(orderId.isBlank()||sessionId.isBlank())throw IllegalStateException("Cashfree order unavailable")
+                    CFPaymentGatewayService.getInstance().setCheckoutCallback(object:CFCheckoutResponseCallback {
+                        override fun onPaymentVerify(orderID:String) {
+                            viewModelScope.launch {
+                                try {
+                                    _state.value=_state.value.copy(message="Verifying Cashfree payment with server…")
+                                    val verified=api.get("billing/cashfree/orders/${Uri.encode(orderID)}").dataObj()
+                                    refresh();_state.value=_state.value.copy(message=if(verified.string("status")=="paid")"Payment verified. Premium refreshed." else "Cashfree has not confirmed payment yet. Refresh status shortly.")
+                                } catch(_:Exception){_state.value=_state.value.copy(message="Payment is processing. Refresh status shortly.")}
+                                finally{_state.value=_state.value.copy(submitting=false)}
+                            }
+                        }
+                        override fun onPaymentFailure(error:CFErrorResponse,orderID:String) {
+                            viewModelScope.launch {
+                                try {
+                                    val verified=api.get("billing/cashfree/orders/${Uri.encode(orderID)}").dataObj()
+                                    refresh();_state.value=_state.value.copy(message=if(verified.string("status")=="paid")"Payment verified. Premium refreshed." else "Cashfree payment was not completed. You can retry or choose Google Play.")
+                                }catch(_:Exception){_state.value=_state.value.copy(message="Payment status is still processing. Refresh status shortly.")}
+                                finally{_state.value=_state.value.copy(submitting=false)}
+                            }
+                        }
+                    })
+                    val environment=if(order.string("environment").equals("production",true))CFSession.Environment.PRODUCTION else CFSession.Environment.SANDBOX
+                    val session=CFSession.CFSessionBuilder().setEnvironment(environment).setPaymentSessionID(sessionId).setOrderId(orderId).build()
+                    val payment=CFWebCheckoutPayment.CFWebCheckoutPaymentBuilder().setSession(session).build()
+                    CFPaymentGatewayService.getInstance().doPayment(activity,payment)
+                } catch(_:CFException){_state.value=_state.value.copy(submitting=false,message="Cashfree checkout could not open. Please choose Google Play or retry.")}
+                catch(_:Exception){_state.value=_state.value.copy(submitting=false,message="Cashfree checkout is temporarily unavailable. Please retry or choose Google Play.")}
+            }
+        }
         play.onPurchase={purchase->
             if(purchase.purchaseState==Purchase.PurchaseState.PURCHASED){
                 viewModelScope.launch{
@@ -148,6 +232,10 @@ data class BillingUi(
     }
     fun connect(){play.connect()}
     fun restore(){play.restore()}
+    fun retryCatalog(){
+        _state.value=_state.value.copy(catalogLoading=true,products=emptyMap())
+        play.connect()
+    }
     fun buy(activity:Activity,productId:String,basePlan:String,userId:Long){
         if(_state.value.entitlement.optBoolean("premium",false)) {
             _state.value=_state.value.copy(message="Premium is already active. Manage your subscription in Google Play.")
@@ -158,17 +246,20 @@ data class BillingUi(
         play.purchase(activity,product,basePlan,userId)
     }
     fun refresh(){viewModelScope.launch{
-        _state.value=_state.value.copy(loading=true)
+        _state.value=_state.value.copy(loading=true,catalogLoading=true,products=emptyMap())
         try{
             val p=api.get("billing/plans").dataObj()
             val ent=api.get("billing/entitlement").dataObj()
             val h=api.get("billing/history").dataObj()
+            val cashfreeEnabled=p.optBoolean("cashfree_android_enabled",false)
+            play.configure(cashfreeEnabled)
             val supportedPlans=p.array("plans").objects().filter { plan ->
                 plan.string("play_product_id") in approvedProducts && plan.optBoolean("android_client_supported",true)
             }
             _state.value=_state.value.copy(plans=supportedPlans,entitlement=ent,
-                history=h.array("data").objects(),message=null)
-        }catch(_:Exception){_state.value=_state.value.copy(message="Billing status is temporarily unavailable. Please refresh and try again.")}
+                history=h.array("data").objects(),cashfreeAndroidEnabled=cashfreeEnabled,message=null)
+            play.connect()
+        }catch(_:Exception){_state.value=_state.value.copy(message="Billing status is temporarily unavailable. Please refresh and try again.",catalogLoading=false)}
         finally{_state.value=_state.value.copy(loading=false)}
     }}
     override fun onCleared(){super.onCleared();play.close()}
@@ -178,15 +269,14 @@ data class BillingUi(
     val state by vm.state.collectAsState()
     val ctx=LocalContext.current
     val activity=ctx as? Activity
-    LaunchedEffect(Unit){vm.connect()}
     ScrollPage {
-        Hero("Plans & Billing","Google Play Subscriptions · Verified Premium",`in`.vertexexam.app.R.drawable.feature_analytics)
+        Hero(L("Plans & Billing"),if(state.cashfreeAndroidEnabled)"Cashfree one-time prepaid or Google Play auto-renewing · Verified Premium" else "Google Play auto-renewing subscriptions · Verified Premium",`in`.vertexexam.app.R.drawable.feature_analytics)
         state.message?.let{Panel("Billing Status"){Text(it,color=textInk)}}
         Panel("Your Membership") {
             val active=state.entitlement.optBoolean("premium",false)
             Badge(if(active)"Premium Active" else "Free Plan",if(active)green else orange)
             Text(if(active)"Premium enabled on Android and Student Website." else "No verified Premium purchase linked to this account.",color=textInk)
-            if(active)Text("Your Premium membership is active. Manage changes in Google Play.",color=inkMuted)
+            if(active)Text(if(state.entitlement.array("sources").objects().any{it.string("provider")=="google_play"})"Your Premium membership is active. Manage changes in Google Play." else L(UiTextKey.BILLING_CASHFREE_PREPAID),color=inkMuted)
             state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{Text("Valid until ${displayDateTime(it)}",color=inkMuted)}
             Outline("Refresh Status",!state.loading){vm.refresh()}
         }
@@ -211,10 +301,17 @@ data class BillingUi(
             val price=phases.lastOrNull()?.formattedPrice
             val intro=phases.firstOrNull()?.takeIf{phases.size>1}?.formattedPrice
             Panel(billingPlanDisplayName(plan.string("name").ifBlank{plan.string("slug")})) {
-                Text(price ?: "Price available only via Google Play",color=textInk)
+                if(price==null){
+                    Text(L(if(state.catalogLoading)UiTextKey.BILLING_CHECKING_PAYMENT_OPTIONS else UiTextKey.BILLING_PAYMENT_OPTIONS_RETRY),color=if(state.catalogLoading)inkMuted else orange)
+                    if(!state.catalogLoading)Outline(L("Retry"),!state.submitting){vm.retryCatalog()}
+                } else Text(price,color=textInk)
                 if(intro!=null)Text("Introductory phase: $intro; regular price: $price",color=inkMuted)
-                Text("Google Play billing cycle",color=inkMuted)
-                Primary("Subscribe with Google Play",!state.submitting && activity!=null && price!=null){
+                if(state.cashfreeAndroidEnabled){
+                    Text(L(UiTextKey.BILLING_CASHFREE_NO_AUTO_DEBIT),color=textInk)
+                    Text(L(UiTextKey.BILLING_CASHFREE_METHODS),color=inkMuted)
+                    Text(L(UiTextKey.BILLING_PLAY_AUTO_RENEWS),color=inkMuted)
+                } else Text("Google Play billing cycle",color=inkMuted)
+                if(price!=null)Primary(if(state.cashfreeAndroidEnabled)"Choose payment method" else "Subscribe with Google Play",!state.submitting && activity!=null){
                     val userInfo=state.entitlement.obj("account")
                     val accountId=userInfo.long("id")
                     if(accountId>0L)vm.buy(activity!!,plan.string("play_product_id"),base,accountId)
@@ -224,12 +321,13 @@ data class BillingUi(
         }
         Panel("Restore & History") {
             Outline("Restore Google Play Purchases",!state.submitting){vm.restore()}
-            Outline("Manage / Cancel in Google Play"){
+            val hasPlayPurchase=state.history.any{it.string("provider")=="google_play"} || state.entitlement.array("sources").objects().any{it.string("provider")=="google_play"}
+            if(hasPlayPurchase)Outline(L(UiTextKey.BILLING_PLAY_MANAGE)){
                 val uri=Uri.parse("https://play.google.com/store/account/subscriptions?package=in.vertexexam.app")
                 ctx.startActivity(Intent(Intent.ACTION_VIEW,uri))
             }
-            if(state.history.isEmpty())Text("No verified purchase history yet.",color=inkMuted)
-            state.history.forEach{h->Text("${billingPlanDisplayName(h.string("plan_name"))} · ${billingProviderDisplayName(h.string("provider"))} · ${billingStatusDisplayName(h.string("status"))}",color=textInk)}
+            if(state.history.isEmpty())Text(L(UiTextKey.BILLING_HISTORY_EMPTY),color=inkMuted)
+            state.history.forEach{h->Column(Modifier.padding(vertical=5.dp)){Text("${billingPlanDisplayName(h.string("plan_name"))} · ${billingProviderDisplayName(h.string("provider"))} · ${billingStatusDisplayName(h.string("status"))}",color=textInk);Text(billingHistorySummary(h),color=inkMuted);Text("Support reference: ${h.string("support_reference")}",color=inkMuted)}}
         }
     }
 }

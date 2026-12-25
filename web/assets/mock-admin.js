@@ -21,22 +21,45 @@ async function api(path,method='GET',body){const headers={'Accept':'application/
 if(body!==undefined)headers['Content-Type']='application/json';
 const response=await fetch(S.api+'/api/v1/'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'omit'});
 let r={};try{r=await response.json();}catch{}if(!response.ok){const err=Error((r.error||r.message||Object.values(r.errors||{}).flat().join('; ')||`HTTP ${response.status}`));err.shortages=r.shortages||[];throw err;}return r.data??r;}
-async function exams(){const r=await api('admin/exams?per_page=100');S.exams=(r.data||[]).filter(x=>x.status==='published');$('exam-select').innerHTML='<option value="">Select published exam</option>'+S.exams.map(x=>`<option value="${esc(x.slug)}">${esc(x.name_en)}</option>`).join('');}
-async function chooseExam(slug){S.exam=S.exams.find(x=>x.slug===slug)||null;S.mock=null;S.mocks=[];S.pattern=null;
+async function allPages(path){
+ const data=[];
+ for(let page=1;;page++){
+   const r=await api(path+'?per_page=100&page='+page);
+   data.push(...r.data);
+   if(page>=Number(r.last_page||1))return {data};
+ }
+}
+function options(){
+ const trash=$('mock-folder').value==='trash';
+ $('mock-select').innerHTML='<option value="">Choose a mock</option>'+S.mocks.filter(x=>(x.status==='archived')===trash).map(x=>`<option value="${x.id}">#${x.id} ${esc(x.name_en)} [${esc(x.test_type)}]</option>`).join('');
+}
+let loadExam=0,loadMock=0;
+async function exams(){const r=await allPages('admin/exams');S.exams=(r.data||[]).filter(x=>x.status==='published');$('exam-select').innerHTML='<option value="">Select published exam</option>'+S.exams.map(x=>`<option value="${esc(x.slug)}">${esc(x.name_en)}</option>`).join('');}
+async function chooseExam(slug){const seq=++loadExam;loadMock++;S.exam=S.exams.find(x=>x.slug===slug)||null;S.mock=null;S.mocks=[];S.pattern=null;
 $('empty').hidden=false;$('work').hidden=true;$('new-mock').disabled=!S.exam;
 $('mock-select').innerHTML='<option value="">Select mock</option>';
 if(!S.exam){$('policy').textContent='Select a published exam.';return;}
-const [subjects,concepts,categories,patterns,mocks]=await Promise.all([api(base()+'/taxonomy/subjects'),api(base()+'/taxonomy/concepts'),api(base()+'/taxonomy/categories'),api(base()+'/question-patterns'),api(base()+'/mocks?per_page=100')]);
+const [subjects,concepts,categories,patterns,mocks]=await Promise.all([api(base()+'/taxonomy/subjects'),api(base()+'/taxonomy/concepts'),api(base()+'/taxonomy/categories'),api(base()+'/question-patterns'),allPages(base()+'/mocks')]);if(seq!==loadExam)return;
 S.subjects=subjects;S.concepts=concepts;S.categories=Array.isArray(categories)?categories:[];S.pattern=(patterns||[]).find(x=>x.state==='published')||null;
-S.mocks=mocks.data||[];$('mock-select').innerHTML='<option value="">Choose a mock</option>'+S.mocks.map(x=>`<option value="${x.id}">${esc(x.name_en)} [${esc(x.test_type)}]</option>`).join('');
+S.mocks=[...new Map(mocks.data.map(x=>[x.id,x])).values()].sort((a,b)=>a.id-b.id);options();
 $('policy').innerHTML=S.pattern?`<strong>${esc(S.exam.name_en)}</strong><br>Pattern v${S.pattern.version}: ${esc(S.pattern.fifth_option_mode)}<br>Correct: ${esc(S.pattern.correct_marks)} · Wrong: ${esc(S.pattern.wrong_marks)} · E Skip: ${esc(S.pattern.explicit_skip_marks)} · Blank: ${esc(S.pattern.blank_marks)}`:'<strong>No published response policy.</strong><br>Publish a question pattern first.';
 }
-async function chooseMock(id){if(!S.exam||!id)return;S.mock=await api(base()+`/mocks/${Number(id)}`);
+async function chooseMock(id){const seq=++loadMock;
+if(!S.exam||!id){S.mock=null;$('work').hidden=true;$('empty').hidden=false;return;}
+const data=await api(base()+`/mocks/${Number(id)}`);if(seq!==loadMock)return;
+if(S.mock?.id!==data.id){S.tab='blueprint';fixedSessionId=null;fixedData=null;}
+S.mock=data;
+const trash=data.status==='archived';
+$('mock-folder').value=trash?'trash':'active';
+Object.assign(S.mocks.find(x=>x.id===data.id)||{},data);options();
+for(const key of ['clone-mock','delete-mock','tabs','view'])$(key).hidden=trash;
+for(const key of ['restore-mock','purge-mock'])$(key).hidden=!trash;
+
 $('mock-title').textContent=S.mock.name_en;
 $('mock-meta').textContent=`${S.exam.name_en} · ${S.mock.test_type.toUpperCase()} · Revision ${S.mock.revision}`;
 $('mock-status').textContent=S.mock.status.toUpperCase();$('mock-status').className='status '+S.mock.status;
 $('empty').hidden=true;$('work').hidden=false;
-$('mock-select').value=String(S.mock.id);render();}
+$('mock-select').value=String(S.mock.id);if(!trash)render();}
 async function refresh(){if(!S.exam)return;const id=S.mock?.id;await chooseExam(S.exam.slug);$('exam-select').value=S.exam.slug;if(id)await chooseMock(id);}
 function setTab(tab){S.tab=tab;render();}
 function render(){document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===S.tab));
@@ -55,10 +78,12 @@ return parts;
 
 function allocationRow(a={}){const subject=a.exam_subject_id??S.subjects[0]?.id??'';
 const selectedCategory=S.concepts.find(c=>Number(c.id)===Number(a.exam_micro_concept_id))?.category_topic_id??'';
-return `<div class="allocation"><div class="mock-headrow"><h4>Exact Allocation</h4><button type="button" class="btn ghost small remove-alloc">Remove</button></div><div class="mock-form"><label>Exam-specific Subject<select class="a-subject" required>${subjectOptions(subject)}</select></label><label>Category / Topic filter (choose Micro Concept below)<select class="a-category">${categoryOptions(subject,selectedCategory)}</select></label><label>Micro Concept (optional)<select class="a-concept">${conceptOptions(subject,a.exam_micro_concept_id,selectedCategory)}</select></label><label>Effective Difficulty<select class="a-level"><option value="easy" ${a.difficulty==='easy'?'selected':''}>Easy</option><option value="medium" ${a.difficulty==='medium'||!a.difficulty?'selected':''}>Medium</option><option value="hard" ${a.difficulty==='hard'?'selected':''}>Hard</option></select></label><label>Questions<input class="a-count" type="number" min="1" max="500" required value="${Number(a.question_count??10)}"></label></div></div>`;}
+return `<div class="allocation"><div class="mock-headrow"><h4>Exact Allocation</h4><button type="button" class="btn ghost small remove-alloc">Remove</button></div><div class="mock-form"><label>Exam-specific Subject<select class="a-subject" required>${subjectOptions(subject)}</select></label>${S.mock.test_type==='subject'?'':`<label>Category / Topic filter (choose Micro Concept below)<select class="a-category" ${S.mock.test_type==="topic"?"required":""}>${categoryOptions(subject,selectedCategory)}</select></label><label>Micro Concept<select class="a-concept" ${S.mock.test_type==="topic"?"required":""}>${conceptOptions(subject,a.exam_micro_concept_id,selectedCategory)}</select></label>`}<label>Effective Difficulty<select class="a-level"><option value="easy" ${a.difficulty==='easy'?'selected':''}>Easy</option><option value="medium" ${a.difficulty==='medium'||!a.difficulty?'selected':''}>Medium</option><option value="hard" ${a.difficulty==='hard'?'selected':''}>Hard</option></select></label><label>Questions<input class="a-count" type="number" min="1" max="500" required value="${Number(a.question_count??10)}"></label></div></div>`;}
 function renderBlueprint(){const bp=S.mock.blueprint||{};const alloc=S.mock.allocations||[];
 $('view').innerHTML=`<section class="mock-panel soft"><h3>Configure Exam Mock</h3><p class="fine">All allocations must total the question count. Full Mock allocations must exactly match published per-exam subject weightage and per-subject difficulty quotas. Only approved questions from this exam and its published syllabus/policy can be assembled. Changing published settings creates a new paper version upon republish.</p></section>
 <form id="blueprint-form" class="mock-panel"><div class="mock-form">
+<label>Title (English)<input name="name_en" required maxlength="200" value="${esc(S.mock.name_en)}"></label>
+<label>Title (Hindi)<input name="name_hi" maxlength="200" value="${esc(S.mock.name_hi)}"></label>
 <label>Question Count<input name="question_count" type="number" min="1" max="500" required value="${bp.question_count??100}"></label>
 <label>Duration (minutes)<input name="duration_minutes" type="number" min="1" max="1440" required value="${Math.round((bp.duration_seconds??5400)/60)}"></label>
 <label>Question Selection<select name="selection_mode"><option value="auto">Automatic</option><option value="manual">Manual Only</option><option value="hybrid">Hybrid (locked + auto)</option></select></label>
@@ -101,8 +126,8 @@ if($('apply-grid')){
 
 function bindRows(){rows.querySelectorAll('.allocation').forEach(el=>{
 const sub=el.querySelector('.a-subject'),cat=el.querySelector('.a-category'),con=el.querySelector('.a-concept');
-sub.onchange=()=>{cat.innerHTML=categoryOptions(sub.value,null);con.innerHTML=conceptOptions(sub.value,null);};
-cat.onchange=()=>{con.innerHTML=conceptOptions(sub.value,null,cat.value);};
+if(cat&&con){sub.onchange=()=>{cat.innerHTML=categoryOptions(sub.value,null);con.innerHTML=conceptOptions(sub.value,null);};
+cat.onchange=()=>{con.innerHTML=conceptOptions(sub.value,null,cat.value);};}
 el.querySelector('.remove-alloc').onclick=()=>{if(rows.children.length===1)return note('At least one allocation is required.',true);el.remove();};
 });}
 bindRows();$('add-alloc').onclick=()=>{rows.insertAdjacentHTML('beforeend',allocationRow());bindRows();};
@@ -151,26 +176,27 @@ if(manual.some(x=>!Number.isInteger(x)||x<1))throw Error('Manual assignment IDs 
 // A Category dropdown narrows available Micro Concepts; never silently treat a
 // selected Category as the entire Subject if no Concept was chosen.
 for(const row of rows.querySelectorAll('.allocation')){
- if(row.querySelector('.a-category').value&&!row.querySelector('.a-concept').value)
+ if(row.querySelector('.a-category')?.value&&!row.querySelector('.a-concept')?.value)
   throw Error('Select a Micro Concept for each chosen Category (add more allocation rows for multiple concepts).');
 }
 const allocations=[...rows.querySelectorAll('.allocation')].map(el=>({exam_subject_id:Number(el.querySelector('.a-subject').value),
-exam_micro_concept_id:el.querySelector('.a-concept').value?Number(el.querySelector('.a-concept').value):null,
+exam_micro_concept_id:el.querySelector('.a-concept')?.value?Number(el.querySelector('.a-concept')?.value):null,
 difficulty:el.querySelector('.a-level').value,question_count:Number(el.querySelector('.a-count').value)}));
-const body={expected_revision:S.mock.revision,blueprint:{question_count:Number(f.get('question_count')),duration_seconds:Number(f.get('duration_minutes'))*60,
+if(S.mock.test_type==='subject' && new Set(allocations.map(a=>a.exam_subject_id)).size!==1)throw Error('Choose one subject across all rows.');
+const body={name_en:f.get('name_en'),name_hi:f.get('name_hi'),expected_revision:S.mock.revision,blueprint:{question_count:Number(f.get('question_count')),duration_seconds:Number(f.get('duration_minutes'))*60,
 selection_mode:f.get('selection_mode'),question_order_mode:f.get('question_order_mode'),max_attempts:Number(f.get('max_attempts')),
 is_free:form.elements.is_free.checked,option_shuffle:form.elements.option_shuffle.checked,
 show_result_immediately:form.elements.show_result_immediately.checked,
-instructions_en:f.get('instructions_en'),instructions_hi:f.get('instructions_hi'),access_rules:{pyq_only:form.elements.pyq_only.checked,cooldown_mocks:Number(f.get('cooldown_mocks')),cooldown_days:Number(f.get('cooldown_days'))}},
+instructions_en:f.get('instructions_en'),instructions_hi:f.get('instructions_hi'),access_rules:{...(bp.access_rules?.allowed_plan_codes?{allowed_plan_codes:bp.access_rules.allowed_plan_codes}:{}),pyq_only:form.elements.pyq_only.checked,cooldown_mocks:Number(f.get('cooldown_mocks')),cooldown_days:Number(f.get('cooldown_days'))}},
 allocations,manual_assignment_ids:manual};
 await api(mockUrl()+'/blueprint','PUT',body);note('Blueprint saved. Validate approved pool before publishing.');await chooseMock(S.mock.id);
 }catch(err){fail(err);}};
 }
 function renderValidate(){const b=S.mock.blueprint;
-$('view').innerHTML=`<section class="mock-panel"><h3>Validate & Freeze the Paper</h3>${b?`<p>${b.question_count} questions · ${b.duration_seconds} seconds · ${esc(b.selection_mode)} selection</p>`:'<p class="mock-warning">Configure a blueprint first.</p>'}<p class="fine">Validation reports shortages without showing answers. Publishing creates an immutable paper version with an independent SHA-256.</p><div class="mock-buttons"><button id="validate-mock" class="btn ghost" ${!b?'disabled':''}>Validate Question Pool</button><button id="publish-mock" class="btn primary" ${!b?'disabled':''}>Publish / Freeze New Version</button></div><div id="validation-result" role="status" aria-live="polite"></div></section>`;
+$('view').innerHTML=`<section class="mock-panel"><h3>Validate & Freeze the Paper</h3>${b?`<p>${b.question_count} questions · ${b.duration_seconds} seconds · ${esc(b.selection_mode)} selection</p>`:'<p class="mock-warning">Configure a blueprint first.</p>'}<p class="fine">Validation reports shortages without showing answers. Publishing creates an immutable paper version with an independent SHA-256.</p><div class="mock-buttons"><button id="validate-mock" class="btn ghost" ${!b?'disabled':''}>Validate Question Pool</button><button id="publish-mock" class="btn primary" ${!b?'disabled':''}>Publish Changes</button></div><div id="validation-result" role="status" aria-live="polite"></div></section>`;
 $('validate-mock').onclick=async()=>{try{const r=await api(mockUrl()+'/validate','POST',{});$('validation-result').innerHTML=`<div class="mock-success">Validated ${r.count} questions. Syllabus #${r.syllabus_version_id}, pattern #${r.pattern_version_id}. No answer keys exposed.</div>`;note('Approved pool validation succeeded.');}catch(e){const shortages=e.shortages||[];$('validation-result').innerHTML=`<div class="mock-warning"><strong>${esc(e.message)}</strong></div>${shortages.length?`<div class="table-scroll"><table class="shortage-table"><thead><tr><th>Subject</th><th>Micro Concept</th><th>Difficulty</th><th>Required</th><th>Available</th><th>Short</th></tr></thead><tbody>${shortages.map(row=>`<tr><td>${esc(S.subjects.find(s=>Number(s.id)===Number(row.subject_id||row.exam_subject_id))?.name_hi||S.subjects.find(s=>Number(s.id)===Number(row.subject_id||row.exam_subject_id))?.name_en||'Unknown subject')}</td><td>${esc(S.concepts.find(c=>Number(c.id)===Number(row.concept_id||row.exam_micro_concept_id))?.name_hi||S.concepts.find(c=>Number(c.id)===Number(row.concept_id||row.exam_micro_concept_id))?.name_en||'Any')}</td><td>${esc(row.difficulty||'Any')}</td><td>${Number(row.required||row.requested||0)}</td><td>${Number(row.available||0)}</td><td><strong>${Number(row.shortage||Math.max(0,Number(row.required||row.requested||0)-Number(row.available||0)))}</strong></td></tr>`).join('')}</tbody></table></div>`:'<p class="fine">No structured shortage rows were returned.</p>'}`;fail(e);}};
-$('publish-mock').onclick=async()=>{if(!confirm('Publish immutable test paper using approved questions? This creates a new version.'))return;
-try{const r=await api(mockUrl()+'/publish','POST',{expected_revision:S.mock.revision});note(`Published immutable mock version ${r.version}. Integrity hashes are available under Versions → Technical details.`);await chooseMock(S.mock.id);}catch(e){fail(e);}};
+$('publish-mock').onclick=async()=>{if(!confirm('Publish immutable test paper using approved questions? Unchanged papers keep the current version.'))return;
+try{const r=await api(mockUrl()+'/publish','POST',{expected_revision:S.mock.revision});note(r.unchanged?"Already published. No changes.":`Published immutable mock version ${r.version}. Integrity hashes are available under Versions → Technical details.`);await chooseMock(S.mock.id);}catch(e){fail(e);}};
 }
 /* Phase 6: PYQ and Expert papers are editorial fixed sets: upload/edit/add/reorder first,
    central canonical import next, independent reviewer sign-off, then publish frozen version. */
@@ -346,8 +372,25 @@ $('refresh').onclick=()=>refresh().catch(fail);
 $('clone-mock').onclick=async()=>{if(!S.mock)return;const slug=prompt('New unique mock slug:',S.mock.test_type+'-copy-'+S.mock.id);if(!slug?.trim())return;
 const name=prompt('Title of cloned mock:',S.mock.name_en+' (Copy)');if(!name?.trim())return;
 try{const r=await api(mockUrl()+'/clone','POST',{slug:slug.trim(),name_en:name.trim()});await chooseExam(S.exam.slug);await chooseMock(r.id);note('Authoring blueprint cloned as a new Draft; frozen versions and schedule were not copied.');}catch(e){fail(e);}};
-$('archive-mock').onclick=async()=>{if(!S.mock||!confirm('Archive this Mock? Existing frozen versions remain in history. Cancel live schedule first.'))return;
-try{await api(mockUrl()+'/archive','POST',{expected_revision:S.mock.revision});note('Mock archived.');await chooseExam(S.exam.slug);}catch(e){fail(e);}};
+$('mock-folder').onchange=()=>{chooseMock('');options();};
+async function changeStatus(action){
+ const m=S.mock;if(!m)return;
+ const permanent=action==='purge',restore=action==='restore';
+ if(permanent){
+  if(prompt(`Permanently delete unused mock "${m.name_en}"? Type DELETE to confirm.`)!=='DELETE')return;
+ }else if(!confirm((restore?'Restore ':'Move to trash — ')+m.name_en+'?'))return;
+ const button=$(action+'-mock');button.disabled=true;
+ try{
+   await api(mockUrl()+(restore?'/restore':''),restore?'POST':'DELETE',{expected_revision:m.revision,...(restore?{}:{permanent})});
+   if(S.mock!==m)return;
+   if(restore)$('mock-folder').value='active';
+   await chooseExam(S.exam.slug);
+   if(restore)await chooseMock(m.id);
+   note(restore?'Mock restored.':permanent?'Mock permanently deleted.':'Mock moved to Trash.');
+ }catch(e){fail(e);}finally{button.disabled=false;}
+}
+for(const action of ['delete','purge','restore'])$(action+'-mock').onclick=()=>changeStatus(action);
+
 $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
 $('logout').onclick=async()=>{try{await api('auth/logout','POST',{});}catch{}S.token='';S.mock=null;S.exam=null;$('admin').hidden=true;$('login-panel').hidden=false;$('logout').hidden=true;note('Signed out.');};
 

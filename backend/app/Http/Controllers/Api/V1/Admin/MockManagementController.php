@@ -20,7 +20,7 @@ final class MockManagementController extends Controller {
         $q=MockTest::where('exam_id',$exam->id)->with(['blueprint','schedule']);
         if(isset($d['type']))$q->where('test_type',$d['type']);
         if(isset($d['status']))$q->where('status',$d['status']);
-        return response()->json(['ok'=>true,'data'=>$q->latest('id')->paginate($d['per_page']??25)]);
+        return response()->json(['ok'=>true,'data'=>$q->orderBy('id')->paginate($d['per_page']??25)]);
     }
     public function store(Request $request,Exam $exam):JsonResponse {
         $d=$request->validate(['slug'=>['required','string','alpha_dash','max:120',Rule::unique('mock_tests','slug')->where('exam_id',$exam->id)],
@@ -69,7 +69,7 @@ final class MockManagementController extends Controller {
         $d=$request->validate(['expected_revision'=>'required|integer|min:1']);
         try{$v=$this->assembler->publish($exam,$mock,(int)$d['expected_revision'],$request->user()->id);
             return response()->json(['ok'=>true,'data'=>['id'=>$v->id,'version'=>$v->version,
-                'question_count'=>$v->question_count,'paper_sha256'=>$v->paper_sha256]],201);}
+                'question_count'=>$v->question_count,'unchanged'=>!$v->wasRecentlyCreated,'paper_sha256'=>$v->paper_sha256]],$v->wasRecentlyCreated?201:200);}
         catch(MockShortageException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage(),'shortages'=>$e->shortages],422);}
         catch(DomainException $e){return $this->error($e);}
     }
@@ -103,6 +103,24 @@ final class MockManagementController extends Controller {
         $this->belongs($mock,$exam);$d=$request->validate(['expected_revision'=>'required|integer|min:1']);
         try{return response()->json(['ok'=>true,'data'=>$this->manager->archive($exam,$mock,$request->user()->id,(int)$d['expected_revision'])]);}
         catch(DomainException $e){return $this->error($e);}
+    }
+    public function restore(Request $request,Exam $exam,MockTest $mock):JsonResponse {
+        $this->belongs($mock,$exam);
+        $data=$request->validate(['expected_revision'=>'required|integer|min:1']);
+        try{return response()->json(['ok'=>true,'data'=>$this->manager->restore($exam,$mock,$request->user()->id,(int)$data['expected_revision'])]);}
+        catch(DomainException $e){return $this->error($e);}
+    }
+    public function destroy(Request $request,Exam $exam,MockTest $mock):JsonResponse {
+        $this->belongs($mock,$exam);
+        $data=$request->validate(['expected_revision'=>'required|integer|min:1','permanent'=>'required|boolean']);
+        try{
+            $status=$this->manager->deleteMock($exam,$mock,$request->user()->id,(int)$data['expected_revision'],(bool)$data['permanent']);
+            return response()->json(['ok'=>true,'data'=>['status'=>$status]]);
+        }catch(DomainException $e){return $this->error($e);}
+        catch(\Illuminate\Database\QueryException $e){
+            if(!str_starts_with((string)$e->getCode(),'23'))throw $e;
+            return response()->json(['ok'=>false,'error'=>'DEPENDENT_RECORDS_PROTECTED'],409);
+        }
     }
     public function schedule(Request $request,Exam $exam,MockTest $mock):JsonResponse {return $this->setSchedule($request,$exam,$mock,false);}
     public function reschedule(Request $request,Exam $exam,MockTest $mock):JsonResponse {return $this->setSchedule($request,$exam,$mock,true);}

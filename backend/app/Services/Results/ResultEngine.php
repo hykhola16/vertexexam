@@ -307,6 +307,7 @@ final class ResultEngine {
             ->where('mock_test_id',$result->mock_test_id)->where('id','<=',$attempt->id)->count():null;
         return ['result_id'=>$result->id,'attempt_id'=>$result->attempt_id,'exam_id'=>$result->exam_id,
             'mock_test_id'=>$result->mock_test_id,'mock_test_version_id'=>$result->mock_test_version_id,
+            'test_type'=>$version?->test_type,
             // Frozen version names keep historical results readable after a mock is renamed.
             'name_en'=>$mockNameEn,'name_hi'=>$mockNameHi,
             'mock_name_en'=>$mockNameEn,'mock_name_hi'=>$mockNameHi,
@@ -322,6 +323,20 @@ final class ResultEngine {
             'accuracy_bps'=>(int)$r->accuracy_bps,'accuracy_pct'=>round((int)$r->accuracy_bps/100,2),
             'computed_at'=>$r->computed_at?->toIso8601String(),
             'timing_confidence'=>'unavailable'];
+    }
+    /** Published score contribution by response class, derived from immutable result items. */
+    public function scoreBreakdown(TestResult $result):array {
+        $rows=TestResultItem::query()->where('test_result_revision_id',$result->current_revision_id)
+            ->selectRaw('classification, COUNT(*) as question_count, SUM(score_milli) as score_milli')
+            ->groupBy('classification')->get()->keyBy('classification');
+        $output=[];
+        foreach(['correct','wrong','explicit_skip','visited_blank','not_visited'] as $class){
+            $row=$rows->get($class);
+            $milli=(int)($row?->score_milli??0);
+            $output[$class]=['question_count'=>(int)($row?->question_count??0),
+                'score_milli'=>$milli,'score'=>ResultScorer::format($milli)];
+        }
+        return $output;
     }
     /** Label old results from the published syllabus snapshot, never mutable live taxonomy. */
     public function breakdown(TestResult $result):array {
@@ -380,10 +395,14 @@ final class ResultEngine {
         $items=TestResultItem::whereIn('test_result_revision_id',$valid)->get();
         $syllabusByMock=MockTestVersion::whereIn('id',array_values(array_unique($revisionToVersion)))
             ->pluck('syllabus_version_id','id');
-        $conceptBySyllabus=[];
+        $conceptBySyllabus=[];$dimensionNames=[];
         foreach(ExamSyllabusVersionItem::whereIn('syllabus_version_id',$syllabusByMock->values()->all())
-            ->where('node_type','concept')->get(['syllabus_version_id','source_id','parent_source_id']) as $node){
-            $conceptBySyllabus[(int)$node->syllabus_version_id][(int)$node->source_id]=(int)$node->parent_source_id;
+            ->whereIn('node_type',['subject','category','concept'])
+            ->get(['syllabus_version_id','node_type','source_id','parent_source_id','name_en','name_hi']) as $node){
+            $sv=(int)$node->syllabus_version_id;$source=(int)$node->source_id;
+            if($node->node_type==='concept')$conceptBySyllabus[$sv][$source]=(int)$node->parent_source_id;
+            elseif(in_array($node->node_type,['subject','category'],true))
+                $dimensionNames[$sv][$node->node_type][$source]=['name_en'=>$node->name_en,'name_hi'=>$node->name_hi];
         }
         $stats=[];
         foreach($items as $item){
@@ -399,7 +418,10 @@ final class ResultEngine {
                 'difficulty'=>(string)$item->effective_difficulty,
             };
             $key=$exam.':'.$id;
+            $nameType=$group==='subjects'?'subject':($group==='topics'?'category':null);
+            $labels=$nameType?$dimensionNames[$syllabus][$nameType][(int)$id]??[]:[];
             if(!isset($stats[$key]))$stats[$key]=['exam_id'=>$exam,'dimension_id'=>$id,
+                'name_en'=>$labels['name_en']??null,'name_hi'=>$labels['name_hi']??null,
                 'questions'=>0,'correct'=>0,'wrong'=>0,'explicit_skip'=>0,'visited_blank'=>0,
                 'not_visited'=>0,'score_milli'=>0];
             $stats[$key]['questions']++;$stats[$key][$item->classification]++;
@@ -412,13 +434,19 @@ final class ResultEngine {
         return ['dimension'=>$group,'exam_id'=>$examId,'samples'=>count($valid),'records'=>array_values($stats),
             'note'=>'Observed performance only; Weakness/Mastery and calibrated confidence belong to Part 09'];
     }
-    public function review(int $studentId,int $attemptId,?int $position=null,int $page=1,int $perPage=25):array {
+    public function review(int $studentId,int $attemptId,?int $position=null,int $page=1,int $perPage=25,?string $classification=null):array {
         $attempt=$this->owner($studentId,$attemptId);$this->requireVisible($attempt,'review');
         $result=$this->ensure($attemptId);
         $this->verifyResult((int)$result->id);
         $perPage=max(1,min(100,$perPage));$page=max(1,min(100000,$page));
+        $classifications=['correct','wrong','explicit_skip','visited_blank','not_visited'];
+        if($classification!==null&&!in_array($classification,$classifications,true))throw new DomainException('INVALID_REVIEW_FILTER');
+        $allItems=TestResultItem::where('test_result_revision_id',$result->current_revision_id)->get(['position','classification']);
+        $classificationCounts=$allItems->groupBy('classification')->map->count()->all();
+        $filteredPositions=$classification===null?null:$allItems->where('classification',$classification)->pluck('position')->all();
         $q=TestAttemptQuestion::where('attempt_id',$attemptId)->with('paperQuestion')->orderBy('position');
         if($position!==null)$q->where('position',$position);
+        if($filteredPositions!==null)$q->whereIn('position',$filteredPositions);
         $total=(clone $q)->count();
         if($position===null)$q->offset(($page-1)*$perPage)->limit($perPage);
         $selected=$q->get();
@@ -453,6 +481,8 @@ final class ResultEngine {
         }
         if($position!==null&&!$rows)throw (new ModelNotFoundException)->setModel(TestAttemptQuestion::class);
         return ['attempt_id'=>$attemptId,'result_revision_id'=>$result->current_revision_id,'questions'=>$rows,
+            'classification_counts'=>array_replace(array_fill_keys($classifications,0),$classificationCounts),
+            'filter'=>$classification,
             'pagination'=>['page'=>$position!==null?1:$page,'per_page'=>$position!==null?1:$perPage,
                 'total'=>$total,'last_page'=>$position!==null?1:(int)ceil($total/$perPage)]];
     }
@@ -550,6 +580,7 @@ final class ResultEngine {
     }
     public function leaderboard(int $versionId,int $viewerId,int $page=1):array {
         $v=MockTestVersion::whereKey($versionId)->firstOrFail();
+        if($v->test_type!=='live')throw new DomainException('LEADERBOARD_LIVE_ONLY');
         $attempt=TestAttempt::where('user_id',$viewerId)->where('mock_test_version_id',$versionId)
             ->whereIn('status',['submitted','auto_submitted'])->first();
         if(!$attempt)throw new DomainException('LEADERBOARD_PARTICIPANT_ONLY');

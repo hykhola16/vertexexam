@@ -106,7 +106,7 @@ async function billing(){
  const nameField=field('Plan Name','name','text','',{required:'',minlength:'3',maxlength:'80'});
  const slugField=field('Unique Slug','slug','text','',{required:'',pattern:'[a-z][a-z0-9_-]{2,31}',maxlength:'32'});
  const durationField=field('Duration (Days)','duration_days','number','30',{required:'',min:'1',max:'3650'});
- const priceField=field('Website Cashfree Price (₹)','web_price_rupees','number','',{required:'',min:'1',max:'100000',step:'0.01'});
+ const priceField=field('Cashfree Price (₹)','web_price_rupees','number','',{required:'',min:'1',max:'100000',step:'0.01'});
  const productField=field('Google Play Product ID','play_product_id','text','',{required:'',pattern:'[a-z0-9][a-z0-9_.]{0,39}',maxlength:'40'});
  const baseField=field('Google Play Base Plan ID','play_base_plan_id','text','',{required:'',pattern:'[a-z][a-z0-9-]{0,62}',maxlength:'63'});
  const activeLabel=create('label','field','Active / Inactive Status'),activeInput=document.createElement('input');activeInput.type='checkbox';activeInput.name='active';activeInput.style.width='22px';activeInput.style.height='22px';activeLabel.append(activeInput);
@@ -157,6 +157,18 @@ async function billing(){
   const line=create('div','list-item');line.append(create('span','',name+' = '+value));
   if(can('billing.manage'))line.append(button('Edit',async()=>{const next=prompt('New integer limit',String(value));if(next===null)return;
     if(!/^\d+$/.test(next))throw Error('Positive integer required');await api('admin/billing/policy','PATCH',{[key]:Number(next)});await show('billing');}));controls.append(line);}
+ const cashfreeSwitch=panel('Android Cashfree User Choice · Play fallback');root.append(cashfreeSwitch);
+ const cashfreeOn=String(policy.cashfree_android_enabled??'0')==='1';
+ cashfreeSwitch.append(create('p',cashfreeOn?'success':'attention',cashfreeOn
+  ?'Cashfree alternative checkout is enabled for new Android purchases. Google Play remains available through the User Choice flow.'
+  :'Cashfree alternative checkout is disabled. Android purchases use Google Play Billing only.'));
+ if(can('billing.manage'))cashfreeSwitch.append(button(cashfreeOn?'Disable Cashfree · Play only':'Enable Cashfree User Choice',async()=>{
+  const next=!cashfreeOn;
+  if(next&&!confirm('Enable Cashfree for NEW Android purchases? Confirm Cashfree production checkout, Google external-transaction reporting, tax settings, and webhook verification are ready.'))return;
+  if(!next&&!confirm('Disable Cashfree for NEW Android purchases? Existing purchases and Play subscriptions will continue under their current terms.'))return;
+  await api('admin/billing/policy','PATCH',{cashfree_android_enabled:next});
+  msg(next?'Cashfree User Choice enabled for new Android purchases.':'Cashfree disabled for new Android purchases; Play Billing remains.');await show('billing');
+ },cashfreeOn?'outline':'primary'));
  const p=panel('Verified Purchase Records'),rows=create('div');p.append(rows);root.append(p);let n=1;
  async function load(){const data=await api('admin/billing/purchases?page='+n);paged(rows,data,[['id','ID'],['user_id','Student'],['provider','Provider'],['status','Status',x=>status(x.status)],['expires_at','Expires']],v=>{n=v;return load();});}await load();
  const ev=panel('RTDN / Cashfree Event Processing'),list=create('div');ev.append(list);root.append(ev);let page=1;

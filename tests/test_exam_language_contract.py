@@ -1,4 +1,4 @@
-"""Part 4 correction: Exam identity English-only, taxonomy one original Name, questions bilingual.
+"""Part 4 correction: English exam identity and optional Hindi display name, taxonomy one original Name, questions bilingual.
 Source contract only; run PHP/MySQL and browser tests before deployment.
 """
 from pathlib import Path
@@ -6,10 +6,10 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 def file(path):return (ROOT/path).read_text(encoding="utf-8")
 class ExamLanguageRules(unittest.TestCase):
-    def test_exam_name_only_english_admin(self):
+    def test_exam_name_english_and_optional_hindi_admin(self):
         js=file("web/assets/exam-admin.js")
         self.assertIn("Exam Name (English only)",js)
-        self.assertNotIn("field('name_hi','Hindi name',edit?e.name_hi",js)
+        self.assertIn("field('name_hi','Exam name (Hindi, optional)'",js)
         self.assertIn("Exam Description (English only)",js)
         self.assertNotIn("Conducting Authority",js)
     def test_taxonomy_uses_one_original_name(self):

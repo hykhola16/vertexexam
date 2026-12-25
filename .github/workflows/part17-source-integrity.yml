@@ -19,6 +19,8 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
+      - name: Check Home translations and bundled resources
+        run: python scripts/home_i18n.py --check
       - name: Portable source regression tests
         run: python -m unittest discover -s tests -p 'test_*.py' -q
       - name: Laravel/PHP parse checks (not real MySQL tests)

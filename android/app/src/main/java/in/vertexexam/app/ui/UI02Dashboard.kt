@@ -2,7 +2,6 @@ package `in`.vertexexam.app.ui
 
 import `in`.vertexexam.app.R
 import `in`.vertexexam.app.data.*
-import `in`.vertexexam.core.designsystem.VertexColors
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,10 +36,7 @@ import java.util.Locale
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-/** UI-02 · Approved screen06 recreation. All actions delegate to the original NativeViewModel.
- * Scores, streaks, countdowns and weak concepts are NEVER invented from the design mockup.
- * Read-only dashboard values use previously verified native repository responses only.
- */
+
 private val homeNavy:Color @Composable get()=MaterialTheme.colorScheme.onSurface
 private val homeBlue:Color @Composable get()=MaterialTheme.colorScheme.primary
 private val homeMuted:Color @Composable get()=MaterialTheme.colorScheme.onSurfaceVariant
@@ -49,17 +45,17 @@ private val homePanel:Color @Composable get()=MaterialTheme.colorScheme.surface
 private val homeGradient:Brush @Composable get()=Brush.horizontalGradient(
     listOf(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.primaryContainer))
 
-private fun homeLabel(locale:String,en:String,hi:String):String=if(locale=="hi")hi else en
-private fun homeSeverityLabel(raw:String,locale:String):String=when(raw.lowercase()){
-    "critical"->homeLabel(locale,"Critical","बहुत अधिक ध्यान")
-    "high"->homeLabel(locale,"High","अधिक ध्यान")
-    "moderate"->homeLabel(locale,"Needs Practice","अभ्यास ज़रूरी")
-    "strong"->homeLabel(locale,"Strong","अच्छी तैयारी")
-    else->homeLabel(locale,"Assessment Needed","आकलन बाकी")
+private fun homeSeverityLabel(raw:String,copy:HomeCopy):String=when(raw.lowercase()){
+    "critical" -> copy(R.string.vx_home_critical)
+    "high" -> copy(R.string.vx_home_high)
+    "moderate" -> copy(R.string.vx_home_moderate)
+    "strong" -> copy(R.string.vx_home_strong)
+    else -> copy(R.string.vx_home_assessment)
 }
 
 @Composable
 internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit) {
+    val copy = rememberHomeCopy(s.locale)
     val dashboardVm:UI02HomeDataViewModel = androidx.hilt.navigation.compose.hiltViewModel()
     val dashboard by dashboardVm.data.collectAsState()
     LaunchedEffect(s.signedIn,s.examSlug,s.examId,s.me.string("id")) {
@@ -87,46 +83,48 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
             UI02ContinueCard(s,vm,go,tiny)
             UI02LiveCard(s,dashboard,vm,go)
             UI02QuickActions(s.locale,go,wide)
-            UI02SectionHeading(homeLabel(s.locale,"Your Progress","आपकी प्रगति"),s.examName.takeIf { it.isNotBlank() })
+            UI02SectionHeading(copy(R.string.vx_home_progress),s.examName.takeIf { it.isNotBlank() })
             UI02Progress(s,dashboard,go,wide)
-            UI02SectionHeading(homeLabel(s.locale,"Weak Topics","कमजोर विषय"),actionLabel=homeLabel(s.locale,"Practice All","सभी का अभ्यास"),action={go(Page.PRACTICE)})
+            UI02SectionHeading(copy(R.string.vx_home_topics),actionLabel=copy(R.string.vx_home_all),action={go(Page.PRACTICE)})
             UI02WeakConcepts(s,dashboard,vm,go,wide)
-            UI02SectionHeading(homeLabel(s.locale,"Recent Performance","हाल की तैयारी"),actionLabel=homeLabel(s.locale,"View All Results","सभी परिणाम देखें"),action={go(Page.HISTORY)})
+            UI02SectionHeading(copy(R.string.vx_home_recent),actionLabel=copy(R.string.vx_home_view_all),action={go(Page.HISTORY)})
             UI02RecentPerformance(s,dashboard,vm,go)
         }
     }
 }
 
 @Composable private fun UI02Greeting(s:NativeUiState,go:(Page)->Unit) {
-    val name=s.me.string("name").trim().ifBlank { "Student" }.take(45)
+    val copy = rememberHomeCopy(s.locale)
+    val name=s.me.string("name").trim().ifBlank { copy(R.string.vx_home_student) }.take(45)
     val time=remember { ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).hour }
-    val greeting=when(time){in 4..11->homeLabel(s.locale,"Good Morning","सुप्रभात"); in 12..16->homeLabel(s.locale,"Good Afternoon","नमस्कार");else->homeLabel(s.locale,"Good Evening","शुभ संध्या")}
+    val greeting=when(time){in 4..11->copy(R.string.vx_home_morning); in 12..16->copy(R.string.vx_home_afternoon);else->copy(R.string.vx_home_evening)}
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(53.dp).clip(CircleShape)
             .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer,
                 MaterialTheme.colorScheme.surfaceVariant))),
             contentAlignment=Alignment.Center) {
-            Text(name.firstOrNull()?.uppercaseChar()?.toString() ?: "S",fontSize=26.sp,fontWeight=FontWeight.Bold,color=homeBlue)
+            Text(name.firstOrNull()?.uppercaseChar()?.toString() ?: "",fontSize=26.sp,fontWeight=FontWeight.Bold,color=homeBlue)
         }
         Box(Modifier.width(1.dp).height(45.dp).background(homeBorder))
         Column(Modifier.weight(1f)) {
             Text("$greeting, $name",fontSize=19.sp,fontWeight=FontWeight.ExtraBold,
                 color=homeNavy,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text(homeLabel(s.locale,"Let's continue your preparation","अपनी तैयारी जारी रखें"),fontSize=12.sp,color=homeMuted,maxLines=2)
+            Text(copy(R.string.vx_home_intro),fontSize=12.sp,color=homeMuted,maxLines=2)
         }
         Box(Modifier.size(46.dp).clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.primaryContainer).clickable(role=Role.Button,onClick={go(Page.NOTIFICATIONS)}),
             contentAlignment=Alignment.Center) {
-            Icon(Icons.Default.Notifications,contentDescription="Notifications",tint=homeNavy,modifier=Modifier.size(26.dp))
+            Icon(Icons.Default.Notifications,contentDescription=copy(R.string.vx_home_notifications),tint=homeNavy,modifier=Modifier.size(26.dp))
         }
     }
 }
 
 @Composable private fun UI02ExamSelector(s:NativeUiState,vm:NativeViewModel) {
+    val copy = rememberHomeCopy(s.locale)
     var expanded by remember { mutableStateOf(false) }
     val selected=s.exams.firstOrNull { it.slug==s.examSlug }
-    val title=selected?.localizedName(s.locale).orEmpty().ifBlank {s.examName.ifBlank {"Choose exam"} }
+    val title=selected?.localizedName(s.locale).orEmpty().ifBlank {s.examName.ifBlank {copy(R.string.vx_home_choose)} }
     Box {
         Surface(shape=RoundedCornerShape(24.dp),color=homePanel,border=androidx.compose.foundation.BorderStroke(1.dp,homeBorder),
             shadowElevation=3.dp,modifier=Modifier.widthIn(max=380.dp)) {
@@ -136,16 +134,16 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
                     Icon(Icons.Default.TrackChanges,null,tint=homeBlue,modifier=Modifier.size(25.dp))
                 }
                 Spacer(Modifier.width(9.dp))
-                Text(homeLabel(s.locale,"Target Exam:","लक्षित परीक्षा:"),fontSize=12.sp,color=homeMuted)
+                Text(copy(R.string.vx_home_target) + ":",fontSize=12.sp,color=homeMuted)
                 Spacer(Modifier.width(5.dp))
                 Text(title,Modifier.weight(1f,fill=false),fontWeight=FontWeight.Bold,color=homeBlue,
                     fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                 Spacer(Modifier.width(7.dp))
-                Icon(Icons.Default.KeyboardArrowDown,"Choose target exam",tint=homeBlue)
+                Icon(Icons.Default.KeyboardArrowDown,copy(R.string.vx_home_choose_target),tint=homeBlue)
             }
         }
         DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
-            if(s.exams.isEmpty()) DropdownMenuItem(text={Text("No published exams")},onClick={expanded=false})
+            if(s.exams.isEmpty()) DropdownMenuItem(text={Text(copy(R.string.vx_home_no_exams))},onClick={expanded=false})
             s.exams.forEach {exam->
                 DropdownMenuItem(text={Text(exam.localizedName(s.locale).ifBlank{exam.slug})},
                     onClick={expanded=false;vm.chooseExam(exam)},
@@ -156,6 +154,7 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
 }
 
 @Composable private fun UI02ContinueCard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,tiny:Boolean) {
+    val copy = rememberHomeCopy(s.locale)
     val current=s.activeMocks.firstOrNull {it.long("id")>0}
     val attemptId=current?.long("id") ?: 0L
     Surface(shape=RoundedCornerShape(26.dp),color=MaterialTheme.colorScheme.surface,
@@ -165,22 +164,22 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
             Row(Modifier.fillMaxWidth().padding(start=18.dp,top=20.dp,bottom=18.dp,end=8.dp),
                 verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Text(homeLabel(s.locale,"Continue Practice","अभ्यास जारी रखें"),fontWeight=FontWeight.ExtraBold,color=homeNavy,
+                    Text(copy(R.string.vx_home_continue),fontWeight=FontWeight.ExtraBold,color=homeNavy,
                         fontSize=if(tiny)23.sp else 26.sp,lineHeight=29.sp)
-                    Text(if(attemptId>0)homeLabel(s.locale,"Pick up where you left off and keep your progress.","जहाँ छोड़ा था वहीं से तैयारी जारी रखें।")
-                         else homeLabel(s.locale,"Smart practice and mock tests for ${s.examName.ifBlank{"your exam"}}.","${s.examName.ifBlank{"आपकी परीक्षा"}} के लिए स्मार्ट अभ्यास और मॉक टेस्ट।"),
+                    Text(if(attemptId>0)copy(R.string.vx_home_pickup)
+                         else copy(R.string.vx_home_prepare, s.examName.ifBlank { copy(R.string.vx_home_your_exam) }),
                         color=homeMuted,fontSize=12.sp,lineHeight=16.sp,maxLines=3)
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        UI02ActionButton(if(attemptId>0)homeLabel(s.locale,"Resume Practice","अभ्यास फिर शुरू करें") else homeLabel(s.locale,"Start Practice","अभ्यास शुरू करें"),
+                        UI02ActionButton(if(attemptId>0)copy(R.string.vx_home_resume) else copy(R.string.vx_home_start),
                             enabled=(!s.busy && (attemptId>0 || s.examSlug.isNotBlank())),modifier=Modifier.weight(1f,fill=false)) {
                             if(attemptId>0) vm.resume(SessionKind.MOCK,attemptId){go(Page.PLAYER)}
                             else go(Page.PRACTICE)
                         }
                     }
-                    if(attemptId>0) Text("Active attempt #$attemptId",color=homeBlue,
+                    if(attemptId>0) Text(copy(R.string.vx_home_active, attemptId),color=homeBlue,
                         style=MaterialTheme.typography.labelSmall)
                 }
-                Image(painterResource(R.drawable.dashboard_book),"VertexExam learning book",
+                Image(painterResource(R.drawable.dashboard_book),copy(R.string.vx_home_book),
                     modifier=Modifier.width(if(tiny)104.dp else 136.dp).height(154.dp),contentScale=ContentScale.Fit)
             }
         }
@@ -188,6 +187,7 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
 }
 
 @Composable private fun UI02LiveCard(s:NativeUiState,dashboard:UI02HomeSnapshot,vm:NativeViewModel,go:(Page)->Unit) {
+    val copy = rememberHomeCopy(s.locale)
     val cached=dashboard.liveMocks ?: s.pagePayloads[Page.MOCKS] ?: s.pagePayloads[Page.CENTER]
     val live=cached?.list()?.firstOrNull { it.string("type")=="live" }
     val schedule=live?.optHuman("scheduled_at","starts_at","start_at")?.takeIf {it.isNotBlank()}
@@ -197,29 +197,30 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
             UI02IconBox(R.drawable.feature_live_test)
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    Text("Upcoming Live Test",color=homeNavy,fontWeight=FontWeight.Bold,fontSize=16.sp)
-                    if(live!=null) UI02Chip("LIVE",Color(0xFFE76B10))
+                    Text(copy(R.string.vx_home_upcoming),color=homeNavy,fontWeight=FontWeight.Bold,fontSize=16.sp)
+                    if(live!=null) UI02Chip(copy(R.string.vx_home_live),Color(0xFFE76B10))
                 }
-                Text(live?.localizedName(s.locale)?.takeIf {it.isNotBlank()} ?: "Browse upcoming scheduled tests",
+                Text(live?.localizedName(s.locale)?.takeIf {it.isNotBlank()} ?: copy(R.string.vx_home_browse),
                     fontSize=12.sp,color=homeMuted,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(formatted!=null) Text(formatted,fontSize=11.sp,color=homeNavy)
             }
         }
         Spacer(Modifier.height(9.dp))
-        UI02OutlineButton("View Details  →",modifier=Modifier.fillMaxWidth()) {
-            vm.chooseMockType("live");go(Page.MOCKS)
+        UI02OutlineButton(copy(R.string.vx_home_details) + "  →",modifier=Modifier.fillMaxWidth()) {
+            vm.requestCenterLive();go(Page.CENTER)
         }
     }
 }
 
-/** No made-up dates; unparseable server values are not displayed as a fake countdown. */
-private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it != raw || raw.isNotBlank() }
+
+private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it.isNotBlank() && it != raw.trim() }
 
 @Composable private fun UI02QuickActions(locale:String,go:(Page)->Unit,wide:Boolean) {
-    val items=listOf(Triple(homeLabel(locale,"Mock Tests","मॉक टेस्ट"),R.drawable.feature_mock_test,Page.CENTER),
-        Triple(homeLabel(locale,"Weakness Practice","कमजोरी का अभ्यास"),R.drawable.feature_weakness,Page.WEAKNESS),
-        Triple(homeLabel(locale,"Results","परिणाम"),R.drawable.feature_analytics,Page.HISTORY),
-        Triple(homeLabel(locale,"Revision","दोहराव"),R.drawable.feature_revision,Page.REVISION))
+    val copy = rememberHomeCopy(locale)
+    val items=listOf(Triple(copy(R.string.vx_home_mocks),R.drawable.feature_mock_test,Page.CENTER),
+        Triple(copy(R.string.vx_home_weak_practice),R.drawable.feature_weakness,Page.WEAKNESS),
+        Triple(copy(R.string.vx_home_results),R.drawable.feature_analytics,Page.HISTORY),
+        Triple(copy(R.string.vx_home_revision),R.drawable.feature_revision,Page.REVISION))
     val chunk=if(wide)4 else 2
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
         items.chunked(chunk).forEach {row->
@@ -249,20 +250,21 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
 }
 
 @Composable private fun UI02Progress(s:NativeUiState,dashboard:UI02HomeSnapshot,go:(Page)->Unit,wide:Boolean) {
+    val copy = rememberHomeCopy(s.locale)
     val points=(dashboard.analytics ?: s.pagePayloads[Page.ANALYTICS])?.array("progress")?.objects().orEmpty()
     val latest=points.lastOrNull()
     val accuracy=latest?.opt("accuracy_pct")?.takeIf {it!=JSONObject.NULL}?.toString()?.toDoubleOrNull()?.takeIf{it in 0.0..100.0}
     val score=latest?.opt("score")?.takeIf {it!=JSONObject.NULL}?.toString()?.toDoubleOrNull()
-    val metrics=listOf(homeLabel(s.locale,"Accuracy","सटीकता") to (accuracy?.let{"${"%.1f".format(Locale.US,it)}%"} ?: "—"),
-        homeLabel(s.locale,"Tests Analyzed","विश्लेषित टेस्ट") to (if(points.isNotEmpty())points.size.toString() else "—"),
-        homeLabel(s.locale,"Latest Mock Score","नवीनतम मॉक स्कोर") to (score?.let {"${"%.1f".format(Locale.US,it)}"} ?: "—"))
+    val metrics=listOf(copy(R.string.vx_home_accuracy) to (accuracy?.let{"${"%.1f".format(Locale.US,it)}%"} ?: "—"),
+        copy(R.string.vx_home_analyzed) to (if(points.isNotEmpty())points.size.toString() else "—"),
+        copy(R.string.vx_home_score) to (score?.let {"${"%.1f".format(Locale.US,it)}"} ?: "—"))
     val perRow=if(wide)3 else  if(s.examName.length>30)1 else 3
     Column(verticalArrangement=Arrangement.spacedBy(9.dp)) {
         metrics.chunked(perRow).forEach {group->
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 group.forEach {pair->
                     UI02Tile(Modifier.weight(1f).clickable(role=Role.Button,onClick={go(Page.ANALYTICS)}),padding=10.dp) {
-                        Icon(when(pair.first){homeLabel(s.locale,"Accuracy","सटीकता")->Icons.Default.TrackChanges;homeLabel(s.locale,"Tests Analyzed","विश्लेषित टेस्ट")->Icons.Default.Layers;else->Icons.Default.EmojiEvents},
+                        Icon(when(pair.first){copy(R.string.vx_home_accuracy)->Icons.Default.TrackChanges;copy(R.string.vx_home_analyzed)->Icons.Default.Layers;else->Icons.Default.EmojiEvents},
                             null,tint=homeBlue,modifier=Modifier.size(23.dp))
                         Text(pair.second,fontSize=if(perRow==1)21.sp else 16.sp,fontWeight=FontWeight.ExtraBold,
                             color=homeNavy,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -271,12 +273,13 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
                 }
             }
         }
-        if(points.isEmpty()) Text("Verified performance will appear after your test results are loaded.",
+        if(points.isEmpty()) Text(copy(R.string.vx_home_no_progress),
             color=homeMuted,fontSize=11.sp)
     }
 }
 
 @Composable private fun UI02WeakConcepts(s:NativeUiState,dashboard:UI02HomeSnapshot,vm:NativeViewModel,go:(Page)->Unit,wide:Boolean) {
+    val copy = rememberHomeCopy(s.locale)
     val report=dashboard.weakness ?: s.pagePayloads[Page.WEAKNESS]
     val locked=report?.obj("data")?.optBoolean("upgrade_required",false)==true
     val concepts=if(report?.string("status")=="ready" && !locked)
@@ -285,10 +288,10 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
         UI02Tile {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Default.Psychology,null,tint=homeBlue,modifier=Modifier.size(28.dp))
-                Text(if(locked)"Weakness details require Premium access."
-                    else "Open Weakness Analysis to see verified weak topics.",
+                Text(if(locked)copy(R.string.vx_home_locked)
+                    else copy(R.string.vx_home_open_weak),
                     Modifier.weight(1f),color=homeMuted,fontSize=12.sp)
-                TextButton(onClick={go(Page.WEAKNESS)}) {Text("View",color=homeBlue)}
+                TextButton(onClick={go(Page.WEAKNESS)}) {Text(copy(R.string.vx_home_view),color=homeBlue)}
             }
         }
     } else {
@@ -297,12 +300,12 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
                 Row(horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                     items.forEach { concept ->
                         UI02Tile(Modifier.weight(1f),padding=13.dp) {
-                            Text(concept.localizedName(s.locale).ifBlank{"Concept"},
+                            Text(concept.localizedName(s.locale).ifBlank{copy(R.string.vx_home_concept)},
                                 fontWeight=FontWeight.Bold,color=homeNavy,fontSize=12.sp,maxLines=2)
                             val severity=concept.string("severity")
-                            if(severity.isNotBlank()) UI02Chip(homeSeverityLabel(severity,s.locale),
+                            if(severity.isNotBlank()) UI02Chip(homeSeverityLabel(severity,copy),
                                 if(severity=="critical" || severity=="high")Color(0xFFE75C3E) else Color(0xFFE58A04))
-                            UI02OutlineButton("Practice  →") {vm.preparePractice(if(concept.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",concept.long("id").takeIf{it>0}?:concept.long("concept_id"));go(Page.PRACTICE)}
+                            UI02OutlineButton(copy(R.string.vx_home_practice) + "  →") {vm.preparePractice(if(concept.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",concept.long("id").takeIf{it>0}?:concept.long("concept_id"));go(Page.PRACTICE)}
                         }
                     }
                 }
@@ -312,26 +315,27 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it 
 }
 
 @Composable private fun UI02RecentPerformance(s:NativeUiState,dashboard:UI02HomeSnapshot,vm:NativeViewModel,go:(Page)->Unit) {
+    val copy = rememberHomeCopy(s.locale)
     val attempts=dashboard.attempts?.list().orEmpty().ifEmpty{s.historyRows}
     val last=attempts.firstOrNull {it.long("id")>0} ?: attempts.firstOrNull {it.long("attempt_id")>0}
     UI02Tile {
         if(last==null) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 UI02IconBox(R.drawable.feature_analytics)
-                Text("Your recent mock results will appear here after loading Test History.",
+                Text(copy(R.string.vx_home_no_history),
                     Modifier.weight(1f),fontSize=12.sp,color=homeMuted)
-                TextButton(onClick={go(Page.HISTORY)}) {Text("History",color=homeBlue)}
+                TextButton(onClick={go(Page.HISTORY)}) {Text(copy(R.string.vx_home_history),color=homeBlue)}
             }
         } else {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 UI02IconBox(R.drawable.feature_analytics)
                 Column(Modifier.weight(1f)) {
-                    Text(mockAttemptTitle(last,s.locale,"Mock Test"),
+                    Text(mockAttemptTitle(last,s.locale,copy(R.string.vx_home_mock)),
                         fontWeight=FontWeight.Bold,fontSize=12.sp,color=homeNavy,maxLines=2)
                     Text(displayDateTime(last.optHuman("submitted_at","created_at")),
                         fontSize=11.sp,color=homeMuted)
                 }
-                UI02ActionButton("View Result") {
+                UI02ActionButton(copy(R.string.vx_home_result)) {
                     val id=last.long("id").takeIf{it>0} ?: last.long("attempt_id")
                     if(id>0) vm.openFinishedAttempt(id) {go(Page.RESULT)} else go(Page.HISTORY)
                 }

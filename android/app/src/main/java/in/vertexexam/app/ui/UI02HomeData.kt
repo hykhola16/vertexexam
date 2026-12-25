@@ -12,9 +12,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import javax.inject.Inject
 
-/** HOME-only read model. No mutations, no new API routes, and no alterations to NativeViewModel.
- * Failed optional requests leave the corresponding dashboard cards in honest empty states.
- */
+/** Optional requests can fail independently, leaving only the affected cards empty. */
 data class UI02HomeSnapshot(
     val key:String="",
     val liveMocks:JSONObject?=null,

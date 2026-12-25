@@ -105,9 +105,9 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
             }
         }
         if(locale=="hi") UI01Action("शुरू करें"){go(Page.REGISTER)}
-        else UI01Action("Get Started"){go(Page.REGISTER)}
+        else UI01Action(L("Get Started")){go(Page.REGISTER)}
         if(locale=="hi") UI01OutlineAction("अपने खाते में लॉगिन करें"){go(Page.LOGIN)}
-        else UI01OutlineAction("Login to Your Account"){go(Page.LOGIN)}
+        else UI01OutlineAction(L("Login to Your Account")){go(Page.LOGIN)}
         UI01Footer()
     }
 }
@@ -146,12 +146,12 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                         Modifier.weight(.96f).height(178.dp))
                 }
                 UI01Card {
-                    UI01Field(if(otpMode)"Mobile Number" else "Mobile Number or Email",phone,{phone=it.take(160)},
+                    UI01Field(if(otpMode)L("Mobile Number") else L("Mobile Number or Email"),phone,{phone=it.take(160)},
                         Icons.Default.Person,"Enter your mobile number${if(otpMode)"" else " or email"}",
                         keyboard=if(otpMode)KeyboardType.Phone else KeyboardType.Text)
                     if(!otpMode) {
-                        UI01Field("Password",password,{password=it},Icons.Default.Lock,
-                            "Enter your password",secret=true)
+                        UI01Field(L("Password"),password,{password=it},Icons.Default.Lock,
+                            L("Enter your password"),secret=true)
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.SpaceBetween) {
                             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -161,13 +161,13 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                             }
                             TextButton(onClick={go(Page.FORGOT)}) {Text(authLabel(s.locale,"Forgot Password?","पासवर्ड भूल गए?"),color=ui01Blue)}
                         }
-                        UI01Action("Login",!s.busy && phone.isNotBlank() && password.isNotBlank()) {
-                            vm.passwordLogin(phone,password){complete->go(if(complete)Page.HOME else Page.ADDRESS)}
+                        UI01Action(L("Login"),!s.busy && phone.isNotBlank() && password.isNotBlank()) {
+                            vm.passwordLogin(phone,password){complete->go(Page.HOME)}
                         }
                     } else {
                         Text(authLabel(s.locale,"Receive a secure one-time password on your registered mobile number.","आपके पंजीकृत मोबाइल पर सुरक्षित OTP भेजा जाएगा।"),
                             color=ui01Muted,style=MaterialTheme.typography.bodySmall)
-                        UI01Action("Send WhatsApp OTP",!s.busy && phone.length>=10) {
+                        UI01Action(L("Send WhatsApp OTP"),!s.busy && phone.length>=10) {
                             vm.beginOtp(phone,"login"){go(Page.OTP)}
                         }
                     }
@@ -176,7 +176,7 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                         Text(authLabel(s.locale,"   Or continue with   ","   या जारी रखें   "),color=ui01Muted,style=MaterialTheme.typography.bodySmall)
                         HorizontalDivider(Modifier.weight(1f),color=ui01Border)
                     }
-                    UI01OutlineAction(if(otpMode)"Use Password Login" else "Login with OTP") {
+                    UI01OutlineAction(if(otpMode)L("Use Password Login") else L("Login with OTP")) {
                         otpMode=!otpMode
                         if(otpMode && phone.any {!it.isDigit()})phone=""
                     }
@@ -201,18 +201,18 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                     UI01Illustration(R.drawable.welcome_student,"Student ready to learn",
                         Modifier.width(125.dp).height(158.dp).clip(RoundedCornerShape(24.dp)))
                 }
-                UI01Progress(listOf("Register","Verify OTP","Address"),0)
+                UI01Progress(listOf(L("Register"),L("Verify OTP"),L("Address")),0)
                 UI01Card {
-                    UI01Field("Full Name",name,{name=it.take(120)},Icons.Default.Person,"Enter your full name")
-                    UI01Field("Mobile Number",phone,{phone=it.filter{c->c.isDigit()}.take(10)},
-                        Icons.Default.PhoneAndroid,"Enter your 10-digit mobile number",keyboard=KeyboardType.Phone)
-                    UI01Field("Password",password,{password=it},Icons.Default.Lock,"Create a strong password",secret=true,
-                        supporting="Minimum 8 characters")
-                    UI01Field("Confirm Password",confirmPassword,{confirmPassword=it},Icons.Default.Lock,
-                        "Re-enter your password",secret=true,error=confirmPassword.isNotEmpty() && confirmPassword!=password,
-                        supporting=if(confirmPassword.isNotEmpty() && confirmPassword!=password) "Passwords do not match" else null)
+                    UI01Field(L("Full Name"),name,{name=it.take(120)},Icons.Default.Person,L("Enter your full name"))
+                    UI01Field(L("Mobile Number"),phone,{phone=it.filter{c->c.isDigit()}.take(10)},
+                        Icons.Default.PhoneAndroid,L("Enter your 10-digit mobile number"),keyboard=KeyboardType.Phone)
+                    UI01Field(L("Password"),password,{password=it},Icons.Default.Lock,L("Create a strong password"),secret=true,
+                        supporting=L("Minimum 8 characters"))
+                    UI01Field(L("Confirm Password"),confirmPassword,{confirmPassword=it},Icons.Default.Lock,
+                        L("Re-enter your password"),secret=true,error=confirmPassword.isNotEmpty() && confirmPassword!=password,
+                        supporting=if(confirmPassword.isNotEmpty() && confirmPassword!=password) L("Passwords do not match") else null)
                     Text(authLabel(s.locale,"Choose Your Target Exam","अपनी लक्षित परीक्षा चुनें"),color=ui01Navy,fontWeight=FontWeight.Bold)
-                    if(s.registrationExams.isEmpty()) Text("Exam catalog is loading. You can choose your exam later.",
+                    if(s.registrationExams.isEmpty()) Text(L("Exam catalog is loading. You can choose your exam later."),
                         style=MaterialTheme.typography.bodySmall,color=ui01Muted)
                     s.registrationExams.forEach { exam ->
                         val selectable=exam.selectable
@@ -239,9 +239,9 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                         Checkbox(accepted,{accepted=it})
                         Text(authLabel(s.locale,"I accept the Terms and Privacy Policy","मैं नियम और गोपनीयता नीति स्वीकार करता/करती हूँ"),style=MaterialTheme.typography.bodySmall,color=ui01Navy)
                     }
-                    Text("Exam and language can be changed later from profile settings.",
+                    Text(L("Exam and language can be changed later from profile settings."),
                         color=ui01Muted,style=MaterialTheme.typography.bodySmall)
-                    UI01Action("Register & Send OTP",!s.busy && accepted && name.length>1 && phone.length>=10
+                    UI01Action(L("Register & Send OTP"),!s.busy && accepted && name.length>1 && phone.length>=10
                         && password.length>=8 && password==confirmPassword) {
                         vm.registerStart(name,phone,password,s.examSlug,s.locale){go(Page.OTP)}
                     }
@@ -263,18 +263,18 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                     UI01Illustration(R.drawable.ui01_otp_illustration,"Secure mobile OTP",
                         Modifier.width(145.dp).height(165.dp))
                 }
-                UI01Progress(if(s.otpPurpose=="forgot")listOf("Request OTP","Verify OTP","New Password")
-                    else if(s.otpPurpose=="register")listOf("Account Details","Verify OTP","Address")
-                    else listOf("Login","Verify OTP","Dashboard"),if(resetVerified)2 else 1)
+                UI01Progress(if(s.otpPurpose=="forgot")listOf(L("Request OTP"),L("Verify OTP"),L("New Password"))
+                    else if(s.otpPurpose=="register")listOf(L("Account Details"),L("Verify OTP"),L("Address"))
+                    else listOf(L("Login"),L("Verify OTP"),L("Dashboard")),if(resetVerified)2 else 1)
                 UI01Card {
-                    UI01SecurityNote(if(resetVerified)"OTP Verified" else "OTP Sent Successfully!",
-                        if(resetVerified)"Complete the password reset below." else "We sent a six-digit code to ${s.otpPhone}.")
+                    UI01SecurityNote(if(resetVerified)L("OTP Verified") else L("OTP Sent Successfully!"),
+                        if(resetVerified)L("Complete the password reset below.") else "We sent a six-digit code to ${s.otpPhone}.")
                     if(!resetVerified) {
-                        Text("Enter OTP",fontWeight=FontWeight.Bold,color=ui01Navy)
+                        Text(L("Enter OTP"),fontWeight=FontWeight.Bold,color=ui01Navy)
                         val focusRequester=remember {FocusRequester()}
                         BasicTextField(value=otp,onValueChange={otp=it.filter(Char::isDigit).take(6)},
                             keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),singleLine=true,
-                            modifier=Modifier.fillMaxWidth().focusRequester(focusRequester).semantics{contentDescription="6 digit OTP"},
+                            modifier=Modifier.fillMaxWidth().focusRequester(focusRequester).semantics{contentDescription=L("6 digit OTP")},
                             decorationBox={inner->
                                 Box(Modifier.fillMaxWidth()) {
                                     Row(Modifier.fillMaxWidth().clickable {focusRequester.requestFocus()},
@@ -300,55 +300,55 @@ private fun authLabel(locale:String,en:String,hi:String):String=if(locale=="hi")
                                 if(remaining>0L)delay(1_000L)
                             } while(remaining>0L)
                         }
-                        Text(if(remaining>0)"Resend OTP in 00:${remaining.toString().padStart(2,'0')}" else "You can request another OTP.",
+                        Text(if(remaining>0)"Resend OTP in 00:${remaining.toString().padStart(2,'0')}" else L("You can request another OTP."),
                             Modifier.fillMaxWidth(),textAlign=TextAlign.Center,color=ui01Muted,
                             style=MaterialTheme.typography.bodySmall)
-                        UI01Action("Verify & Continue",!s.busy && otp.length==6) {
-                            vm.verifyOtp(otp){complete->go(if(complete)Page.HOME else Page.ADDRESS)}
+                        UI01Action(L("Verify & Continue"),!s.busy && otp.length==6) {
+                            vm.verifyOtp(otp){complete->go(Page.HOME)}
                         }
-                        UI01OutlineAction(if(remaining>0)"Resend after ${remaining}s" else "Resend OTP",
+                        UI01OutlineAction(if(remaining>0)"Resend after ${remaining}s" else L("Resend OTP"),
                             !s.busy && remaining==0L,onClick=vm::resendOtp)
                     } else {
-                        UI01Field("New Password",newPassword,{newPassword=it},Icons.Default.Lock,
-                            "Create a new password",secret=true)
-                        UI01Field("Confirm New Password",confirmNewPassword,{confirmNewPassword=it},Icons.Default.Lock,
-                            "Re-enter new password",secret=true,
+                        UI01Field(L("New Password"),newPassword,{newPassword=it},Icons.Default.Lock,
+                            L("Create a new password"),secret=true)
+                        UI01Field(L("Confirm New Password"),confirmNewPassword,{confirmNewPassword=it},Icons.Default.Lock,
+                            L("Re-enter new password"),secret=true,
                             error=confirmNewPassword.isNotEmpty() && confirmNewPassword!=newPassword)
-                        UI01Action("Set New Password",!s.busy && newPassword.length>=8 && newPassword==confirmNewPassword) {
+                        UI01Action(L("Set New Password"),!s.busy && newPassword.length>=8 && newPassword==confirmNewPassword) {
                             vm.finishPasswordReset(newPassword){go(Page.LOGIN)}
                         }
                     }
-                    UI01OutlineAction("Change Mobile Number"){go(if(s.otpPurpose=="forgot")Page.FORGOT else if(s.otpPurpose=="register")Page.REGISTER else Page.LOGIN)}
+                    UI01OutlineAction(L("Change Mobile Number")){go(if(s.otpPurpose=="forgot")Page.FORGOT else if(s.otpPurpose=="register")Page.REGISTER else Page.LOGIN)}
                 }
-                UI01SecurityNote("Your information is safe with us","OTP is verified through the existing secure backend.")
+                UI01SecurityNote(L("Your information is safe with us"),"")
             }
             Page.FORGOT -> {
                 Row(Modifier.fillMaxWidth().heightIn(min=175.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Forgot",color=ui01Navy,fontWeight=FontWeight.ExtraBold,fontSize=28.sp)
-                        Text("Password?",color=ui01Blue,fontWeight=FontWeight.ExtraBold,fontSize=28.sp)
-                        Text("No worries! Reset your password in a few simple steps.",color=ui01Muted,
+                        Text(L("Forgot"),color=ui01Navy,fontWeight=FontWeight.ExtraBold,fontSize=28.sp)
+                        Text(L("Password?"),color=ui01Blue,fontWeight=FontWeight.ExtraBold,fontSize=28.sp)
+                        Text(L("No worries! Reset your password in a few simple steps."),color=ui01Muted,
                             style=MaterialTheme.typography.bodySmall)
                     }
                     UI01Illustration(R.drawable.ui01_reset_illustration,"Password recovery lock",
                         Modifier.width(143.dp).height(169.dp))
                 }
-                UI01Progress(listOf("Request OTP","Verify OTP","Set Password"),0)
+                UI01Progress(listOf(L("Request OTP"),L("Verify OTP"),L("Set Password")),0)
                 UI01Card {
-                    Text("Reset Your Password",fontWeight=FontWeight.Bold,color=ui01Navy,
+                    Text(L("Reset Your Password"),fontWeight=FontWeight.Bold,color=ui01Navy,
                         style=MaterialTheme.typography.titleMedium)
                     Text("Enter your registered mobile number and we'll send you an OTP to reset your password.",
                         color=ui01Muted,style=MaterialTheme.typography.bodySmall)
-                    UI01Field("Mobile Number",phone,{phone=it.filter(Char::isDigit).take(10)},
-                        Icons.Default.PhoneAndroid,"Enter your registered mobile",keyboard=KeyboardType.Phone)
-                    UI01Action("Send OTP",!s.busy && phone.length>=10){vm.beginOtp(phone,"forgot"){go(Page.OTP)}}
+                    UI01Field(L("Mobile Number"),phone,{phone=it.filter(Char::isDigit).take(10)},
+                        Icons.Default.PhoneAndroid,L("Enter your registered mobile"),keyboard=KeyboardType.Phone)
+                    UI01Action(L("Send OTP"),!s.busy && phone.length>=10){vm.beginOtp(phone,"forgot"){go(Page.OTP)}}
                     UI01SecurityNote("Remember?","You can also log in using your existing password.")
-                    UI01OutlineAction("Back to Login"){go(Page.LOGIN)}
+                    UI01OutlineAction(L("Back to Login")){go(Page.LOGIN)}
                 }
-                UI01SecurityNote("Your account is secure","Password reset requires OTP verification.")
+                UI01SecurityNote(L("Your account is secure"),L("Password reset requires OTP verification."))
             }
             else -> Unit
         }
-        UI01Footer(if(page==Page.LOGIN)"Secure exam preparation with VertexExam" else "VertexExam · Practice  Analyze  Improve")
+        UI01Footer(if(page==Page.LOGIN)L("Secure exam preparation with VertexExam") else "VertexExam · Practice  Analyze  Improve")
     }
 }

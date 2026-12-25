@@ -3,6 +3,9 @@ package `in`.vertexexam.app.ui
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -33,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import `in`.vertexexam.app.BuildConfig
 import `in`.vertexexam.app.data.*
 import `in`.vertexexam.core.sdui.ScreenPresentation
@@ -60,18 +67,18 @@ private val aPaleGradient:Brush @Composable get()=Brush.horizontalGradient(
 
 internal fun studentSourceLabel(raw:String,locale:String):String=when(raw.lowercase()){
     "pyq","previous_year"->if(locale=="hi")"पिछला वर्ष" else "Previous Year"
-    "mock","mock_test"->if(locale=="hi")"मॉक टेस्ट" else "Mock Test"
+    "mock","mock_test"->if(locale=="hi")"मॉक टेस्ट" else L("Mock Test")
     "live","live_test"->if(locale=="hi")"लाइव टेस्ट" else "Live Test"
     "practice"->if(locale=="hi")"अभ्यास" else "Practice"
     "recovery"->if(locale=="hi")"रिकवरी" else "Recovery"
-    "revision"->if(locale=="hi")"दोहराव" else "Revision"
+    "revision"->if(locale=="hi")"दोहराव" else L("Revision")
     else->if(locale=="hi")"अन्य स्रोत" else "Other source"
 }
 
 internal fun supportStatusLabel(raw:String,locale:String):String=when(raw.lowercase()){
     "open","new"->if(locale=="hi")"नया" else "New"
     "pending"->if(locale=="hi")"लंबित" else "Pending"
-    "in_progress","processing"->if(locale=="hi")"जाँच जारी है" else "In progress"
+    "in_progress","processing"->if(locale=="hi")"जाँच जारी है" else L("In progress")
     "resolved","closed"->if(locale=="hi")"समाधान हो गया" else "Resolved"
     else->if(locale=="hi")"अपडेट किया गया" else "Updated"
 }
@@ -81,13 +88,13 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
 
 @Composable internal fun UI05AccountHeader(page:Page,locale:String,go:(Page)->Unit,openDevPanel:()->Unit) {
     val title=when(page){
-        Page.BOOKMARKS->"मेरे बुकमार्क";Page.PROFILE->"My Profile";Page.EDIT_PROFILE->"प्रोफ़ाइल अपडेट करें"
+        Page.BOOKMARKS->"मेरे बुकमार्क";Page.PROFILE->L("My Profile");Page.EDIT_PROFILE->"प्रोफ़ाइल अपडेट करें"
         Page.PLANS->"प्लान और भुगतान";Page.NOTIFICATIONS->"सूचनाएँ और रिमाइंडर";else->"सेटिंग्स और सहायता"
     }
     val en=when(page){
         Page.BOOKMARKS->"Saved questions";Page.PROFILE->"Your Journey · Your Progress"
-        Page.EDIT_PROFILE->"Edit Profile";Page.PLANS->"Plans & Billing"
-        Page.NOTIFICATIONS->"Notifications";else->"Settings & Help"
+        Page.EDIT_PROFILE->L("Edit Profile");Page.PLANS->L("Plans & Billing")
+        Page.NOTIFICATIONS->L("Notifications");else->L("Settings & Help")
     }
     Surface(color=aBlue,shadowElevation=3.dp) {
         Row(Modifier.fillMaxWidth().background(aGradient).heightIn(min=60.dp)
@@ -96,7 +103,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             Surface(shape=CircleShape,color=Color.White) {
                 IconButton(onClick={go(if(page==Page.PROFILE)Page.HOME else Page.PROFILE)},
                     modifier=Modifier.size(38.dp)) {
-                    Icon(Icons.Default.ArrowBack,"Back",tint=aInk)
+                    Icon(Icons.Default.ArrowBack,L("Back"),tint=aInk)
                 }
             }
             Column(Modifier.weight(1f)) {
@@ -188,28 +195,61 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
     }
 }
 @Composable private fun Divider05(){HorizontalDivider(color=aEdge,thickness=.7.dp)}
-@Composable private fun Avatar05(name:String,modifier:Modifier=Modifier){
+@Composable private fun Avatar05(name:String,modifier:Modifier=Modifier,photo:ByteArray?=null){
     Box(modifier.size(68.dp).clip(CircleShape).background(aPaleGradient),
         contentAlignment=Alignment.Center){
+        val bitmap=remember(photo){photo?.let{runCatching{BitmapFactory.decodeByteArray(it,0,it.size)?.asImageBitmap()}.getOrNull()}}
+        if(bitmap!=null){Image(bitmap,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop);return@Box}
         val initials=name.trim().split(Regex("\\s+")).filter{it.isNotBlank()}
             .take(2).joinToString(""){it.take(1).uppercase()}.ifBlank{"V"}
         Text(initials,color=aDeep,fontWeight=FontWeight.ExtraBold,fontSize=25.sp)
     }
 }
+private suspend fun compressStudentAvatar(context:android.content.Context,uri:Uri):ByteArray=withContext(Dispatchers.IO){
+    val bitmap=if(android.os.Build.VERSION.SDK_INT>=28){
+        val source=android.graphics.ImageDecoder.createSource(context.contentResolver,uri)
+        android.graphics.ImageDecoder.decodeBitmap(source){decoder,info,_ -> decoder.setTargetSampleSize((maxOf(info.size.width,info.size.height)/1024).coerceAtLeast(1))}
+    }else context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it)}
+        ?:throw IllegalArgumentException("Unable to open selected photo")
+    val side=minOf(bitmap.width,bitmap.height)
+    val cropped=Bitmap.createBitmap(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side)
+    val scaled=Bitmap.createScaledBitmap(cropped,512,512,true)
+    val out=java.io.ByteArrayOutputStream();var result:ByteArray?=null
+    for(quality in listOf(86,78,70,62,54)){out.reset();scaled.compress(Bitmap.CompressFormat.JPEG,quality,out);if(out.size()<=180*1024){result=out.toByteArray();break}}
+    scaled.recycle();if(cropped!==bitmap)cropped.recycle();bitmap.recycle()
+    result?:throw IllegalArgumentException("Choose a smaller photo")
+}
 @Composable private fun Hint05(text:String){Text(text,color=aSub,fontSize=11.sp,lineHeight=16.sp)}
+private fun profileText05(locale:String,en:String,hi:String)=if(locale=="hi")hi else en
+private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
+    "active"->profileText05(locale,"Active","सक्रिय")
+    "deletion_requested"->profileText05(locale,"Deletion requested","खाता हटाने का अनुरोध")
+    "suspended"->profileText05(locale,"Suspended","निलंबित")
+    "pending"->profileText05(locale,"Pending","लंबित")
+    else->profileText05(locale,"Status unavailable","स्थिति उपलब्ध नहीं")
+}
 
-/** Profile: identity and exam are real state. No simulated subscription or test statistics. */
+/** Profile: account, entitlement and recent result summaries come from server data. */
 @Composable internal fun UI05Profile(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
     presentation:ScreenPresentation?=null) {
     val me=s.me
-    val name=me.string("name").ifBlank{"Student"}
+    val name=me.string("name").ifBlank{profileText05(s.locale,"Student","विद्यार्थी")}
+    val email=me.string("email")
+    val emailVerified=me.string("email_verified_at").isNotBlank()
+    val emailStatus=when{emailVerified->profileText05(s.locale,"Verified","सत्यापित")
+        email.isNotBlank()->profileText05(s.locale,"Not verified","सत्यापित नहीं")
+        me.string("pending_email").isNotBlank()->profileText05(s.locale,"Verification pending","सत्यापन बाकी")
+        else->profileText05(s.locale,"Not added","जोड़ा नहीं गया")}
+    val entitlement=s.profileEntitlement
+    val premium=entitlement?.optBoolean("premium")
+    val recent=s.profileRecentResults.firstOrNull()
     var showExamPicker by remember {mutableStateOf(false)}
     Frame05 {
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("profile_header") {
                 Card05 {
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)) {
-                        Avatar05(name)
+                        Avatar05(name,photo=s.avatarBytes)
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                             Text(name,color=aInk,fontSize=19.sp,fontWeight=FontWeight.ExtraBold)
                             me.string("phone_e164").ifBlank{me.string("mobile")}.takeIf{it.isNotBlank()}?.let{
@@ -217,67 +257,85 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                             }
                             me.string("email").takeIf{it.isNotBlank()}?.let{Text(it,color=aSub,fontSize=11.sp)}
                         }
-                        IconButton(onClick={go(Page.EDIT_PROFILE)}){Icon(Icons.Default.Edit,"Edit Profile",tint=aBlue)}
+                        IconButton(onClick={go(Page.EDIT_PROFILE)}){Icon(Icons.Default.Edit,profileText05(s.locale,"Edit Profile","प्रोफ़ाइल संपादित करें"),tint=aBlue)}
                     }
                     Divider05()
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Icon(Icons.Default.TrackChanges,null,tint=aBlue)
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Target Exam",fontSize=10.sp,color=aSub)
-                            Text(s.examName.ifBlank{"Exam not selected"},fontSize=13.sp,
+                            Text(profileText05(s.locale,"Target Exam","लक्ष्य परीक्षा"),fontSize=10.sp,color=aSub)
+                            Text(s.examName.ifBlank{profileText05(s.locale,"Exam not selected","परीक्षा नहीं चुनी गई")},fontSize=13.sp,
                                 fontWeight=FontWeight.Bold,color=aInk)
                         }
-                        Quiet05("Change",icon=Icons.Default.SwapHoriz){showExamPicker=!showExamPicker}
+                        Quiet05(profileText05(s.locale,"Change","बदलें"),icon=Icons.Default.SwapHoriz){showExamPicker=!showExamPicker}
                     }
                     if(showExamPicker){
                         Divider05()
-                        if(s.exams.isEmpty())Quiet05("Load available exams",icon=Icons.Default.Refresh){vm.refreshExams()}
+                        if(s.exams.isEmpty())Quiet05(profileText05(s.locale,"Load available exams","परीक्षाएँ लोड करें"),icon=Icons.Default.Refresh){vm.refreshExams()}
                         s.exams.forEach{exam ->
                             Cell05(Icons.Default.Assignment,aBlue,
                                 exam.localizedName(s.locale).ifBlank{exam.slug},
-                                if(exam.slug==s.examSlug)"Currently selected" else "Select target exam") {
+                                if(exam.slug==s.examSlug)profileText05(s.locale,"Currently selected","अभी चुनी हुई") else profileText05(s.locale,"Select target exam","लक्ष्य परीक्षा चुनें")) {
                                 vm.chooseExam(exam);showExamPicker=false
                             }
                         }
                     }
+                    Divider05()
+                    Title05(profileText05(s.locale,"Personal Information","व्यक्तिगत जानकारी"),Icons.Default.Person)
+                    Hint05("${profileText05(s.locale,"Mobile number","मोबाइल नंबर")}: ${me.string("phone_e164").ifBlank{profileText05(s.locale,"Not available","उपलब्ध नहीं")}}")
+                    Chip05("${profileText05(s.locale,"Mobile","मोबाइल")}: ${if(me.string("phone_verified_at").isNotBlank())profileText05(s.locale,"Verified","सत्यापित") else profileText05(s.locale,"Not verified","सत्यापित नहीं")}",if(me.string("phone_verified_at").isNotBlank())aGreen else aOrange)
+                    Hint05("${profileText05(s.locale,"Email","ईमेल")}: ${email.ifBlank{profileText05(s.locale,"Not added","जोड़ा नहीं गया")}}")
+                    Chip05("${profileText05(s.locale,"Email status","ईमेल स्थिति")}: $emailStatus",if(emailVerified)aGreen else aOrange)
+                    if(me.string("pending_email").isNotBlank())Hint05("${profileText05(s.locale,"Pending email","सत्यापन बाकी ईमेल")}: ${me.string("pending_email")}")
+                    Hint05("${profileText05(s.locale,"Account status","खाता स्थिति")}: ${profileStatus05(me.string("status"),s.locale)}")
+                    Hint05("${profileText05(s.locale,"Preferred language","पसंदीदा भाषा")}: ${if(s.locale=="hi")"हिंदी" else "English"}")
                 }
             },
             NativeFunctionalSlot("statistics") {
                 Card05 {
-                    Title05("My Subscription",Icons.Default.WorkspacePremium)
-                    Hint05("Membership और कीमत हमेशा Verified Billing System से आएँगी।")
-                    Action05("View Plans & Billing",icon=Icons.Default.ChevronRight){go(Page.PLANS)}
+                    Title05(profileText05(s.locale,"Membership","सदस्यता"),Icons.Default.WorkspacePremium)
+                    when(premium){
+                        true->{Chip05(profileText05(s.locale,"Premium active","प्रीमियम सक्रिय"),aGreen)
+                            val expires=entitlement?.string("expires_at").orEmpty()
+                            if(expires.isNotBlank())Hint05("${profileText05(s.locale,"Expires","समाप्ति")}: ${displayDateTime(expires,profileText05(s.locale,"Date unavailable","तारीख उपलब्ध नहीं"))}")}
+                        false->Chip05(profileText05(s.locale,"Free plan","मुफ़्त प्लान"),aSub)
+                        null->Hint05(profileText05(s.locale,"Membership status unavailable","सदस्यता स्थिति उपलब्ध नहीं"))
+                    }
+                    Action05(profileText05(s.locale,"Plans & Billing","प्लान और भुगतान"),icon=Icons.Default.ChevronRight){go(Page.PLANS)}
                 }
-                if(s.historyRows.isNotEmpty())Card05 {
-                    Title05("Loaded Test Activity",Icons.Default.AssignmentTurnedIn)
-                    Chip05("${s.historyRows.size} test attempts",aGreen)
-                    Hint05("पूरे टेस्ट इतिहास और सत्यापित परिणाम Results में देखें।")
-                    Quiet05("Test History"){go(Page.HISTORY)}
+                Card05 {
+                    Title05(profileText05(s.locale,"Recent Test Activity","हाल की टेस्ट गतिविधि"),Icons.Default.AssignmentTurnedIn)
+                    if(s.profileResultTotal==null)Hint05(profileText05(s.locale,"Test activity unavailable","टेस्ट गतिविधि उपलब्ध नहीं"))
+                    else Chip05("${s.profileResultTotal} ${profileText05(s.locale,"results","परिणाम")}",aGreen)
+                    if(recent!=null){
+                        val latestLabel=if(recent.string("status")=="result_pending_release")profileText05(s.locale,"Result pending release","परिणाम जारी होना बाकी") else recent.localizedName(s.locale).ifBlank{profileText05(s.locale,"Latest result","नवीनतम परिणाम")}
+                        Hint05(latestLabel)
+                        Hint05(displayDateTime(recent.string("finalized_at"),profileText05(s.locale,"Date unavailable","तारीख उपलब्ध नहीं")))
+                    }
+                    Quiet05(profileText05(s.locale,"Test History","टेस्ट इतिहास")){go(Page.HISTORY)}
                 }
             },
             NativeFunctionalSlot("achievements") {
                 Card05 {
-                    Title05("Account & Activity",Icons.Default.Dashboard)
-                    Cell05(Icons.Default.Edit,aBlue,"Edit Profile","Update your personal details") {go(Page.EDIT_PROFILE)}
+                    Title05(profileText05(s.locale,"Account & Activity","खाता और गतिविधि"),Icons.Default.Dashboard)
+                    Cell05(Icons.Default.Edit,aBlue,profileText05(s.locale,"Edit Profile","प्रोफ़ाइल संपादित करें"),profileText05(s.locale,"Update your personal details","अपनी व्यक्तिगत जानकारी अपडेट करें")) {go(Page.EDIT_PROFILE)}
                     Divider05()
-                    Cell05(Icons.Default.History,aPurple,"Test History","Your previous mock and live attempts") {go(Page.HISTORY)}
+                    Cell05(Icons.Default.History,aPurple,profileText05(s.locale,"Test History","टेस्ट इतिहास"),profileText05(s.locale,"Your previous mock and live attempts","आपके पुराने मॉक और लाइव टेस्ट")) {go(Page.HISTORY)}
                     Divider05()
-                    Cell05(Icons.Default.TrackChanges,aGreen,"Weakness Progress","Review verified concept evidence") {go(Page.WEAKNESS)}
+                    Cell05(Icons.Default.TrackChanges,aGreen,profileText05(s.locale,"Weakness Progress","कमज़ोरी की प्रगति"),profileText05(s.locale,"Your weak topics","आपके कमज़ोर विषय")) {go(Page.WEAKNESS)}
                     Divider05()
-                    Cell05(Icons.Default.WorkspacePremium,aOrange,"Plans & Billing","Subscriptions and Google Play purchases") {go(Page.PLANS)}
+                    Cell05(Icons.Default.WorkspacePremium,aOrange,profileText05(s.locale,"Plans & Billing","प्लान और भुगतान"),profileText05(s.locale,"Subscriptions and purchases","सदस्यता और खरीदारी")) {go(Page.PLANS)}
                     Divider05()
-                    Cell05(Icons.Default.Bookmark,aBlue,"My Bookmarks","Saved questions library") {go(Page.BOOKMARKS)}
+                    Cell05(Icons.Default.Bookmark,aBlue,profileText05(s.locale,"My Bookmarks","मेरे बुकमार्क"),profileText05(s.locale,"Saved questions","सहेजे गए प्रश्न")) {go(Page.BOOKMARKS)}
                     Divider05()
-                    Cell05(Icons.Default.Notifications,aRed,"Notifications","Reminders and account updates") {go(Page.NOTIFICATIONS)}
+                    Cell05(Icons.Default.Notifications,aRed,profileText05(s.locale,"Notifications","सूचनाएँ"),profileText05(s.locale,"Reminders and account updates","रिमाइंडर और खाते के अपडेट")) {go(Page.NOTIFICATIONS)}
                     Divider05()
-                    Cell05(Icons.Default.Settings,aSub,"Settings & Help","Preferences, privacy and support") {go(Page.SETTINGS)}
-                    Divider05()
-                    Cell05(Icons.Default.Place,aPurple,"Change Address","Requires admin approval") {go(Page.ADDRESS_CHANGE)}
+                    Cell05(Icons.Default.Settings,aSub,profileText05(s.locale,"Settings & Help","सेटिंग्स और सहायता"),profileText05(s.locale,"Preferences, privacy and support","पसंद, गोपनीयता और सहायता")) {go(Page.SETTINGS)}
                 }
             }
         ))
-        Quiet05("Refresh Profile",Modifier.fillMaxWidth(),enabled=!s.busy,icon=Icons.Default.Refresh) {
+        Quiet05(profileText05(s.locale,"Refresh Profile","प्रोफ़ाइल रीफ़्रेश करें"),Modifier.fillMaxWidth(),enabled=!s.busy,icon=Icons.Default.Refresh) {
             vm.load(Page.PROFILE)
         }
     }
@@ -287,44 +345,66 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
  * Other reference-image fields are read-only, never sent as unsupported API fields.
  */
 @Composable internal fun UI05EditProfile(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit) {
+    val context=LocalContext.current
+    var selectedPhoto by remember{mutableStateOf<Uri?>(null)}
+    var showDeletePhoto by remember{mutableStateOf(false)}
+    var photoError by remember{mutableStateOf<String?>(null)}
+    val photoPicker=androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()){uri->selectedPhoto=uri}
+    LaunchedEffect(selectedPhoto){val uri=selectedPhoto?:return@LaunchedEffect;try{vm.uploadAvatar(compressStudentAvatar(context,uri))}catch(e:Exception){photoError=e.localizedMessage?:profileText05(s.locale,"Photo could not be uploaded.","फ़ोटो अपलोड नहीं हो सकी।")}finally{selectedPhoto=null}}
     var name by remember(s.me.string("name")){mutableStateOf(s.me.string("name"))}
     var locale by remember(s.locale){mutableStateOf(s.locale)}
+    var showExamPicker by remember{mutableStateOf(false)}
     Frame05 {
         Card05 {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                Avatar05(name.ifBlank{"Student"},Modifier.size(86.dp))
+                Avatar05(name.ifBlank{"Student"},Modifier.size(86.dp),s.avatarBytes)
                 Column(Modifier.weight(1f)){
-                    Text("प्रोफ़ाइल फोटो",color=aInk,fontSize=17.sp,fontWeight=FontWeight.ExtraBold)
-                    Hint05("Profile photo update is not available yet. Your account initials are shown instead.")
+                    Text(profileText05(s.locale,"Profile photo","प्रोफ़ाइल फ़ोटो"),color=aInk,fontSize=17.sp,fontWeight=FontWeight.ExtraBold)
+                    Hint05(profileText05(s.locale,"Automatically cropped and compressed to 512 × 512 px, under 200 KB.","फ़ोटो अपने आप 512 × 512 px और 200 KB से कम आकार में संकुचित होगी।"))
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Quiet05(profileText05(s.locale,if(s.avatarBytes==null)"Add photo" else "Change photo",if(s.avatarBytes==null)"फ़ोटो जोड़ें" else "फ़ोटो बदलें"),icon=Icons.Default.AddAPhoto){photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))}
+                        if(s.avatarBytes!=null)Quiet05(profileText05(s.locale,"Delete photo","फ़ोटो हटाएँ"),icon=Icons.Default.Delete){showDeletePhoto=true}
+                    }
                 }
             }
         }
         Card05 {
-            Title05("Personal Information",Icons.Default.PersonOutline)
-            OutlinedTextField(value=name,onValueChange={name=it.take(100)},modifier=Modifier.fillMaxWidth(),
-                singleLine=true,label={Text("Full Name *")},leadingIcon={Icon(Icons.Default.Person,null)},
+            Title05(L("Personal Information"),Icons.Default.PersonOutline)
+            OutlinedTextField(value=name,onValueChange={name=it.take(160)},modifier=Modifier.fillMaxWidth(),
+                singleLine=true,label={Text(profileText05(s.locale,"Full name *","पूरा नाम *"))},leadingIcon={Icon(Icons.Default.Person,null)},
                 colors=vertexOutlinedFieldColors(),
-                supportingText={Text("कम से कम 2 अक्षर")})
+                supportingText={Text(profileText05(s.locale,"Enter 2 to 160 characters.","2 से 160 अक्षर लिखें।"))})
             val phone=s.me.string("phone_e164").ifBlank{s.me.string("mobile")}
-            Cell05(Icons.Default.Phone,aBlue,"Mobile Number",phone.ifBlank{"Not provided"})
+            Cell05(Icons.Default.Phone,aBlue,profileText05(s.locale,"Mobile number","मोबाइल नंबर"),phone.ifBlank{profileText05(s.locale,"Not provided","उपलब्ध नहीं")})
             Divider05()
-            Cell05(Icons.Default.Email,aBlue,"Email Address",
-                s.me.string("email").ifBlank{"Not provided / not verified"})
-            Hint05("Mobile और Email में बदलाव के लिए अलग सुरक्षित OTP Verification आवश्यक है।")
+            Cell05(Icons.Default.Email,aBlue,profileText05(s.locale,"Email address","ईमेल पता"),
+                s.me.string("email").ifBlank{profileText05(s.locale,"Not provided","उपलब्ध नहीं")})
+            if(s.me.string("pending_email").isNotBlank())Hint05("${profileText05(s.locale,"Pending email","सत्यापन बाकी ईमेल")}: ${s.me.string("pending_email")}")
+            Hint05(profileText05(s.locale,"Mobile and email changes require a separate OTP verification flow.","मोबाइल और ईमेल बदलने के लिए अलग OTP सत्यापन प्रक्रिया आवश्यक है।"))
         }
         Card05 {
-            Title05("Target Exam & Address",Icons.Default.TrackChanges)
-            Cell05(Icons.Default.TrackChanges,aBlue,"Selected Exam",s.examName.ifBlank{"No exam selected"}) {
-                go(Page.HOME)
+            Title05(profileText05(s.locale,"Target exam","लक्ष्य परीक्षा"),Icons.Default.TrackChanges)
+            Cell05(Icons.Default.TrackChanges,aBlue,profileText05(s.locale,"Selected exam","चुनी हुई परीक्षा"),s.examName.ifBlank{profileText05(s.locale,"No exam selected","परीक्षा नहीं चुनी गई")}) {}
+            Quiet05(profileText05(s.locale,if(showExamPicker)"Hide exams" else "Change target exam",if(showExamPicker)"परीक्षाएँ छिपाएँ" else "लक्ष्य परीक्षा बदलें"),icon=Icons.Default.SwapHoriz){showExamPicker=!showExamPicker}
+            if(showExamPicker){
+                if(s.exams.isEmpty()){
+                    Hint05(profileText05(s.locale,"No published exams are available yet.","अभी कोई प्रकाशित परीक्षा उपलब्ध नहीं है।"))
+                    Quiet05(profileText05(s.locale,"Refresh exams","परीक्षाएँ रीफ़्रेश करें"),icon=Icons.Default.Refresh){vm.refreshExams()}
+                }
+                s.exams.forEach{exam->Cell05(Icons.Default.Assignment,aBlue,exam.localizedName(s.locale).ifBlank{exam.slug},
+                    if(exam.slug==s.examSlug)profileText05(s.locale,"Currently selected","अभी चुनी हुई") else profileText05(s.locale,"Select target exam","लक्ष्य परीक्षा चुनें")){
+                    if(exam.slug!=s.examSlug)vm.chooseExam(exam)
+                    showExamPicker=false
+                }}
             }
             Divider05()
-            Cell05(Icons.Default.Place,aPurple,"Address", "Address change requires admin approval") {
+            Cell05(Icons.Default.Place,aPurple,profileText05(s.locale,"Address","पता"),if(s.addressComplete)profileText05(s.locale,"Changes require admin approval","बदलाव के लिए एडमिन की मंज़ूरी आवश्यक है") else profileText05(s.locale,"Optional · add your address","वैकल्पिक · अपना पता जोड़ें")) {
                 go(Page.ADDRESS_CHANGE)
             }
-            Hint05("Exam या Address बदलने के लिए उनके मौजूदा अलग Verified Flows इस्तेमाल होंगे।")
         }
         Card05 {
-            Title05("Preferred Language",Icons.Default.Language)
+            Title05(L("Preferred Language"),Icons.Default.Language)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 listOf("hi" to "हिंदी (Hindi)","en" to "English").forEach{(key,label)->
                     FilterChip(selected=locale==key,onClick={locale=key},
@@ -336,16 +416,18 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             }
         }
         Card05 {
-            Title05("Account Security",Icons.Default.VerifiedUser)
-            Hint05("• मोबाइल या ईमेल बदलने पर अलग OTP Verification आवश्यक होगा।")
-            Hint05("• आपके पुराने Test Results और Progress सुरक्षित रहेंगे।")
-            Hint05("• Save Changes केवल Name और Preferred Language को Update करेगा।")
+            Title05(profileText05(s.locale,"Account security","खाता सुरक्षा"),Icons.Default.VerifiedUser)
+            Hint05(profileText05(s.locale,"• Mobile or email changes require separate OTP verification.","• मोबाइल या ईमेल बदलने पर अलग OTP सत्यापन आवश्यक होगा।"))
+            Hint05(profileText05(s.locale,"• Your previous results and progress remain unchanged.","• आपके पुराने परिणाम और प्रगति सुरक्षित रहेंगे।"))
+            Hint05(profileText05(s.locale,"• Save Changes updates your name and preferred language. Exam preference saves separately.","• बदलाव सहेजें से नाम और भाषा अपडेट होंगे। परीक्षा प्राथमिकता अलग से सहेजी जाएगी।"))
         }
-        Action05("बदलाव सहेजें · Save Changes",Modifier.fillMaxWidth(),
+        Action05(profileText05(s.locale,"Save changes","बदलाव सहेजें"),Modifier.fillMaxWidth(),
             enabled=!s.busy && name.trim().length>=2,icon=Icons.Default.Save){
             vm.editProfile(name.trim(),locale)
         }
     }
+    if(showDeletePhoto)AlertDialog(onDismissRequest={showDeletePhoto=false},title={Text(profileText05(s.locale,"Remove profile photo?","प्रोफ़ाइल फ़ोटो हटाएँ?"))},text={Text(profileText05(s.locale,"Your initials will be shown again.","इसके बाद आपके नाम के शुरुआती अक्षर दिखेंगे।"))},confirmButton={TextButton(onClick={showDeletePhoto=false;vm.deleteAvatar()}){Text(profileText05(s.locale,"Remove","हटाएँ"))}},dismissButton={TextButton(onClick={showDeletePhoto=false}){Text(profileText05(s.locale,"Cancel","रद्द करें"))}})
+    if(photoError!=null)AlertDialog(onDismissRequest={photoError=null},title={Text(profileText05(s.locale,"Photo not updated","फ़ोटो अपडेट नहीं हुई"))},text={Text(photoError.orEmpty())},confirmButton={TextButton(onClick={photoError=null}){Text(profileText05(s.locale,"OK","ठीक है"))}})
 }
 
 /** Bookmarks go through the existing server-side premium entitlement gate and vm.openBookmark. */
@@ -429,7 +511,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                 if(notifications.isNotEmpty())Chip05("${unreadCount} unread",aBlue)
                     else Hint05(if(s.locale=="hi")"नई सूचनाएँ उपलब्ध होने पर यहाँ दिखेंगी।" else "New notifications will appear here when available.")
                 Spacer(Modifier.weight(1f))
-                Quiet05("Refresh",icon=Icons.Default.Refresh,enabled=!s.busy){vm.load(Page.NOTIFICATIONS)}
+                Quiet05(L("Refresh"),icon=Icons.Default.Refresh,enabled=!s.busy){vm.load(Page.NOTIFICATIONS)}
             }
         }
         NativeFunctionalSections(presentation,s,listOf(
@@ -445,7 +527,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             },
             NativeFunctionalSlot("empty_state") {
                 if(filtered.isEmpty())Card05 {
-                    Title05("No notifications",Icons.Default.NotificationsNone)
+                    Title05(L("No notifications"),Icons.Default.NotificationsNone)
                     Hint05(if(notifications.isEmpty())"आपकी सूचनाएँ अभी उपलब्ध नहीं हैं।"
                         else "इस Filter के लिए कोई सूचना नहीं मिली।")
                     Quiet05("Reload",icon=Icons.Default.Refresh,enabled=!s.busy){vm.load(Page.NOTIFICATIONS)}
@@ -481,13 +563,12 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                                 }
                             }
                         }
-                        if(unread)Quiet05("Mark as Read",Modifier.fillMaxWidth(),enabled=!s.busy,
+                        if(unread)Quiet05(L("Mark as Read"),Modifier.fillMaxWidth(),enabled=!s.busy,
                             icon=Icons.Default.MarkEmailRead){vm.markNotification(n.long("id"))}
                     }
                 }
             }
         ))
-        Hint05("Notifications are verified and updated automatically.")
     }
 }
 
@@ -504,24 +585,24 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("preferences") {
                 Card05 {
-                    Title05("दिखावट और भाषा",Icons.Default.Palette,"Appearance & Language")
-                    Hint05("App Theme")
+                    Title05("दिखावट और भाषा",Icons.Default.Palette,L("Appearance & Language"))
+                    Hint05(L("App Theme"))
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        listOf("system" to "System","light" to "Light","dark" to "Dark").forEach{(id,label)->
+                        listOf("system" to L("System"),"light" to L("Light"),"dark" to L("Dark")).forEach{(id,label)->
                             FilterChip(selected=s.themeMode==id,onClick={vm.setTheme(id)},
                                 modifier=Modifier.weight(1f),label={Text(label,fontSize=11.sp)})
                         }
                     }
                     Divider05()
-                    Cell05(Icons.Default.Language,aBlue,"Preferred Language",
+                    Cell05(Icons.Default.Language,aBlue,L("Preferred Language"),
                         if(s.locale=="hi")"हिंदी" else "English") {go(Page.EDIT_PROFILE)}
                     Divider05()
-                    Cell05(Icons.Default.Person,aPurple,"Edit Profile","Name and account settings") {go(Page.EDIT_PROFILE)}
+                    Cell05(Icons.Default.Person,aPurple,L("Edit Profile"),"Name and account settings") {go(Page.EDIT_PROFILE)}
                     Divider05()
-                    Cell05(Icons.Default.Notifications,aOrange,"Notifications","Read verified account messages") {go(Page.NOTIFICATIONS)}
+                    Cell05(Icons.Default.Notifications,aOrange,L("Notifications"),"Your messages") {go(Page.NOTIFICATIONS)}
                 }
                 Card05 {
-                    Title05("Active Sessions",Icons.Default.Devices)
+                    Title05(L("Active Sessions"),Icons.Default.Devices)
                     Quiet05("Load Signed-in Devices",enabled=!s.busy,icon=Icons.Default.Refresh){vm.loadSessions()}
                     s.accountSessions.filter{it.has("device_name")}.forEach{session->
                         Row(verticalAlignment=Alignment.CenterVertically,
@@ -539,7 +620,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             },
             NativeFunctionalSlot("help") {
                 Card05 {
-                    Title05("सहायता और समर्थन",Icons.Default.SupportAgent,"Help & Support")
+                    Title05("सहायता और समर्थन",Icons.Default.SupportAgent,L("Help & Support"))
                     OutlinedTextField(value=subject,onValueChange={subject=it.take(120)},
                         modifier=Modifier.fillMaxWidth(),label={Text("Support ticket subject")},singleLine=true,
                         colors=vertexOutlinedFieldColors())
@@ -556,12 +637,10 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             },
             NativeFunctionalSlot("about") {
                 Card05 {
-                    Title05("सुरक्षा और गोपनीयता",Icons.Default.Security,"Security & Privacy")
-                    Cell05(Icons.Default.Place,aBlue,"Address Change","Requires Admin Approval") {go(Page.ADDRESS_CHANGE)}
-                    Divider05()
+                    Title05("सुरक्षा और गोपनीयता",Icons.Default.Security,L("Security & Privacy"))
                     Cell05(Icons.Default.Lock,aGreen,"Account Data",if(s.locale=="hi")"आपके account की सुरक्षा सुरक्षित रखी गई है।" else "Your account data is securely protected.")
                     Divider05()
-                    Cell05(Icons.Default.DeleteForever,aRed,"Delete Account","Requires password reauthentication") {
+                    Cell05(Icons.Default.DeleteForever,aRed,L("Delete Account"),"Requires password reauthentication") {
                         deleteExpanded=!deleteExpanded
                     }
                     if(deleteExpanded) {
@@ -588,14 +667,14 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
         Card05 {
             Title05("Vertex Exam",Icons.Default.Info)
             Hint05("Practice · Analyse · Improve")
-            Quiet05("Sign Out",Modifier.fillMaxWidth(),enabled=!s.busy,
+            Quiet05(L("Sign Out"),Modifier.fillMaxWidth(),enabled=!s.busy,
                 icon=Icons.Default.Logout){signOutConfirm=true}
         }
     }
     if(signOutConfirm)AlertDialog(onDismissRequest={signOutConfirm=false},
-        title={Text("Sign Out?")},text={Text("आपको दोबारा Login करना होगा।")},
-        confirmButton={TextButton(onClick={signOutConfirm=false;vm.logout{go(Page.LOGIN)}}){Text("Sign Out")}},
-        dismissButton={TextButton(onClick={signOutConfirm=false}){Text("Cancel")}})
+        title={Text(L("Sign Out?"))},text={Text("आपको दोबारा Login करना होगा।")},
+        confirmButton={TextButton(onClick={signOutConfirm=false;vm.logout{go(Page.LOGIN)}}){Text(L("Sign Out"))}},
+        dismissButton={TextButton(onClick={signOutConfirm=false}){Text(L("Cancel"))}})
 }
 
 /** Google Play subscription presentation. PlayGateway/BillingViewModel are unchanged.
@@ -626,8 +705,9 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             }
             Hint05(if(locale=="hi")"Membership केवल purchase verification के बाद सक्रिय होगी।"
                 else "Membership is activated only after purchase verification.")
-            if(active)Hint05(if(locale=="hi")"आपका Premium सक्रिय है। बदलाव Google Play में करें।"
-                else "Your Premium membership is active. Manage changes in Google Play.")
+            if(active)Hint05(if(state.entitlement.array("sources").objects().any{it.string("provider")=="google_play"})
+                profileText05(locale,"Your Premium membership is active. Manage changes in Google Play.","आपका Premium सक्रिय है। बदलाव Google Play में करें।")
+                else L(UiTextKey.BILLING_CASHFREE_PREPAID))
             Quiet05("Refresh Entitlement",Modifier.fillMaxWidth(),enabled=!state.loading,
                 icon=Icons.Default.Refresh){vm.refresh()}
         }
@@ -677,7 +757,8 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                 state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{
                     Hint05("Valid until: ${displayDateTime(it)}")
                 }
-                Hint05("Manage or cancel your subscription in Google Play.")
+                Hint05(if(source?.string("provider")=="google_play")profileText05(locale,"Manage or cancel your subscription in Google Play.","Google Play में subscription manage या cancel करें।")
+                    else L(UiTextKey.BILLING_CASHFREE_PREPAID))
             }
         }
         Card05 {
@@ -693,16 +774,19 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             Title05("Payment & Subscription",Icons.Default.ReceiptLong)
             Quiet05("Restore Google Play Purchases",Modifier.fillMaxWidth(),enabled=!state.submitting,
                 icon=Icons.Default.Restore){vm.restore()}
-            Quiet05("Manage Subscription in Google Play",Modifier.fillMaxWidth(),icon=Icons.Default.OpenInNew){
+            val hasPlayPurchase=state.history.any{it.string("provider")=="google_play"} || state.entitlement.array("sources").objects().any{it.string("provider")=="google_play"}
+            if(hasPlayPurchase)Quiet05(L(UiTextKey.BILLING_PLAY_MANAGE),Modifier.fillMaxWidth(),icon=Icons.Default.OpenInNew){
                 val intent=Intent(Intent.ACTION_VIEW,
                     Uri.parse("https://play.google.com/store/account/subscriptions?package=in.vertexexam.app"))
                 ctx.startActivity(intent)
             }
-            if(state.history.isEmpty())Hint05("No verified purchase history yet.")
+            if(state.history.isEmpty())Hint05(L(UiTextKey.BILLING_HISTORY_EMPTY))
             state.history.forEach{h->
                 Divider05()
                 Text("${billingPlanDisplayName(h.string("plan_name"))} · ${billingProviderDisplayName(h.string("provider"))} · ${billingStatusDisplayName(h.string("status"))}",
                     color=aInk,fontSize=12.sp)
+                Hint05(billingHistorySummary(h,locale))
+                Hint05("${profileText05(locale,"Support reference","सहायता reference")}: ${h.string("support_reference")}")
             }
         }
         Hint05("Prices and billing cycles are shown by Google Play.")

@@ -24,6 +24,7 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
+import okhttp3.MultipartBody
 import org.json.JSONArray
 import org.json.JSONObject
 import retrofit2.Response
@@ -90,6 +91,9 @@ class ApiClient @javax.inject.Inject constructor(private val api: VertexApi) {
     suspend fun put(path: String, json: JSONObject) = read(api.put(path(path),body(json)))
     suspend fun patch(path: String, json: JSONObject) = read(api.patch(path(path),body(json)))
     suspend fun delete(path: String) = read(api.delete(path(path)))
+    suspend fun upload(path:String,bytes:ByteArray):JSONObject = read(api.post(path(path),
+        MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("avatar","avatar.jpg",bytes.toRequestBody("image/jpeg".toMediaType())).build()))
     suspend fun media(path: String): ByteArray = withContext(Dispatchers.IO) {
         val r=api.get(path(path))
         if(!r.isSuccessful)throw ApiError(r.code(),"PRIVATE_MEDIA_NOT_AVAILABLE")
@@ -124,6 +128,8 @@ fun json(vararg fields: Pair<String, Any?>): JSONObject = JSONObject().apply {
 @Entity(tableName="exam_catalog")
 data class ExamCache(@PrimaryKey val slug: String, val id: Long, val name: String,
                      val nameEn: String="",val nameHi: String="",val refreshedAt: Long){
+    @field:androidx.room.Ignore var logoId:Int=0
+    @field:androidx.room.Ignore var catalogVersion:String="—"
     fun localizedName(locale:String):String = if(locale=="en") nameEn.ifBlank{nameHi}.ifBlank{name}
         else nameHi.ifBlank{nameEn}.ifBlank{name}
 }
@@ -146,7 +152,10 @@ abstract class VertexDb:RoomDatabase(){abstract fun exams():ExamDao}
             val slug=e.string("slug")
             val en=e.string("name_en").trim()
             val hi=e.string("name_hi").trim()
-            if(slug.isBlank()) null else ExamCache(slug,e.long("id"),en.ifBlank{hi},en,hi,System.currentTimeMillis())
+            if(slug.isBlank()) null else ExamCache(slug,e.long("id"),en.ifBlank{hi},en,hi,System.currentTimeMillis()).also {
+                it.logoId=e.optInt("logo_id",0)
+                it.catalogVersion=e.optString("version","—")
+            }
         }
         // Atomic swap: no observable empty catalog between DELETE and INSERT.
         db.withTransaction {db.exams().clear();db.exams().put(items)}

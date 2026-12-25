@@ -67,7 +67,13 @@ reports/
 artifacts/
 test-results/
 playwright-report/
+*.zip
 .adaptive-v3-backups/
+# Local planning/working notes; keep repository documentation under docs/ tracked
+/HOME_PAGE_01.md
+/PAGE_05_TEST_PLAYER.md
+/SMART_PRACTICE.md
+/TEST_CENTER_PAGE_02.md
 *.tmp
 *.swp
 *.swo

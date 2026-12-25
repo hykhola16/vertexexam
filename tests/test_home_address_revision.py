@@ -48,7 +48,9 @@ class HomeAddressRevision(unittest.TestCase):
         address=(native/'AddressCompletionScreen.kt').read_text()
         vm=(native/'NativeState.kt').read_text()
         screens=(native/'NativeScreens.kt').read_text()
-        profile=(native/'AccountScreens.kt').read_text()
+        # The active native account flow is UI-05; AccountScreens.kt is retained
+        # only as the legacy screen implementation.
+        profile=(native/'UI05AccountPremium.kt').read_text()
         self.assertIn('SearchableAddressSelect',address)
         self.assertIn('onValueChange={newText->',address)
         self.assertIn('requestStudentAddressChange',address)

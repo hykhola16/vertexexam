@@ -45,4 +45,19 @@ final class GooglePlayGateway {
         $r=Http::withToken($this->token())->timeout(20)->withBody('{}','application/json')->send('POST',$url);
         if(!$r->successful())throw new \RuntimeException('GOOGLE_ACKNOWLEDGEMENT_FAILED_'.$r->status());
     }
+    public function assertExternalReportingReady():void { $this->credentials(); }
+    public function reportExternalTransaction(string $externalId,array $payload):array {
+        $package=(string)config('billing.play.package');
+        $url='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/'.rawurlencode($package).
+            '/externalTransactions';
+        $r=Http::withToken($this->token())->acceptJson()->timeout(20)->post($url.'?'.http_build_query(['externalTransactionId'=>$externalId]),$payload);
+        if($r->successful())return (array)$r->json();
+        // A retry after a lost response must be idempotent. Verify the already-created
+        // record rather than issuing another report or treating a duplicate as success.
+        if($r->status()===409){
+            $get=Http::withToken($this->token())->acceptJson()->timeout(20)->get($url.'/'.rawurlencode($externalId));
+            if($get->successful() && $get->json('transactionState')==='TRANSACTION_REPORTED')return (array)$get->json();
+        }
+        throw new \RuntimeException('GOOGLE_EXTERNAL_TRANSACTION_REPORT_FAILED_'.$r->status());
+    }
 }

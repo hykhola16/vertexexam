@@ -37,7 +37,7 @@ final class PracticeSyllabus {
         if($subject&&!isset($tree['subjects'][$subject]))throw new DomainException('SUBJECT_OUTSIDE_PUBLISHED_SYLLABUS');
         if($topic&&(!isset($tree['topics'][$topic])||$tree['topics'][$topic]['subject_id']!==$subject))
             throw new DomainException('TOPIC_OUTSIDE_PUBLISHED_SYLLABUS');
-        if($concept&&(!isset($tree['nodes'][$concept])||$tree['nodes'][$concept]['subject_id']!==$subject||
+        if($concept&&(!isset($tree['nodes'][$concept])||($subject && $tree['nodes'][$concept]['subject_id']!==$subject)||
             ($topic&&$tree['nodes'][$concept]['topic_id']!==$topic)))
             throw new DomainException('CONCEPT_OUTSIDE_PUBLISHED_SYLLABUS');
         return array_filter($tree['nodes'],static fn($n)=>(!$subject||$n['subject_id']===$subject)&&

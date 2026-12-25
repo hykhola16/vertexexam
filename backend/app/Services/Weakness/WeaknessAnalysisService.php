@@ -197,15 +197,34 @@ final class WeaknessAnalysisService {
             'fingerprint','truncated','included','unmapped','asOf','scanned');
     }
     /** Read never exposes an older run after a result correction, ruleset or day changed. */
-    public function report(int $userId,Exam $exam):array {
+    public function practiceReport(int $userId,Exam $exam):array {
+        // Repair a pre-upgrade submission whose result page was never opened.
+        $latest=TestAttempt::where('user_id',$userId)->where('exam_id',$exam->id)
+            ->whereIn('status',['submitted','auto_submitted'])->whereNotNull('finalized_at')
+            ->whereIn('mock_test_version_id',MockTestVersion::where('exam_id',$exam->id)->where('test_type','full')->select('id'))
+            ->orderByDesc('finalized_at')->orderByDesc('id')->value('id');
+        if($latest && !TestResult::where('attempt_id',$latest)->exists())$this->results->ensure((int)$latest);
+        return $this->report($userId,$exam,true);
+    }
+    public function report(int $userId,Exam $exam,bool $forPractice=false):array {
         $data=$this->collect($userId,$exam,false);
         $current=StudentExamWeaknessProfile::where('user_id',$userId)->where('exam_id',$exam->id)
             ->where('syllabus_version_id',$data['syllabus']->id)->first();
         $run=$current?->current_run_id?WeaknessAnalysisRun::find($current->current_run_id):null;
         if(!$run||$run->status!=='completed'||!hash_equals($run->source_sha256,$data['fingerprint'])||
-            (int)$run->engine_version_id!==(int)$data['rules']->id)
+            (int)$run->engine_version_id!==(int)$data['rules']->id){
+            if($forPractice){
+                // Reuse the same release, correction and syllabus checks during a queue delay.
+                foreach($data['included'] as $id)$this->results->verifyResult((int)$id);
+                $analysis=WeaknessEstimator::analyze($data['nodes'],$data['edges'],$data['observations'],
+                    $data['rules']->rules_json,$data['asOf']);
+                return ['status'=>'ready','refresh_pending'=>true,'run_id'=>null,'engine_version'=>$data['rules']->version,
+                    'source_sha256'=>$data['fingerprint'],'syllabus_version_id'=>$data['syllabus']->id,
+                    'data'=>['profiles'=>$analysis['profiles'],'data_quality'=>['released_result_revisions'=>count($data['included'])]]];
+            }
             return ['status'=>'refresh_required','exam_id'=>$exam->id,
                 'syllabus_version_id'=>$data['syllabus']->id];
+        }
         if(!$run->report_json||!hash_equals((string)$run->report_sha256,hash('sha256',(string)$run->report_json)))
             throw new DomainException('WEAKNESS_REPORT_INTEGRITY_FAILED');
         $payload=json_decode($run->report_json,true,512,JSON_THROW_ON_ERROR);

@@ -2,7 +2,7 @@
 namespace App\Services\Practice;
 
 use App\Domain\Attempts\AttemptQuestionPresenter;
-use App\Domain\Practice\{PracticePolicy,PracticePaperIntegrity};
+use App\Domain\Practice\{PracticePolicy,PracticePaperIntegrity,PracticePlan};
 use App\Domain\QuestionBank\ResponsePolicy;
 use App\Models\{Exam,ExamQuestionPatternVersion,PracticeEvidenceExport,
     PracticeQuestionExposure,PracticeResponse,PracticeSaveReceipt,PracticeSession,
@@ -71,15 +71,15 @@ final class PracticeSessionService {
         $syllabus=$this->selector->syllabus($exam);
         $rules=$this->rules->active();
         $report=null;
-        try{$report=$this->weakness->report($student,$exam);$status=$report['status'];}
+        try{$report=$this->weakness->practiceReport($student,$exam);$status=$report['status'];}
         catch(DomainException $e){$status='unavailable';} // Manual subject/topic modes remain usable.
         $profiles=$status==='ready'?($report['data']['profiles']??[]):[];
         $weaknessEligible=0;$coverageEligible=0;$mixedEligible=[];
         foreach($profiles as $profile){
             $id=(int)($profile['id']??0);if($id<=0)continue;
-            if(PracticePolicy::eligibleProfile($profile,'weakness')){$weaknessEligible++;$mixedEligible[$id]=true;}
-            if(PracticePolicy::eligibleProfile($profile,'coverage_gap')){$coverageEligible++;$mixedEligible[$id]=true;}
-            elseif(PracticePolicy::eligibleProfile($profile,'coverage_revision'))$mixedEligible[$id]=true;
+            if(PracticePlan::priority($profile))$weaknessEligible++;
+            if(PracticePolicy::eligibleProfile($profile,'coverage_gap'))$coverageEligible++;
+            $mixedEligible[$id]=true;
         }
         $adaptiveMode=static function(string $key,int $eligible)use($status):array{
             $enabled=$status==='ready'&&$eligible>0;
@@ -87,13 +87,27 @@ final class PracticeSessionService {
                 'enabled'=>$enabled,'disabled_reason'=>$enabled?null:
                     ($status==='ready'?'NO_ELIGIBLE_CONCEPTS':'WEAKNESS_ANALYSIS_NOT_READY')];
         };
-        return ['exam_id'=>$exam->id,'syllabus_version_id'=>$syllabus['version']->id,
+        // Coverage is based on syllabus coverage and can start before a weakness
+        // report exists. With no current report, every syllabus concept is a gap.
+        $coverageReportCurrent=$status==='ready' &&
+            (int)($report['syllabus_version_id']??0)===(int)$syllabus['version']->id;
+        $coverageEligibleCount=$coverageReportCurrent?$coverageEligible:count($syllabus['tree']['nodes']);
+        $coverageMode=['key'=>'coverage_gap','requires_fresh_weakness'=>false,
+            'eligible_concepts'=>$coverageEligibleCount,'enabled'=>$coverageEligibleCount>0,
+            'disabled_reason'=>$coverageEligibleCount>0?null:'NO_SYLLABUS_CONCEPTS'];
+        $active=PracticeSession::where('user_id',$student)->where('exam_id',$exam->id)
+            ->where(fn($q)=>$q->where('status','paused')->orWhere(fn($a)=>$a->where('status','active')->where('deadline_at','>',now())))
+            ->latest('id')->first(['id','mode','status','exam_id','question_count']);
+        return ['active_session'=>$active,'analysis_stage'=>$status==='ready'?PracticePlan::stage($profiles,
+                (int)($report['data']['data_quality']['released_result_revisions']??0)):'unavailable',
+            'refresh_pending'=>$report['refresh_pending']??false,
+            'exam_id'=>$exam->id,'syllabus_version_id'=>$syllabus['version']->id,
             'default_questions'=>$rules->rules_json['default_questions'],
             'max_questions'=>$rules->rules_json['max_questions'],
             'weakness_status'=>$status,
             'modes'=>[
                 $adaptiveMode('weakness',$weaknessEligible),
-                $adaptiveMode('coverage_gap',$coverageEligible),
+                $coverageMode,
                 ['key'=>'subject','requires_fresh_weakness'=>false,'eligible_concepts'=>count($syllabus['tree']['nodes']),
                     'enabled'=>true,'disabled_reason'=>null],
                 ['key'=>'topic','requires_fresh_weakness'=>false,'eligible_concepts'=>count($syllabus['tree']['nodes']),
@@ -121,7 +135,7 @@ final class PracticeSessionService {
             if($previous){
                 if($previous->status==='paused'){
                     if($previous->mode===$request['mode'] &&
-                        (int)$previous->question_count===(int)$request['question_count'] &&
+                        in_array((int)$request['question_count'],[(int)$previous->question_count,(int)($previous->allocation_json['target']??0)],true) &&
                         $previous->difficulty===$request['difficulty'] &&
                         (int)$previous->subject_id===(int)$request['subject_id'] &&
                         (int)$previous->topic_id===(int)$request['topic_id'] &&
@@ -131,7 +145,7 @@ final class PracticeSessionService {
                 }
                 if(now('UTC')->gte($previous->deadline_at))$this->submitLocked($previous,'deadline');
                 elseif($previous->mode===$request['mode'] &&
-                    (int)$previous->question_count===(int)$request['question_count'] &&
+                    in_array((int)$request['question_count'],[(int)$previous->question_count,(int)($previous->allocation_json['target']??0)],true) &&
                     $previous->difficulty===$request['difficulty'] &&
                     (int)$previous->subject_id===(int)$request['subject_id'] &&
                     (int)$previous->topic_id===(int)$request['topic_id'] &&
@@ -144,14 +158,27 @@ final class PracticeSessionService {
             $pattern=$this->patterns->current($exam);
             if(!$pattern)throw new DomainException('PRACTICE_PATTERN_NOT_PUBLISHED');
             $weakness=null;
-            if(in_array($request['mode'],['weakness','coverage_gap','smart_mixed'],true)){
-                $weakness=$this->weakness->report((int)$user->id,$exam);
+            if(in_array($request['mode'],['weakness','smart_mixed'],true)){
+                $weakness=$this->weakness->practiceReport((int)$user->id,$exam);
                 if($weakness['status']!=='ready'||
                     (int)$weakness['syllabus_version_id']!==(int)$syllabus['version']->id)
                     throw new DomainException('PRACTICE_WEAKNESS_REFRESH_REQUIRED');
+            } elseif($request['mode']==='coverage_gap') {
+                try {
+                    $candidate=$this->weakness->practiceReport((int)$user->id,$exam);
+                    if($candidate['status']==='ready' &&
+                        (int)$candidate['syllabus_version_id']===(int)$syllabus['version']->id)
+                        $weakness=$candidate;
+                } catch(DomainException $e) {
+                    // No analysis is needed to select concepts not yet covered.
+                }
             }
             $selected=$this->selector->select($exam,$user,$request,$rules,$syllabus['tree'],
                 $syllabus['version'],$pattern,$weakness);
+            $available=count($selected['picked']);
+            if($available<(int)$request['question_count'] && !empty($request['check_size'])){
+                return ['resumed'=>false,'available'=>$available,'requested'=>(int)$request['question_count']];
+            }
             $allowedApprovedVersions=app(\App\Services\Questions\ApprovedQuestionPool::class)->allowedSyllabusVersions($exam,(int)$syllabus['version']->id);
             $frozen=[];
             foreach($selected['picked'] as $position=>$chosen){

@@ -5,8 +5,8 @@
   "android": {
     "applicationId": "in.vertexexam.app",
     "namespace": "in.vertexexam.app",
-    "versionName": "2.0.18",
-    "versionCode": 40,
+    "versionName": "2.0.19",
+    "versionCode": 41,
     "minSdk": 26,
     "compileSdk": 36
   },

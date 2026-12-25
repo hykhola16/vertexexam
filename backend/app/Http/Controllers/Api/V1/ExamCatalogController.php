@@ -22,7 +22,7 @@ final class ExamCatalogController extends Controller {
             $s=$this->publisher->published($exam);
             if(!$s)continue;
             $data[]=['id'=>$exam->id,'slug'=>$exam->slug,'name_en'=>$s['syllabus']['exam']['name_en'],
-                'name_hi'=>$s['syllabus']['exam']['name_hi'],'version'=>$s['version']];
+                'name_hi'=>$s['syllabus']['exam']['name_hi'],'version'=>$s['version'],'logo_id'=>$exam->logo_id];
         }
         return response()->json(['ok'=>true,'data'=>$data]);
     }

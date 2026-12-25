@@ -60,10 +60,10 @@ private fun mockResultTitle(record:JSONObject,locale:String,fallback:String="Moc
     return if(number>1) "$name - #$number" else name
 }
 private fun resultModeLabel(raw:String,locale:String):String=when(raw.lowercase()){
-    "smart_mixed","smart_practice","practice"->resultLabel(locale,"Smart Practice","स्मार्ट अभ्यास")
+    "smart_mixed","smart_practice","practice"->resultLabel(locale,L("Smart Practice"),"स्मार्ट अभ्यास")
     "recovery"->resultLabel(locale,"Recovery Verification","रिकवरी सत्यापन")
-    "revision"->resultLabel(locale,"Revision","दोहराव")
-    "mock"->resultLabel(locale,"Mock Test","मॉक टेस्ट")
+    "revision"->resultLabel(locale,L("Revision"),"दोहराव")
+    "mock"->resultLabel(locale,L("Mock Test"),"मॉक टेस्ट")
     else->resultLabel(locale,"Practice","अभ्यास")
 }
 private fun resultRecoveryLabel(raw:String,locale:String):String=when(raw.lowercase()){
@@ -84,14 +84,14 @@ private fun resultRecoveryLabel(raw:String,locale:String):String=when(raw.lowerc
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("score") {
                 if(!released)EmptyState("Result अभी जारी नहीं हुआ है",{vm.load(Page.RESULT)})
-                else Panel("Score") {
+                else Panel(L("Score")) {
                     if(s.sessionKind==SessionKind.RECOVERY){
                         val grade=summary.obj("score")
                         Badge(if(grade.optBoolean("passed"))"Recovery Verified" else "Keep Practicing",
                             if(grade.optBoolean("passed"))green else orange)
                         Text("${resultLabel(s.locale,"Recovery status","रिकवरी स्थिति")}: ${resultRecoveryLabel(summary.string("recovery_status"),s.locale)}",color=textInk)
                     } else if(s.sessionKind==SessionKind.PRACTICE){
-                        Text("${resultLabel(s.locale,"Practice session","अभ्यास सत्र")} • ${resultModeLabel(summary.string("mode"),s.locale)}",color=brightBlue,
+                        Text("${resultLabel(s.locale,L("Practice session"),"अभ्यास सत्र")} • ${resultModeLabel(summary.string("mode"),s.locale)}",color=brightBlue,
                             fontWeight=FontWeight.Bold)
                         if(summary.has("accuracy_bps") && !summary.isNull("accuracy_bps"))
                             Badge("Accuracy: ${summary.optInt("accuracy_bps")/100}%",green)
@@ -100,25 +100,25 @@ private fun resultRecoveryLabel(raw:String,locale:String):String=when(raw.lowerc
                     val countSource=if(s.sessionKind==SessionKind.RECOVERY)summary.obj("score")
                         else if(s.sessionKind==SessionKind.PRACTICE)summary.obj("counts") else summary
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        ValueCard("Correct",countSource.opt("correct")?.toString() ?: "—",green,Modifier.weight(1f))
-                        ValueCard("Wrong",countSource.opt("wrong")?.toString() ?: "—",red,Modifier.weight(1f))
-                        ValueCard("Explicit Skip",countSource.opt("explicit_skip")?.toString() ?: "—",purple,Modifier.weight(1f))
+                        ValueCard(L("Correct"),countSource.opt("correct")?.toString() ?: "—",green,Modifier.weight(1f))
+                        ValueCard(L("Wrong"),countSource.opt("wrong")?.toString() ?: "—",red,Modifier.weight(1f))
+                        ValueCard(L("Explicit Skip"),countSource.opt("explicit_skip")?.toString() ?: "—",purple,Modifier.weight(1f))
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        ValueCard("Visited Blank",countSource.opt("visited_blank")?.toString() ?: "—",orange,Modifier.weight(1f))
-                        ValueCard("Not Visited",countSource.opt("not_visited")?.toString() ?: "—",inkMuted,Modifier.weight(1f))
+                        ValueCard(L("Visited Blank"),countSource.opt("visited_blank")?.toString() ?: "—",orange,Modifier.weight(1f))
+                        ValueCard(L("Not Visited"),countSource.opt("not_visited")?.toString() ?: "—",inkMuted,Modifier.weight(1f))
                     }
                 }
             },
             NativeFunctionalSlot("chart") {
-                if(released && s.sessionKind==SessionKind.MOCK)Panel("Verified Score") {
+                if(released && s.sessionKind==SessionKind.MOCK)Panel(L("Verified Score")) {
                     VerifiedScoreRing(summary.opt("score")?.toString() ?: "",
                         summary.opt("maximum_score")?.toString() ?: "")
                 }
             },
             NativeFunctionalSlot("analysis") {
                 if(released)s.payload.obj("breakdown").let{breakdown ->
-                    if(breakdown.length()>0)Panel("Performance Breakdown") {
+                    if(breakdown.length()>0)Panel(L("Performance Breakdown")) {
                         listOf("subjects","topics","difficulty").forEach{key ->
                             if(breakdown.array(key).length()>0)
                                 Text("${key.replaceFirstChar{it.uppercase()}}: ${breakdown.array(key).length()} sections",color=textInk)
@@ -127,9 +127,12 @@ private fun resultRecoveryLabel(raw:String,locale:String):String=when(raw.lowerc
                 }
             },
             NativeFunctionalSlot("actions") {
-                Primary("Answer Review"){go(Page.REVIEW)}
-                if(s.sessionKind==SessionKind.MOCK)Outline("Published Leaderboard"){go(Page.LEADERBOARD)}
-                Outline("Test History"){go(Page.HISTORY)}
+                Primary(L("Answer Review")){go(Page.REVIEW)}
+                Outline(if(s.payload.optBoolean("details_locked"))resultLabel(s.locale,
+                    "Active Premium: Detailed Result","Active Premium: विस्तृत परिणाम") else L("Detailed Result")){go(Page.RESULT_DETAILS)}
+                if(s.sessionKind==SessionKind.MOCK && summary.string("test_type")=="live")
+                    Outline(resultLabel(s.locale,"Published Leaderboard","प्रकाशित लीडरबोर्ड")){go(Page.LEADERBOARD)}
+                Outline(L("Test History")){go(Page.HISTORY)}
             }
         ))
     }
@@ -154,7 +157,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     val topics=breakdown.array("topics").objects()
     ScrollPage {
         if(!released){
-            EmptyState("Result is not published yet."){vm.load(Page.RESULT)}
+            EmptyState(L("Result is not published yet.")){vm.load(Page.RESULT)}
             return@ScrollPage
         }
         NativeFunctionalSections(presentation,s,listOf(
@@ -167,7 +170,6 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
             NativeFunctionalSlot("analysis") {
                 SubjectPerformanceCard(subjects,s.locale)
                 ResultFocusAndInsights(summary,subjects,topics,s.locale)
-                RecommendedResultActions(summary,s,vm,go)
             },
             NativeFunctionalSlot("actions") {
                 MockResultButtons(summary,s,vm,go)
@@ -207,25 +209,23 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
                         verticalArrangement=Arrangement.spacedBy(12.dp)){
                         ResultAccuracyRing(accuracy)
-                        ResultHeadline(message,summary,Modifier.fillMaxWidth())
+                        ResultHeadline(message,summary,locale,Modifier.fillMaxWidth())
                     }
                 }else{
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(16.dp)){
                         ResultAccuracyRing(accuracy)
-                        ResultHeadline(message,summary,Modifier.weight(1f))
+                        ResultHeadline(message,summary,locale,Modifier.weight(1f))
                     }
                 }
             }
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.75f))
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                ResultPublishedMetric("Rank",rank?.let{"#$it"} ?: "Not published",
-                    Icons.Default.Leaderboard,Modifier.weight(1f))
-                ResultPublishedMetric("Percentile",percentile?.let{"$it%"} ?: "Not published",
-                    Icons.Default.PieChart,Modifier.weight(1f))
+            if(rank!=null || percentile!=null)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                rank?.let{ResultPublishedMetric(L("Rank"),"#$it",Icons.Default.Leaderboard,Modifier.weight(1f))}
+                percentile?.let{ResultPublishedMetric(L("Percentile"),"$it%",Icons.Default.PieChart,Modifier.weight(1f))}
             }
-            TextButton(onClick=onLeaderboard,modifier=Modifier.align(Alignment.End)){
-                Text("View published leaderboard",color=resultBlue,fontWeight=FontWeight.Bold,fontSize=12.sp)
+            if(summary.string("test_type")=="live")TextButton(onClick=onLeaderboard,modifier=Modifier.align(Alignment.End)){
+                Text(resultLabel(locale,"Open leaderboard","लीडरबोर्ड खोलें"),color=resultBlue,fontWeight=FontWeight.Bold,fontSize=12.sp)
                 Spacer(Modifier.width(4.dp));Icon(Icons.Default.ChevronRight,null,tint=resultBlue,
                     modifier=Modifier.size(18.dp))
             }
@@ -244,23 +244,29 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                 style=Stroke(11.dp.toPx(),cap=StrokeCap.Round))
         }
         Column(horizontalAlignment=Alignment.CenterHorizontally){
-            Text(accuracy?.let{"${it.toInt()}%"} ?: "—",color=resultNavy,fontSize=27.sp,
+            Text(accuracy?.let{"${"%.1f".format(java.util.Locale.US,it)}%"} ?: "—",color=resultNavy,fontSize=27.sp,
                 fontWeight=FontWeight.ExtraBold)
-            Text("Accuracy",color=resultMuted,fontSize=11.sp)
+            Text(resultLabel(UiLocale.code,"Attempted accuracy","हल किए गए प्रश्नों में सटीकता"),color=resultMuted,fontSize=10.sp,textAlign=TextAlign.Center)
         }
     }
 }
 
-@Composable private fun ResultHeadline(message:String,summary:JSONObject,modifier:Modifier=Modifier){
+@Composable private fun ResultHeadline(message:String,summary:JSONObject,locale:String,modifier:Modifier=Modifier){
     Column(modifier,verticalArrangement=Arrangement.spacedBy(6.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
             Icon(Icons.Default.WarningAmber,null,tint=resultAmber,modifier=Modifier.size(21.dp))
             Text(message,color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,lineHeight=19.sp)
         }
-        Text("Keep practising the areas that need attention.",color=resultMuted,fontSize=11.sp)
+        Text(resultLabel(locale,"Keep practising the areas that need attention.","जिन क्षेत्रों में सुधार चाहिए, उनका अभ्यास जारी रखें।"),color=resultMuted,fontSize=11.sp)
         Text("${summary.opt("score") ?: "—"} / ${summary.opt("maximum_score") ?: "—"}",
             color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=24.sp)
-        Text("Verified score",color=resultMuted,fontSize=11.sp)
+        Text(resultLabel(locale,"Verified score","सत्यापित अंक"),color=resultMuted,fontSize=11.sp)
+        val correct=summary.optInt("correct")
+        val attempted=summary.optInt("attempted",correct+summary.optInt("wrong"))
+        val total=summary.optInt("question_count")
+        if(total>0)Text("${resultLabel(locale,"Overall correct rate","कुल प्रश्नों में सही")}: ${"%.1f".format(java.util.Locale.US,correct*100f/total)}% · $correct/$total",
+            color=resultMuted,fontSize=10.sp)
+        if(total>0)Text("${resultLabel(locale,"Attempted","हल किए")}: $attempted/$total",color=resultMuted,fontSize=10.sp)
     }
 }
 
@@ -288,10 +294,10 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     val unattempted=skipped+blank+untouched
     ResultSurface{
         Row(Modifier.fillMaxWidth()){
-            ResultCountCell("Attempted",attempted,Icons.Default.Assignment,resultBlue,Modifier.weight(1f))
-            ResultCountCell("Correct",correct,Icons.Default.CheckCircle,resultGreen,Modifier.weight(1f))
-            ResultCountCell("Incorrect",wrong,Icons.Default.Cancel,resultRed,Modifier.weight(1f))
-            ResultCountCell("Unattempted",unattempted,Icons.Default.RemoveCircle,resultMuted,Modifier.weight(1f))
+            ResultCountCell(L("Attempted"),attempted,Icons.Default.Assignment,resultBlue,Modifier.weight(1f))
+            ResultCountCell(L("Correct"),correct,Icons.Default.CheckCircle,resultGreen,Modifier.weight(1f))
+            ResultCountCell(L("Incorrect"),wrong,Icons.Default.Cancel,resultRed,Modifier.weight(1f))
+            ResultCountCell(L("Unattempted"),unattempted,Icons.Default.RemoveCircle,resultMuted,Modifier.weight(1f))
         }
         Text("Unattempted details: $skipped explicit skip • $blank visited blank • $untouched not visited",
             color=resultMuted,fontSize=10.sp,lineHeight=14.sp)
@@ -313,7 +319,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
 @Composable private fun SubjectPerformanceCard(subjects:List<JSONObject>,locale:String){
     ResultSurface{
         Row(verticalAlignment=Alignment.CenterVertically){
-            Text("Subject Performance",color=resultNavy,fontSize=16.sp,fontWeight=FontWeight.ExtraBold,
+            Text(L("Subject Performance"),color=resultNavy,fontSize=16.sp,fontWeight=FontWeight.ExtraBold,
                 modifier=Modifier.weight(1f))
             Text("${subjects.size} subjects",color=resultBlue,fontSize=11.sp,fontWeight=FontWeight.Bold)
         }
@@ -343,7 +349,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                 maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
             Text("$correct correct • $wrong wrong • $remaining left",color=resultMuted,fontSize=9.sp,
                 maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text(accuracy?.let{"${it.toInt()}%"} ?: "—",color=when{
+            Text(accuracy?.let{"${"%.1f".format(java.util.Locale.US,it)}%"} ?: "—",color=when{
                 accuracy==null->resultMuted;accuracy>=60f->resultGreen;else->resultRed},
                 fontWeight=FontWeight.ExtraBold,fontSize=11.sp)
         }
@@ -363,10 +369,10 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
 }
 
 @Composable private fun ResultFocusAndInsights(summary:JSONObject,subjects:List<JSONObject>,topics:List<JSONObject>,locale:String){
-    val focus=topics.filter{it.optInt("correct")+it.optInt("wrong")>0}
+    val focus=topics.filter{it.optInt("correct")+it.optInt("wrong")>=5}
         .sortedWith(compareBy<JSONObject>{row->
             val attempted=row.optInt("correct")+row.optInt("wrong")
-            if(attempted==0)101f else row.optInt("correct")*100f/attempted
+            if(attempted<5)101f else row.optInt("correct")*100f/attempted
         }.thenByDescending{it.optInt("wrong")}).take(3)
     BoxWithConstraints(Modifier.fillMaxWidth()){
         if(maxWidth>=620.dp){
@@ -387,7 +393,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     ResultSurface(modifier){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
             Icon(Icons.Default.WarningAmber,null,tint=resultRed,modifier=Modifier.size(20.dp))
-            Text("Focus Topics",color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
+            Text(L("Focus Topics"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
         }
         if(topics.isEmpty())Text("No attempted topic evidence is available for this result.",
             color=resultMuted,fontSize=11.sp)
@@ -396,7 +402,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
             Surface(shape=RoundedCornerShape(13.dp),color=resultRed.copy(alpha=.055f)){
                 Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
-                        Text(topic.localizedName(locale).ifBlank{"Topic"},color=resultNavy,
+                        Text(topic.localizedName(locale).ifBlank{L("Topic")},color=resultNavy,
                             fontWeight=FontWeight.Bold,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text("$correct correct • $wrong wrong in this mock",color=resultMuted,fontSize=9.sp)
                     }
@@ -404,7 +410,6 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                 }
             }
         }
-        Text("Based only on this mock's verified topic breakdown.",color=resultMuted,fontSize=9.sp)
     }
 }
 
@@ -412,20 +417,20 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     modifier:Modifier=Modifier){
     val correct=summary.optInt("correct");val wrong=summary.optInt("wrong")
     val unattempted=summary.optInt("explicit_skip")+summary.optInt("visited_blank")+summary.optInt("not_visited")
-    val weakest=subjects.filter{it.optInt("correct")+it.optInt("wrong")>0}.minByOrNull{
+    val weakest=subjects.filter{it.optInt("correct")+it.optInt("wrong")>=5}.minByOrNull{
         val attempts=it.optInt("correct")+it.optInt("wrong")
         it.optInt("correct")*100f/attempts
     }
     val insights=buildList{
-        add(if(correct>=wrong)"You got more attempted questions correct than wrong."
-            else "$wrong attempted questions were incorrect; review their solutions.")
-        if(unattempted>0)add("$unattempted questions were unattempted in this mock.")
-        weakest?.let{add("Lowest attempted accuracy: ${it.localizedName(locale).ifBlank{"one subject"}}.")}
+        add(if(correct>=wrong)resultLabel(locale,"More attempted questions were correct than wrong.","हल किए गए प्रश्नों में गलत से अधिक सही थे।")
+            else resultLabel(locale,"$wrong attempted questions were wrong; review their solutions.","$wrong हल किए गए प्रश्न गलत थे; उनके समाधान देखें।"))
+        if(unattempted>0)add(resultLabel(locale,"$unattempted questions were unattempted.","$unattempted प्रश्नों के उत्तर नहीं दिए गए।"))
+        weakest?.let{add(resultLabel(locale,"Lowest attempted accuracy: ${it.localizedName(locale).ifBlank{"one subject"}}.","सबसे कम सटीकता वाला विषय: ${it.localizedName(locale).ifBlank{"एक विषय"}}।"))}
     }.take(3)
     ResultSurface(modifier){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
             Icon(Icons.Default.AutoAwesome,null,tint=purple,modifier=Modifier.size(20.dp))
-            Text("Smart Insights",color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,
+            Text(resultLabel(locale,"Result insights","परिणाम से मिली जानकारी"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,
                 modifier=Modifier.weight(1f))
             Badge("Result-based",purple)
         }
@@ -442,59 +447,123 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     }
 }
 
-@Composable private fun RecommendedResultActions(summary:JSONObject,s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit){
-    val mockId=summary.long("mock_test_id")
-    val retryEnabled=mockId>0 && s.examSlug.isNotBlank() && summary.long("exam_id")==s.examId
-    ResultSurface{
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-            Icon(Icons.Default.TrackChanges,null,tint=resultBlue,modifier=Modifier.size(20.dp))
-            Text("Recommended Next Actions",color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            ResultActionTile("Weak Areas","Practice",Icons.Default.AssignmentTurnedIn,resultBlue,
-                Modifier.weight(1f)){go(Page.PRACTICE)}
-            ResultActionTile("Review","Solutions",Icons.Default.FactCheck,resultGreen,
-                Modifier.weight(1f)){go(Page.REVIEW)}
-            ResultActionTile("Retry","Mock",Icons.Default.Replay,resultAmber,Modifier.weight(1f),retryEnabled){
-                vm.retryMock(mockId){go(Page.PLAYER)}
-            }
-        }
-        if(!retryEnabled)Text("Retry is available when this result belongs to the currently selected exam.",
-            color=resultMuted,fontSize=9.sp)
-    }
-}
-
-@Composable private fun ResultActionTile(title:String,subtitle:String,icon:androidx.compose.ui.graphics.vector.ImageVector,
-    tint:Color,modifier:Modifier=Modifier,enabled:Boolean=true,onClick:()->Unit){
-    Surface(modifier=modifier,shape=RoundedCornerShape(14.dp),color=tint.copy(alpha=.06f),
-        border=BorderStroke(1.dp,tint.copy(alpha=.16f))){
-        Column(Modifier.clickable(enabled=enabled,onClick=onClick).padding(horizontal=8.dp,vertical=11.dp),
-            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Icon(icon,null,tint=if(enabled)tint else resultMuted,modifier=Modifier.size(21.dp))
-            Text(title,color=if(enabled)resultNavy else resultMuted,fontSize=10.sp,fontWeight=FontWeight.Bold,
-                textAlign=TextAlign.Center,maxLines=1)
-            Text(subtitle,color=resultMuted,fontSize=9.sp,textAlign=TextAlign.Center,maxLines=1)
-        }
-    }
-}
-
 @Composable private fun MockResultButtons(summary:JSONObject,s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit){
     val mockId=summary.long("mock_test_id")
     val retryEnabled=mockId>0 && s.examSlug.isNotBlank() && summary.long("exam_id")==s.examId
-    Primary("Practice Weak Areas"){go(Page.PRACTICE)}
+    Primary(L("Detailed Result")){go(Page.RESULT_DETAILS)}
     Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
-        Box(Modifier.weight(1f)){Outline("View Solutions"){go(Page.REVIEW)}}
-        Box(Modifier.weight(1f)){Outline("Retry Mock",retryEnabled){vm.retryMock(mockId){go(Page.PLAYER)}}}
+        Box(Modifier.weight(1f)){Outline(L("View Solutions")){go(Page.REVIEW)}}
+        Box(Modifier.weight(1f)){Outline(L("Retry Mock"),retryEnabled){vm.retryMock(mockId){go(Page.PLAYER)}}}
     }
-    Outline("Go to Tests"){go(Page.CENTER)}
+    Outline(L("Practice Weak Areas")){go(Page.PRACTICE)}
+    Outline(L("Go to Tests")){go(Page.CENTER)}
 }
+
+@Composable internal fun DetailedResultScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit){
+    val payload=s.payload
+    val summary=payload.obj("summary").takeIf{it.length()>0}?:payload
+    val released=summary.length()>0&&summary.string("status")!="result_pending_release"
+    val breakdown=payload.obj("breakdown")
+    val subjects=breakdown.array("subjects").objects()
+    val topics=breakdown.array("topics").objects()
+    val concepts=breakdown.array("concepts").objects()
+    ScrollPage {
+        PageTitle(resultLabel(s.locale,"Detailed Result","विस्तृत परिणाम"),
+            resultLabel(s.locale,"Verified score, subject and topic evidence","सत्यापित अंक, विषय और टॉपिक का विवरण"))
+        if(payload.optBoolean("details_locked")){
+            ResultSurface {
+                Icon(Icons.Default.Lock,contentDescription=null,tint=brightBlue)
+                Text(resultLabel(s.locale,"Active Premium unlocks detailed results and full question analysis.",
+                    "Active Premium से विस्तृत परिणाम और पूरे प्रश्न का विश्लेषण देखें।"),color=textInk)
+                Primary(resultLabel(s.locale,"Activate Premium","Premium सक्रिय करें")){go(Page.PLANS)}
+            }
+            Outline(resultLabel(s.locale,"Back to result","परिणाम पर वापस")){go(Page.RESULT)}
+            return@ScrollPage
+        }
+        if(!released){
+            EmptyState(resultLabel(s.locale,"Result is not published yet.","परिणाम अभी जारी नहीं हुआ है।")){vm.load(Page.RESULT_DETAILS)}
+            return@ScrollPage
+        }
+        if(s.sessionKind==SessionKind.MOCK){
+            ResultSurface {
+                Text(resultLabel(s.locale,"Score breakdown","अंकों का विवरण"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=16.sp)
+                val marks=payload.obj("score_breakdown")
+                listOf("correct","wrong","explicit_skip","visited_blank","not_visited").forEach{key->
+                    val row=marks.obj(key)
+                    if(row.length()>0){
+                        val label=when(key){
+                            "correct"->resultLabel(s.locale,"Correct answers","सही उत्तर")
+                            "wrong"->resultLabel(s.locale,"Wrong answers","गलत उत्तर")
+                            "explicit_skip"->resultLabel(s.locale,"Explicit skips","जानबूझकर छोड़े")
+                            "visited_blank"->resultLabel(s.locale,"Visited blank","देखे, पर उत्तर नहीं दिया")
+                            else->resultLabel(s.locale,"Not visited","नहीं देखे")
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                            Text("$label · ${row.optInt("question_count")}",color=textInk)
+                            Text(row.string("score").ifBlank{"0.000"},color=if(key=="wrong")red else brightBlue,fontWeight=FontWeight.Bold)
+                        }
+                    }
+                }
+                Text("${resultLabel(s.locale,"Final score","अंतिम अंक")}: ${summary.opt("score")?:"—"} / ${summary.opt("maximum_score")?:"—"}",color=textInk,fontWeight=FontWeight.ExtraBold)
+            }
+            val previous=payload.obj("previous_attempt")
+            if(previous.length()>0)ResultSurface {
+                val oldScore=previous.optString("score").toDoubleOrNull()
+                val newScore=summary.optString("score").toDoubleOrNull()
+                Text(resultLabel(s.locale,"Previous attempt comparison","पिछले प्रयास से तुलना"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=16.sp)
+                Text("${resultLabel(s.locale,"Previous score","पिछले अंक")}: ${previous.optString("score","—")} · ${resultLabel(s.locale,"Accuracy","सटीकता")}: ${previous.opt("accuracy_pct")?:"—"}%",color=textInk)
+                if(oldScore!=null&&newScore!=null)Text("${resultLabel(s.locale,"Score change","अंकों में बदलाव")}: ${if(newScore-oldScore>=0)"+" else ""}${"%.3f".format(java.util.Locale.US,newScore-oldScore)}",color=if(newScore>=oldScore)resultGreen else resultRed,fontWeight=FontWeight.Bold)
+            }
+        }else{
+            ResultSurface {
+                Text(resultLabel(s.locale,"Session outcome","सत्र का परिणाम"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=16.sp)
+                Text(resultLabel(s.locale,"Verified counts and completion state for this session.","इस सत्र की सत्यापित गणना और पूर्णता स्थिति।"),color=resultMuted)
+                Text("${resultLabel(s.locale,"Correct","सही")}: ${summary.optInt("correct",summary.obj("counts").optInt("correct"))} · ${resultLabel(s.locale,"Wrong","गलत")}: ${summary.optInt("wrong",summary.obj("counts").optInt("wrong"))}",color=textInk)
+                if(summary.has("recovery_status"))Text("${resultLabel(s.locale,"Recovery state","रिकवरी स्थिति")}: ${resultRecoveryLabel(summary.string("recovery_status"),s.locale)}",color=textInk)
+            }
+        }
+        if(subjects.isNotEmpty())ResultSurface {
+            Text(resultLabel(s.locale,"Subject detail","विषयवार विवरण"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=16.sp)
+            subjects.forEachIndexed{index,row->SubjectPerformanceRow(row,s.locale,index)}
+        }
+        if(topics.isNotEmpty())ResultSurface {
+            Text(resultLabel(s.locale,"Topic detail","टॉपिकवार विवरण"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=16.sp)
+            topics.forEachIndexed{index,row->SubjectPerformanceRow(row,s.locale,index)}
+        }
+        if(concepts.isNotEmpty())ResultSurface {
+            Text(resultLabel(s.locale,"Concept practice","कॉन्सेप्ट अभ्यास"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=16.sp)
+            concepts.sortedBy{row->val n=row.optInt("correct")+row.optInt("wrong");if(n>0)row.optInt("correct").toDouble()/n else 2.0}.take(12).forEach{row->
+                val attempts=row.optInt("correct")+row.optInt("wrong")
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Column(Modifier.weight(1f)){
+                        Text(row.localizedName(s.locale).ifBlank{resultLabel(s.locale,"Topic","टॉपिक")},color=textInk,fontWeight=FontWeight.Bold)
+                        val acc=if(attempts>0)row.optInt("correct")*100.0/attempts else null
+                        Text("${row.optInt("correct")} / $attempts · ${acc?.let{"%.1f".format(java.util.Locale.US,it)}?:"—"}%",color=resultMuted,fontSize=11.sp)
+                    }
+                    if(attempts>=5)TextButton(onClick={vm.preparePractice("weakness",row.long("id"));go(Page.PRACTICE)}){Text(resultLabel(s.locale,"Practice","अभ्यास"))}
+                }
+            }
+            Text(resultLabel(s.locale,"Topics with fewer than five attempted questions need more evidence before they are marked weak.",
+                "पाँच से कम प्रयास वाले टॉपिक को कमजोर मानने से पहले और प्रमाण चाहिए।"),color=resultMuted,fontSize=11.sp)
+        }
+        val difficulty=breakdown.array("difficulty").objects()
+        if(difficulty.isNotEmpty())ResultSurface {
+            Text(resultLabel(s.locale,"Difficulty detail","कठिनाई के अनुसार"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=16.sp)
+            difficulty.forEach{row->Text("${row.localizedName(s.locale).ifBlank{row.string("id")}} · ${row.optInt("correct")} / ${row.optInt("questions")}",color=textInk)}
+        }
+        Primary(resultLabel(s.locale,"Review answers","उत्तर देखें")){go(Page.REVIEW)}
+        Outline(resultLabel(s.locale,"Back to result","परिणाम पर वापस")){go(Page.RESULT)}
+    }
+}
+
 @Composable internal fun ReviewScreen(s:NativeUiState,vm:NativeViewModel){
     val review=s.review
     val item=review.obj("question").takeIf{it.length()>0}
         ?: review.array("questions").optJSONObject(0)
         ?: review
     ScrollPage {
-        Hero("Answer Review","Question ${s.reviewPosition} • Result release policy applies")
+        Hero(L("Answer Review"),"Question ${s.reviewPosition} • Result release policy applies")
         if(item.length()==0)EmptyState("Answer Review इस समय उपलब्ध नहीं है",{vm.reviewAt(s.reviewPosition)})
         else Panel("Question ${s.reviewPosition}") {
             Text(item.optHuman("stem_hi","stem_en").ifBlank{"Review details"},color=textInk)
@@ -508,17 +577,17 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                     color=if(isDecline)orange else inkMuted)
                 PrivateQuestionMedia(s.reviewImages[o.long("media_asset_id")],"Option ${o.string("label")} diagram")
             }
-            listOf("selected_label" to "Your Answer","correct_label" to "Correct Answer",
-                "classification" to "Result","explanation_hi" to "Explanation",
-                "explanation_en" to "Explanation").forEach{(k,label)->
+            listOf("selected_label" to L("Your Answer"),"correct_label" to L("Correct Answer"),
+                "classification" to L("Result"),"explanation_hi" to L("Explanation"),
+                "explanation_en" to L("Explanation")).forEach{(k,label)->
                 item.string(k).ifBlank{review.string(k)}.takeIf{it.isNotBlank()}?.let{Text("$label: $it",color=textInk)}
             }
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)){Outline("Previous",s.reviewPosition>1){vm.reviewAt(s.reviewPosition-1)}}
+            Box(Modifier.weight(1f)){Outline(L("Previous"),s.reviewPosition>1){vm.reviewAt(s.reviewPosition-1)}}
             val maxCount=if(s.session.array("palette").length()>0)s.session.array("palette").length()
                 else s.payload.obj("summary").optInt("total_questions",0)
-            Box(Modifier.weight(1f)){Outline("Next",maxCount==0 || s.reviewPosition<maxCount){vm.reviewAt(s.reviewPosition+1)}}
+            Box(Modifier.weight(1f)){Outline(L("Next"),maxCount==0 || s.reviewPosition<maxCount){vm.reviewAt(s.reviewPosition+1)}}
         }
     }
 }
@@ -527,20 +596,30 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null){
     val data=s.payload;val entries=s.leaderboardRows
     ScrollPage {
-        Hero("Live Test Leaderboard","Rankings केवल server द्वारा publish होने के बाद",R.drawable.feature_live_test)
+        Hero(resultLabel(s.locale,"Live Test Leaderboard","लाइव टेस्ट लीडरबोर्ड"),
+            resultLabel(s.locale,"Rankings appear after the server publishes them.","रैंकिंग server द्वारा प्रकाशित होने के बाद दिखेगी।"),R.drawable.feature_live_test)
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("rank") {
-                if(entries.isEmpty())EmptyState("Leaderboard अभी publish नहीं हुआ है, या आप eligible participant नहीं हैं",{vm.load(Page.LEADERBOARD)})
-                else Panel("Your Rank") {
+                if(entries.isEmpty()){
+                    val message=when(data.string("leaderboard_state")){
+                        "result_pending"->resultLabel(s.locale,"Leaderboard opens after your result is released.","परिणाम जारी होने के बाद लीडरबोर्ड खुलेगा।")
+                        "republish_required"->resultLabel(s.locale,"The ranking is being updated. Please check again shortly.","रैंकिंग अपडेट हो रही है। थोड़ी देर बाद फिर देखें।")
+                        "not_eligible"->resultLabel(s.locale,"This attempt is not included in the published leaderboard.","यह प्रयास प्रकाशित लीडरबोर्ड में शामिल नहीं है।")
+                        "not_live"->resultLabel(s.locale,"Leaderboard is available only for Live Tests.","लीडरबोर्ड केवल Live Test के लिए उपलब्ध है।")
+                        else->resultLabel(s.locale,"Leaderboard has not been published yet.","लीडरबोर्ड अभी प्रकाशित नहीं हुआ है।")
+                    }
+                    EmptyState(message,{vm.load(Page.LEADERBOARD)})
+                }
+                else Panel(L("Your Rank")) {
                     data.opt("your_rank")?.takeIf{it!=JSONObject.NULL}?.let{Badge("#${it}",brightBlue)}
-                    if(data.has("your_percentile_pct"))Text("Percentile: ${data.opt("your_percentile_pct")}",color=inkMuted)
+                    if(data.has("your_percentile_pct"))Text("${resultLabel(s.locale,"Percentile","प्रतिशतक")}: ${data.opt("your_percentile_pct")}",color=inkMuted)
                 }
             },
             NativeFunctionalSlot("leaders") {
-                if(entries.isNotEmpty())Panel("Rankings") {
+                if(entries.isNotEmpty())Panel(L("Rankings")) {
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         entries.take(3).forEach {person ->
-                            Box(Modifier.weight(1f)) {ValueCard("Rank #${person.optInt("rank")}",
+                            Box(Modifier.weight(1f)) {ValueCard("${resultLabel(s.locale,"Rank","रैंक")} #${person.optInt("rank")}",
                                 person.string("student_label"),if(person.optBoolean("is_you"))green else brightBlue)}
                         }
                     }
@@ -556,7 +635,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                 }
             },
             NativeFunctionalSlot("filters") {
-                if(s.nextLeaderboardPage!=null)Primary("More rankings",!s.busy){vm.loadMoreLeaderboard()}
+                if(s.nextLeaderboardPage!=null)Primary(resultLabel(s.locale,"More rankings","और रैंकिंग देखें"),!s.busy){vm.loadMoreLeaderboard()}
             }
         ))
     }
@@ -564,43 +643,90 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
 @Composable internal fun HistoryScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
     presentation:`in`.vertexexam.core.sdui.ScreenPresentation?=null){
     val rows=s.historyRows
-    var type by remember {mutableStateOf("all")}
-    val filtered=if(type=="all")rows else rows.filter{it.string("status")==type}
+    val released=rows.filter{it.string("result_status")=="released"}
+    val latestAccuracy=released.firstOrNull()?.obj("result_summary")?.optDouble("accuracy_pct",Double.NaN)
+        ?.takeUnless{it.isNaN()}?.let{"%.1f%%".format(java.util.Locale.US,it)}?:"—"
     ScrollPage {
-        Hero("Test History","अपने पिछले attempts और results देखें",R.drawable.feature_analytics)
+        Hero(resultLabel(s.locale,"Test History","टेस्ट इतिहास"),
+            resultLabel(s.locale,"Resume attempts and open released results.","टेस्ट फिर शुरू करें और जारी परिणाम खोलें।"),R.drawable.feature_analytics)
         NativeFunctionalSections(presentation,s,listOf(
-            NativeFunctionalSlot("filters") {
-                Outline("View Server Results"){vm.loadResults()}
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    listOf("all","active","submitted").forEach{value ->
-                        FilterChip(selected=type==value,onClick={type=value},label={Text(value)})
-                    }
-                }
-                if(s.showResultHistory)Panel("Official published results") {
-                    if(s.resultRows.isEmpty())Text("कोई released result उपलब्ध नहीं है",color=inkMuted)
-                    s.resultRows.forEach{row ->
-                        Text("${mockResultTitle(row,s.locale)} • ${row.opt("score")?.toString() ?: row.string("status")}",color=textInk)
-                    }
+            NativeFunctionalSlot("summary") {
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    ValueCard(resultLabel(s.locale,"Total attempts","कुल प्रयास"),s.historyTotal.toString(),brightBlue,Modifier.weight(1f))
+                    ValueCard(resultLabel(s.locale,"Released on page","इस पेज पर जारी"),released.size.toString(),green,Modifier.weight(1f))
+                    ValueCard(resultLabel(s.locale,"Latest accuracy","नवीनतम सटीकता"),latestAccuracy,brightBlue,Modifier.weight(1f))
                 }
             },
-            NativeFunctionalSlot("empty_state") {
-                if(filtered.isEmpty())EmptyState("इस Filter में कोई Test Attempt नहीं है",{vm.load(Page.HISTORY)})
-            },
-            NativeFunctionalSlot("attempts") {
-                filtered.forEach{item ->
-                    val attempt=item.long("attempt_id").takeIf{it>0} ?: item.long("id")
-                    val status=item.string("status")
-                    Panel(mockResultTitle(item,s.locale)) {
-                        Badge(status.ifBlank{"Recorded"},if(status=="active")orange else green)
-                        item.opt("score")?.takeIf{it!=JSONObject.NULL}?.let{Text("Score: $it",color=brightBlue)}
-                        item.string("started_at").takeIf{it.isNotBlank()}?.let{Text("Started: ${displayDateTime(it)}",color=inkMuted)}
-                        Primary(if(status=="active")"Resume Test" else "View Result",!s.busy && attempt>0) {
-                            if(status=="active")vm.resume(SessionKind.MOCK,attempt){go(Page.PLAYER)}
-                            else vm.openFinishedAttempt(attempt){go(Page.RESULT)}
+            NativeFunctionalSlot("accuracy_trend") {
+                if(released.isNotEmpty())Panel(resultLabel(s.locale,"Accuracy Progress","सटीकता में प्रगति")) {
+                    Row(Modifier.fillMaxWidth().height(78.dp),horizontalArrangement=Arrangement.spacedBy(5.dp),
+                        verticalAlignment=Alignment.Bottom){
+                        released.take(9).reversed().forEach{attempt->
+                            val summary=attempt.obj("result_summary")
+                            val pct=summary.optDouble("accuracy_pct",0.0).coerceIn(0.0,100.0).toFloat()
+                            Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,
+                                verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                Box(Modifier.fillMaxWidth().height(58.dp),contentAlignment=Alignment.BottomCenter){
+                                    Box(Modifier.fillMaxWidth(.62f).fillMaxHeight((pct/100f).coerceAtLeast(.04f))
+                                        .background(if(pct>=60f)resultGreen else resultRed,RoundedCornerShape(topStart=4.dp,topEnd=4.dp)))
+                                }
+                                Text("#${summary.optInt("mock_attempt_number",1)}",color=resultMuted,fontSize=9.sp,maxLines=1)
+                            }
                         }
                     }
                 }
-                if(s.nextHistoryPage!=null)Primary("Load more attempts",!s.busy){vm.loadMoreHistory()}
+            },
+            NativeFunctionalSlot("filters") {
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    listOf("all","in_progress","completed").forEach{value ->
+                        val label=when(value){
+                            "in_progress"->resultLabel(s.locale,"In progress","जारी")
+                            "completed"->resultLabel(s.locale,"Completed","पूरे हुए")
+                            else->resultLabel(s.locale,"All","सभी")
+                        }
+                        FilterChip(selected=s.historyFilter==value,onClick={vm.filterHistory(value)},enabled=!s.busy,label={Text(label)})
+                    }
+                }
+                Outline(resultLabel(s.locale,"Refresh history","इतिहास refresh करें"),!s.busy){vm.load(Page.HISTORY)}
+            },
+            NativeFunctionalSlot("empty_state") {
+                if(rows.isEmpty())EmptyState(resultLabel(s.locale,"No test attempts found for this filter.","इस filter में कोई टेस्ट प्रयास नहीं मिला।")){vm.load(Page.HISTORY)}
+            },
+            NativeFunctionalSlot("attempts") {
+                rows.forEach{item ->
+                    val attempt=item.long("attempt_id").takeIf{it>0} ?: item.long("id")
+                    val status=item.string("status")
+                    val resumable=status in setOf("active","paused")
+                    val resultStatus=item.string("result_status")
+                    val result=item.obj("result_summary")
+                    Panel(mockResultTitle(item,s.locale)) {
+                        val statusText=when(status){
+                            "active"->resultLabel(s.locale,"In progress","जारी")
+                            "paused"->resultLabel(s.locale,"Paused","रुका हुआ")
+                            "auto_submitted","submitted"->resultLabel(s.locale,"Completed","पूरा हुआ")
+                            else->resultLabel(s.locale,"Recorded","दर्ज")
+                        }
+                        Badge(statusText,if(resumable)orange else green)
+                        Text(resultLabel(s.locale,if(item.string("test_type")=="live")"Live Test" else "Mock Test",
+                            if(item.string("test_type")=="live")"लाइव टेस्ट" else "मॉक टेस्ट"),color=inkMuted,style=MaterialTheme.typography.labelSmall)
+                        if(resultStatus=="released"){
+                            Text("${resultLabel(s.locale,"Score","अंक")}: ${result.string("score")} / ${result.string("maximum_score")} · ${resultLabel(s.locale,"Accuracy","सटीकता")}: ${result.opt("accuracy_pct")}%",color=brightBlue)
+                        }else if(!resumable){
+                            val resultLabelText=when(resultStatus){
+                                "pending_release"->resultLabel(s.locale,"Result pending release","परिणाम जारी होना बाकी है")
+                                else->resultLabel(s.locale,"Result is being prepared","परिणाम तैयार हो रहा है")
+                            }
+                            Text(resultLabelText,color=inkMuted)
+                        }
+                        item.string("started_at").takeIf{it.isNotBlank()}?.let{Text("${resultLabel(s.locale,"Started","शुरू हुआ")}: ${displayDateTime(it)}",color=inkMuted)}
+                        if(resumable)Primary(resultLabel(s.locale,"Resume Test","टेस्ट फिर शुरू करें"),!s.busy && attempt>0) {
+                            vm.resume(SessionKind.MOCK,attempt){go(Page.PLAYER)}
+                        }else if(resultStatus=="released")Primary(resultLabel(s.locale,"View Result","परिणाम देखें"),!s.busy && attempt>0){
+                            vm.openFinishedAttempt(attempt){go(Page.RESULT)}
+                        }
+                    }
+                }
+                if(s.nextHistoryPage!=null)Primary(L("Load more attempts"),!s.busy){vm.loadMoreHistory()}
             }
         ))
     }

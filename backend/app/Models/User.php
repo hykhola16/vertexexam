@@ -16,7 +16,7 @@ class User extends Authenticatable
 
     protected function casts(): array
     {
-        return ['password' => 'hashed', 'phone_verified_at' => 'datetime', 'email_verified_at' => 'datetime'];
+        return ['password' => 'hashed', 'phone_verified_at' => 'datetime', 'email_verified_at' => 'datetime', 'avatar_updated_at' => 'datetime'];
     }
 
     public function roles(): BelongsToMany

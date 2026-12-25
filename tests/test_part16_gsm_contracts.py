@@ -24,9 +24,10 @@ class GSMPart16Contracts(unittest.TestCase):
  def test_seed_23_districts_and_scheduled_ist(self):
   s=file('backend/database/seeders/GsmDistrictSeeder.php')
   self.assertIn('Hansi',s);self.assertIn('2027-01-01 00:00:00',s);self.assertIn('GsmDistrictSeeder::class',file('backend/database/seeders/DatabaseSeeder.php'))
- def test_address_is_backend_gate(self):
+ def test_address_middleware_is_registered_but_student_address_is_optional(self):
   s=file('backend/routes/api.php')
-  self.assertIn("'address.complete'",s);self.assertIn('ADDRESS_REQUIRED',file('backend/app/Http/Middleware/RequireStudentAddress.php'))
+  self.assertNotIn("middleware('address.complete')",s)
+  self.assertIn('ADDRESS_REQUIRED',file('backend/app/Http/Middleware/RequireStudentAddress.php'))
   self.assertIn('address.complete',file('backend/bootstrap/app.php'))
  def test_student_address_change_is_admin_approved(self):
   s=file('backend/app/Http/Controllers/Api/V1/Gsm/StudentAddressController.php')

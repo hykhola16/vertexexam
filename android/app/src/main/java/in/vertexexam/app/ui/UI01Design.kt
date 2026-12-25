@@ -87,7 +87,7 @@ internal fun UI01BrandHeader(onBack:(()->Unit)?=null, showLanguage:Boolean=false
         if(onBack!=null) {
             Surface(shape=CircleShape,color=Color(0xFFECF4FF)) {
                 IconButton(onClick=onBack,modifier=Modifier.size(40.dp)) {
-                    Icon(Icons.Default.ArrowBack,"Back",tint=ui01Navy)
+                    Icon(Icons.Default.ArrowBack,L("Back"),tint=ui01Navy)
                 }
             }
         }

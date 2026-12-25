@@ -17,6 +17,11 @@ return new class extends Migration {
             $t->char('currency',3)->default('INR');$t->string('status',20)->default('created')->index();
             $t->string('cf_order_id',65)->nullable()->unique();$t->string('cf_payment_id',100)->nullable()->unique();
             $t->string('cf_payment_session_ciphertext',4096)->nullable();$t->timestamp('paid_at')->nullable();
+            $t->text('external_transaction_token_ciphertext')->nullable();
+            $t->string('external_transaction_id',63)->nullable()->unique();
+            $t->string('external_transaction_tax_state',80)->nullable();
+            $t->string('external_report_status',24)->default('not_applicable')->index();
+            $t->timestamp('external_reported_at')->nullable();
             $t->timestamps();$t->index(['user_id','created_at']);
         });
         Schema::create('billing_purchases',function(Blueprint $t){

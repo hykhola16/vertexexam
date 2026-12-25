@@ -5,12 +5,15 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use App\Services\Billing\{CashfreeGateway,GooglePlayGateway};
 final class AdminBillingController {
     public function overview():JsonResponse {
         return response()->json(['ok'=>true,'data'=>[
             'verified_active_purchases'=>DB::table('billing_purchases')->where('status','active')->where('expires_at','>',now())->count(),
             'paid_web_orders'=>DB::table('billing_orders')->where('status','paid')->count(),
             'pending_web_orders'=>DB::table('billing_orders')->where('status','pending')->count(),
+            'android_external_reports_pending'=>DB::table('billing_orders')->where('external_report_status','retry')->count(),
+            'android_external_reports_done'=>DB::table('billing_orders')->where('external_report_status','reported')->count(),
             'dead_letter_events'=>DB::table('billing_provider_events')->where('status','dead_letter')->count(),
             'legacy_review_count'=>DB::table('billing_legacy_mappings')->where('status','review')->count()]]);
     }
@@ -57,18 +60,23 @@ final class AdminBillingController {
     public function policy():JsonResponse {
         return response()->json(['ok'=>true,'data'=>DB::table('billing_policy')->pluck('value','key')]);
     }
-    public function updatePolicy(Request $r):JsonResponse {
+    public function updatePolicy(Request $r,GooglePlayGateway $google,CashfreeGateway $cashfree):JsonResponse {
         $d=$r->validate(['free_practice_daily_questions'=>'sometimes|integer|min:0|max:100',
             'free_mocks_period_days'=>'sometimes|integer|min:1|max:60',
             'free_mocks_per_period'=>'sometimes|integer|min:0|max:30',
             'free_weak_subjects'=>'sometimes|integer|min:0|max:2',
-            'free_review_wrong_limit'=>'sometimes|integer|min:0|max:50']);
+            'free_review_wrong_limit'=>'sometimes|integer|min:0|max:50',
+            'cashfree_android_enabled'=>'sometimes|boolean']);
         if(!$d)return response()->json(['ok'=>false,'error'=>'NO_POLICY_CHANGES'],422);
+        if(filter_var($d['cashfree_android_enabled']??false,FILTER_VALIDATE_BOOLEAN)){
+            try{$cashfree->assertReady();}catch(\Throwable){return response()->json(['ok'=>false,'error'=>'CASHFREE_CREDENTIALS_NOT_CONFIGURED'],422);}
+            try{$google->assertExternalReportingReady();}catch(\Throwable){return response()->json(['ok'=>false,'error'=>'GOOGLE_EXTERNAL_REPORTING_NOT_CONFIGURED'],422);}
+        }
         DB::transaction(function()use($d,$r){foreach($d as $key=>$value){
             DB::table('billing_policy')->updateOrInsert(['key'=>$key],['value'=>(string)$value,'updated_at'=>now()]);
         }
             DB::table('audit_logs')->insert(['actor_type'=>'user','actor_id'=>$r->user()->id,
-                'action'=>'billing.policy.updated','entity_type'=>'billing_policy','entity_id'=>'free_limits',
+                'action'=>'billing.policy.updated','entity_type'=>'billing_policy','entity_id'=>'billing_settings',
                 'metadata'=>json_encode($d,JSON_THROW_ON_ERROR),'created_at'=>now()]);
         });
         return response()->json(['ok'=>true,'data'=>['updated'=>true]]);

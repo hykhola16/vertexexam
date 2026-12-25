@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +51,8 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
     listOf(MaterialTheme.colorScheme.primary,MaterialTheme.colorScheme.primaryContainer))
 
 /** Only three UI-03 routes use the approved 2.0 wordmark and contextual back/menu controls. */
-@Composable internal fun UI03ExamHeader(page:Page,locale:String,go:(Page)->Unit) {
+@Composable internal fun UI03ExamHeader(page:Page,locale:String,go:(Page)->Unit,fromCenter:Boolean=false) {
+    val copy=rememberHomeCopy(locale)
     var menuOpen by remember { mutableStateOf(false) }
     Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=1.dp) {
         Row(Modifier.fillMaxWidth().heightIn(min=65.dp).padding(horizontal=12.dp),
@@ -58,22 +60,22 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
             Box(Modifier.width(44.dp)) {
                 IconButton(onClick={
                     if(page==Page.CENTER) menuOpen=true
-                    else go(if(page==Page.INSTRUCTIONS) Page.MOCKS else Page.CENTER)
+                    else go(if(page==Page.INSTRUCTIONS && !fromCenter) Page.MOCKS else Page.CENTER)
                 }) {
                     Icon(if(page==Page.CENTER)Icons.Default.Menu else Icons.Default.ArrowBack,
-                        contentDescription=if(page==Page.CENTER)"Open navigation" else "Back",
+                        contentDescription=if(page==Page.CENTER)copy(R.string.vx_home_menu) else L("Back"),
                         tint=examNavy,modifier=Modifier.size(26.dp))
                 }
                 DropdownMenu(expanded=menuOpen,onDismissRequest={menuOpen=false}) {
                     listOf(Page.HOME,Page.CENTER,Page.PRACTICE,Page.HISTORY,Page.PROFILE).forEach {target->
-                        DropdownMenuItem(text={Text(target.title)},onClick={menuOpen=false;go(target)})
+                        DropdownMenuItem(text={Text(copy(when(target){Page.HOME->R.string.vx_home_home;Page.CENTER->R.string.vx_home_center;Page.PRACTICE->R.string.vx_home_practice;Page.HISTORY->R.string.vx_home_history;else->R.string.vx_home_profile}))},onClick={menuOpen=false;go(target)})
                     }
                 }
             }
             Row(Modifier.weight(1f).height(58.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.Center) {
                 Image(painter=painterResource(R.drawable.vertex_brand_symbol),
-                    contentDescription="Official Vertex Exam logo",modifier=Modifier.size(52.dp),
+                    contentDescription=copy(R.string.vx_home_logo),modifier=Modifier.size(52.dp),
                     contentScale=ContentScale.Fit)
                 Spacer(Modifier.width(7.dp))
                 Text("Vertex Exam",color=examNavy,fontSize=23.sp,fontWeight=FontWeight.ExtraBold,
@@ -81,7 +83,7 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
             }
             Box(Modifier.width(44.dp),contentAlignment=Alignment.CenterEnd) {
                 if(page==Page.CENTER)IconButton(onClick={go(Page.NOTIFICATIONS)}) {
-                    Icon(Icons.Default.Notifications,"Notifications",tint=examNavy,modifier=Modifier.size(25.dp))
+                    Icon(Icons.Default.Notifications,L("Notifications"),tint=examNavy,modifier=Modifier.size(25.dp))
                 }
             }
         }
@@ -111,8 +113,8 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
                     verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     Icon(icon,contentDescription=null,tint=if(chosen)Color.White else examNavy,
                         modifier=Modifier.size(24.dp))
-                    Text(when(target){Page.HOME->"Home";Page.CENTER->"Tests";
-                         Page.WEAKNESS->"Weakness";Page.HISTORY->"Results";else->"Profile"},
+                    Text(when(target){Page.HOME->L("Home");Page.CENTER->L("Tests");
+                         Page.WEAKNESS->L("Weakness");Page.HISTORY->L("Results");else->L("Profile")},
                         color=if(chosen)Color.White else examNavy,fontWeight=FontWeight.SemiBold,
                         fontSize=10.sp,maxLines=1)
                 }
@@ -198,9 +200,10 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
 }
 
 @Composable private fun UI03LiveTabs(isLive:Boolean,onMock:()->Unit,onLive:()->Unit) {
+    val copy=rememberHomeCopy(UiLocale.code)
     Surface(shape=RoundedCornerShape(27.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=4.dp) {
         Row(Modifier.fillMaxWidth().padding(3.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-            listOf(false to "Mock Test",true to "Live Test").forEach {(live,label)->
+            listOf(false to copy(R.string.vx_home_center_mock_tab),true to copy(R.string.vx_home_center_live_tab)).forEach {(live,label)->
                 val active=live==isLive
                 Row(Modifier.weight(1f).heightIn(min=48.dp)
                     .clip(RoundedCornerShape(24.dp))
@@ -221,16 +224,20 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
     }
 }
 
-private data class UI03Type(val key:String,val title:String,val icon:ImageVector,val tint:Color,val bg:Color)
+private data class UI03Type(val key:String,val title:Int,val icon:ImageVector,val tint:Color,val bg:Color)
 private val types=listOf(
-    UI03Type("full","Full Mock",Icons.Default.Layers,Color(0xFF065BF0),Color(0xFFE7F1FF)),
-    UI03Type("subject","Subject Test",Icons.Default.TrackChanges,Color(0xFF0FB977),Color(0xFFE5F9F3)),
-    UI03Type("topic","Topic Test",Icons.Default.Layers,Color(0xFFFF8D00),Color(0xFFFFF1E6)),
-    UI03Type("pyq","Previous Year",Icons.Default.History,Color(0xFF7657F5),Color(0xFFF5ECFF)),
-    UI03Type("expert","Expert Mock",Icons.Default.EmojiEvents,Color(0xFFF6AE05),Color(0xFFFFFAE7)))
+    UI03Type("full",R.string.vx_home_center_full,Icons.Default.Layers,Color(0xFF065BF0),Color(0xFFE7F1FF)),
+    UI03Type("subject",R.string.vx_home_center_subject,Icons.Default.TrackChanges,Color(0xFF0FB977),Color(0xFFE5F9F3)),
+    UI03Type("topic",R.string.vx_home_center_topic,Icons.Default.Layers,Color(0xFFFF8D00),Color(0xFFFFF1E6)),
+    UI03Type("pyq",R.string.vx_home_center_pyq,Icons.Default.History,Color(0xFF7657F5),Color(0xFFF5ECFF)),
+    UI03Type("expert",R.string.vx_home_center_expert,Icons.Default.EmojiEvents,Color(0xFFF6AE05),Color(0xFFFFFAE7)))
 
-@Composable private fun UI03TypeTiles(active:String,includeExpert:Boolean,onSelect:(String)->Unit) {
-    val shown=if(includeExpert) types else types.take(4)
+@Composable private fun UI03TypeTiles(active:String,onSelect:(String)->Unit) {
+    val copy=rememberHomeCopy(UiLocale.code)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+      val rows = if(maxWidth<480.dp) types.chunked(3) else listOf(types)
+      Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+       rows.forEach {shown ->
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         shown.forEach {type->
             val selected=active==type.key
@@ -244,12 +251,16 @@ private val types=listOf(
                     verticalArrangement=Arrangement.Center) {
                     Icon(type.icon,null,tint=type.tint,modifier=Modifier.size(30.dp))
                     Spacer(Modifier.height(9.dp))
-                    Text(type.title,color=examNavy,fontWeight=FontWeight.Bold,
-                        fontSize=if(includeExpert)10.sp else 11.sp,lineHeight=13.sp,
-                        textAlign=TextAlign.Center,maxLines=2)
+                    Text(copy(type.title),color=examNavy,fontWeight=FontWeight.Bold,
+                        fontSize=12.sp,lineHeight=16.sp,
+                        textAlign=TextAlign.Center,maxLines=4)
+                    if(type.key=="expert")Text(copy(R.string.vx_home_center_premium),color=examBlue,fontWeight=FontWeight.Bold,fontSize=10.sp)
                 }
             }
         }
+    }
+       }
+      }
     }
 }
 
@@ -262,221 +273,254 @@ private val types=listOf(
          colors=vertexOutlinedFieldColors())
 }
 
-private fun UI03ExamLogo(e:ExamCache):Int {
-    val name="${e.slug} ${e.name} ${e.nameEn} ${e.nameHi}".lowercase()
-    return when {
-        "police" in name -> R.drawable.ui03_exam_logo_2
-        "hpsc" in name || "public service" in name -> R.drawable.ui03_exam_logo_3
-        "cet" in name || "eligibility" in name -> R.drawable.ui03_exam_logo_4
-        "hssc" in name || "staff selection" in name -> R.drawable.ui03_exam_logo_1
-        else -> R.drawable.ui03_exam_logo_5
+@Composable private fun CenterSyllabus(exam:ExamCache,locale:String,vm:NativeViewModel,close:()->Unit) {
+    val copy=rememberHomeCopy(locale)
+    var syllabus by remember(exam.slug){mutableStateOf<JSONObject?>(null)}
+    var failed by remember{mutableStateOf(false)}
+    var retry by remember{mutableStateOf(0)}
+    LaunchedEffect(exam.slug,retry) {
+        failed=false
+        try { syllabus=vm.centerSyllabus(exam.slug) }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){failed=true}
     }
-}
-
-@Composable private fun UI03ExamRow(exam:ExamCache,locale:String,chosen:Boolean,onSelect:()->Unit) {
-    Surface(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=onSelect),
-        shape=RoundedCornerShape(21.dp),color=MaterialTheme.colorScheme.surface,shadowElevation=3.dp,
-        border=BorderStroke(if(chosen)1.5.dp else .5.dp,if(chosen)examBlue else examStroke)) {
-        Row(Modifier.fillMaxWidth().padding(11.dp),verticalAlignment=Alignment.CenterVertically,
-            horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Image(painterResource(UI03ExamLogo(exam)),contentDescription=null,
-                modifier=Modifier.size(62.dp).clip(RoundedCornerShape(14.dp)),contentScale=ContentScale.Crop)
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text(exam.localizedName(locale).ifBlank {exam.name.ifBlank {exam.slug}},
-                    color=examNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,
-                    maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=19.sp)
-                Text(if(chosen)"Selected exam · Browse published tests" else "Tap to select target exam",
-                    color=examMuted,fontSize=11.sp,maxLines=2)
-            }
-            Box(Modifier.size(37.dp).clip(CircleShape).background(examPale),contentAlignment=Alignment.Center) {
-                Icon(if(chosen)Icons.Default.CheckCircle else Icons.Default.ChevronRight,
-                    contentDescription=if(chosen)"Selected" else "Select exam",tint=examBlue)
-            }
-        }
-    }
-}
-
-/** Test Center · Approved screen07.png. No fabricated exam/test counts. */
-@Composable internal fun UI03CenterScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
-    presentation:ScreenPresentation?) {
-    var query by remember { mutableStateOf("") }
-    var selectedExam by remember { mutableStateOf<String?>(null) }
-    // After the actual async server-side exam preference update completes, allow normal page navigation.
-    LaunchedEffect(s.examSlug,selectedExam) {
-        if(selectedExam!=null && s.examSlug==selectedExam) {
-            selectedExam=null
-            vm.chooseMockType("")
-            go(Page.MOCKS)
-        }
-    }
-    UI03ScrollPage {
-        NativeFunctionalSections(presentation,s,listOf(
-            NativeFunctionalSlot("categories") {
-                UI03LiveTabs(false,
-                    onMock={vm.chooseMockType("");go(Page.MOCKS)},
-                    onLive={vm.chooseMockType("live");go(Page.MOCKS)})
-                Spacer(Modifier.height(12.dp))
-                UI03TypeTiles(active="",includeExpert=false) {kind->
-                    vm.chooseMockType(kind);go(Page.MOCKS)
-                }
-                Spacer(Modifier.height(9.dp))
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Text("Select Exam",fontSize=21.sp,fontWeight=FontWeight.ExtraBold,
-                        color=examNavy,modifier=Modifier.weight(1f))
-                    if(s.examSlug.isNotBlank())Text("Target: ${s.examName}",color=examBlue,
-                        fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                }
-            },
-            NativeFunctionalSlot("exam_cards") {
-                UI03Search(query,{query=it.take(90)},"Search Exam / Test")
-                Spacer(Modifier.height(10.dp))
-                val filtered=s.exams.filter {
-                    query.isBlank() || "${it.name} ${it.nameEn} ${it.nameHi} ${it.slug}"
-                        .contains(query,ignoreCase=true)
-                }
-                if(s.exams.isEmpty()) {
-                    UI03Panel {Text("Published exams अभी उपलब्ध नहीं हैं",color=examMuted)
-                        UI03Primary("Refresh Exams") {vm.refreshExams()} }
-                } else if(filtered.isEmpty()) UI03Panel {Text("इस नाम से कोई परीक्षा नहीं मिली",color=examMuted)}
-                else filtered.forEach {exam->
-                    UI03ExamRow(exam,s.locale,chosen=exam.slug==s.examSlug) {
-                        if(exam.slug==s.examSlug) {vm.chooseMockType("");go(Page.MOCKS)}
-                        else {selectedExam=exam.slug;vm.chooseExam(exam)}
+    AlertDialog(onDismissRequest=close,title={Text(exam.localizedName(locale))},
+        confirmButton={TextButton(onClick=close){Text(copy(R.string.vx_home_center_dismiss))}},
+        text={
+            Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement=Arrangement.spacedBy(9.dp)){
+                val subjects=syllabus?.list("subjects").orEmpty()
+                when {
+                    failed -> {
+                        Text(copy(R.string.vx_home_center_failed))
+                        TextButton(onClick={retry++}){Text(copy(R.string.vx_home_retry))}
                     }
-                    Spacer(Modifier.height(10.dp))
-                }
-                if(s.examSlug.isNotBlank()) {
-                    UI03Primary("Browse Published Mock Tests",Modifier.fillMaxWidth()) {
-                        vm.chooseMockType("");go(Page.MOCKS)
-                    }
-                }
-            }
-        ))
-    }
-}
-
-@Composable private fun UI03MockCard(mock:JSONObject,s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit) {
-    val name=mock.localizedName(s.locale).ifBlank {"Published Mock Test"}
-    val type=mock.string("type")
-    val expert=type=="expert" || mock.optBoolean("premium_only",false)
-    val locked=!s.premiumAccess && (expert || !mock.optBoolean("is_free",false))
-    val questions=mock.optInt("question_count",0)
-    val seconds=mock.optInt("duration_seconds",0)
-    UI03Panel {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),
-            verticalAlignment=Alignment.Top) {
-            Box(Modifier.size(58.dp).clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),contentAlignment=Alignment.Center) {
-                Image(painterResource(R.drawable.feature_mock_test),contentDescription=null,
-                    modifier=Modifier.size(50.dp))
-            }
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                Text(name,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,lineHeight=20.sp,
-                    color=examNavy,maxLines=3,overflow=TextOverflow.Ellipsis)
-                val sub=mock.optHuman("description_hi","description_en","exam_name_hi","exam_name_en")
-                if(sub.isNotBlank())Text(sub,color=examMuted,fontSize=11.sp,maxLines=2,
-                    overflow=TextOverflow.Ellipsis)
-            }
-            if(expert)Icon(Icons.Default.EmojiEvents,"Premium",tint=Color(0xFFE7A400))
-        }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp),
-            verticalAlignment=Alignment.CenterVertically) {
-            if(questions>0)UI03DetailChip(Icons.Default.Assignment,"$questions Questions")
-            if(seconds>0)UI03DetailChip(Icons.Default.Schedule,"${seconds/60} min")
-            val marks=mock.opt("total_marks")?.toString()?.takeIf {it!="null" && it.isNotBlank()}
-            if(marks!=null)UI03DetailChip(Icons.Default.EmojiEvents,"$marks Marks")
-        }
-        if(locked){
-            Text(if(expert)"Expert Mock · Premium" else "Premium Test",
-                fontSize=11.sp,color=Color(0xFFB85C05),fontWeight=FontWeight.Bold)
-            UI03Primary("Unlock with Premium",Modifier.fillMaxWidth(),!s.busy){go(Page.PLANS)}
-        } else UI03Primary("View Instructions",Modifier.fillMaxWidth(),!s.busy){
-            vm.openMock(mock)
-            go(Page.INSTRUCTIONS)
-        }
-    }
-}
-
-@Composable private fun UI03DetailChip(icon:ImageVector,label:String){
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
-        Icon(icon,null,tint=examBlue,modifier=Modifier.size(15.dp))
-        Text(label,color=examNavy,fontSize=10.sp,fontWeight=FontWeight.Medium,maxLines=1)
-    }
-}
-
-/** Published Mock Catalog · Approved screen08.png. Filters are backed by existing API logic. */
-@Composable internal fun UI03MocksScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
-    presentation:ScreenPresentation?) {
-    var search by remember { mutableStateOf("") }
-    var newest by remember { mutableStateOf(true) }
-    var showSort by remember { mutableStateOf(false) }
-    var showFilter by remember { mutableStateOf(false) }
-    fun changeType(kind:String){vm.chooseMockType(kind);vm.load(Page.MOCKS)}
-    val items=s.payload.list()
-    val shown=items.filter { mock ->
-        search.isBlank() || "${mock.localizedName(s.locale)} ${mock.string("type")} ${mock.string("name")}".contains(search,ignoreCase=true)
-    }.let {list -> if(newest)list.sortedByDescending{it.long("id")} else list.sortedBy{it.long("id")} }
-    UI03ScrollPage {
-        UI03Hero(if(s.mockFilter=="live")"Live Test" else "Mock Test",
-            "वास्तविक परीक्षा के अनुसार पूर्ण अभ्यास करें और अपनी तैयारी को जाँचें।",
-            R.drawable.ui03_exam_hero_08)
-        NativeFunctionalSections(presentation,s,listOf(
-            NativeFunctionalSlot("filters") {
-                UI03LiveTabs(s.mockFilter=="live",onMock={changeType("")},onLive={changeType("live")})
-                Spacer(Modifier.height(13.dp))
-                UI03TypeTiles(s.mockFilter,includeExpert=true,onSelect=::changeType)
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    UI03Search(search,{search=it.take(90)},"Search Mock Test...",Modifier.weight(1f))
-                    Box {
-                        OutlinedButton(onClick={showFilter=true},
-                            contentPadding=PaddingValues(horizontal=8.dp),
-                            modifier=Modifier.heightIn(min=49.dp),shape=RoundedCornerShape(23.dp)){
-                            Icon(Icons.Default.FilterList,"Filter tests",tint=examBlue)
+                    syllabus==null -> CircularProgressIndicator()
+                    subjects.isEmpty() -> Text(copy(R.string.vx_home_center_empty_syllabus))
+                    else -> subjects.forEach { subject ->
+                        var expanded by remember{mutableStateOf(false)}
+                        TextButton(onClick={expanded=!expanded}){
+                            Text((if(expanded)"− " else "+ ")+subject.localizedName(locale),fontWeight=FontWeight.Bold)
                         }
-                        DropdownMenu(expanded=showFilter,onDismissRequest={showFilter=false}) {
-                            (listOf("" to "All Tests","live" to "Live Test")+
-                                types.map {it.key to it.title}).forEach {(kind,title)->
-                                DropdownMenuItem(text={Text(title)},onClick={showFilter=false;changeType(kind)})
+                        if(expanded)subject.list("masters").forEach { master ->
+                            Text(master.localizedName(locale),fontWeight=FontWeight.Bold)
+                            master.list("categories").forEach { category ->
+                                Text(category.localizedName(locale),color=examBlue)
+                                category.list("concepts").forEach { Text("• "+it.localizedName(locale)) }
                             }
                         }
                     }
-                    Box {
-                        OutlinedButton(onClick={showSort=true},
-                            contentPadding=PaddingValues(horizontal=8.dp),
-                            modifier=Modifier.heightIn(min=49.dp),shape=RoundedCornerShape(23.dp)) {
-                            Icon(Icons.Default.Sort,"Sort tests",tint=examBlue)
-                        }
-                        DropdownMenu(expanded=showSort,onDismissRequest={showSort=false}) {
-                            DropdownMenuItem(text={Text("Newest first")},onClick={newest=true;showSort=false})
-                            DropdownMenuItem(text={Text("Oldest first")},onClick={newest=false;showSort=false})
+                }
+            }
+        })
+}
+
+@Composable private fun ScopePicker(prompt:String,rows:List<JSONObject>,locale:String,activeId:Long,onPick:(Long)->Unit){
+    var expanded by remember {mutableStateOf(false)}
+    Box {
+        OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth()){
+            Text(rows.firstOrNull{it.long("id")==activeId}?.localizedName(locale)?:prompt,Modifier.weight(1f))
+            Icon(Icons.Default.ArrowDropDown,null)
+        }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false},modifier=Modifier.heightIn(max=340.dp)){
+            rows.forEach { item ->
+                DropdownMenuItem(text={Text(item.localizedName(locale))},onClick={
+                    expanded=false
+                    onPick(item.long("id"))
+                })
+            }
+        }
+    }
+}
+
+@Composable internal fun UI03CenterScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
+    presentation:ScreenPresentation?,legacy:Boolean=false) {
+    val copy=rememberHomeCopy(s.locale)
+    val preview=LocalVdaePreviewMode.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var browse by rememberSaveable { mutableStateOf(s.examSlug) }
+    var kind by rememberSaveable { mutableStateOf(if(s.centerLive)"live" else if(legacy)s.mockFilter else "") }
+    LaunchedEffect(s.centerLive){if(s.centerLive){kind="live";vm.consumeCenterLive()}}
+    var page by rememberSaveable { mutableStateOf(1) }
+    var showExams by rememberSaveable { mutableStateOf(!s.centerLive || s.examSlug.isBlank()) }
+    var syllabus by remember { mutableStateOf<ExamCache?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    var previousTarget by rememberSaveable { mutableStateOf(s.examSlug) }
+    LaunchedEffect(s.examSlug) {
+        if(s.examSlug!=previousTarget){
+            previousTarget=s.examSlug
+            browse=s.examSlug;query="";page=1
+        }
+    }
+    val exam=s.exams.firstOrNull{it.slug==browse}
+    val selected=s.exams.firstOrNull{it.slug==s.examSlug}
+    val filtered=s.exams.filter {
+        query.isBlank() || "${it.name} ${it.nameEn} ${it.nameHi} ${it.slug}".contains(query.trim(),ignoreCase=true)
+    }
+    val scoped=kind=="subject" || kind=="topic"
+    var subject by rememberSaveable(browse,kind){mutableLongStateOf(0L)}
+    var topic by rememberSaveable(browse,kind,subject){mutableLongStateOf(0L)}
+    var tree by remember(exam,scoped,reload){mutableStateOf<JSONObject?>(null)}
+    var scopeFailed by remember(exam,scoped,reload){mutableStateOf(false)}
+    LaunchedEffect(exam,scoped,reload,preview){
+        if(exam==null || !scoped || preview)return@LaunchedEffect
+        try {tree=vm.centerSyllabus(exam.slug)}
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){scopeFailed=true}
+    }
+    val subjects=tree?.list("subjects").orEmpty()
+    val activeSubject=subjects.firstOrNull{it.long("id")==subject}
+    val topics=if(kind=="topic")activeSubject?.list("masters").orEmpty().flatMap{it.list("categories")} else emptyList()
+    val ready=!scoped || (activeSubject!=null && (kind=="subject" || topics.any{it.long("id")==topic}))
+    var results by remember(exam,kind,query,page,reload,subject,topic,ready){mutableStateOf<JSONObject?>(null)}
+    var failed by remember(exam,kind,query,page,reload,subject,topic,ready){mutableStateOf(false)}
+    LaunchedEffect(exam,kind,query,page,reload,preview,subject,topic,ready) {
+        if(exam==null || preview || !ready)return@LaunchedEffect
+        if(query.isNotBlank())kotlinx.coroutines.delay(320)
+        try {results=vm.centerTests(exam.slug,kind,query.trim(),page,subject,topic)}
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){failed=true}
+    }
+    fun filter(value:String){kind=value;page=1;showExams=exam==null}
+    syllabus?.let{CenterSyllabus(it,s.locale,vm){syllabus=null}}
+    UI03ScrollPage {
+        NativeFunctionalSections(presentation,s,listOf(
+            NativeFunctionalSlot(if(legacy)"filters" else "categories") {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(copy(R.string.vx_home_center_selected),color=examMuted,fontSize=12.sp)
+                        Text(selected?.localizedName(s.locale)?:copy(R.string.vx_home_choose),fontWeight=FontWeight.Bold)
+                    }
+                    TextButton(onClick={showExams=true;query="";page=1}){Text(copy(R.string.vx_home_center_change))}
+                }
+                UI03Search(query,{query=it.take(90);page=1;showExams=true},copy(R.string.vx_home_center_search),Modifier.fillMaxWidth())
+                Text(copy(R.string.vx_home_center_search_note),fontSize=12.sp,color=examMuted)
+                if(query.isNotEmpty())TextButton(onClick={query="";page=1}){Text(copy(R.string.vx_home_center_clear))}
+                Spacer(Modifier.height(10.dp))
+                UI03LiveTabs(kind=="live",{filter("")},{filter("live")})
+                Spacer(Modifier.height(10.dp))
+                UI03TypeTiles(active=kind){filter(it)}
+                if(scoped && exam!=null && !preview){
+                    when {
+                        scopeFailed -> TextButton(onClick={reload++}){Text(copy(R.string.vx_home_retry))}
+                        tree==null -> CircularProgressIndicator()
+                        subjects.isEmpty() -> Text(copy(R.string.vx_home_center_empty_syllabus))
+                        else -> {
+                            ScopePicker(copy(R.string.vx_home_center_pick_subject),subjects,s.locale,subject){
+                                subject=it;topic=0L;page=1
+                            }
+                            if(kind=="topic" && activeSubject!=null){
+                                if(topics.isEmpty())Text(copy(R.string.vx_home_center_no_topics))
+                                else ScopePicker(copy(R.string.vx_home_center_pick_topic),topics,s.locale,topic){
+                                    topic=it;page=1
+                                }
+                            }
                         }
                     }
                 }
             },
-            NativeFunctionalSlot("live_tests") {
-                if(s.examSlug.isBlank()) {
-                    UI03Panel {
-                        Text("पहले Target Exam चुनें",color=examNavy,fontWeight=FontWeight.Bold)
-                        ExamPicker(s,vm)
+            NativeFunctionalSlot(if(legacy)"live_tests" else "exam_cards") {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    TextButton(onClick={showExams=!showExams},modifier=Modifier.weight(1f)){
+                        Text(copy(R.string.vx_home_choose)+(if(showExams)" −" else " +"))
                     }
-                } else Text(s.examName.ifBlank{"Selected Exam"},fontSize=12.sp,
-                    fontWeight=FontWeight.SemiBold,color=examBlue)
-            },
-            NativeFunctionalSlot("mock_cards") {
-                if(shown.isEmpty())UI03Panel {
-                    Text(if(items.isNotEmpty())"Search से कोई Test नहीं मिला"
-                         else "इस परीक्षा में अभी कोई Published Test उपलब्ध नहीं है",color=examMuted)
-                    UI03Primary("Refresh Tests") {vm.load(Page.MOCKS)}
+                    TextButton(onClick={vm.refreshExams();reload++},enabled=!s.busy){
+                        Text(copy(R.string.vx_home_center_refresh))
+                    }
                 }
-                else shown.forEach {mock->
-                    UI03MockCard(mock,s,vm,go)
-                    Spacer(Modifier.height(9.dp))
+                if(showExams || exam==null){
+                    if(s.exams.isEmpty())Text(copy(R.string.vx_home_no_exams))
+                    else if(filtered.isEmpty())Text(copy(R.string.vx_home_center_none))
+                    filtered.forEach { item ->
+                        UI03Panel {
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                val logo=when(item.logoId){
+                                    1->R.drawable.ui03_exam_logo_1
+                                    2->R.drawable.ui03_exam_logo_2
+                                    3->R.drawable.ui03_exam_logo_3
+                                    4->R.drawable.ui03_exam_logo_4
+                                    5->R.drawable.ui03_exam_logo_5
+                                    else->R.drawable.vertex_brand_symbol
+                                }
+                                Image(painterResource(logo),null,modifier=Modifier.size(46.dp))
+                                Column(Modifier.weight(1f)){
+                                    Text(item.localizedName(s.locale),fontWeight=FontWeight.Bold)
+                                    Text(copy(R.string.vx_home_center_version,item.catalogVersion),fontSize=12.sp,color=examMuted)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                if(item.slug==s.examSlug) Text("✓ "+copy(R.string.vx_home_center_selected),Modifier.weight(1f),color=examBlue)
+                                else TextButton(onClick={vm.chooseExam(item)},enabled=!s.busy,modifier=Modifier.weight(1f)){
+                                    Text(copy(R.string.vx_home_center_set))
+                                }
+                                TextButton(onClick={syllabus=item}){Text(copy(R.string.vx_home_center_syllabus))}
+                            }
+                            UI03Primary(copy(R.string.vx_home_center_browse),Modifier.fillMaxWidth()){
+                                browse=item.slug;query="";page=1;showExams=false
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+            },
+            NativeFunctionalSlot(if(legacy)"mock_cards" else "center_results") {
+                val data=results
+                when {
+                    exam==null -> Text(copy(R.string.vx_home_center_choose_first))
+                    preview -> Unit
+                    !ready -> Text(copy(if(activeSubject==null) R.string.vx_home_center_subject_hint else R.string.vx_home_center_topic_hint))
+                    failed -> {
+                        Text(copy(R.string.vx_home_center_failed))
+                        TextButton(onClick={reload++}){Text(copy(R.string.vx_home_retry))}
+                    }
+                    data==null -> CircularProgressIndicator()
+                    else -> {
+                        Text(copy(R.string.vx_home_center_showing,exam.localizedName(s.locale)),fontWeight=FontWeight.Bold,fontSize=18.sp)
+                        val premium=data.optBoolean("center_premium",false)
+                        if(data.list().isEmpty())Text(copy(R.string.vx_home_center_no_tests))
+                        data.list().forEach { mock ->
+                            val paid=mock.string("type")=="expert" || mock.optBoolean("premium_only") || !mock.optBoolean("is_free")
+                            UI03Panel {
+                                Text(mock.localizedName(s.locale),fontWeight=FontWeight.Bold)
+                                Text(copy(if(paid)R.string.vx_home_center_premium else R.string.vx_home_center_free)+" · "+
+                                    copy(R.string.vx_home_center_info,mock.optInt("question_count"),(mock.optInt("duration_seconds")+30)/60))
+                                val attempt=mock.long("attempt_id")
+                                if(attempt>0 && mock.string("attempt_state")=="resume"){
+                                    UI03Primary(copy(R.string.vx_home_center_resume),enabled=!s.busy){
+                                        vm.resume(SessionKind.MOCK,attempt){go(Page.PLAYER)}
+                                    }
+                                } else if(attempt>0 && mock.string("attempt_state")=="completed"){
+                                    Text("✓ "+copy(R.string.vx_home_center_completed),color=examBlue)
+                                    UI03Primary(copy(R.string.vx_home_center_result),enabled=!s.busy){
+                                        vm.openFinishedAttempt(attempt){go(Page.RESULT)}
+                                    }
+                                    if(mock.optBoolean("can_retry")&&(!paid||premium))TextButton(onClick={
+                                        vm.openMock(mock,exam.slug);go(Page.INSTRUCTIONS)
+                                    }){Text(copy(R.string.vx_home_center_retry_test))}
+                                } else if(paid&&!premium)UI03Primary(copy(R.string.vx_home_center_unlock)){go(Page.PLANS)}
+                                else UI03Primary(copy(R.string.vx_home_center_instructions),enabled=!s.busy){
+                                    vm.openMock(mock,exam.slug);go(Page.INSTRUCTIONS)
+                                }
+                            }
+                            Spacer(Modifier.height(9.dp))
+                        }
+                        val last=data.optInt("last_page",1)
+                        if(last>1)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.SpaceBetween){
+                            TextButton(onClick={page--},enabled=page>1){Text(copy(R.string.vx_home_center_previous))}
+                            Text(copy(R.string.vx_home_center_page,page,last))
+                            TextButton(onClick={page++},enabled=page<last){Text(copy(R.string.vx_home_center_next))}
+                        }
+                    }
                 }
             }
         ))
     }
+}
+
+@Composable internal fun UI03MocksScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
+    presentation:ScreenPresentation?) {
+    UI03CenterScreen(s,vm,go,presentation,legacy=true)
 }
 
 @Composable private fun UI03InstructionMetric(icon:ImageVector,value:String,label:String,tint:Color,
@@ -517,7 +561,7 @@ private fun UI03ExamLogo(e:ExamCache):Int {
     val expert=mock.string("type")=="expert" || mock.optBoolean("premium_only",false)
     val locked=!s.premiumAccess && (expert || !mock.optBoolean("is_free",false))
     UI03ScrollPage {
-        UI03Hero("Test Instructions","टेस्ट शुरू करने से पहले दिए गए निर्देशों को ध्यान से पढ़ें।",
+        UI03Hero(L("Test Instructions"),"टेस्ट शुरू करने से पहले दिए गए निर्देशों को ध्यान से पढ़ें।",
             R.drawable.ui03_exam_hero_09)
         UI03Panel {
             Row(verticalAlignment=Alignment.CenterVertically,
@@ -527,7 +571,7 @@ private fun UI03ExamLogo(e:ExamCache):Int {
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                     Text(mock.localizedName(s.locale).ifBlank{"Selected Test"},fontSize=17.sp,
                         lineHeight=21.sp,color=examNavy,fontWeight=FontWeight.ExtraBold)
-                    Text(s.examName.ifBlank{"VertexExam"},color=examMuted,fontSize=12.sp)
+                    Text(s.exams.find{it.slug==s.instructionSlug}?.localizedName(s.locale)?:s.examName.ifBlank{"VertexExam"},color=examMuted,fontSize=12.sp)
                 }
             }
             HorizontalDivider(color=examStroke)
@@ -543,17 +587,18 @@ private fun UI03ExamLogo(e:ExamCache):Int {
             }
         }
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("महत्वपूर्ण निर्देश",Modifier.weight(1f),color=examNavy,
+                Text(practiceLabel(s.locale,"Important instructions","महत्वपूर्ण निर्देश"),Modifier.weight(1f),color=examNavy,
                 fontWeight=FontWeight.ExtraBold,fontSize=21.sp)
-            Text("ⓘ कृपया ध्यान से पढ़ें",color=examBlue,fontSize=11.sp)
+            Text(practiceLabel(s.locale,"ⓘ Please read carefully","ⓘ कृपया ध्यान से पढ़ें"),color=examBlue,fontSize=11.sp)
         }
         UI03Panel {
             if(count>0) UI03InstructionRow(Icons.Default.CheckCircle,Color(0xFF13A55B),
-                "इस टेस्ट में कुल $count प्रश्न हैं${if(correct!=null)"; प्रत्येक सही उत्तर पर $correct अंक मिलेंगे।" else "।"}")
+                practiceLabel(s.locale,"This test has $count questions${if(correct!=null)". Each correct answer earns $correct marks." else "."}",
+                    "इस टेस्ट में कुल $count प्रश्न हैं${if(correct!=null)"; प्रत्येक सही उत्तर पर $correct अंक मिलेंगे।" else "।"}"))
             if(seconds>0) UI03InstructionRow(Icons.Default.Schedule,Color(0xFF793EED),
-                "टेस्ट के लिए ${seconds/60} मिनट का समय दिया गया है।")
+                practiceLabel(s.locale,"You have ${seconds/60} minutes for this test.","टेस्ट के लिए ${seconds/60} मिनट का समय दिया गया है।"))
             if(wrong!=null)UI03InstructionRow(Icons.Default.Info,Color(0xFFE34943),
-                "गलत उत्तर पर $wrong अंक लागू होंगे (वास्तविक Exam Policy)।")
+                practiceLabel(s.locale,"Each incorrect answer receives $wrong marks under the exam policy.","गलत उत्तर पर $wrong अंक लागू होंगे (वास्तविक Exam Policy)।"))
             UI03InstructionRow(Icons.Default.Refresh,examBlue,
                 "आप Questions के बीच आ-जा सकते हैं; उत्तर Save करने की स्थिति Player में दिखेगी।")
             UI03InstructionRow(Icons.Default.Bookmark,Color(0xFFF49B12),
@@ -567,7 +612,7 @@ private fun UI03ExamLogo(e:ExamCache):Int {
             val official=instructions.optHuman("instructions_hi","instructions_en")
             if(official.isNotBlank()) {
                 HorizontalDivider(color=examStroke)
-                Text("अधिकृत परीक्षा निर्देश",fontWeight=FontWeight.Bold,color=examNavy)
+                Text(practiceLabel(s.locale,"Official exam instructions","अधिकृत परीक्षा निर्देश"),fontWeight=FontWeight.Bold,color=examNavy)
                 Text(official,fontSize=13.sp,lineHeight=19.sp,color=examNavy)
             }
         }
@@ -576,13 +621,13 @@ private fun UI03ExamLogo(e:ExamCache):Int {
             Row(Modifier.fillMaxWidth().clickable(role=Role.Checkbox,onClick={consent=!consent})
                 .padding(9.dp),verticalAlignment=Alignment.CenterVertically) {
                 Checkbox(checked=consent,onCheckedChange={consent=it})
-                Text("मैंने सभी निर्देशों को पढ़ लिया है और मैं टेस्ट शुरू करने के लिए तैयार हूँ।",
+                Text(practiceLabel(s.locale,"I have read and accept these instructions and exam rules.","मैंने सभी निर्देशों को पढ़ लिया है और मैं टेस्ट शुरू करने के लिए तैयार हूँ।"),
                     color=examNavy,fontWeight=FontWeight.SemiBold,fontSize=13.sp,lineHeight=19.sp)
             }
         }
         if(locked) {
-            UI03Primary("Unlock with Premium",Modifier.fillMaxWidth()) {go(Page.PLANS)}
-        } else UI03Primary("टेस्ट शुरू करें",Modifier.fillMaxWidth(),
+            UI03Primary(practiceLabel(s.locale,"Unlock with Premium","प्रीमियम लें"),Modifier.fillMaxWidth()) {go(Page.PLANS)}
+        } else UI03Primary(practiceLabel(s.locale,"Start test","टेस्ट शुरू करें"),Modifier.fillMaxWidth(),
             consent && !s.busy && mock.long("id")>0) {vm.startMock{go(Page.PLAYER)}}
         Spacer(Modifier.height(14.dp))
     }

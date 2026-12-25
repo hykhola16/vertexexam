@@ -1,6 +1,8 @@
 <?php
 namespace App\Http\Controllers\Api\V1;
 use App\Jobs\RecomputeStudentWeakness;
+use App\Domain\Practice\{PracticePlan,PracticePolicy};
+use App\Services\Practice\PracticeRulesManager;
 use App\Models\{Exam,ExamSubject,WeaknessAnalysisRun};
 use App\Services\Weakness\WeaknessAnalysisService;
 use DomainException;
@@ -24,8 +26,12 @@ final class StudentWeaknessController extends Controller {
             $severity=(string)($profile['severity']??'unknown');
             if(isset($groups[$subjectId][$severity]))$groups[$subjectId][$severity]++;
             if(($profile['evidence_status']??'')==='sufficient')$groups[$subjectId]['assessed']++;
-            if(is_numeric($profile['mastery_bps']??null))$groups[$subjectId]['mastery_values'][]=(int)$profile['mastery_bps'];
-            if(is_numeric($profile['confidence_bps']??null))$groups[$subjectId]['confidence_values'][]=(int)$profile['confidence_bps'];
+            // Prior-only estimates are useful internally for ranking, but they
+            // must not be presented as measured subject mastery/confidence.
+            if(($profile['evidence_status']??'')==='sufficient'){
+                if(is_numeric($profile['mastery_bps']??null))$groups[$subjectId]['mastery_values'][]=(int)$profile['mastery_bps'];
+                if(is_numeric($profile['confidence_bps']??null))$groups[$subjectId]['confidence_values'][]=(int)$profile['confidence_bps'];
+            }
         }
         if(!$groups)return [];
         $names=ExamSubject::where('exam_id',$exam->id)->whereIn('id',array_keys($groups))
@@ -45,7 +51,9 @@ final class StudentWeaknessController extends Controller {
         return $rows;
     }
     private function respond(Request $r,Exam $exam,?string $section=null,?int $concept=null):JsonResponse {
-        try{$result=$this->engine->report((int)$r->user()->id,$exam);
+        try{$result=$section==='practice_input'
+                ?$this->engine->practiceReport((int)$r->user()->id,$exam)
+                :$this->engine->report((int)$r->user()->id,$exam);
             if($result['status']!=='ready'){
                 $this->schedule((int)$r->user()->id,(int)$exam->id);
                 return response()->json(['ok'=>true,'data'=>$result],202);
@@ -100,26 +108,43 @@ final class StudentWeaknessController extends Controller {
                 $match=null;
                 foreach($data['profiles'] as $p)if($p['id']===$concept){$match=$p;break;}
                 abort_unless($match!==null,404);
-                $result['data']=['concept'=>$match,'method'=>$data['method']];
+                $result['data']=['concept'=>$match,'method'=>$data['method'],
+                    'evidence_requirements'=>$result['data']['evidence_requirements']];
             }elseif($section==='subjects'){
                 $result['data']=['subjects'=>$result['data']['subjects'],'method'=>$data['method']];
             }elseif($section==='priorities'){
-                $result['data']=['priorities'=>array_slice(array_values(array_filter($data['profiles'],
-                    fn($p)=>$p['severity']!=='strong')),0,20),'method'=>$data['method']];
+                $priorities=array_values(array_filter($data['profiles'],fn($p)=>$p['severity']!=='strong'));
+                // Surface diagnosed weaknesses before coverage gaps. Unknown
+                // concepts remain actionable, but must not look like confirmed weakness.
+                usort($priorities,static function($a,$b){
+                    $aGroup=($a['evidence_status']??'')==='sufficient'?0:1;
+                    $bGroup=($b['evidence_status']??'')==='sufficient'?0:1;
+                    return [$aGroup,-(int)($a['priority_bps']??0),(int)($a['id']??0)]
+                        <=>[$bGroup,-(int)($b['priority_bps']??0),(int)($b['id']??0)];
+                });
+                $result['data']=['priorities'=>array_slice($priorities,0,20),'method'=>$data['method']];
             }elseif($section==='concepts'){
                 $page=max(1,min(10000,(int)$r->query('page',1)));
                 $size=max(1,min(50,(int)$r->query('per_page',25)));
                 $result['data']=['concepts'=>array_slice($data['profiles'],($page-1)*$size,$size),
                     'page'=>$page,'per_page'=>$size,'total'=>count($data['profiles'])];
             }elseif($section==='practice_input'){
-                // Stable hand-off for Part 10. It chooses NEW approved questions independently.
+                $rules=app(PracticeRulesManager::class)->active()->rules_json;
+                $count=(int)$rules['default_questions'];
+                $bps=(int)$rules['mixed_weakness_bps'];
+                $stage=PracticePlan::stage($data['profiles'],(int)($data['data_quality']['released_result_revisions']??0));
+                $target=match($stage){
+                    'initial'=>array_sum(array_slice(PracticePlan::initialBudgets($count,$bps),0,2)),
+                    'syllabus'=>0,
+                    default=>PracticePolicy::budgets($count,$bps)['weakness'],
+                };
                 $result['data']=['exam_id'=>(int)$exam->id,'syllabus_version_id'=>$result['syllabus_version_id'],
                     'weakness_run_id'=>$result['run_id'],'engine_version'=>$result['engine_version'],
                     'source_sha256'=>$result['source_sha256'],
-                    'default_question_count'=>20,'targeted_question_budget'=>13,
-                    'coverage_revision_budget'=>7,
+                    'analysis_stage'=>$stage,'default_question_count'=>$count,'targeted_question_budget'=>$target,
+                    'coverage_revision_budget'=>$count-$target,
                     'concept_candidates'=>array_map(static fn($p)=>[
-                        'concept_id'=>$p['id'],'exam_subject_id'=>$p['subject_id'],
+                        'practice_group'=>PracticePlan::lane($p),'concept_id'=>$p['id'],'exam_subject_id'=>$p['subject_id'],
                         'priority_bps'=>$p['priority_bps'],'recommendation'=>$p['recommendation'],
                         'confidence_bps'=>$p['confidence_bps'],'severity'=>$p['severity'],
                         'prerequisite_candidates'=>$p['potential_prerequisites']],

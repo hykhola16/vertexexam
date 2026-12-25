@@ -36,7 +36,8 @@ final class PracticePaperIntegrity {
                 throw new DomainException('PRACTICE_PAPER_DUPLICATE_ASSIGNMENT');
             $assignments[$row['assignment_id']]=true;
             if (!in_array($row['difficulty'],['easy','medium','hard'],true) ||
-                !in_array($row['bucket'],['weakness','coverage_revision','coverage_gap','subject','topic'],true))
+                !in_array($row['bucket'],['weakness','coverage_revision','coverage_gap','subject','topic',
+                    'mistakes','skipped','coverage','revision'],true))
                 throw new DomainException('PRACTICE_PAPER_ALLOCATION_INVALID');
             if (!is_string($row['content_sha256']) || !preg_match('/^[a-f0-9]{64}$/D',$row['content_sha256']))
                 throw new DomainException('PRACTICE_PAPER_QUESTION_HASH_INVALID');

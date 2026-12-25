@@ -21,19 +21,20 @@ import javax.inject.Inject
 
 enum class Page(val title:String) {
     WELCOME("शुरू करें"), LOGIN("Login"), REGISTER("Registration"), OTP("OTP Verification"), FORGOT("Password Reset"),
-    ADDRESS("Complete Address"), ADDRESS_CHANGE("Change Address"), HOME("Home"), CENTER("Test Center"), MOCKS("Mock Tests"), INSTRUCTIONS("Instructions"), PLAYER("Test Player"),
-    RESULT("Mock Result"), REVIEW("Answer Review"), LEADERBOARD("Live Leaderboard"), HISTORY("Test History"),
-    WEAKNESS("Weakness"), CONCEPT("Weak Concept"), PRACTICE("Smart Practice"), RECOVERY("Recovery"), REVISION("Smart Revision"),
-    ANALYTICS("Performance"), BOOKMARKS("My Bookmarks"), PROFILE("Profile"), EDIT_PROFILE("Edit Profile"), PLANS("Plans & Billing"),
-    NOTIFICATIONS("Notifications"), SETTINGS("Settings & Help")
+    ADDRESS_CHANGE(L("Change Address")), HOME(L("Home")), CENTER(L("Test Center")), MOCKS(L("Mock Tests")), INSTRUCTIONS("Instructions"), PLAYER("Test Player"),
+    RESULT("Mock Result"), RESULT_DETAILS(L("Detailed Result")), REVIEW(L("Answer Review")), LEADERBOARD("Live Leaderboard"), HISTORY(L("Test History")),
+    WEAKNESS(L("Weakness")), CONCEPT("Weak Concept"), PRACTICE(L("Smart Practice")), RECOVERY("Recovery"), REVISION(L("Smart Revision")),
+    ANALYTICS("Performance"), BOOKMARKS(L("My Bookmarks")), PROFILE(L("Profile")), EDIT_PROFILE(L("Edit Profile")), PLANS(L("Plans & Billing")),
+    NOTIFICATIONS(L("Notifications")), SETTINGS(L("Settings & Help"))
 }
 
 data class NativeUiState(
     val signedIn:Boolean=false, val addressComplete:Boolean=false, val busy:Boolean=false, val error:String?=null, val info:String?=null,
     val locale:String="hi",
+    val sessionChecking:Boolean=false,
     val examSlug:String="",val examName:String="",val examId:Long=0,
     val exams:List<ExamCache> = emptyList(), val registrationExams:List<RegistrationExam> = emptyList(),
-    val subjects:List<JSONObject> = emptyList(), val topics:List<JSONObject> = emptyList(),
+    val instructionSlug:String="",val fromCenter:Boolean=false,val centerLive:Boolean=false,
     val mockFilter:String="", val activeMocks:List<JSONObject> = emptyList(),
     val payload:JSONObject=JSONObject(), val me:JSONObject=JSONObject(),
     val addressDistricts:List<JSONObject> = emptyList(),val addressBlocks:List<JSONObject> = emptyList(),
@@ -45,15 +46,18 @@ data class NativeUiState(
     val dirty:Boolean=false, val pendingSaveKey:String?=null,
     val reviewPosition:Int=1, val review:JSONObject=JSONObject(),
     val reviewPositions:List<Int> = emptyList(), val reviewLimited:Boolean=false,
+    val reviewFilter:String="all", val reviewLimit:Int=5, val reviewStatusByPosition:Map<Int,String> = emptyMap(),
     val feedback:JSONObject=JSONObject(),val premiumAccess:Boolean=false, val bookmarkSaved:Boolean=false, val bookmarkRows:List<JSONObject> = emptyList(),
     val selectedConcept:Long=0, val questionImages:Map<Long,ByteArray> = emptyMap(),
     val otpChallenge:String="",val otpPhone:String="",val otpPurpose:String="",
     val accessTokenPresent:Boolean=false,
+    val avatarBytes:ByteArray?=null,
     val currentPage:Page=Page.WELCOME, val pagePayloads:Map<Page,JSONObject> = emptyMap(),
     val reviewImages:Map<Long,ByteArray> = emptyMap(),
     val practiceHistory:List<JSONObject> = emptyList(), val recoveryActive:JSONObject=JSONObject(),
     val practiceModePreset:String?=null, val practiceConceptId:Long=0L,
-    val historyRows:List<JSONObject> = emptyList(), val nextHistoryPage:Int?=null,
+    val historyRows:List<JSONObject> = emptyList(), val nextHistoryPage:Int?=null, val historyTotal:Int=0, val historyFilter:String="all",
+    val profileEntitlement:JSONObject?=null,val profileRecentResults:List<JSONObject> = emptyList(),val profileResultTotal:Int?=null,
     val resultRows:List<JSONObject> = emptyList(), val showResultHistory:Boolean=false,
     val supportTickets:List<JSONObject> = emptyList(), val accountSessions:List<JSONObject> = emptyList(),
     val leaderboardRows:List<JSONObject> = emptyList(), val nextLeaderboardPage:Int?=null,
@@ -75,9 +79,11 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     fun onPage(page:Page) {
         pageEpoch++
         pageJob?.cancel()
+        if(_ui.value.currentPage==Page.PRACTICE && page!=Page.PRACTICE)
+            set{it.copy(practiceConceptId=0L,practiceModePreset=null)}
         set { it.copy(currentPage=page,payload=it.pagePayloads[page] ?: JSONObject(),error=null,info=null) }
         pageJob=if(page==Page.REVIEW && sessionId()>0)openReviewLanding()
-        else if(page !in setOf(Page.WELCOME,Page.LOGIN,Page.REGISTER,Page.OTP,Page.FORGOT,Page.ADDRESS) && _ui.value.addressComplete)load(page)
+        else if(page !in setOf(Page.WELCOME,Page.LOGIN,Page.REGISTER,Page.OTP,Page.FORGOT))load(page)
         else null
     }
     private fun storePage(page:Page,value:JSONObject) {
@@ -106,28 +112,42 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         catch(e:CancellationException) { throw e }
         catch(e:ApiError) {
             if(e.httpStatus==401) {vault.clear();clearPrivateState()}
-            else set {it.copy(error=e.userMessage)}
+            else {
+                val locale=_ui.value.locale
+                val recoveryMessage=when(e.code){
+                    "RECOVERY_ACTIVE_SESSION_EXISTS"->if(locale=="hi")"एक Recovery session पहले से चल रहा है। पहले उसे resume करें।" else "A recovery session is already active. Resume it first."
+                    "RECOVERY_NEEDS_PRACTICE_EVIDENCE","RECOVERY_NEW_PRACTICE_REQUIRED"->if(locale=="hi")"Recovery से पहले ज़रूरी सही अभ्यास उत्तर पूरे करें।" else "Complete the required correct practice answers before recovery."
+                    "RECOVERY_DELAY_NOT_ELAPSED"->if(locale=="hi")"अंतिम सही उत्तर के बाद तय प्रतीक्षा समय पूरा होने पर verification खुलेगा।" else "Verification opens after the configured wait following the latest correct answer."
+                    "REVISION_NOT_DUE","REVISION_REQUIRES_PROVISIONAL_RECOVERY"->if(locale=="hi")"यह revision अभी due नहीं है। Schedule refresh करके फिर देखें।" else "This revision is not due yet. Refresh the schedule and try again."
+                    "RECOVERY_STATUS_NOT_ELIGIBLE"->if(locale=="hi")"यह concept अभी Recovery verification के लिए eligible नहीं है।" else "This concept is not eligible for recovery verification yet."
+                    else->null
+                }
+                set {it.copy(error=recoveryMessage?:e.userMessage)}
+            }
         } catch(e:Exception) { set{it.copy(error=e.localizedMessage?.take(180) ?: "Network unavailable. Retry safely.")} }
         finally { requestsInFlight=(requestsInFlight-1).coerceAtLeast(0);set{it.copy(busy=requestsInFlight>0)} }
     }
     fun setTheme(mode:String) {preferences.saveTheme(mode);set{it.copy(themeMode=mode)}}
-    fun setLocale(locale:String){set{it.copy(locale=if(locale=="en")"en" else "hi")}}
+    fun setLocale(locale:String){preferences.saveLocale(locale);set{it.copy(locale=if(locale=="en")"en" else "hi")}}
     init {
-        set{it.copy(themeMode=preferences.theme())}
+        // Decide synchronously, so the first frame never shows Welcome to a signed-in student.
+        set{it.copy(themeMode=preferences.theme(),locale=preferences.locale(),sessionChecking=vault.read()!=null)}
         viewModelScope.launch {
             runCatching{catalog.cached()}.getOrNull()?.let{list->set{it.copy(exams=list)}}
             runCatching{catalog.registration()}.getOrNull()?.let{list->set{it.copy(registrationExams=list)}}
-            if(vault.read()!=null) {
+            if(vault.read()!=null) restoreSession() else task{loadExams()}
+        }
+    }
+    fun restoreSession() {
                 task {
                     val me=api.get("auth/me").dataObj()
                     val chosen=me.array("exam_preferences").optString(0,"")
                     val locale=if(me.string("locale")=="en")"en" else "hi"
-                    set{it.copy(signedIn=true,addressComplete=me.optBoolean("address_completed",false),
+                    preferences.saveLocale(locale)
+                    set{it.copy(sessionChecking=false,signedIn=true,addressComplete=me.optBoolean("address_completed",false),
                         accessTokenPresent=true,me=me,locale=locale,examSlug=chosen)}
                     loadExams()
                 }
-            } else task{loadExams()}
-        }
     }
     private suspend fun loadExams() {
         val items=catalog.refresh()
@@ -138,7 +158,6 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     }
     private var blockLoadEpoch=0
     private var villageLoadEpoch=0
-    // Address completion blocks every private student API until accepted by the Laravel server.
     /** Existing verified address stays active until staff approve a change request. */
     fun loadStudentAddress()=task {
         val response=api.get("auth/address").dataObj()
@@ -209,6 +228,20 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         done()
     }
     fun refreshExams()=task{loadExams()}
+    fun refreshAvatar()=task {
+        val bytes=try{api.media("auth/me/avatar")}catch(_:ApiError){null}
+        set{it.copy(avatarBytes=bytes)}
+    }
+    fun uploadAvatar(bytes:ByteArray)=task {
+        require(bytes.isNotEmpty() && bytes.size<=204800){"Compressed photo must be 200 KB or smaller"}
+        api.upload("auth/me/avatar",bytes)
+        val photo=api.media("auth/me/avatar")
+        set{it.copy(avatarBytes=photo,info=if(it.locale=="hi")"प्रोफ़ाइल फ़ोटो अपडेट हुई" else "Profile photo updated")}
+    }
+    fun deleteAvatar()=task {
+        api.delete("auth/me/avatar")
+        set{it.copy(avatarBytes=null,info=if(it.locale=="hi")"प्रोफ़ाइल फ़ोटो हटाई गई" else "Profile photo removed")}
+    }
     fun chooseMockType(type:String){
         require(type.isBlank() || type in listOf("full","subject","topic","expert","pyq","live"))
         set{it.copy(mockFilter=type,payload=JSONObject())}
@@ -218,23 +251,6 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         val examId=_ui.value.examId
         set{it.copy(activeMocks=rows.filter{r->examId>0 && r.long("exam_id")==examId})}
     }
-    fun refreshSubjects()=task {
-        val slug=_ui.value.examSlug
-        if(slug.isBlank())throw IllegalStateException("Choose exam first")
-        val subjects=api.get("exams/$slug/subjects").dataList().objects()
-        if(_ui.value.examSlug==slug)set{it.copy(subjects=subjects,topics=emptyList())}
-    }
-    fun refreshTopics(subjectId:Long)=task {
-        require(subjectId>0)
-        // Published syllabus includes Master -> Category. Practice `topic_id` is CATEGORY ID,
-        // not the Master ID returned by the public /subjects/{code}/topics catalog.
-        val slug=_ui.value.examSlug
-        val syllabus=api.get("exams/$slug/syllabus").dataObj().obj("syllabus")
-        val subject=syllabus.array("subjects").objects().firstOrNull{it.long("id")==subjectId}
-        val items=subject?.array("masters")?.objects()?.flatMap{it.array("categories").objects()} ?: emptyList()
-        if(_ui.value.examSlug==slug)set{it.copy(topics=items)}
-    }
-
     fun chooseExam(e:ExamCache) = task {
         if(_ui.value.signedIn) {
             val result=api.put("auth/exam-preferences",json("exam_slug" to e.slug))
@@ -242,9 +258,10 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         }
         drafts.clear()
         set{it.copy(examSlug=e.slug,examId=e.id,examName=e.localizedName(it.locale),payload=JSONObject(),
-            pagePayloads=emptyMap(),subjects=emptyList(),topics=emptyList(),
-            selectedConcept=0,selectedMock=JSONObject(),practiceHistory=emptyList(),
-            recoveryActive=JSONObject(),activeMocks=emptyList())}
+            pagePayloads=emptyMap(),
+            selectedConcept=0,selectedMock=JSONObject(),instructionSlug="",practiceHistory=emptyList(),
+            recoveryActive=JSONObject(),activeMocks=emptyList(),
+            info=if(it.locale=="hi")"लक्ष्य परीक्षा अपडेट हुई" else "Target exam updated")}
     }
     fun chooseRegistrationExam(e:RegistrationExam) {
         if(!e.selectable)return
@@ -254,8 +271,12 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         val requestEpoch=pageEpoch
         if(page in listOf(Page.WELCOME,Page.LOGIN,Page.REGISTER,Page.OTP,Page.FORGOT))return@task
         if(!_ui.value.signedIn) {set{it.copy(error="Login करना आवश्यक है")};return@task}
-        val slug=_ui.value.examSlug
-        val examPages=setOf(Page.CENTER,Page.MOCKS,Page.WEAKNESS,Page.CONCEPT,
+        if(page==Page.CENTER || page==Page.MOCKS){
+            if(_ui.value.exams.isEmpty())loadExams()
+            return@task
+        }
+        val slug=if(page==Page.INSTRUCTIONS)_ui.value.instructionSlug.ifBlank{_ui.value.examSlug} else _ui.value.examSlug
+        val examPages=setOf(Page.WEAKNESS,Page.CONCEPT,
             Page.PRACTICE,Page.RECOVERY,Page.REVISION)
         if(page in examPages && slug.isBlank()){
             storePage(page,JSONObject());return@task
@@ -263,20 +284,19 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         if(page==Page.INSTRUCTIONS && _ui.value.selectedMock.long("id")<=0){
             storePage(page,JSONObject());return@task
         }
-        if(page in setOf(Page.PLAYER,Page.RESULT,Page.LEADERBOARD) &&
+        if(page in setOf(Page.PLAYER,Page.RESULT,Page.RESULT_DETAILS,Page.LEADERBOARD) &&
             (sessionId()<=0 || (page==Page.LEADERBOARD && _ui.value.sessionKind!=SessionKind.MOCK))){
             storePage(page,JSONObject());return@task
         }
         val p=when(page){
             Page.HOME -> "auth/me"
-            Page.CENTER,Page.MOCKS -> if(slug.isNotBlank())"exams/$slug/mocks" +
-                (if(page==Page.MOCKS && _ui.value.mockFilter.isNotBlank())"?type=${_ui.value.mockFilter}" else "") else "auth/me"
             Page.INSTRUCTIONS -> if(slug.isNotBlank()&&_ui.value.selectedMock.long("id")>0)
                 "exams/$slug/mocks/${_ui.value.selectedMock.long("id")}/instructions" else "auth/me"
             Page.RESULT -> resultPath()
+            Page.RESULT_DETAILS -> if(_ui.value.sessionKind==SessionKind.MOCK) "attempts/${sessionId()}/result/details" else resultPath()
             Page.REVIEW -> reviewPath()
             Page.LEADERBOARD -> "attempts/${sessionId()}/leaderboard"
-            Page.HISTORY -> "attempts"
+            Page.HISTORY -> historyPath()
             Page.WEAKNESS -> if(slug.isNotBlank())"exams/$slug/weakness" else "auth/me"
             Page.CONCEPT -> if(slug.isNotBlank()&&_ui.value.selectedConcept>0)"exams/$slug/weakness/concepts/${_ui.value.selectedConcept}" else "auth/me"
             Page.PRACTICE -> if(slug.isNotBlank())"exams/$slug/practice/modes" else "auth/me"
@@ -293,15 +313,38 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         // A submitted live exam may intentionally embargo scores until release.
         val payload=try {api.get(p).dataObjOrArray()}
         catch(e:ApiError) {
-            if(page==Page.RESULT && e.httpStatus==423 && e.code=="RESULT_NOT_RELEASED")
+            if(page in setOf(Page.RESULT,Page.RESULT_DETAILS) && e.httpStatus==423 && e.code=="RESULT_NOT_RELEASED")
                 json("status" to "result_pending_release")
-            else if(page==Page.LEADERBOARD && e.httpStatus==423 &&
-                e.code in setOf("LEADERBOARD_NOT_PUBLISHED","LEADERBOARD_REPUBLISH_REQUIRED"))
-                json("status" to "leaderboard_pending_release")
+            else if(page==Page.RESULT_DETAILS && e.httpStatus==403 && e.code=="PREMIUM_REQUIRED_FOR_DETAILED_RESULT")
+                json("details_locked" to true)
+            else if(page==Page.CONCEPT && e.httpStatus==403 && e.code=="PREMIUM_REQUIRED_FOR_WEAKNESS_DETAILS")
+                json("details_locked" to true)
+            else if(page==Page.LEADERBOARD && e.code=="RESULT_NOT_RELEASED")
+                json("leaderboard_state" to "result_pending")
+            else if(page==Page.LEADERBOARD && e.code=="LEADERBOARD_NOT_PUBLISHED")
+                json("leaderboard_state" to "not_published")
+            else if(page==Page.LEADERBOARD && e.code=="LEADERBOARD_REPUBLISH_REQUIRED")
+                json("leaderboard_state" to "republish_required")
+            else if(page==Page.LEADERBOARD && e.httpStatus==403 && e.code=="LEADERBOARD_PARTICIPANT_ONLY")
+                json("leaderboard_state" to "not_eligible")
+            else if(page==Page.LEADERBOARD && e.httpStatus==404 && e.code=="LEADERBOARD_LIVE_ONLY")
+                json("leaderboard_state" to "not_live")
             else throw e
         }
+        if(page==Page.RESULT_DETAILS && _ui.value.sessionKind==SessionKind.MOCK &&
+            payload.string("status")!="result_pending_release") {
+            val summary=payload.obj("summary")
+            val mockId=summary.long("mock_test_id")
+            val examId=summary.long("exam_id")
+            if(mockId>0 && examId>0)try {
+                val history=api.get("student/analytics/progress?exam_id=$examId").dataObj().array("progress").objects()
+                val previous=history.filter{it.long("mock_test_id")==mockId && it.long("attempt_id")<sessionId()}
+                    .maxByOrNull{it.long("attempt_id")}
+                if(previous!=null)payload.put("previous_attempt",previous)
+            }catch(e:CancellationException){throw e}catch(_:Exception){}
+        }
         if(requestEpoch!=pageEpoch || _ui.value.currentPage!=page)return@task
-        if(page in setOf(Page.MOCKS,Page.INSTRUCTIONS)) {
+        if(page==Page.INSTRUCTIONS) {
             val entitled=api.get("billing/entitlement").dataObj().optBoolean("premium",false)
             if(requestEpoch==pageEpoch && _ui.value.currentPage==page)set{it.copy(premiumAccess=entitled)}
         }
@@ -320,24 +363,45 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         }
         storePage(page,payload)
         when(page){
-            Page.HOME,Page.PROFILE,Page.EDIT_PROFILE,Page.SETTINGS -> set{it.copy(
-                me=payload,locale=if(payload.string("locale")=="en")"en" else "hi")}
+            Page.PROFILE -> {
+                val avatar=if(payload.optString("avatar_url").isNotBlank())try{api.media("auth/me/avatar")}catch(_:Exception){null}else null
+                set{it.copy(me=payload,avatarBytes=avatar,locale=if(payload.string("locale")=="en")"en" else "hi",
+                    profileEntitlement=null,profileRecentResults=emptyList(),profileResultTotal=null)}
+                var entitlement:JSONObject?=null
+                var recent:List<JSONObject> = emptyList()
+                var total:Int?=null
+                try{entitlement=api.get("billing/entitlement").dataObj()}catch(e:CancellationException){throw e}catch(_:Exception){}
+                try{val results=api.get("student/results?per_page=5").dataObjOrArray()
+                    recent=paginatorRows(results);total=results.optInt("total",recent.size)
+                }catch(e:CancellationException){throw e}catch(_:Exception){}
+                if(requestEpoch==pageEpoch && _ui.value.currentPage==page)
+                    set{it.copy(profileEntitlement=entitlement,profileRecentResults=recent,profileResultTotal=total)}
+            }
+            Page.HOME,Page.EDIT_PROFILE,Page.SETTINGS -> {
+                val avatar=if((page==Page.EDIT_PROFILE||page==Page.HOME)&&payload.optString("avatar_url").isNotBlank())try{api.media("auth/me/avatar")}catch(_:Exception){null}else _ui.value.avatarBytes
+                set{it.copy(me=payload,avatarBytes=avatar,locale=if(payload.string("locale")=="en")"en" else "hi")}
+            }
             Page.REVIEW -> set{it.copy(review=payload,reviewImages=emptyMap())}
             Page.PLAYER -> {set{it.copy(session=payload)};fetchQuestionInternal()}
             Page.HISTORY -> {
                 val paginator=payload
-                set{it.copy(historyRows=paginatorRows(paginator),nextHistoryPage=nextPage(paginator))}
+                set{it.copy(historyRows=paginatorRows(paginator),nextHistoryPage=nextPage(paginator),historyTotal=paginator.optInt("total",0))}
             }
             Page.LEADERBOARD -> {
                 val paginator=payload.obj("entries")
                 set{it.copy(leaderboardRows=paginatorRows(paginator),nextLeaderboardPage=nextPage(paginator))}
             }
             Page.PRACTICE -> {
-                val history=api.get("student/practice/history").dataObj()
+                val history=if(payload.has("active_session")) JSONObject() else api.get("student/practice/history").dataObj()
                 if(requestEpoch==pageEpoch && _ui.value.currentPage==page)
                     set{it.copy(practiceHistory=paginatorRows(history))}
             }
             Page.RECOVERY -> {
+                val active=api.get("exams/$slug/recovery/active").dataObj()
+                if(requestEpoch==pageEpoch && _ui.value.currentPage==page)
+                    set{it.copy(recoveryActive=active)}
+            }
+            Page.REVISION -> {
                 val active=api.get("exams/$slug/recovery/active").dataObj()
                 if(requestEpoch==pageEpoch && _ui.value.currentPage==page)
                     set{it.copy(recoveryActive=active)}
@@ -361,7 +425,7 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         set{it.copy(signedIn=true,addressComplete=addressComplete,accessTokenPresent=true,
             me=me,locale=locale,examSlug=slug)}
         loadExams()
-        return addressComplete
+        return true
     }
     fun registerStart(name:String,phone:String,password:String,exam:String,locale:String,done:()->Unit)=task{
         val a=api.post("auth/register/start",json("name" to name,"phone" to phone,"password" to password,
@@ -403,7 +467,8 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     }
     fun editProfile(name:String,locale:String)=task{
         val d=api.patch("auth/me",json("name" to name,"locale" to locale)).dataObj()
-        set{it.copy(me=d,locale=if(d.string("locale")=="en")"en" else "hi",info="Profile updated")}
+        set{it.copy(me=d,locale=if(d.string("locale")=="en")"en" else "hi",
+            info=if(d.string("locale")=="hi")"प्रोफ़ाइल अपडेट हुई" else "Profile updated")}
         loadExams()
     }
     fun selectConcept(conceptId:Long) {
@@ -433,9 +498,14 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     }
     fun loadMoreHistory()=task {
         val next=_ui.value.nextHistoryPage ?: return@task
-        val paginator=api.get("attempts?page=$next").dataObj()
+        val paginator=api.get(historyPath(next)).dataObj()
         if(_ui.value.currentPage==Page.HISTORY)set{it.copy(
             historyRows=it.historyRows+paginatorRows(paginator),nextHistoryPage=nextPage(paginator))}
+    }
+    fun filterHistory(filter:String) {
+        require(filter in setOf("all","in_progress","completed"))
+        set{it.copy(historyFilter=filter,historyRows=emptyList(),nextHistoryPage=null)}
+        load(Page.HISTORY)
     }
     fun loadMoreLeaderboard()=task {
         val next=_ui.value.nextLeaderboardPage ?: return@task
@@ -468,29 +538,71 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         val data=api.get("auth/sessions").dataObjOrArray()
         set{it.copy(accountSessions=paginatorRows(data))}
     }
-    fun openMock(mock:JSONObject) { set{it.copy(selectedMock=mock)} }
+    fun requestCenterLive()=set{it.copy(centerLive=true)}
+    fun consumeCenterLive()=set{it.copy(centerLive=false)}
+    suspend fun centerTests(slug:String,kind:String,query:String,page:Int,subject:Long,topic:Long):JSONObject {
+        require(_ui.value.exams.any { it.slug==slug } && page>0)
+        require(kind in setOf("","full","subject","topic","pyq","expert","live"))
+        val mode=if(kind=="live")"live" else "mock"
+        val type=if(kind.isNotBlank() && kind!="live")"&type=$kind" else ""
+        val term=if(query.isBlank())"" else "&q="+java.net.URLEncoder.encode(query,"UTF-8")
+            .replace("*","%2A").replace(".","%2E")
+        val scope=when(kind){
+            "subject" -> {require(subject>0); "&subject_id=$subject"}
+            "topic" -> {require(subject>0 && topic>0); "&subject_id=$subject&topic_id=$topic"}
+            else -> ""
+        }
+        val tests=api.get("student/exams/$slug/mocks?mode=$mode&page=$page&per_page=12$type$term$scope").dataObj()
+        val premium=api.get("billing/entitlement").dataObj().getBoolean("premium")
+        return tests.put("center_premium",premium)
+    }
+    suspend fun centerSyllabus(slug:String):JSONObject {
+        require(_ui.value.exams.any { it.slug==slug })
+        return api.get("exams/$slug/syllabus").dataObj().getJSONObject("syllabus")
+    }
+    fun openMock(mock:JSONObject,slug:String=_ui.value.examSlug) {
+        set{it.copy(selectedMock=mock,instructionSlug=slug,fromCenter=it.currentPage==Page.CENTER,pagePayloads=it.pagePayloads-Page.INSTRUCTIONS)}
+    }
     fun startMock(done:()->Unit)=task{
-        val s=_ui.value;require(s.examSlug.isNotBlank()&&s.selectedMock.long("id")>0)
-        val d=api.post("exams/${s.examSlug}/mocks/${s.selectedMock.long("id")}/attempts").dataObj()
+        val s=_ui.value;val slug=s.instructionSlug.ifBlank{s.examSlug}
+        require(slug.isNotBlank()&&s.selectedMock.long("id")>0)
+        val version=s.payload.long("version_id")
+        require(version>0)
+        val d=api.post("exams/$slug/mocks/${s.selectedMock.long("id")}/attempts",json(
+            "selected_exam_slug" to slug,"instruction_version_id" to version,"instructions_accepted" to true)).dataObj()
         enterSession(d,SessionKind.MOCK);done()
     }
     /** Starts a fresh attempt for the released result's mock; server cooling/eligibility still applies. */
     fun retryMock(mockId:Long,done:()->Unit)=task{
         val s=_ui.value
-        require(s.examSlug.isNotBlank()&&mockId>0)
-        val d=api.post("exams/${s.examSlug}/mocks/$mockId/attempts").dataObj()
+        val slug=if(s.selectedMock.long("id")==mockId)s.instructionSlug.ifBlank{s.examSlug} else s.examSlug
+        require(slug.isNotBlank()&&mockId>0)
+        val d=api.post("exams/$slug/mocks/$mockId/attempts",json("selected_exam_slug" to slug)).dataObj()
         enterSession(d,SessionKind.MOCK);done()
     }
     fun preparePractice(mode:String="weakness",conceptId:Long=0L){
         if(mode !in listOf("weakness","coverage_gap","smart_mixed","subject","topic"))return
         set{it.copy(practiceModePreset=mode,practiceConceptId=conceptId.coerceAtLeast(0L))}
     }
-    fun startPractice(mode:String,subject:Long?,topic:Long?,concept:Long?=null,done:()->Unit)=task{
+    fun startPractice(mode:String,subject:Long?,topic:Long?,concept:Long?,count:Int,difficulty:String,
+                      onAvailability:(Int)->Unit,done:()->Unit)=task{
         val exam=_ui.value.examSlug;require(exam.isNotBlank())
-        if(mode=="subject"&&subject==null)throw IllegalArgumentException("Select a subject first")
+        if(mode in setOf("subject","topic") && subject==null)throw IllegalArgumentException("Select a subject first")
         if(mode=="topic"&&topic==null)throw IllegalArgumentException("Select a topic first")
-        val d=api.post("exams/$exam/practice/sessions",json("mode" to mode,
-            "subject_id" to subject,"topic_id" to topic,"concept_id" to concept,"difficulty" to "adaptive")).dataObj().obj("session")
+        val body=json("mode" to mode,"difficulty" to difficulty,"question_count" to count,"check_size" to true)
+        if(mode=="subject" || mode=="topic")body.put("subject_id",subject)
+        if(mode=="topic")body.put("topic_id",topic)
+        if(mode !in setOf("subject","topic") && concept!=null)body.put("concept_id",concept)
+        val epoch=pageEpoch
+        val response=try{api.post("exams/$exam/practice/sessions",body).dataObj()}
+        catch(e:ApiError){
+            if(e.code !in setOf("PRACTICE_QUESTION_SHORTAGE","PRACTICE_NO_ELIGIBLE_CONCEPTS"))throw e
+            if(epoch==pageEpoch)onAvailability(0)
+            return@task
+        }
+        if(epoch!=pageEpoch || exam!=_ui.value.examSlug)return@task
+        if(response.has("available")){onAvailability(response.optInt("available"));return@task}
+        val d=response.getJSONObject("session")
         enterSession(d,SessionKind.PRACTICE);done()
     }
     fun startRecovery(concept:Long,mode:String,done:()->Unit)=task {
@@ -524,7 +636,22 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
     }
     private fun sessionStatePath()=sessionBase()
     private fun resultPath()=SessionWirePolicy.result(_ui.value.sessionKind,sessionId())
+    private fun historyPath(page:Int=1):String {
+        val state=_ui.value
+        val params=mutableListOf("page=$page","per_page=20")
+        if(state.historyFilter!="all")params+="status=${state.historyFilter}"
+        if(state.examId>0)params+="exam_id=${state.examId}"
+        return "attempts?${params.joinToString("&")}"
+    }
     private fun reviewPath()=SessionWirePolicy.review(_ui.value.sessionKind,sessionId(),_ui.value.reviewPosition)
+    private suspend fun reviewIndex(id:Long,filter:String="all"):List<JSONObject>{
+        val query=if(filter=="all")"" else "&classification=$filter"
+        val first=api.get("attempts/$id/review?per_page=100$query").dataObj()
+        val pages=first.obj("pagination").optInt("last_page",1).coerceIn(1,10)
+        val rows=first.array("questions").objects().toMutableList()
+        for(page in 2..pages)rows+=api.get("attempts/$id/review?page=$page&per_page=100$query").dataObj().array("questions").objects()
+        return rows
+    }
     private suspend fun fetchQuestionInternal() {
         val s=_ui.value;val originalId=sessionId()
         val data=api.get(SessionWirePolicy.question(s.sessionKind,originalId,s.position)).dataObj()
@@ -697,12 +824,28 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         }
         val index=api.get("attempts/$id/review?per_page=100").dataObj()
         if(id!=sessionId() || _ui.value.currentPage!=Page.REVIEW)return@task
-        val entries=index.array("questions").objects()
+        val entries=reviewIndex(id)
         val limited=index.optBoolean("limited",false)
         val positions=entries.map{it.optInt("position")}.filter{it>0}
-        set{it.copy(reviewPositions=positions,reviewLimited=limited)}
+        val statuses=entries.associate{it.optInt("position") to it.string("classification")}
+        val limit=index.obj("pagination").optInt("per_page",5).coerceAtLeast(1)
+        set{it.copy(reviewPositions=positions,reviewLimited=limited,reviewLimit=limit,
+            reviewStatusByPosition=statuses,reviewFilter=if(limited)"wrong" else "all")}
         if(positions.isNotEmpty())reviewAt(positions.first())
         else set{it.copy(review=JSONObject(),info=if(limited)"No wrong questions available for Free review" else "Review currently unavailable")}
+    }
+    fun setReviewFilter(filter:String)=task {
+        val allowed=setOf("all","correct","wrong","explicit_skip","visited_blank","not_visited")
+        require(filter in allowed)
+        if(_ui.value.reviewLimited&&filter!="wrong")return@task
+        val id=sessionId();if(id<=0)return@task
+        val query=if(filter=="all")"" else "&classification=$filter"
+        val entries=reviewIndex(id,filter)
+        if(id!=sessionId())return@task
+        val positions=entries.map{it.optInt("position")}.filter{it>0}
+        set{it.copy(reviewFilter=filter,reviewPositions=positions,
+            reviewStatusByPosition=entries.associate{row->row.optInt("position") to row.string("classification")})}
+        if(positions.isNotEmpty())reviewAt(positions.first()) else set{it.copy(review=JSONObject())}
     }
     fun openBookmark(item:JSONObject,done:(Page)->Unit)=task {
         val kind=when(item.string("source_kind")) {
@@ -733,7 +876,9 @@ class NativeViewModel @Inject constructor(private val api:ApiClient,private val 
         val d=api.get(SessionWirePolicy.review(kind,id,position)).dataObj()
         if(sessionId()!=id || _ui.value.reviewPosition!=position)return@task
         val item=d.array("questions").optJSONObject(0) ?: d.obj("question").takeIf{it.length()>0} ?: d
-        set{it.copy(review=d,reviewImages=emptyMap(),bookmarkSaved=false)}
+        val classification=item.string("classification")
+        set{it.copy(review=d,reviewImages=emptyMap(),bookmarkSaved=false,
+            reviewStatusByPosition=it.reviewStatusByPosition+(position to classification))}
         runCatching {api.get("student/bookmarks/status?source_kind=${sourceKind(kind)}&session_id=$id&position=$position").dataObj()}
             .getOrNull()?.let{result->set{it.copy(bookmarkSaved=result.optBoolean("bookmarked"))}}
         val assetIds=(item.array("media").objects()+item.array("options").objects())

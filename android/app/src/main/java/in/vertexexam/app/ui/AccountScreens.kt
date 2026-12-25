@@ -62,17 +62,16 @@ import org.json.JSONObject
                     Text(me.string("phone_e164"),color=inkMuted)
                     Text(me.string("email").ifBlank{"Email not verified/added"},color=inkMuted)
                     Badge(s.examName.ifBlank{"No exam selected"},green)
-                    Primary("Edit Profile"){go(Page.EDIT_PROFILE)}
-                    Outline("Change Address · Admin Approval"){go(Page.ADDRESS_CHANGE)}
-                    Outline("Plans & Billing"){go(Page.PLANS)}
-                    Outline("My Bookmarks"){go(Page.BOOKMARKS)}
+                    Primary(L("Edit Profile")){go(Page.EDIT_PROFILE)}
+                    Outline(L("Plans & Billing")){go(Page.PLANS)}
+                    Outline(L("My Bookmarks")){go(Page.BOOKMARKS)}
                 }
             },
             NativeFunctionalSlot("statistics") {
                 ExamPicker(s,vm)
             },
             NativeFunctionalSlot("achievements") {
-                Outline("Notifications"){go(Page.NOTIFICATIONS)}
+                Outline(L("Notifications")){go(Page.NOTIFICATIONS)}
                 Outline("Account Settings"){go(Page.SETTINGS)}
             }
         ))
@@ -82,8 +81,8 @@ import org.json.JSONObject
     var name by remember(s.me.string("name")){mutableStateOf(s.me.string("name"))}
     var locale by remember(s.locale){mutableStateOf(s.locale)}
     ScrollPage {
-        Hero("Edit Profile","खाता जानकारी सुरक्षित रूप से अपडेट करें")
-        Panel("Personal Information") {
+        Hero(L("Edit Profile"),"खाता जानकारी सुरक्षित रूप से अपडेट करें")
+        Panel(L("Personal Information")) {
             SecureInput(name,{name=it},"Full name")
             Row(verticalAlignment=Alignment.CenterVertically){
                 RadioButton(locale=="hi",{locale="hi"});Text("हिन्दी")
@@ -101,7 +100,7 @@ import org.json.JSONObject
     val categories=rows.map{it.string("category")}.filter{it.isNotBlank()}.distinct().take(8)
     val shown=if(selected=="all")rows else rows.filter{it.string("category")==selected}
     ScrollPage {
-        Hero("Notifications","Account, tests और support updates")
+        Hero(L("Notifications"),"Account, tests और support updates")
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("categories") {
                 if(categories.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
@@ -122,7 +121,7 @@ import org.json.JSONObject
                         Text(displayDateTime(n.string("created_at")),color=inkMuted,style=MaterialTheme.typography.labelSmall)
                         if(n.isNull("read_at") || n.string("read_at").isBlank()) {
                             Badge("Unread",orange)
-                            Outline("Mark as Read",!s.busy){vm.markNotification(n.long("id"))}
+                            Outline(L("Mark as Read"),!s.busy){vm.markNotification(n.long("id"))}
                         }
                     }
                 }
@@ -138,7 +137,7 @@ import org.json.JSONObject
     var confirmDeletion by remember{mutableStateOf(false)}
     var deleteExpanded by remember{mutableStateOf(false)}
     ScrollPage {
-        Hero("Settings & Help","खाते की सुरक्षा, support और preferences")
+        Hero(L("Settings & Help"),"खाते की सुरक्षा, support और preferences")
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("preferences") {
                 Panel("Account") {
@@ -152,18 +151,18 @@ import org.json.JSONObject
                                     else TextButton(onClick={vm.revokeSession(id)},enabled=!s.busy){Text("Revoke")}
                                 }
                             }
-                            Outline("Notifications"){go(Page.NOTIFICATIONS)}
+                            Outline(L("Notifications")){go(Page.NOTIFICATIONS)}
                             Text("Appearance",color=textInk,fontWeight=FontWeight.SemiBold)
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                listOf("system" to "System","light" to "Light","dark" to "Dark").forEach{(key,label)->
+                                listOf("system" to L("System"),"light" to L("Light"),"dark" to L("Dark")).forEach{(key,label)->
                                     FilterChip(selected=s.themeMode==key,onClick={vm.setTheme(key)},label={Text(label)})
                                 }
                             }
-                            Outline("Sign Out",!s.busy){vm.logout{go(Page.LOGIN)}}
+                            Outline(L("Sign Out"),!s.busy){vm.logout{go(Page.LOGIN)}}
                         }
             },
             NativeFunctionalSlot("help") {
-                Panel("Help & Support") {
+                Panel(L("Help & Support")) {
                             SecureInput(subject,{subject=it},"Ticket subject")
                             OutlinedTextField(value=detail,onValueChange={detail=it},label={Text("Describe the issue")},
                                 minLines=3,modifier=Modifier.fillMaxWidth(),colors=vertexOutlinedFieldColors())

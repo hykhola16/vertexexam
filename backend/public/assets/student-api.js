@@ -52,6 +52,23 @@ export const post = (path,body={})=>api(path,{method:'POST',body});
 export const put = (path,body)=>api(path,{method:'PUT',body});
 export const patch = (path,body)=>api(path,{method:'PATCH',body});
 export const del = path=>api(path,{method:'DELETE'});
+export async function upload(path,file) {
+  if (!/^\/[a-zA-Z0-9/_?&=%.,-]*$/.test(path) || path.startsWith('//')) throw new ApiError('Invalid API path');
+  const csrf=browserCsrfToken(),headers={Accept:'application/json','X-Vertex-Session-Scope':'student',...(accessToken?{Authorization:`Bearer ${accessToken}`}:{})};
+  if(!accessToken&&csrf)headers['X-XSRF-TOKEN']=csrf;
+  const form=new FormData();form.append('avatar',file,'avatar.jpg');
+  const response=await fetch(`${apiBase()}${path}`,{method:'POST',headers,body:form,credentials:'include',cache:'no-store',redirect:'error'});
+  const json=await response.json().catch(()=>({}));
+  if(!response.ok||json.ok===false)throw new ApiError(json.message||json.error||`Request failed (${response.status})`,response.status,json);
+  return json.data??json;
+}
+export async function media(path) {
+  const headers={Accept:'image/webp',...(accessToken?{Authorization:`Bearer ${accessToken}`}:{})};
+  const response=await fetch(`${apiBase()}${path}`,{headers,credentials:'include',cache:'no-store',redirect:'error'});
+  if(!response.ok)throw new ApiError('Profile photo unavailable',response.status);
+  const blob=await response.blob();if(blob.size>204800||!blob.type.startsWith('image/'))throw new ApiError('Invalid profile photo');
+  return URL.createObjectURL(blob);
+}
 export const restoreBrowserSession = ()=>api('/auth/browser/restore',{method:'POST',body:{device_name:'vertex-student-web'}});
 export function newIdempotencyKey() { if(!globalThis.crypto?.randomUUID)throw new ApiError('A modern secure browser is required.');return crypto.randomUUID(); }
 export function getBearerTokenForMedia() { return accessToken; }

@@ -30,7 +30,7 @@ import java.util.Locale
 
 /** Protected components are compiled and never hidden, reordered or replaced by published JSON. */
 private val protectedPages=setOf(Page.WELCOME,Page.LOGIN,Page.REGISTER,Page.OTP,Page.FORGOT,
-    Page.ADDRESS,Page.ADDRESS_CHANGE,Page.PLAYER,Page.REVIEW,Page.INSTRUCTIONS,Page.EDIT_PROFILE)
+    Page.ADDRESS_CHANGE,Page.PLAYER,Page.REVIEW,Page.INSTRUCTIONS,Page.EDIT_PROFILE)
 internal fun canApplySduiShell(page:Page)= page!=Page.HOME && page !in protectedPages
 
 private fun accent(name:String):Color=when(name) {

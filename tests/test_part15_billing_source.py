@@ -45,9 +45,14 @@ class BillingPart15SourceContracts(unittest.TestCase):
         self.assertIn('PLAY_PLAN_NOT_AVAILABLE_FOR_NEW_PURCHASES',verify)
     def test_play_billing_version_nine(self):
         self.assertIn('billing-ktx:9.1.0',source('android/app/build.gradle.kts'))
-    def test_android_not_cashfree(self):
-        self.assertNotIn('Cashfree',PLAY)
-        self.assertNotIn('cashfree',PLAY.lower())
+    def test_android_cashfree_is_provider_gated(self):
+        # Android supports Cashfree only through the Play User Choice Billing
+        # path, with the server-created order and approved-product guards.
+        self.assertIn('Cashfree',PLAY)
+        self.assertIn('enableUserChoiceBilling',PLAY)
+        self.assertIn('cashfree_android_enabled',PLAY)
+        self.assertIn('billing/android/cashfree/orders',PLAY)
+        self.assertIn('CFPaymentGatewayService',PLAY)
         self.assertNotIn('WebView',PLAY)
         self.assertIn('BillingClient',PLAY)
         self.assertIn('launchBillingFlow',PLAY)

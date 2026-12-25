@@ -37,14 +37,17 @@ final class PracticeController extends Controller {
             $policy=app(\App\Services\Billing\FreePremiumPolicy::class)->status($r->user());
             $data['billing_access']=$policy;
             if(!$policy['premium'])$data['default_questions']=min((int)$data['max_questions'],max(0,(int)$policy['free_practice_remaining']));
-            if($data['weakness_status']==='refresh_required')$this->queueRefresh((int)$r->user()->id,(int)$exam->id);
+            if(!empty($data['refresh_pending']) || $data['weakness_status']==='refresh_required'){
+                try{$this->queueRefresh((int)$r->user()->id,(int)$exam->id);}
+                catch(\Throwable $e){report($e);}
+            }
             return response()->json(['ok'=>true,'data'=>$data]);
         }catch(DomainException $e){return $this->error($e);}
     }
     public function start(Request $r,Exam $exam):JsonResponse {
         $d=$r->validate([
             'mode'=>'required|in:weakness,coverage_gap,subject,topic,smart_mixed',
-            'question_count'=>'sometimes|integer|min:1|max:50',
+            'question_count'=>'sometimes|integer|min:1|max:50','check_size'=>'sometimes|boolean',
             'subject_id'=>'sometimes|nullable|integer|min:1',
             'topic_id'=>'sometimes|nullable|integer|min:1',
             'concept_id'=>'sometimes|nullable|integer|min:1',
@@ -56,7 +59,7 @@ final class PracticeController extends Controller {
             $d['question_count']=min(10,$remaining);
         }
         try{$result=$this->sessions->start($r->user(),$exam,$d);
-            return response()->json(['ok'=>true,'data'=>$result],$result['resumed']?200:201);
+            return response()->json(['ok'=>true,'data'=>$result],($result['resumed']||isset($result['available']))?200:201);
         }catch(PracticeShortageException $e){
             return response()->json(['ok'=>false,'error'=>$e->getMessage(),
                 'shortage'=>$e->shortage],409);

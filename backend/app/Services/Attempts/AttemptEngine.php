@@ -54,8 +54,8 @@ final class AttemptEngine {
         if($pattern['fifth_option_mode']==='decline')$map['E']='E';
         return $map;
     }
-    public function start(User $student,Exam $exam,MockTest $mock):TestAttempt {
-        return DB::transaction(function()use($student,$exam,$mock){
+    public function start(User $student,Exam $exam,MockTest $mock,?string $selectedSlug=null,?int $instructionVersionId=null,bool $accepted=false):TestAttempt {
+        return DB::transaction(function()use($student,$exam,$mock,$selectedSlug,$instructionVersionId,$accepted){
             // Serialise every concurrent Start for a single student, even when different API workers race.
             $user=User::whereKey($student->id)->lockForUpdate()->firstOrFail();
             if($user->status!=='active')throw new DomainException('STUDENT_ACCOUNT_INACTIVE');
@@ -79,7 +79,11 @@ final class AttemptEngine {
             $version=MockTestVersion::whereKey($locked->active_version_id)->where('mock_test_id',$locked->id)
                 ->where('exam_id',$exam->id)->firstOrFail();
             if($version->state!=='published')throw new DomainException('ACTIVE_PAPER_NOT_PUBLISHED');
-            if(!UserExamPreference::where('user_id',$user->id)->where('exam_slug',$exam->slug)->exists())
+            if(!$accepted || !$instructionVersionId || (int)$version->id!==$instructionVersionId)
+                throw new DomainException('INSTRUCTIONS_VERSION_CHANGED');
+            // An explicit catalog choice applies only to this attempt, never to the saved study target.
+            $selectedHere=$selectedSlug===$exam->slug && $exam->published_syllabus_version_id;
+            if(!$selectedHere && !UserExamPreference::where('user_id',$user->id)->where('exam_slug',$exam->slug)->exists())
                 throw new DomainException('EXAM_NOT_SELECTED_BY_STUDENT');
             $bp=$version->blueprint_snapshot;
             // Fail closed: paid/GSM entitlement verification belongs to Part 15, never grant free access by default.
@@ -107,7 +111,8 @@ final class AttemptEngine {
             }
             $deadline=AttemptRules::deadline($start,(int)$version->duration_seconds,$liveEnd);
             $attempt=TestAttempt::create(['user_id'=>$user->id,'exam_id'=>$exam->id,'mock_test_id'=>$locked->id,
-                'mock_test_version_id'=>$version->id,'started_at'=>$start,'deadline_at'=>$deadline,
+                'mock_test_version_id'=>$version->id,'instruction_version_id'=>$version->id,
+                'instructions_accepted_at'=>$start,'started_at'=>$start,'deadline_at'=>$deadline,
                 'last_position'=>1,'status'=>'active',
                 'access_tier_at_start'=>app(\App\Services\Billing\Entitlements::class)->active((int)$user->id)?'premium':'free']);
             $questionRows=$version->questions()->get();
@@ -350,6 +355,13 @@ final class AttemptEngine {
             'answers_sha256'=>$evidence['sha256'],
             'created_at'=>$this->clock()]);
         $this->event($attempt,'finalized',null,['reason'=>$reason]);
+        // Generate a full-mock result even if the student closes the player immediately.
+        DB::afterCommit(static function()use($attempt):void{
+            try{
+                if(\App\Models\MockTestVersion::whereKey($attempt->mock_test_version_id)->where('test_type','full')->exists())
+                    app(\App\Services\Results\ResultEngine::class)->ensure((int)$attempt->id);
+            }catch(\Throwable $e){report($e);}
+        });
     }
     public function finalizeExpired(int $batch=100):int {
         $count=0;$batch=max(1,min($batch,250));

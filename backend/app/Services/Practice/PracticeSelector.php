@@ -1,6 +1,6 @@
 <?php
 namespace App\Services\Practice;
-use App\Domain\Practice\{PracticePolicy,PracticeSyllabus};
+use App\Domain\Practice\{PracticePolicy,PracticeSyllabus,PracticePlan};
 use App\Models\{Exam,ExamSyllabusVersion,ExamQuestionPatternVersion,PracticeQuestionExposure,User,TestAttempt};
 use App\Services\Questions\ApprovedQuestionPool;
 use DomainException;
@@ -64,9 +64,9 @@ final class PracticeSelector {
         }
         foreach($nodes as $id=>$node){
             $profile=$profiles[$id]??['evidence_status'=>'insufficient','severity'=>'unknown'];
-            if(PracticePolicy::eligibleProfile($profile,'weakness'))
+            if(PracticePlan::priority($profile))
                 $groups['weakness'][$id]=max(1,(int)($profile['priority_bps']??1000));
-            if(PracticePolicy::eligibleProfile($profile,$mode==='coverage_gap'?'coverage_gap':'coverage_revision'))
+            if($mode==='coverage_gap'?PracticePolicy::eligibleProfile($profile,'coverage_gap'):!PracticePlan::priority($profile))
                 $groups['coverage_revision'][$id]=max(1,10000-(int)($profile['independent_questions']??0)*200);
         }
         arsort($groups['weakness'],SORT_NUMERIC);arsort($groups['coverage_revision'],SORT_NUMERIC);
@@ -139,64 +139,69 @@ final class PracticeSelector {
             usort($list,static fn($a,$b)=>strcmp(
                 hash('sha256',$seed.'|'.$a->id),hash('sha256',$seed.'|'.$b->id)));
         }unset($list);
+        return $this->allocate($mode,$count,$rules,$tree,$nodes,$profiles,$groups,$candidates,$difficulty,$seed,(int)$exam->id,
+            (int)($weakness['data']['data_quality']['released_result_revisions']??0));
+    }
+    private function allocate(string $mode,int $count,array $rules,array $tree,array $nodes,array $profiles,
+        array $groups,array $candidates,string $difficulty,string $seed,int $examId,int $results):array {
+        $allConcepts=array_keys($candidates);
         $budgets=match($mode){
             'weakness'=>['weakness'=>$count,'coverage_revision'=>0],
             'coverage_gap','subject','topic'=>['weakness'=>0,'coverage_revision'=>$count],
             default=>PracticePolicy::budgets($count,(int)$rules['mixed_weakness_bps']),
         };
-        $picked=[];$usedAssignments=[];$perConcept=[];$actual=['weakness'=>0,'coverage_revision'=>0];
-        // Allocation uses two internal lanes; persisted reason must preserve the user's actual mode.
+        if($mode==='smart_mixed' && PracticePlan::stage($profiles,$results)==='initial'){
+            $budgets=PracticePlan::initialBudgets($count,(int)$rules['mixed_weakness_bps']);
+            $groups=array_fill_keys(array_keys($budgets),[]);
+            foreach($allConcepts as $cid){
+                $p=$profiles[$cid]??[];
+                $groups[PracticePlan::lane($p)][$cid]=(int)($p['wrong']??0)+(int)($p['not_visited']??0);
+            }
+            foreach($groups as &$ids)arsort($ids,SORT_NUMERIC);
+            unset($ids);
+        }
+        $picked=[];$usedAssignments=[];$perConcept=[];$actual=[];
         $reasonFor=static fn(string $lane):string => match($mode){
             'coverage_gap'=>'coverage_gap','subject'=>'subject','topic'=>'topic',default=>$lane,
         };
-        foreach(['weakness','coverage_revision'] as $bucket){
-            $needed=$budgets[$bucket];$ids=array_keys($groups[$bucket]);
-            while($needed>0){
-                $progress=false;
-                foreach($ids as $cid){
-                    if($needed===0)break;
-                    if(($perConcept[$cid]??0)>=(int)$rules['max_questions_per_concept'])continue;
-                    $preferred=$difficulty==='adaptive'?PracticePolicy::difficultyTarget(
-                        $profiles[$cid]['severity']??'unknown',($perConcept[$cid]??0),
-                        $tree['subjects'][$nodes[$cid]['subject_id']]??[]):null;
-                    if(!isset($candidates[$cid]))continue;
-                    $item=$this->takeAdaptive($candidates[$cid],$preferred,$usedAssignments);
-                    if(!$item)continue;
-                    $usedAssignments[$item->id]=true;$perConcept[$cid]=($perConcept[$cid]??0)+1;
-                    $recordBucket=$reasonFor($bucket);
-                    $picked[]=['assignment'=>$item,'bucket'=>$recordBucket];
-                    $actual[$recordBucket]=($actual[$recordBucket]??0)+1;
-                    $needed--;$progress=true;
-                }
-                if(!$progress)break;
+        // Round-robin within a group. Only Smart Mixed may redistribute unused slots.
+        $takeRound=function(string $lane,int $limit)use(&$picked,&$usedAssignments,&$perConcept,&$actual,
+            &$candidates,$groups,$rules,$difficulty,$profiles,$tree,$nodes,$reasonFor):int{
+            $added=0;
+            foreach($groups[$lane] as $cid=>$priority){
+                if($added>=$limit)break;
+                $seen=$perConcept[$cid]??0;
+                if(empty($candidates[$cid]) || $seen>=(int)$rules['max_questions_per_concept'])continue;
+                $preferred=$difficulty==='adaptive'?PracticePolicy::difficultyTarget(
+                    $profiles[$cid]['severity']??'unknown',$seen,$tree['subjects'][$nodes[$cid]['subject_id']]??[]):null;
+                $item=$this->takeAdaptive($candidates[$cid],$preferred,$usedAssignments);
+                if(!$item)continue;
+                $usedAssignments[$item->id]=true;
+                $perConcept[$cid]=$seen+1;
+                $bucket=$reasonFor($lane);
+                $picked[]=['assignment'=>$item,'bucket'=>$bucket];
+                $actual[$bucket]=($actual[$bucket]??0)+1;
+                $added++;
             }
-            $budgets[$bucket]=$needed;
+            return $added;
+        };
+        foreach($budgets as $lane=>$needed){
+            while($needed>0 && ($added=$takeRound($lane,$needed))>0)$needed-=$added;
         }
-        if(count($picked)<$count){
-            // No cross-mode fallback except mixed; explicit shortage is safer than hidden substitution.
-            if($mode==='smart_mixed'){
-                foreach(['weakness','coverage_revision'] as $bucket){
-                    foreach($groups[$bucket] as $cid=>$priority){
-                        while(count($picked)<$count && ($perConcept[$cid]??0)<(int)$rules['max_questions_per_concept'] && !empty($candidates[$cid])){
-                            $preferred=$difficulty==='adaptive'?PracticePolicy::difficultyTarget(
-                                $profiles[$cid]['severity']??'unknown',($perConcept[$cid]??0),
-                                $tree['subjects'][$nodes[$cid]['subject_id']]??[]):null;
-                            if(!isset($candidates[$cid]))break;
-                            $item=$this->takeAdaptive($candidates[$cid],$preferred,$usedAssignments);
-                            if(!$item)break;
-                            $usedAssignments[$item->id]=true;$perConcept[$cid]=($perConcept[$cid]??0)+1;
-                            $picked[]=['assignment'=>$item,'bucket'=>$bucket];$actual[$bucket]++;
-                        }
-                    }
+        if($mode==='smart_mixed'){
+            do{
+                $before=count($picked);
+                foreach($groups as $lane=>$ids){
+                    if(count($picked)>=$count)break;
+                    $takeRound($lane,$count-count($picked));
                 }
-            }
-            if(count($picked)<$count)throw new PracticeShortageException([
-                'requested'=>$count,'available'=>count($picked),'missing'=>$count-count($picked),
-                'mode'=>$mode,'exam_id'=>(int)$exam->id,
-                'eligible_concepts'=>count($allConcepts),
-                'reason'=>'INSUFFICIENT_FRESH_APPROVED_QUESTIONS',
-            ]);
+            }while(count($picked)>$before && count($picked)<$count);
         }
+        if(!$picked)throw new PracticeShortageException([
+            'requested'=>$count,'available'=>0,'missing'=>$count,
+            'mode'=>$mode,'exam_id'=>$examId,'eligible_concepts'=>count($allConcepts),
+            'reason'=>'INSUFFICIENT_FRESH_APPROVED_QUESTIONS',
+        ]);
         return ['picked'=>$picked,'actual'=>$actual,'requested'=>$count,'seed'=>$seed];
     }
     private function takeAdaptive(array &$list,?string $preferred,array $used):mixed {

@@ -8,7 +8,7 @@ class WebScreenParitySource(unittest.TestCase):
         self.assertEqual(25,len(list(original.glob('screen[0-9][0-9].png'))))
     def test_css_is_real_components_not_screenshot_backgrounds(self):
         css=(ROOT/'web/assets/student-parity.css').read_text()
-        for component in ['.mobile-bottom','.study-hero','.mastery-ring','.practice-mode-cards','.question-layout','.auth-art','.premium-hero','.profile-banner']:
+        for component in ['.mobile-bottom','.vx-home-hero','.vx-home-shortcuts','.mastery-ring','.practice-mode-cards','.question-layout','.auth-art','.premium-hero','.profile-banner']:
             self.assertIn(component,css)
         self.assertNotIn('reference-screens',css)
         self.assertNotIn('screen01.png',css)

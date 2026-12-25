@@ -153,6 +153,9 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
     Route::prefix('auth')->middleware(['auth:sanctum','account.active','throttle:student-api'])->controller(AuthController::class)->group(function():void {
         Route::post('browser/restore','restoreBrowserSession');
         Route::get('me','me');
+        Route::post('me/avatar','uploadAvatar');
+        Route::delete('me/avatar','deleteAvatar');
+        Route::get('me/avatar','avatar');
         Route::get('address',[StudentAddressController::class,'show']);
         Route::post('address',[StudentAddressController::class,'save']);
         Route::post('email-verification/start','emailVerifyStart');
@@ -165,7 +168,7 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::delete('sessions/{session}','revokeSession');
     });
     // Part 07: secure, owner-scoped attempts. All writes are serialised on the attempt row.
-    Route::middleware(['auth:sanctum','abilities:student','account.active','address.complete','throttle:student-api'])->group(function():void {
+    Route::middleware(['auth:sanctum','abilities:student','account.active','throttle:student-api'])->group(function():void {
         Route::get('student/notifications',[StudentNotificationController::class,'index']);
         // Bookmarks: saving is free, collection requires verified Premium; all context owner-scoped.
         Route::get('student/bookmarks',[StudentPlayerUtilityController::class,'bookmarks']);
@@ -177,13 +180,15 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::get('billing/entitlement',[StudentBillingController::class,'entitlement']);
         Route::get('billing/history',[StudentBillingController::class,'history']);
         Route::post('billing/google/verify',[StudentBillingController::class,'verifyGoogle']);
-        // Website ONLY; the native Android app must never call this checkout route.
+        // Web checkout does not have a Play external transaction token.
         Route::post('billing/cashfree/orders',[StudentBillingController::class,'cashfreeOrder']);
+        Route::post('billing/android/cashfree/orders',[StudentBillingController::class,'androidCashfreeOrder']);
         Route::get('billing/cashfree/orders/{order}',[StudentBillingController::class,'cashfreeStatus']);
         Route::post('student/notifications/{notification}/read',[StudentNotificationController::class,'markRead'])->whereNumber('notification');
         Route::get('student/support/tickets',[StudentSupportController::class,'index']);
         Route::post('student/support/tickets',[StudentSupportController::class,'create']);
         Route::post('exams/{exam:slug}/mocks/{mock}/attempts',[TestAttemptController::class,'start']);
+        Route::get('student/exams/{exam:slug}/mocks',[MockCatalogController::class,'student']);
         Route::get('attempts',[TestAttemptController::class,'myAttempts']);
         Route::get('attempts/{attempt}',[TestAttemptController::class,'state']);
         Route::post('attempts/{attempt}/heartbeat',[TestAttemptController::class,'heartbeat']);
@@ -233,6 +238,7 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::post('exams/{exam:slug}/weakness/refresh',[StudentWeaknessController::class,'refresh']);
         // Part 08: result/answer release requires finished attempt and server-side policy.
         Route::get('attempts/{attempt}/result',[TestResultController::class,'show']);
+        Route::get('attempts/{attempt}/result/details',[TestResultController::class,'details']);
         Route::get('attempts/{attempt}/review',[TestResultController::class,'review']);
         Route::get('attempts/{attempt}/review/{position}',[TestResultController::class,'reviewQuestion']);
         Route::get('attempts/{attempt}/review/{position}/media/{media}',[TestResultController::class,'media']);
@@ -443,6 +449,8 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::post('exams/{exam:slug}/mocks/{mock}/validate',[MockManagementController::class,'validatePaper'])->middleware('permission:tests.manage');
         Route::post('exams/{exam:slug}/mocks/{mock}/publish',[MockManagementController::class,'publish'])->middleware('permission:tests.manage');
         Route::post('exams/{exam:slug}/mocks/{mock}/clone',[MockManagementController::class,'cloneMock'])->middleware('permission:tests.manage');
+        Route::delete('exams/{exam:slug}/mocks/{mock}',[MockManagementController::class,'destroy'])->middleware('permission:tests.manage');
+        Route::post('exams/{exam:slug}/mocks/{mock}/restore',[MockManagementController::class,'restore'])->middleware('permission:tests.manage');
         Route::post('exams/{exam:slug}/mocks/{mock}/archive',[MockManagementController::class,'archive'])->middleware('permission:tests.manage');
         Route::get('exams/{exam:slug}/mocks/{mock}/versions',[MockManagementController::class,'versions'])->middleware('permission:tests.read');
         Route::get('exams/{exam:slug}/mocks/{mock}/versions/{version}/paper',[MockManagementController::class,'versionPaper'])->middleware('permission:tests.read');

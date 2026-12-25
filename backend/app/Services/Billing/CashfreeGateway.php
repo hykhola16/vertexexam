@@ -5,6 +5,7 @@ use App\Services\Integrations\RuntimeIntegrationConfig;
 final class CashfreeGateway {
     public function __construct(private readonly RuntimeIntegrationConfig $integration) {}
     public function environment():string {return $this->integration->cashfreeEnvironment();}
+    public function assertReady():void {$c=$this->integration->cashfreeCredentials();if(empty($c['app_id'])||empty($c['secret']))throw new \RuntimeException('CASHFREE_NOT_CONFIGURED');}
     private function endpoint():string {
         return $this->environment()==='production'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
     }

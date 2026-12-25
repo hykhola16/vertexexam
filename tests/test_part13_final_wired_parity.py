@@ -56,7 +56,7 @@ class FinalWiredParity(unittest.TestCase):
         self.assertIn('student_label', STUDENT)
         self.assertIn("Route::get('attempts/{attempt}/result'", API)
         self.assertIn("Route::get('attempts/{attempt}/review'", API)
-        self.assertIn("['subjects','विषयवार प्रदर्शन']", STUDENT)
+        self.assertIn("['subjects',t('विषयवार प्रदर्शन','Subject performance')]", STUDENT)
 
     def test_separate_practice_and_recovery_endpoints(self):
         for route in ["Route::post('exams/{exam:slug}/practice/sessions'",

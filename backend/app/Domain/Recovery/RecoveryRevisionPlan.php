@@ -5,7 +5,7 @@ use DateTimeInterface;
 
 /** The UI and start API share one ordered four-stage revision gate. No skipping days. */
 final class RecoveryRevisionPlan {
-    public static function nextDue(array $stages,string $state,bool $stale,DateTimeInterface $now):?array {
+    public static function nextScheduled(array $stages,string $state,bool $stale,DateTimeInterface $now):?array {
         if($state!=='provisional'||$stale)return null;
         $byDay=[];
         foreach($stages as $item){
@@ -24,10 +24,14 @@ final class RecoveryRevisionPlan {
                 $due=new DateTimeImmutable($s['due_at'],new \DateTimeZone('UTC'));
             }
             catch(\Throwable){return null;}
-            if($due>$now)return null;
             return ['day_offset'=>$day,'mode'=>$day===15?'recovery':'revision',
-                'due_at'=>$s['due_at'],'schedule_id'=>(int)($s['id']??0)];
+                'due_at'=>$s['due_at'],'schedule_id'=>(int)($s['id']??0),
+                'due_now'=>$due<=$now,'status'=>'pending'];
         }
         return null;
+    }
+    public static function nextDue(array $stages,string $state,bool $stale,DateTimeInterface $now):?array {
+        $next=self::nextScheduled($stages,$state,$stale,$now);
+        return $next && $next['due_now']?$next:null;
     }
 }

@@ -30,9 +30,9 @@ const isAnswered=s=>['answered','explicit_skip'].includes(String(s||''));
 const mockStatus=x=>x.status||x.state||'unanswered';
 const source=(type,id,position)=>({source_kind:type,session_id:id,position});
 export class StudentPlayer {
- constructor(type,id,{onView,onToast,onDone}){
+ constructor(type,id,{onView,onToast,onDone,getUser=()=>''}){
   if(!urls[type]||!/^[1-9]\d*$/.test(String(id)))throw new Error('Invalid player');
-  Object.assign(this,{type,id:Number(id),io:urls[type],onView,onToast,onDone,position:1,state:null,question:null,
+  Object.assign(this,{type,id:Number(id),io:urls[type],onView,onToast,onDone,getUser,position:1,state:null,question:null,
    stopped:false,busy:false,dirty:false,selectedLabel:null,marked:false,feedback:null,bookmarked:false,
    paletteOpen:false,reportOpen:false,tick:null,heartbeat:null,offset:0,media:[],generation:0,animation:null,
    explicitSubmission:false});
@@ -41,11 +41,16 @@ export class StudentPlayer {
    if(this.animation){clearInterval(this.animation.step);clearTimeout(this.animation.delay);this.animation=null;}
    this.revokeMedia();}
  revokeMedia(){for(const u of this.media)URL.revokeObjectURL(u);this.media=[];}
+ text(en,hi){return this.getLanguage?.()==='hi'?hi:en;}
  palette(){return this.state?.palette||[];}
  count(){return this.palette().length||Number(this.state?.question_count||0);}
  active(){return this.state?.status==='active';}
  paused(){return this.state?.status==='paused';}
  current(){return this.palette().find(x=>Number(x.position)===this.position)||{};}
+ draftKey(pos=this.position){return `vx-player-draft:${this.getUser()||'guest'}:${this.type}:${this.id}:${pos}`;}
+ saveDraft(){try{sessionStorage.setItem(this.draftKey(),JSON.stringify({selected_label:this.selectedLabel,marked_for_review:this.marked,revision:Number(this.current().revision??this.current().response_revision??this.question?.saved?.revision??0),saved_at:Date.now()}));}catch{this.notify('Could not keep this answer draft in this browser.',true);}}
+ clearDraft(pos=this.position){try{sessionStorage.removeItem(this.draftKey(pos));}catch{}}
+ clearAllDrafts(){for(let pos=1;pos<=this.count();pos++)this.clearDraft(pos);}
  locked(){return this.type==='practice'&&isAnswered(mockStatus(this.current()));}
  notify(msg,error=false){this.onToast?.(msg,error);}
  async init(pos){this.state=await get(this.io.state(this.id));if(this.stopped)return;
@@ -66,6 +71,13 @@ export class StudentPlayer {
   const q=await get(this.io.question(this.id,n));if(this.stopped||generation!==this.generation)return;
   this.question=q;const row=this.current();this.selectedLabel=row.selected_label??q.saved?.selected_label??null;
   this.marked=Boolean(row.marked_for_review??q.saved?.marked_for_review);
+  try{
+   const draft=JSON.parse(sessionStorage.getItem(this.draftKey(n))||'null');
+   const revision=Number(row.revision??row.response_revision??q.saved?.revision??0);
+   if(draft&&Date.now()-Number(draft.saved_at)<86400000&&Number(draft.revision)===revision&&this.state.status==='active'){
+    this.selectedLabel=draft.selected_label??this.selectedLabel;this.marked=Boolean(draft.marked_for_review);this.dirty=true;
+   }else if(draft)this.clearDraft(n);
+  }catch{this.clearDraft(n);}
   if(this.type==='practice' && this.locked()){
    try{this.feedback=await get(this.io.feedback(this.id,n));}
    catch(e){this.notify(`Feedback unavailable: ${e.message}`,true);}
@@ -85,7 +97,7 @@ export class StudentPlayer {
    row.revision=Number(receipt.revision??body.expected_revision+1);row.client_sequence=Number(receipt.client_sequence??body.client_sequence);
    row.selected_label=receipt.selected_label??body.selected_label;row.marked_for_review=Boolean(receipt.marked_for_review??body.marked_for_review);
    row.status=receipt.response_state|| (this.selectedLabel?this.question.options?.find(o=>o.label===this.selectedLabel)?.role==='decline_to_attempt'?'explicit_skip':'answered':'blank');
-   row.state=row.status;this.dirty=false;this.state.last_position=pos;
+   row.state=row.status;this.dirty=false;this.state.last_position=pos;this.clearDraft(pos);
    if(this.type==='practice' && row.status==='answered'){
     try{this.feedback=await get(this.io.feedback(this.id,pos));}
     catch(e){this.notify(`Answer saved; feedback pending: ${e.message}`,true);}
@@ -101,7 +113,7 @@ export class StudentPlayer {
  async navigation(pos){if(!Number.isInteger(pos)||pos<1||pos>this.count())return;
   if(this.dirty && !await this.commit())return;await this.go(pos);}
  async select(label){if(this.stopped||this.busy||this.locked()||this.paused())return;
-  this.selectedLabel=label;this.dirty=true;
+  this.selectedLabel=label;this.dirty=true;this.saveDraft();
   if(this.type==='practice') {if(await this.commit())this.render();else this.render();return;}
   this.updateSelection();}
  updateSelection(){document.querySelectorAll('.vx-p-option').forEach(el=>{
@@ -147,16 +159,18 @@ export class StudentPlayer {
   if(action==='palette'){this.paletteOpen=!this.paletteOpen;return this.render();}
   if(action==='explain-hi'||action==='explain-en')return this.explain(action.endsWith('hi')?'hi':'en');
   if(action==='previous'||action==='next'||action==='jump')return this.navigation(action==='jump'?Number(value):this.position+(action==='next'?1:-1));
-  if(action==='clear'){if(this.locked())return;this.selectedLabel=null;this.dirty=true;if(await this.commit())this.render();return;}
-  if(action==='mark-next'){this.marked=true;this.dirty=true;if(await this.commit())await this.navigation(Math.min(this.count(),this.position+1));return;}
+  if(action==='clear'){if(this.locked())return;this.selectedLabel=null;this.dirty=true;this.saveDraft();if(await this.commit())this.render();return;}
+  if(action==='mark-next'){this.marked=true;this.dirty=true;this.saveDraft();if(await this.commit())await this.navigation(Math.min(this.count(),this.position+1));return;}
   if(action==='save-next'){if(await this.commit())await this.navigation(Math.min(this.count(),this.position+1));return;}
   if(action==='save'){if(await this.commit())this.render();return;}
   if(action==='submit'){
-   const counts=this.state.counts||{};
-   const summary=`Answered: ${Number(counts.answered||0)} · Skipped: ${Number(counts.explicit_skip||0)} · Marked: ${Number(counts.marked||0)}. Final Submit?`;
-   if(!confirm(summary))return;
    if(!await this.commit())return;
-   this.busy=true;try{await post(this.io.submit(this.id),{});this.onDone(this.type,this.id);}
+   try{this.state=await get(this.io.state(this.id));}catch(e){this.notify(`Could not refresh answer counts: ${e.message}`,true);return;}
+  const counts=this.state.counts||{};
+   const summary=this.text(`Answered: ${Number(counts.answered||0)} · Skipped: ${Number(counts.explicit_skip||0)} · Marked: ${Number(counts.marked||0)}. Final submit?`,
+    `उत्तर दिए: ${Number(counts.answered||0)} · छोड़े: ${Number(counts.explicit_skip||0)} · चिह्नित: ${Number(counts.marked||0)}। अंतिम बार जमा करें?`);
+   if(!confirm(summary))return;
+   this.busy=true;try{await post(this.io.submit(this.id),{});this.clearAllDrafts();this.onDone(this.type,this.id);}
    catch(e){this.notify(e.message,true);}finally{this.busy=false;}
   }
  }
@@ -183,27 +197,27 @@ export class StudentPlayer {
    return `<button type="button" class="vx-p-number state-${esc(state)} ${item.marked_for_review?'has-mark':''} ${now?'is-current':''}"
     data-player="jump" data-position="${Number(item.position)}" aria-current="${now?'step':'false'}" title="Question ${Number(item.position)} · ${esc(state)}">${Number(item.position)}</button>`;
   }).join('');
-  const reportForm=this.reportOpen?`<div class="vx-p-report" role="group" aria-label="Report question"><label>Issue type<select id="vx-report-reason"><option value="wrong_answer">Wrong answer</option><option value="explanation">Explanation</option><option value="translation">Translation</option><option value="typo">Typo</option><option value="image">Image/diagram</option><option value="other">Other</option></select></label><label>Additional details<textarea id="vx-report-description" maxlength="2000" rows="2"></textarea></label><button type="button" class="btn primary" data-player="report-send">Submit Report</button></div>`:'';
+  const reportForm=this.reportOpen?`<div class="vx-p-report" role="group" aria-label="${this.text('Report question','प्रश्न की रिपोर्ट')}" ><label>${this.text('Issue type','समस्या')}<select id="vx-report-reason"><option value="wrong_answer">${this.text('Wrong answer','गलत उत्तर')}</option><option value="explanation">${this.text('Explanation','व्याख्या')}</option><option value="translation">${this.text('Translation','अनुवाद')}</option><option value="typo">${this.text('Typo','टाइपो')}</option><option value="image">${this.text('Image/diagram','चित्र')}</option><option value="other">${this.text('Other','अन्य')}</option></select></label><label>${this.text('Additional details','अतिरिक्त जानकारी')}<textarea id="vx-report-description" maxlength="2000" rows="2"></textarea></label><button type="button" class="btn primary" data-player="report-send">${this.text('Submit report','रिपोर्ट भेजें')}</button></div>`:'';
   const feedbackButtons=this.type==='practice'&&review?
-   `<div class="vx-p-explain-actions">${review.explanation_hi?'<button type="button" class="btn soft" data-player="explain-hi">✦ Explain with AI HI</button>':''}${review.explanation_en?'<button type="button" class="btn soft" data-player="explain-en">✦ Explain with AI EN</button>':''}</div><div id="vx-p-explanation" hidden><div class="vx-p-ring" role="status" aria-label="Loading explanation"></div><p id="vx-p-explanation-text" lang="auto"></p></div>`:'';
+   `<div class="vx-p-explain-actions">${review.explanation_hi?`<button type="button" class="btn soft" data-player="explain-hi">✦ ${this.text('View Hindi Explanation','हिंदी में समाधान देखें')}</button>`:''}${review.explanation_en?`<button type="button" class="btn soft" data-player="explain-en">✦ ${this.text('View English Explanation','अंग्रेज़ी में समाधान देखें')}</button>`:''}</div><div id="vx-p-explanation" hidden><div class="vx-p-ring" role="status" aria-label="Loading explanation"></div><p id="vx-p-explanation-text" lang="auto"></p></div>`:'';
   const canReport=this.type==='practice';
   this.onView(`<div class="vx-player vx-player-${esc(this.type)}" role="main" aria-label="${esc(this.type)} question player">
-   <header class="vx-p-header"><div><strong>${this.type==='mock'?'Mock / Live Test':this.type==='practice'?'Practice Session':'Recovery Verification'}</strong><small>Question ${this.position} / ${total} <span id="vx-p-sync">${this.dirty?'Unsaved':'Server saved'}</span></small></div>
+   <header class="vx-p-header"><div><strong>${this.type==='mock'?this.text('Mock / Live Test','मॉक / लाइव टेस्ट'):this.type==='practice'?this.text('Practice Session','अभ्यास सत्र'):this.text('Recovery Verification','रिकवरी जाँच')}</strong><small>${this.text('Question','प्रश्न')} ${this.position} / ${total} <span id="vx-p-sync">${this.dirty?this.text('Unsaved','सहेजा नहीं'):this.text('Server saved','सर्वर पर सहेजा गया')}</span></small></div>
      <div class="vx-p-tools">${this.state.deadline_at?'<span class="vx-p-clock" id="player-clock" role="timer">--:--:--</span>':''}
-     <button type="button" class="vx-p-icon" data-player="bookmark" aria-label="${this.bookmarked?'Remove bookmark':'Bookmark question'}" aria-pressed="${this.bookmarked}">${this.bookmarked?'▣':'♧'} <span>Bookmark</span></button></div>
-   </header><div class="vx-p-scroll" id="vx-p-scroll"><div class="vx-p-content"><div class="vx-p-question-label">Question ${this.position} <span>${esc(q.difficulty||q.effective_difficulty||'')}</span></div>
+     <button type="button" class="vx-p-icon" data-player="bookmark" aria-label="${this.bookmarked?this.text('Remove bookmark','बुकमार्क हटाएँ'):this.text('Bookmark question','प्रश्न बुकमार्क करें')}" aria-pressed="${this.bookmarked}">${this.bookmarked?'▣':'♧'} <span>${this.text('Bookmark','बुकमार्क')}</span></button></div>
+   </header><div class="vx-p-scroll" id="vx-p-scroll"><div class="vx-p-content"><div class="vx-p-question-label">${this.text('Question','प्रश्न')} ${this.position} <span>${esc(q.difficulty||q.effective_difficulty||'')}</span></div>
     <div class="vx-p-stem">${bilingual(q,'stem')}</div><div id="vx-p-media"></div>
-    <fieldset class="vx-p-options"><legend class="sr-only">Choose answer</legend>${options||'<p>No options available.</p>'}</fieldset>
+    <fieldset class="vx-p-options"><legend class="sr-only">${this.text('Choose answer','उत्तर चुनें')}</legend>${options||`<p>${this.text('No options available.','कोई विकल्प उपलब्ध नहीं है।')}</p>`}</fieldset>
     ${review?`<div class="vx-p-feedback" role="status">${review.classification==='correct'?'✓ Correct':review.classification==='wrong'?'✕ Incorrect':esc(review.classification||'Saved')}</div>`:''}
     ${feedbackButtons}${canReport?`<button type="button" class="btn soft" data-player="report-open">⚑ Report Question</button>${reportForm}`:''}
    </div></div>
-   <footer class="vx-p-footer"><div class="vx-p-strip" aria-label="Question number strip">${numbers}</div>
-    <div class="vx-p-nav"><button type="button" class="btn" data-player="previous" ${this.position===1?'disabled':''}>← Previous</button>
-    <button type="button" class="btn soft" data-player="palette" aria-expanded="${this.paletteOpen}">▦ Question Palette</button>
-    <button type="button" class="btn" data-player="next" ${this.position===total?'disabled':''}>Next →</button></div>
-    ${this.type==='mock'?`<div class="vx-p-actions"><button type="button" class="btn soft" data-player="mark-next">Mark & Next</button><button type="button" class="btn" data-player="clear">Clear</button><button type="button" class="btn primary" data-player="save-next">Save & Next</button></div>`:''}
-    <div class="vx-p-submit"><button type="button" class="btn small" data-player="submit">${this.type==='practice'?'Finish Practice':'Submit Test'}</button></div>
-   </footer>${this.paletteOpen?`<div class="vx-p-palette-backdrop"><aside class="vx-p-palette-panel"><div class="vx-p-palette-top"><h2>Question Palette</h2><button type="button" class="btn small" data-player="palette">Close ✕</button></div><p class="vx-p-legend">🟢 Answered · ⚪ Unanswered · 🟣 Marked · 🟠 Not Attempted · 🔵 Current</p><div class="vx-p-palette-grid">${numbers}</div></aside></div>`:''}</div>`);
+   <footer class="vx-p-footer"><div class="vx-p-strip" aria-label="${this.text('Question number strip','प्रश्न संख्या सूची')}">${numbers}</div>
+    <div class="vx-p-nav"><button type="button" class="btn" data-player="previous" ${this.position===1?'disabled':''}>← ${this.text('Previous','पिछला')}</button>
+    <button type="button" class="btn soft" data-player="palette" aria-expanded="${this.paletteOpen}">▦ ${this.text('Question Palette','प्रश्न सूची')}</button>
+    <button type="button" class="btn" data-player="next" ${this.position===total?'disabled':''}>${this.text('Next','अगला')} →</button></div>
+    ${this.type==='mock'?`<div class="vx-p-actions"><button type="button" class="btn soft" data-player="mark-next">${this.text('Mark & Next','चिह्नित करें और आगे')}</button><button type="button" class="btn" data-player="clear">${this.text('Clear','हटाएँ')}</button><button type="button" class="btn primary" data-player="save-next">${this.text('Save & Next','सहेजें और आगे')}</button></div>`:''}
+    <div class="vx-p-submit"><button type="button" class="btn small" data-player="submit">${this.type==='practice'?this.text('Finish Practice','अभ्यास समाप्त करें'):this.text('Submit Test','टेस्ट जमा करें')}</button></div>
+   </footer>${this.paletteOpen?`<div class="vx-p-palette-backdrop"><aside class="vx-p-palette-panel"><div class="vx-p-palette-top"><h2>${this.text('Question Palette','प्रश्न सूची')}</h2><button type="button" class="btn small" data-player="palette">${this.text('Close','बंद करें')} ✕</button></div><p class="vx-p-legend">🟢 ${this.text('Answered','उत्तर दिया')} · ⚪ ${this.text('Unanswered','बाकी')} · 🟣 ${this.text('Marked','चिह्नित')} · 🟠 ${this.text('Not Attempted','प्रयास नहीं किया')} · 🔵 ${this.text('Current','वर्तमान')}</p><div class="vx-p-palette-grid">${numbers}</div></aside></div>`:''}</div>`);
   this.renderClock();
   const tools=document.querySelector('.vx-p-tools');
   if(tools && (this.type==='mock'||this.type==='practice')){

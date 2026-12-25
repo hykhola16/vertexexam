@@ -74,11 +74,11 @@ import org.json.JSONObject
 }
 
 @Composable internal fun QuestionReportDialog(onDismiss:()->Unit,onSubmit:(String,String)->Unit) {
-    val reasons=listOf("wrong_answer" to "Wrong Answer","explanation" to "Explanation",
-        "translation" to "Translation","typo" to "Typo","image" to "Image / Diagram","other" to "Other")
+    val reasons=listOf("wrong_answer" to L("Wrong Answer"),"explanation" to L("Explanation"),
+        "translation" to L("Translation"),"typo" to "Typo","image" to "Image / Diagram","other" to L("Other"))
     var reason by remember{mutableStateOf("wrong_answer")}
     var details by remember{mutableStateOf("")}
-    AlertDialog(onDismissRequest=onDismiss,title={Text("Report Question")},
+    AlertDialog(onDismissRequest=onDismiss,title={Text(L("Report Question"))},
         text={Column(Modifier.heightIn(max=390.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)) {
             reasons.forEach{(key,name)->
                 Row(Modifier.fillMaxWidth().clickable{reason=key},verticalAlignment=Alignment.CenterVertically) {
@@ -87,8 +87,8 @@ import org.json.JSONObject
             }
             OutlinedTextField(details,{details=it.take(2000)},label={Text("Details (optional)")},
                 modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=4)
-        }},confirmButton={TextButton(onClick={onSubmit(reason,details)}){Text("Submit Report")}},
-        dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+        }},confirmButton={TextButton(onClick={onSubmit(reason,details)}){Text(L("Submit Report"))}},
+        dismissButton={TextButton(onClick=onDismiss){Text(L("Cancel"))}})
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,8 +96,9 @@ import org.json.JSONObject
     val entries=state.session.array("palette").objects()
     ModalBottomSheet(onDismissRequest=onDismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max=540.dp).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text("Question Palette",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-            Text("Green: Answered  ·  Grey: Unanswered  ·  Purple: Marked  ·  Orange: Not Attempted  ·  Blue border: Current",
+            Text(L("Question Palette"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+            Text(practiceLabel(state.locale,"Green: Answered · Grey: Unanswered · Purple: Marked · Orange: Not Attempted · Blue border: Current",
+                "हरा: उत्तर दिया · धूसर: बाकी · बैंगनी: चिह्नित · नारंगी: प्रयास नहीं किया · नीली सीमा: वर्तमान"),
                 style=MaterialTheme.typography.bodySmall,color=inkMuted)
             LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 items(entries.chunked(6)){line->
@@ -172,12 +173,12 @@ import org.json.JSONObject
         Surface(tonalElevation=2.dp,shadowElevation=2.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal=11.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
                 IconButton(onClick={if(s.dirty)confirmExit=true else go(Page.CENTER)}) {
-                    Icon(Icons.Default.ArrowBack,"Leave player")
+                    Icon(Icons.Default.ArrowBack,L("Leave player"))
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(if(mock)"Mock / Live Test" else if(practice)"Practice Session" else "Recovery Verification",
+                    Text(if(mock)"Mock / Live Test" else if(practice)L("Practice Session") else "Recovery Verification",
                         color=textInk,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Text("Q${s.position} / $total  •  ${if(s.dirty)"Unsaved" else "Saved"}",
+                    Text("Q${s.position} / $total  •  ${if(s.dirty)L("Unsaved") else L("Saved")}",
                         style=MaterialTheme.typography.labelSmall,color=if(s.dirty)orange else inkMuted)
                 }
                 if(seconds!=null)Text("${seconds/60}:${(seconds%60).toString().padStart(2,'0')}",
@@ -185,18 +186,18 @@ import org.json.JSONObject
                 if(mock||practice)IconButton(onClick=vm::togglePause,enabled=!s.busy&&!s.dirty,
                     modifier=Modifier.size(40.dp)) {
                     Icon(if(paused)Icons.Default.PlayArrow else Icons.Default.Pause,
-                        if(paused)"Resume" else "Pause",tint=brightBlue,modifier=Modifier.size(21.dp))
+                        if(paused)L("Resume") else L("Pause"),tint=brightBlue,modifier=Modifier.size(21.dp))
                 }
                 IconButton(onClick=vm::toggleBookmark,enabled=!s.busy&&!paused) {
                     Icon(if(s.bookmarkSaved)Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        if(s.bookmarkSaved)"Remove Bookmark" else "Bookmark question",tint=brightBlue)
+                        if(s.bookmarkSaved)L("Remove Bookmark") else L("Bookmark question"),tint=brightBlue)
                 }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.TopCenter) {
             Column(Modifier.fillMaxWidth().widthIn(max=890.dp).verticalScroll(scroll)
                 .padding(horizontal=14.dp,vertical=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("Question ${s.position}",style=MaterialTheme.typography.labelMedium,color=inkMuted)
+                Text(practiceLabel(s.locale,"Question ${s.position}","प्रश्न ${s.position}"),style=MaterialTheme.typography.labelMedium,color=inkMuted)
                 BilingualLines(q,"stem",Modifier.fillMaxWidth(),true)
                 q.array("media").objects().forEach{media->
                     PrivateQuestionMedia(s.questionImages[media.long("media_asset_id")],
@@ -219,15 +220,16 @@ import org.json.JSONObject
                                 BilingualLines(option,"text")
                                 PrivateQuestionMedia(s.questionImages[option.long("media_asset_id")],"Option $choice diagram")
                             }
-                            if(correct)Icon(Icons.Default.CheckCircle,"Correct answer",tint=green)
-                            else if(wrong)Icon(Icons.Default.Cancel,"Incorrect answer",tint=red)
+                            if(correct)Icon(Icons.Default.CheckCircle,L("Correct answer"),tint=green)
+                            else if(wrong)Icon(Icons.Default.Cancel,L("Incorrect answer"),tint=red)
                         }
                     }
                 }
                 if(accepted){
-                    Badge(if(s.feedback.string("classification")=="correct")"Correct" else "Answer checked",if(s.feedback.string("classification")=="correct")green else orange)
+                    Badge(if(s.feedback.string("classification")=="correct")L("Correct") else "Answer checked",if(s.feedback.string("classification")=="correct")green else orange)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        listOf("hi" to "Explain with AI HI","en" to "Explain with AI EN").forEach{(lang,label)->
+                        listOf("hi" to practiceLabel(s.locale,"View Hindi Explanation","हिंदी में समाधान देखें"),
+                            "en" to practiceLabel(s.locale,"View English Explanation","अंग्रेज़ी में समाधान देखें")).forEach{(lang,label)->
                             val text=s.feedback.string("explanation_$lang")
                             if(text.isNotBlank())OutlinedButton(onClick={
                                 explainText=text;explainReplay++;scope.launch{scroll.animateScrollTo(scroll.maxValue)}
@@ -239,7 +241,7 @@ import org.json.JSONObject
                     explainText?.let{TypingExplanation(it,scroll,700,explainReplay)}
                 }
                 if(practice)OutlinedButton(onClick={reportOpen=true},modifier=Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Flag,null);Spacer(Modifier.width(8.dp));Text("Report Question")
+                    Icon(Icons.Default.Flag,null);Spacer(Modifier.width(8.dp));Text(L("Report Question"))
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -255,25 +257,25 @@ import org.json.JSONObject
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                     OutlinedButton(onClick={vm.jump(s.position-1)},enabled=!s.busy && !s.dirty && !paused && s.position>1,
-                        modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Previous",fontSize=11.sp)}
+                        modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text(L("Previous"),fontSize=11.sp)}
                     OutlinedButton(onClick={paletteOpen=true},modifier=Modifier.weight(1.3f),
-                        contentPadding=PaddingValues(4.dp)){Icon(Icons.Default.GridView,null,Modifier.size(17.dp));Text(" Palette",fontSize=11.sp)}
+                        contentPadding=PaddingValues(4.dp)){Icon(Icons.Default.GridView,null,Modifier.size(17.dp));Text(" "+L("Question Palette"),fontSize=11.sp)}
                     OutlinedButton(onClick={vm.jump(s.position+1)},enabled=!s.busy && !s.dirty && !paused && s.position<total,
-                        modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text("Next",fontSize=11.sp)}
+                        modifier=Modifier.weight(1f),contentPadding=PaddingValues(4.dp)){Text(L("Next"),fontSize=11.sp)}
                 }
                 if(mock){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                         OutlinedButton(onClick={vm.mark(true);vm.save(next=true)},enabled=!s.busy&&!paused,
-                            modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text("Mark & Next",fontSize=11.sp)}
+                            modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text(L("Mark & Next"),fontSize=11.sp)}
                         OutlinedButton(onClick={vm.select(null);vm.save(next=false)},enabled=!s.busy&&!paused,
-                            modifier=Modifier.weight(.8f),contentPadding=PaddingValues(4.dp)){Text("Clear",fontSize=11.sp)}
+                            modifier=Modifier.weight(.8f),contentPadding=PaddingValues(4.dp)){Text(L("Clear"),fontSize=11.sp)}
                         Button(onClick={vm.save(next=true)},enabled=!s.busy&&!paused,
-                            modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text("Save & Next",fontSize=11.sp)}
+                            modifier=Modifier.weight(1.2f),contentPadding=PaddingValues(4.dp)){Text(L("Save & Next"),fontSize=11.sp)}
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
                     TextButton(onClick={confirmSubmit=true},enabled=!s.busy && !s.dirty && !paused && total>0) {
-                        Text(if(practice)"Finish Practice" else "Submit Test",fontSize=12.sp)
+                        Text(if(practice)L("Finish Practice") else L("Submit Test"),fontSize=12.sp)
                     }
                 }
             }
@@ -281,15 +283,15 @@ import org.json.JSONObject
     }
     if(paletteOpen)PlayerPalette(s,{n->paletteOpen=false;if(!s.dirty && !s.busy && !paused)vm.jump(n)},{paletteOpen=false})
     if(reportOpen)QuestionReportDialog({reportOpen=false},{reason,details->reportOpen=false;vm.reportQuestion(reason,details)})
-    if(confirmExit)AlertDialog(onDismissRequest={confirmExit=false},title={Text("Unsaved Answer")},
-        text={Text("Save to the server before leaving, or discard local changes.")},
-        confirmButton={TextButton(onClick={confirmExit=false;vm.save(false){go(Page.CENTER)}}){Text("Save & Leave")}},
+    if(confirmExit)AlertDialog(onDismissRequest={confirmExit=false},title={Text(L("Unsaved Answer"))},
+        text={Text(practiceLabel(s.locale,"Save to the server before leaving, or discard local changes.","जाने से पहले बदलाव सर्वर पर सहेजें या उन्हें हटाएँ।"))},
+        confirmButton={TextButton(onClick={confirmExit=false;vm.save(false){go(Page.CENTER)}}){Text(L("Save & Leave"))}},
         dismissButton={Row {
-            TextButton(onClick={confirmExit=false;vm.discardUnsavedSelection();go(Page.CENTER)}){Text("Discard")}
-            TextButton(onClick={confirmExit=false}){Text("Stay")}
+            TextButton(onClick={confirmExit=false;vm.discardUnsavedSelection();go(Page.CENTER)}){Text(L("Discard"))}
+            TextButton(onClick={confirmExit=false}){Text(L("Stay"))}
         }})
-    if(confirmSubmit)AlertDialog(onDismissRequest={confirmSubmit=false},title={Text("Submit confirmation")},
-        text={Text("Answered: ${s.session.obj("counts").optInt("answered")} · Not Attempted: ${s.session.obj("counts").optInt("explicit_skip")} · Marked: ${s.session.obj("counts").optInt("marked")}. Final submission cannot be undone.")},
-        confirmButton={TextButton(onClick={confirmSubmit=false;vm.submit{go(Page.RESULT)}}){Text("Submit")}},
-        dismissButton={TextButton(onClick={confirmSubmit=false}){Text("Cancel")}})
+    if(confirmSubmit)AlertDialog(onDismissRequest={confirmSubmit=false},title={Text(practiceLabel(s.locale,"Submit confirmation","जमा करने की पुष्टि"))},
+        text={Text(practiceLabel(s.locale,"Answered: ${s.session.obj("counts").optInt("answered")} · Not Attempted: ${s.session.obj("counts").optInt("explicit_skip")} · Marked: ${s.session.obj("counts").optInt("marked")}. Final submission cannot be undone.","उत्तर दिए: ${s.session.obj("counts").optInt("answered")} · प्रयास नहीं किए: ${s.session.obj("counts").optInt("explicit_skip")} · चिह्नित: ${s.session.obj("counts").optInt("marked")}। अंतिम जमा वापस नहीं लिया जा सकता।"))},
+        confirmButton={TextButton(onClick={confirmSubmit=false;vm.submit{go(Page.RESULT)}}){Text(L("Submit"))}},
+        dismissButton={TextButton(onClick={confirmSubmit=false}){Text(L("Cancel"))}})
 }

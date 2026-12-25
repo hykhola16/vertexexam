@@ -60,7 +60,10 @@ class UpgradedPlayerContracts(unittest.TestCase):
   self.assertIn("$testType==='expert'",POLICY)
   self.assertIn('PREMIUM_REQUIRED_FOR_EXPERT_MOCK',POLICY)
   self.assertIn('premium_only',src('backend/app/Http/Controllers/Api/V1/MockCatalogController.php'))
-  self.assertIn('Expert Mock · Premium',src('android/app/src/main/java/in/vertexexam/app/ui/UI03ExamDesign.kt'))
+  ui=src('android/app/src/main/java/in/vertexexam/app/ui/UI03ExamDesign.kt')
+  self.assertIn('if(type.key=="expert")Text(copy(R.string.vx_home_center_premium)',ui)
+  self.assertIn('val paid=mock.string("type")=="expert"',ui)
+  self.assertIn('paid&&!premium',ui)
  def test_free_quota_and_weakness(self):
   self.assertIn("now('Asia/Kolkata')->startOfDay()->utc()",POLICY)
   self.assertIn("free_practice_daily_questions",POLICY)

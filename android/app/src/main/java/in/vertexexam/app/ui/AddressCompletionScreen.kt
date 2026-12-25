@@ -19,7 +19,7 @@ import org.json.JSONObject
 
 /** GSM supporter registration/checkout stays web-only; only student address is native. */
 @Composable
-fun AddressCompletionScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,change:Boolean=false) {
+fun AddressCompletionScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,change:Boolean=false,profileMode:Boolean=false) {
     var area by remember { mutableStateOf("haryana_village") }
     var district by remember { mutableLongStateOf(0L) }
     var block by remember { mutableLongStateOf(0L) }
@@ -30,9 +30,7 @@ fun AddressCompletionScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,c
     var otherDistrict by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     val locationValid=isStudentAddressValid(area,district,block,group,city,otherState,otherDistrict)
-    // Website parity: initial address is a blocking step. Back cannot reveal private screens;
-    // the student must save a valid address or explicitly log out.
-    BackHandler(enabled=!change) {}
+    BackHandler(enabled=!change&&!profileMode) {}
     LaunchedEffect(change) {
         vm.loadAddressDistricts()
         if(change) vm.loadStudentAddress()
@@ -44,7 +42,7 @@ fun AddressCompletionScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,c
                 Text(if(change)"Change Your" else "Complete Your",color=ui01Navy,
                     fontWeight=androidx.compose.ui.text.font.FontWeight.ExtraBold,
                     style=MaterialTheme.typography.headlineMedium)
-                Text("Address",color=ui01Blue,fontWeight=androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                Text(L("Address"),color=ui01Blue,fontWeight=androidx.compose.ui.text.font.FontWeight.ExtraBold,
                     style=MaterialTheme.typography.headlineMedium)
                 Text(if(change) "Changes become active only after Admin approval."
                     else "One last step to personalize your exam preparation.",
@@ -52,7 +50,7 @@ fun AddressCompletionScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,c
             }
             Icon(Icons.Default.LocationOn,null,Modifier.size(74.dp),tint=ui01Blue)
         }
-        if(!change) UI01Progress(listOf("Register","Verify OTP","Address"),2)
+        if(!change&&!profileMode) UI01Progress(listOf("Register","Verify OTP",L("Address")),2)
         else UI01Progress(listOf("Current Address","Request Change","Admin Review"),1)
         if(change) {
             UI01Card {
@@ -122,14 +120,14 @@ fun AddressCompletionScreen(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,c
             "गाँव चुनना GSM Premium का प्रमाण नहीं है। Verified coverage और Admin policy लागू होगी।")
         if(change) {
             UI01Action("Request Admin Approval",!s.busy && locationValid && !s.addressChangePending && reason.trim().length>=5) {
-                vm.requestStudentAddressChange(area,district,block,group,city,sector,otherState,otherDistrict,reason){go(Page.PROFILE)}
+                vm.requestStudentAddressChange(area,district,block,group,city,sector,otherState,otherDistrict,reason){go(if(profileMode)Page.EDIT_PROFILE else Page.PROFILE)}
             }
-            UI01OutlineAction("Back to Profile"){go(Page.PROFILE)}
+            UI01OutlineAction(if(profileMode)"Back to Edit Profile" else "Back to Profile"){go(if(profileMode)Page.EDIT_PROFILE else Page.PROFILE)}
         } else {
-            UI01Action("Save Address & Continue",!s.busy && locationValid){
-                vm.saveStudentAddress(area,district,block,group,city,sector,otherState,otherDistrict){go(Page.HOME)}
+            UI01Action(if(profileMode)"Save Address" else "Save Address & Continue",!s.busy && locationValid){
+                vm.saveStudentAddress(area,district,block,group,city,sector,otherState,otherDistrict){go(if(profileMode)Page.EDIT_PROFILE else Page.HOME)}
             }
-            UI01OutlineAction("Logout",!s.busy){vm.logout{go(Page.LOGIN)}}
+            UI01OutlineAction(if(profileMode)"Back to Edit Profile" else "Logout",!s.busy){if(profileMode)go(Page.EDIT_PROFILE) else vm.logout{go(Page.LOGIN)}}
         }
         UI01Footer("Your verified address keeps exam recommendations relevant")
     }

@@ -77,7 +77,7 @@ internal fun SduiHomeHost(s: NativeUiState, vm: NativeViewModel, go: (Page) -> U
                     "home_exam_picker" -> ExamPicker(s, vm)
                     "home_active_mocks" -> HomeActiveAttempts(s, vm, go)
                     "home_continue_learning" -> HomeContinueLearning(s, go)
-                    "home_learning_tools" -> HomeLearningTools(go)
+                    "home_learning_tools" -> HomeLearningTools(s.locale, go)
                     else -> Unit
                 }
             })
@@ -96,19 +96,20 @@ internal fun SduiHomeHost(s: NativeUiState, vm: NativeViewModel, go: (Page) -> U
             host.openPreview(code.trim())
             code = ""
         }) { Text("Open preview") } },
-        dismissButton = { TextButton(onClick = { showPreviewDialog = false }) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = { showPreviewDialog = false }) { Text(L("Cancel")) } }
     )
 }
 
 @Composable
 private fun HomeActiveAttempts(s: NativeUiState, vm: NativeViewModel, go: (Page) -> Unit) {
+    val copy = rememberHomeCopy(s.locale)
     LaunchedEffect(s.signedIn, s.examSlug) {
         if(s.signedIn && s.examSlug.isNotBlank()) vm.refreshActiveMocks()
     }
-    if(s.activeMocks.isNotEmpty()) Panel("Resume Active Mock") {
+    if(s.activeMocks.isNotEmpty()) Panel(copy(R.string.vx_home_active_mock)) {
         s.activeMocks.take(3).forEach { attempt ->
             val id=attempt.long("id")
-            Primary("Resume Attempt #$id",!s.busy && id>0) {
+            Primary(copy(R.string.vx_home_resume_id, id),!s.busy && id>0) {
                 vm.resume(SessionKind.MOCK,id){go(Page.PLAYER)}
             }
         }
@@ -117,18 +118,20 @@ private fun HomeActiveAttempts(s: NativeUiState, vm: NativeViewModel, go: (Page)
 
 @Composable
 private fun HomeContinueLearning(s: NativeUiState, go: (Page) -> Unit) {
-    Panel("Continue Learning") {
-        Primary("Open Test Center", enabled=s.examSlug.isNotBlank()) { go(Page.CENTER) }
-        Outline("Performance Analysis") { go(Page.ANALYTICS) }
+    val copy = rememberHomeCopy(s.locale)
+    Panel(copy(R.string.vx_home_learning)) {
+        Primary(copy(R.string.vx_home_open_center), enabled=s.examSlug.isNotBlank()) { go(Page.CENTER) }
+        Outline(copy(R.string.vx_home_analysis)) { go(Page.ANALYTICS) }
     }
 }
 
 @Composable
-private fun HomeLearningTools(go: (Page) -> Unit) {
-    Panel("Learning tools") {
-        listOf(Triple("Recovery",R.drawable.feature_revision,Page.RECOVERY),
-            Triple("Revision",R.drawable.feature_revision,Page.REVISION),
-            Triple("Results",R.drawable.feature_analytics,Page.HISTORY)).forEach { (name, asset, page) ->
+private fun HomeLearningTools(locale: String, go: (Page) -> Unit) {
+    val copy = rememberHomeCopy(locale)
+    Panel(copy(R.string.vx_home_tools)) {
+        listOf(Triple(copy(R.string.vx_home_recovery),R.drawable.feature_revision,Page.RECOVERY),
+            Triple(copy(R.string.vx_home_revision),R.drawable.feature_revision,Page.REVISION),
+            Triple(copy(R.string.vx_home_results),R.drawable.feature_analytics,Page.HISTORY)).forEach { (name, asset, page) ->
             Row(Modifier.fillMaxWidth().clickable { go(page) }.padding(vertical=8.dp),
                 verticalAlignment=Alignment.CenterVertically) {
                 Image(painterResource(asset),null,Modifier.size(40.dp))

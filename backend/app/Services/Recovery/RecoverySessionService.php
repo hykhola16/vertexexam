@@ -123,13 +123,16 @@ final class RecoverySessionService {
         $rules=$this->rules->active()->rules_json;
         $states=StudentConceptRecoveryState::where('user_id',$user)->where('exam_id',$exam->id)
             ->where('syllabus_version_id',$report['syllabus_version_id'])->get()->keyBy('concept_id');
-        $list=[];
+        $list=[];$dueRevisions=[];$scheduledRevisions=[];$completedStages=0;$pendingStages=0;$now=now('UTC');
         foreach($report['data']['profiles']??[] as $p){
             $id=(int)$p['id'];$state=$states->get($id);
             $practice=$this->practiceEvidence($user,(int)$exam->id,(int)$report['syllabus_version_id'],$id);
-            $eligible=RecoveryRules::profileEligible($p)&&
+            $profileEligible=RecoveryRules::profileEligible($p);
+            $eligible=$profileEligible&&
                 $practice['independent_correct']>=$rules['minimum_practice_correct'];
             $waitUntil=$practice['last_correct_at']?gmdate('c',$practice['last_correct_at']+$rules['minimum_delay_hours']*3600):null;
+            $nowTimestamp=now('UTC')->getTimestamp();
+            $delayRemaining=max(0,(int)(($practice['last_correct_at']??0)+$rules['minimum_delay_hours']*3600-$nowTimestamp));
             $schedules=$state?RecoveryRevisionSchedule::where('state_id',$state->id)
                 ->where('cycle',$state->cycle)->orderBy('day_offset')
                 ->get(['day_offset','due_at','status'])->toArray():[];
@@ -137,18 +140,48 @@ final class RecoverySessionService {
                 $this->evidenceLineage((int)$report['run_id'],$id));
             $latest=$state?RecoverySession::where('state_id',$state->id)->orderByDesc('id')->first():null;
             $after=$latest?->submitted_at?->getTimestamp();
-            $freshPractice=!$state || ($after!==null &&
-                $this->practiceEvidence($user,(int)$exam->id,(int)$report['syllabus_version_id'],$id,$after)['new_correct_since']
-                >=$rules['minimum_practice_correct']);
+            $newPracticeCorrect=$state&&$after!==null?
+                $this->practiceEvidence($user,(int)$exam->id,(int)$report['syllabus_version_id'],$id,$after)['new_correct_since']:0;
+            $freshPractice=!$state || ($after!==null && $newPracticeCorrect>=$rules['minimum_practice_correct']);
+            $requiresFreshPractice=$state&&($stale||in_array($state->status,['needs_practice','reassessment_required'],true));
+            $practiceBasis=$requiresFreshPractice?$newPracticeCorrect:$practice['independent_correct'];
+            $practiceRemaining=max(0,(int)$rules['minimum_practice_correct']-(int)$practiceBasis);
+            $reason=match(true){
+                !$profileEligible=>'not_eligible',
+                (bool)$stale=>'reassessment_required',
+                $state?->status==='verified'=>'verified',
+                $state?->status==='provisional'=>'revision_schedule',
+                $state?->status==='ready'=>'verification_in_progress',
+                !$freshPractice=>'new_practice_needed',
+                $practiceRemaining>0=>'practice_needed',
+                $delayRemaining>0=>'delay_pending',
+                $eligible=>'ready',
+                default=>'not_ready',
+            };
+            $recoveryStatus=$stale?'reassessment_required':($state?->status??'not_ready');
+            if(!$stale)foreach($schedules as $scheduled){
+                if(($scheduled['status']??'')==='completed')$completedStages++;
+                elseif(($scheduled['status']??'')==='pending')$pendingStages++;
+            }
+            $nextStage=RecoveryRevisionPlan::nextScheduled($stale?[]:$schedules,$recoveryStatus,(bool)$stale,$now);
+            if($nextStage){$stageRow=['concept_id'=>$id,'name_en'=>$p['name_en']??'',
+                'name_hi'=>$p['name_hi']??'','day_offset'=>$nextStage['day_offset'],
+                'mode'=>$nextStage['mode'],'due_at'=>$nextStage['due_at'],'due_now'=>$nextStage['due_now']];
+                $scheduledRevisions[]=$stageRow;
+                if($nextStage['due_now'])$dueRevisions[]=$stageRow;
+            }
             $list[]=['concept_id'=>$id,'name_en'=>$p['name_en']??'',
                 'name_hi'=>$p['name_hi']??'','severity'=>$p['severity']??'unknown',
                 'evidence_status'=>$p['evidence_status']??'insufficient',
+                'recovery_candidate'=>$profileEligible,'recovery_tracked'=>(bool)$state,
                 'practice_correct_unique'=>$practice['independent_correct'],
+                'practice_remaining'=>$practiceRemaining,'delay_remaining_seconds'=>$delayRemaining,
+                'eligibility_reason'=>$reason,
                 'eligible_for_initial_recovery'=>$eligible&&$freshPractice&&
                     (!$state||in_array($state->status,['needs_practice','reassessment_required'],true)||$stale)
-                    &&($practice['last_correct_at']??0)+$rules['minimum_delay_hours']*3600<=now('UTC')->getTimestamp(),
+                    &&($practice['last_correct_at']??0)+$rules['minimum_delay_hours']*3600<=$nowTimestamp,
                 'earliest_initial_verification'=>$waitUntil,
-                'recovery_status'=>$stale?'reassessment_required':($state?->status??'not_ready'),
+                'recovery_status'=>$recoveryStatus,
                 'evidence_recheck_required'=>(bool)$stale,'schedules'=>$stale?[]:$schedules];
         }
         return ['exam_id'=>(int)$exam->id,'syllabus_version_id'=>$report['syllabus_version_id'],
@@ -156,21 +189,20 @@ final class RecoverySessionService {
                 'practice_correct'=>(int)$rules['minimum_practice_correct'],
                 'delay_hours'=>(int)$rules['minimum_delay_hours'],
                 'verification_questions'=>(int)$rules['verification_questions'],
-            ],'concepts'=>$list];
+                'revision_days'=>$rules['revision_days'],
+            ],'concepts'=>$list,'due_revisions'=>$dueRevisions,
+            'scheduled_revisions'=>$scheduledRevisions,
+            'revision_summary'=>['tracked_concepts'=>count(array_filter($list,static fn($c)=>$c['recovery_tracked'])),
+                'due_now'=>count($dueRevisions),'upcoming'=>count($scheduledRevisions)-count($dueRevisions),
+                'completed_stages'=>$completedStages,'pending_stages'=>$pendingStages],
+            'tracked_concepts'=>count(array_filter($list,static fn($c)=>$c['recovery_tracked']))];
     }
     /** Only the next actionable stage is due; day 15 is gated on days 1/3/7. */
     public function due(int $user,Exam $exam):array {
         $dashboard=$this->dashboard($user,$exam);
-        $due=[];$now=now('UTC');
-        foreach($dashboard['concepts'] as $concept){
-            $stage=RecoveryRevisionPlan::nextDue($concept['schedules']??[],
-                (string)($concept['recovery_status']??''),
-                (bool)($concept['evidence_recheck_required']??false),$now);
-            if($stage)$due[]=['concept_id'=>$concept['concept_id'],
-                'name_en'=>$concept['name_en'],'day_offset'=>$stage['day_offset'],
-                'due_at'=>$stage['due_at'],'mode'=>$stage['mode']];
-        }
-        return ['due'=>$due,'total'=>count($due)];
+        return ['due'=>$dashboard['due_revisions'],'scheduled'=>$dashboard['scheduled_revisions'],
+            'total'=>count($dashboard['due_revisions']),'requirements'=>$dashboard['requirements'],
+            'tracked_concepts'=>$dashboard['tracked_concepts'],'revision_summary'=>$dashboard['revision_summary']];
     }
     private function stateOrCreate(int $user,Exam $exam,int $concept,array $report,array $rules):StudentConceptRecoveryState {
         $state=StudentConceptRecoveryState::where('user_id',$user)->where('exam_id',$exam->id)

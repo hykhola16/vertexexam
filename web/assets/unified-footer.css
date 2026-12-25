@@ -13,6 +13,7 @@
 .ve-footer-cta{border:1px solid #37547d;background:#142f58;border-radius:17px;padding:20px 22px;display:grid;gap:8px}
 .ve-footer-cta>strong{font-size:17px;color:white}.ve-footer-cta>span{font-size:13px;color:#c2d3ed}
 .ve-footer-cta>div{display:flex;flex-wrap:wrap;gap:9px;margin-top:5px}.ve-footer-cta>div>a{background:#ffb548;color:#192a44;border-radius:9px;padding:9px 12px;font-weight:750;font-size:12px;white-space:nowrap}
+.ve-footer-cta>div>a.play-store-link{display:inline-flex;align-items:center;background:transparent;border:0;padding:0}.ve-footer-cta>div>a.play-store-link img{display:block;width:164px;height:auto;max-width:100%;border-radius:0}
 .ve-footer-cta>div>a:nth-child(2){background:#244b7e;color:#fff;border:1px solid #5077a8}
 .ve-footer-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;padding:32px 0}
 .ve-footer-group{display:flex;flex-direction:column;align-items:flex-start;gap:9px}

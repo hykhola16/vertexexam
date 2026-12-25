@@ -29,6 +29,7 @@ final class ExamManagementController extends Controller {
         $d=$request->validate([
             'slug'=>['required','string','max:80','regex:/^[a-z][a-z0-9_-]{2,79}$/',Rule::unique('exams','slug')],
             'name_en'=>['required','string','max:160','regex:/^[\\x20-\\x7E]+$/'],
+            'name_hi'=>'nullable|string|max:160','logo_id'=>'nullable|integer|between:1,5',
             'description_en'=>['nullable','string','max:8000','regex:/^[\\x09\\x0A\\x0D\\x20-\\x7E]*$/D'],
             'syllabus_source_url'=>'nullable|url|starts_with:https://|max:1000',
             'syllabus_source_reference'=>'nullable|string|max:255',
@@ -45,7 +46,7 @@ final class ExamManagementController extends Controller {
         ]);
         try{$created=DB::transaction(function()use($request,$d){
             $policy=$d['marking_policy']??null;unset($d['marking_policy']);
-            $d['name_hi']=$d['name_en'];$d['description_hi']=$d['description_en']??null;
+            $d['name_hi']=$d['name_hi']??$d['name_en'];$d['description_hi']=$d['description_en']??null;
             $exam=Exam::create($d+['status'=>'draft']);
             if($policy){
                 $policy['answer_choice_count']=$policy['fifth_option_mode']==='answer'?5:4;
@@ -59,6 +60,7 @@ final class ExamManagementController extends Controller {
     public function show(Exam $exam):JsonResponse{return response()->json(['ok'=>true,'data'=>$exam]);}
     public function update(Request $request,Exam $exam):JsonResponse {
         $d=$request->validate(['revision'=>'required|integer|min:1','name_en'=>['sometimes','required','string','max:160','regex:/^[\\x20-\\x7E]+$/'],
+            'name_hi'=>'nullable|string|max:160','logo_id'=>'nullable|integer|between:1,5',
             'description_en'=>['nullable','string','max:8000','regex:/^[\\x09\\x0A\\x0D\\x20-\\x7E]*$/D'],
             'syllabus_source_url'=>'nullable|url|starts_with:https://|max:1000',
             'syllabus_source_reference'=>'nullable|string|max:255',
@@ -69,7 +71,8 @@ final class ExamManagementController extends Controller {
             if($row->status==='archived')throw new DomainException('Archived exam is read-only.');
             if((int)$row->revision!==(int)$d['revision'])throw new DomainException('STALE_REVISION');
             unset($d['revision']);
-            if(isset($d['name_en']))$d['name_hi']=$d['name_en'];
+            if(array_key_exists('name_hi',$d))$d['name_hi']=$d['name_hi']??$d['name_en']??$row->name_en;
+            elseif(isset($d['name_en']) && $row->name_hi===$row->name_en)$d['name_hi']=$d['name_en'];
             if(array_key_exists('description_en',$d))$d['description_hi']=$d['description_en'];
             $row->fill($d);$row->revision++;$row->save();
             $this->audit->record($request->user()->id,'exam.update','exam',(string)$row->id);

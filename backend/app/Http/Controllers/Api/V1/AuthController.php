@@ -172,9 +172,55 @@ final class AuthController extends Controller {
             'id'=>$user->id,'name'=>$user->name,'phone_e164'=>$user->phone_e164,'email'=>$user->email,
             'locale'=>$user->locale,'status'=>$user->status,'phone_verified_at'=>$user->phone_verified_at,
             'email_verified_at'=>$user->email_verified_at,'pending_email'=>$user->pending_email,
+            'avatar_url'=>$user->avatar_path ? '/api/v1/auth/me/avatar?v='.((int) optional($user->avatar_updated_at)->timestamp) : null,
+            'avatar_size'=>$user->avatar_size,
             'address_completed'=>DB::table('gsm_student_addresses')->where('user_id',$user->id)->exists(),
             'exam_preferences'=>UserExamPreference::where('user_id',$user->id)->pluck('exam_slug'),
         ]]);
+    }
+    public function uploadAvatar(Request $request): JsonResponse {
+        $request->validate(['avatar'=>'required|file|image|mimes:jpg,jpeg,png,webp|max:10240']);
+        if (!function_exists('imagecreatefromstring') || !function_exists('imagewebp')) {
+            return response()->json(['ok'=>false,'error'=>'AVATAR_PROCESSING_UNAVAILABLE'],503);
+        }
+        $bytes=file_get_contents($request->file('avatar')->getRealPath());
+        $info=@getimagesizefromstring($bytes ?: '');
+        if (!$info || $info[0]<1 || $info[1]<1 || $info[0]*$info[1]>50000000) {
+            return response()->json(['ok'=>false,'error'=>'INVALID_AVATAR_IMAGE'],422);
+        }
+        $source=@imagecreatefromstring($bytes);
+        if (!$source) return response()->json(['ok'=>false,'error'=>'INVALID_AVATAR_IMAGE'],422);
+        $side=min(imagesx($source),imagesy($source));
+        $x=(int)((imagesx($source)-$side)/2);$y=(int)((imagesy($source)-$side)/2);
+        $canvas=imagecreatetruecolor(512,512);
+        imagealphablending($canvas,false);imagesavealpha($canvas,true);
+        imagecopyresampled($canvas,$source,0,0,$x,$y,512,512,$side,$side);
+        imagedestroy($source);
+        $encoded=false;
+        foreach ([84,78,72,66,60] as $quality) {
+            ob_start();imagewebp($canvas,null,$quality);$candidate=ob_get_clean();
+            if (is_string($candidate) && strlen($candidate)<=204800) {$encoded=$candidate;break;}
+        }
+        imagedestroy($canvas);
+        if (!is_string($encoded)) return response()->json(['ok'=>false,'error'=>'AVATAR_TOO_LARGE_AFTER_COMPRESSION'],422);
+        $user=$request->user();$path='profile-avatars/'.$user->id.'/'.\Illuminate\Support\Str::uuid().'.webp';
+        \Illuminate\Support\Facades\Storage::disk('local')->put($path,$encoded);
+        $old=$user->avatar_path;
+        $user->avatar_path=$path;$user->avatar_size=strlen($encoded);$user->avatar_updated_at=now();$user->save();
+        if ($old && $old!==$path) \Illuminate\Support\Facades\Storage::disk('local')->delete($old);
+        return response()->json(['ok'=>true,'data'=>['avatar_url'=>'/api/v1/auth/me/avatar?v='.$user->avatar_updated_at->timestamp,'avatar_size'=>$user->avatar_size]]);
+    }
+    public function avatar(Request $request) {
+        $user=$request->user();
+        abort_unless($user->avatar_path && \Illuminate\Support\Facades\Storage::disk('local')->exists($user->avatar_path),404);
+        return response()->file(\Illuminate\Support\Facades\Storage::disk('local')->path($user->avatar_path),[
+            'Content-Type'=>'image/webp','Cache-Control'=>'private, no-store, max-age=0','X-Content-Type-Options'=>'nosniff']);
+    }
+    public function deleteAvatar(Request $request): JsonResponse {
+        $user=$request->user();$old=$user->avatar_path;
+        $user->avatar_path=null;$user->avatar_size=null;$user->avatar_updated_at=null;$user->save();
+        if($old) \Illuminate\Support\Facades\Storage::disk('local')->delete($old);
+        return response()->json(['ok'=>true,'data'=>['deleted'=>true]]);
     }
     public function updateMe(Request $request): JsonResponse {
         $d=$request->validate(['name'=>'sometimes|required|string|min:2|max:160','locale'=>'sometimes|in:hi,en']);

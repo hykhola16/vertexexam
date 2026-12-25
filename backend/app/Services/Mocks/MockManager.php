@@ -27,7 +27,15 @@ final class MockManager {
             BlueprintRules::validate($bp,$allocations,$manual);
             if($locked->test_type==='subject'&&count(array_unique(array_column($allocations,'exam_subject_id')))!==1)
                 throw new DomainException('SUBJECT_MOCK_NEEDS_ONE_SUBJECT');
-            // Topic Mock can cover one or several Micro Concepts under the same Subject.
+            if($locked->test_type==='subject' && collect($allocations)->contains(fn($a)=>!empty($a['exam_micro_concept_id'])))
+                throw new DomainException('SUBJECT_MODE_UNEXPECTED_FILTER');
+            if($locked->test_type==='topic'){
+                $concepts=collect($allocations)->pluck('exam_micro_concept_id')->filter()->unique();
+                $parents=ExamSyllabusVersionItem::where('syllabus_version_id',$exam->published_syllabus_version_id)
+                    ->where('node_type','concept')->whereIn('source_id',$concepts)->pluck('parent_source_id');
+                if($parents->count()!==$concepts->count() || $parents->unique()->count()!==1)
+                    throw new DomainException('TOPIC_MOCK_REQUIRES_ONE_CATEGORY');
+            }
             if($locked->test_type==='topic' && (
                 count(array_unique(array_column($allocations,'exam_subject_id')))!==1 ||
                 collect($allocations)->contains(fn($a)=>empty($a['exam_micro_concept_id']))))
@@ -41,6 +49,10 @@ final class MockManager {
             $this->validateFullMockCoverage($exam,$locked->test_type,$allocations,(int)$bp['question_count']);
             foreach($manual as $id){
                 if(!QuestionExamAssignment::whereKey((int)$id)->where('exam_id',$exam->id)->exists())throw new DomainException('CROSS_EXAM_MANUAL_QUESTION');
+            }
+            if(in_array($locked->test_type,['pyq','expert'],true) && $locked->blueprint){
+                $existing=$locked->blueprint->access_rules['fixed_paper_session_id']??null;
+                if($existing && !isset($bp['access_rules']['fixed_paper_session_id']))$bp['access_rules']['fixed_paper_session_id']=$existing;
             }
             $record=MockBlueprint::updateOrCreate(['mock_test_id'=>$locked->id],[
                 'question_count'=>$bp['question_count'],'duration_seconds'=>$bp['duration_seconds'],
@@ -99,7 +111,67 @@ final class MockManager {
             if($locked->revision!==$expectedRevision)throw new DomainException('STALE_MOCK_REVISION');
             if($locked->schedule && $locked->schedule->status==='scheduled' && $locked->schedule->ends_at->isFuture())throw new DomainException('CANCEL_LIVE_SCHEDULE_BEFORE_ARCHIVE');
             if($locked->status==='archived')throw new DomainException('ALREADY_ARCHIVED');
+            if(DB::table('test_attempts')->where('mock_test_id',$locked->id)->whereIn('status',['active','paused'])->exists())
+                throw new DomainException('ACTIVE_OR_PAUSED_ATTEMPTS');
             $locked->status='archived';$locked->revision++;$locked->save();$this->event($locked,$actor,'archived');return $locked;
+        },3);
+    }
+    public function restore(Exam $exam,MockTest $mock,int $actor,int $revision):MockTest {
+        return DB::transaction(function() use($exam,$mock,$actor,$revision){
+            $row=MockTest::whereKey($mock->id)->lockForUpdate()->firstOrFail();
+            $this->owns($row,$exam);
+            if($row->revision!==$revision)throw new DomainException('STALE_MOCK_REVISION');
+            if($row->status!=='archived')throw new DomainException('MOCK_NOT_ARCHIVED');
+            if($row->active_version_id){
+                if($exam->status!=='published')throw new DomainException('PUBLISHED_EXAM_REQUIRED');
+                $active=$row->versions()->whereKey($row->active_version_id)->where('state','published')->first();
+                if(!$active)throw new DomainException('MISSING_ACTIVE_VERSION');
+                app(FrozenPaperVerifier::class)->verify($active);
+            }
+            $row->status=$row->active_version_id?'published':'draft';
+            $row->revision++;
+            $row->save();
+            $this->event($row,$actor,'restored');
+            $this->audit->record($actor,'mock.restore','mock',(string)$row->id);
+            return $row;
+        },3);
+    }
+
+    public function deleteMock(Exam $exam,MockTest $mock,int $actor,int $revision,bool $permanent):string {
+        return DB::transaction(function() use($exam,$mock,$actor,$revision,$permanent){
+            $row=MockTest::whereKey($mock->id)->lockForUpdate()->firstOrFail();
+            $this->owns($row,$exam);
+            if($row->revision!==$revision)throw new DomainException('STALE_MOCK_REVISION');
+            $attempts=DB::table('test_attempts')->where('mock_test_id',$row->id);
+            if((clone $attempts)->whereIn('status',['active','paused'])->exists())
+                throw new DomainException('ACTIVE_OR_PAUSED_ATTEMPTS');
+            if($row->schedule?->status==='scheduled' && $row->schedule->ends_at->isFuture())
+                throw new DomainException('CANCEL_LIVE_SCHEDULE_FIRST');
+            if(!$permanent){
+                if($row->status==='archived')throw new DomainException('ALREADY_ARCHIVED');
+                $row->status='archived';
+                $row->revision++;
+                $row->save();
+                $this->event($row,$actor,'trashed');
+                $this->audit->record($actor,'mock.trash','mock',(string)$row->id);
+                return 'archived';
+            }
+            if($row->status!=='archived')throw new DomainException('MOVE_TO_TRASH_FIRST');
+            if($attempts->exists())throw new DomainException('STUDENT_HISTORY_PROTECTED');
+            if($row->schedule || DB::table('mock_fixed_paper_sessions')->where('mock_test_id',$row->id)->exists())
+                throw new DomainException('LINKED_SCHEDULE_OR_EDITORIAL_HISTORY');
+            $versions=$row->versions()->lockForUpdate()->get(['id','version','paper_sha256','publication_sha256']);
+            // Preserve the audit trail outside this unused catalog entry before removing owned rows.
+            $events=DB::table('mock_test_events')->where('mock_test_id',$row->id)->orderBy('id')->lockForUpdate()->get();
+            $this->audit->record($actor,'mock.purge','mock',(string)$row->id,[
+                'exam_id'=>$exam->id,'slug'=>$row->slug,'versions'=>$versions->toArray(),
+                'events'=>$events->map(fn($event)=>(array)$event)->all()
+            ]);
+            DB::table('mock_test_questions')->whereIn('mock_test_version_id',$versions->pluck('id'))->delete();
+            DB::table('mock_test_versions')->where('mock_test_id',$row->id)->delete();
+            DB::table('mock_test_events')->where('mock_test_id',$row->id)->delete();
+            $row->delete();
+            return 'deleted';
         },3);
     }
     public function owns(MockTest $mock,Exam $exam):void {
