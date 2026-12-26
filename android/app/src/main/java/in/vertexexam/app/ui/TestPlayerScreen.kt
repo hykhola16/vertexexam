@@ -15,6 +15,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,19 +32,19 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** Show all populated text languages in the same question/option card.
- * No subject-name, exam-name or device-language branch is allowed.
- */
-@Composable internal fun BilingualLines(record:JSONObject,prefix:String,modifier:Modifier=Modifier,bold:Boolean=false) {
+/** Player shows both text languages; result review passes the selected locale to show one. */
+@Composable internal fun BilingualLines(record:JSONObject,prefix:String,modifier:Modifier=Modifier,
+    bold:Boolean=false,locale:String?=null) {
     val en=record.string("${prefix}_en").trim()
     val hi=record.string("${prefix}_hi").trim()
     val fallback=record.string(prefix).trim()
+    val selected=when(locale?:UiLocale.code){"hi"->hi.ifBlank{en};else->en.ifBlank{hi}}
+    val values=if(locale==null)listOf(en,hi).filter{it.isNotEmpty()}.distinct()
+        else listOf(selected).filter{it.isNotEmpty()}
     Column(modifier,verticalArrangement=Arrangement.spacedBy(3.dp)) {
-        if(en.isNotEmpty())Text(en,color=textInk,fontSize=if(bold)18.sp else 16.sp,
-            fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal,lineHeight=25.sp)
-        if(hi.isNotEmpty() && hi!=en)Text(hi,color=textInk,fontSize=if(bold)18.sp else 16.sp,
-            fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal,lineHeight=26.sp)
-        if(en.isEmpty()&&hi.isEmpty()&&fallback.isNotEmpty())Text(fallback,color=textInk,fontSize=16.sp)
+        values.forEach { value->Text(value,color=textInk,fontSize=if(bold)18.sp else 16.sp,
+            fontWeight=if(bold)FontWeight.SemiBold else FontWeight.Normal,lineHeight=if(bold)25.sp else 26.sp) }
+        if(values.isEmpty()&&fallback.isNotEmpty())Text(fallback,color=textInk,fontSize=16.sp)
     }
 }
 
@@ -143,6 +146,7 @@ import org.json.JSONObject
     val mock=s.sessionKind==SessionKind.MOCK
     val practice=s.sessionKind==SessionKind.PRACTICE
     val paused=s.session.string("status")=="paused"
+    val lifecycleOwner=LocalLifecycleOwner.current
     val q=s.question
     val entries=s.session.array("palette").objects()
     val total=entries.size.coerceAtLeast(s.session.optInt("question_count",0))
@@ -167,6 +171,20 @@ import org.json.JSONObject
     LaunchedEffect(mock,practice,s.session.long("attempt_id"),s.session.long("id"),s.session.string("status")) {
         if(mock && s.session.long("attempt_id")>0 && s.session.string("status")=="active")
             while(isActive){delay(30_000);vm.heartbeat()}
+    }
+    DisposableEffect(lifecycleOwner,mock,s.session.long("attempt_id")) {
+        val lifecycle=lifecycleOwner.lifecycle
+        val observer=LifecycleEventObserver{_,event->when(event){
+            Lifecycle.Event.ON_PAUSE->if(mock)vm.setQuestionTimingVisible(false)
+            Lifecycle.Event.ON_RESUME->if(mock)vm.setQuestionTimingVisible(true)
+            else->Unit
+        }}
+        lifecycle.addObserver(observer)
+        if(mock)vm.setQuestionTimingVisible(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        onDispose{lifecycle.removeObserver(observer);if(mock)vm.setQuestionTimingVisible(false)}
+    }
+    LaunchedEffect(mock,s.session.long("attempt_id"),s.session.string("status")){
+        if(mock&&s.session.string("status")=="active")while(isActive){delay(15_000);vm.flushQuestionTiming()}
     }
     BackHandler {if(s.dirty)confirmExit=true else go(Page.CENTER)}
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -228,8 +246,8 @@ import org.json.JSONObject
                 if(accepted){
                     Badge(if(s.feedback.string("classification")=="correct")L("Correct") else "Answer checked",if(s.feedback.string("classification")=="correct")green else orange)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        listOf("hi" to practiceLabel(s.locale,"View Hindi Explanation","हिंदी में समाधान देखें"),
-                            "en" to practiceLabel(s.locale,"View English Explanation","अंग्रेज़ी में समाधान देखें")).forEach{(lang,label)->
+                        listOf("hi" to L("View Hindi Explanation","हिंदी में समाधान देखें"),
+                            "en" to L("View English Explanation","अंग्रेज़ी में समाधान देखें")).forEach{(lang,label)->
                             val text=s.feedback.string("explanation_$lang")
                             if(text.isNotBlank())OutlinedButton(onClick={
                                 explainText=text;explainReplay++;scope.launch{scroll.animateScrollTo(scroll.maxValue)}

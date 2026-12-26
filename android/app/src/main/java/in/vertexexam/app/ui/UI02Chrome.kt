@@ -72,13 +72,44 @@ private fun contextualDetailBack(page:Page):Page=when(page) {
 }
 
 @Composable
-internal fun SharedMainHeader(page:Page,locale:String) {
+internal fun SharedMainHeader(page:Page,locale:String,go:(Page)->Unit) {
+    if(page==Page.WEAKNESS) {
+        Surface(color=Color(0xFF0649B6),shadowElevation=3.dp) {
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=68.dp)
+                .padding(horizontal=6.dp,vertical=5.dp)) {
+                val compact=maxWidth<390.dp
+                IconButton(onClick={go(Page.HOME)},modifier=Modifier.align(Alignment.CenterStart).size(44.dp)) {
+                    Icon(Icons.Default.ArrowBack,
+                        contentDescription=if(locale=="hi")"होम पर वापस जाएँ" else "Back to Home",
+                        tint=Color.White,modifier=Modifier.size(24.dp))
+                }
+                Box(Modifier.align(Alignment.CenterStart).padding(start=48.dp).width(1.dp).height(40.dp)
+                    .background(Color.White.copy(alpha=.72f)))
+                Column(Modifier.align(Alignment.CenterStart).fillMaxWidth()
+                    .padding(start=60.dp,end=if(compact)82.dp else 110.dp),verticalArrangement=Arrangement.Center) {
+                    Text(if(locale=="hi")"कमज़ोरी विश्लेषण डैशबोर्ड" else "Weakness Analysis Dashboard",
+                        color=Color.White,fontSize=if(compact)14.sp else 17.sp,fontWeight=FontWeight.ExtraBold,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(if(locale=="hi")"Practice According to Weakness" else "Practice According to Weakness",
+                        color=Color.White.copy(alpha=.9f),fontSize=if(compact)10.sp else 12.sp,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                Row(Modifier.align(Alignment.CenterEnd).padding(end=5.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Icon(Icons.Default.TrackChanges,null,tint=Color(0xFFFFD94A),modifier=Modifier.size(if(compact)27.dp else 32.dp))
+                    if(!compact)Icon(Icons.Default.BarChart,null,tint=Color(0xFF9ED9FF),modifier=Modifier.size(31.dp))
+                }
+            }
+        }
+        return
+    }
     Surface(color=MaterialTheme.colorScheme.surface,shadowElevation=2.dp) {
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=64.dp)
             .padding(horizontal=12.dp,vertical=7.dp)) {
             val compact=maxWidth<360.dp
             val logoSize=if(compact)34.dp else 39.dp
-            val maxTitleWidth=(maxWidth-logoSize-12.dp).coerceAtLeast(120.dp)
+            val rightReserve=if(page==Page.HOME)48.dp else 0.dp
+            val maxTitleWidth=(maxWidth-logoSize-12.dp-rightReserve).coerceAtLeast(120.dp)
             Row(Modifier.align(Alignment.Center),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Image(painterResource(R.drawable.vertex_brand_symbol),contentDescription=rememberHomeCopy(locale)(R.string.vx_home_logo),
@@ -87,6 +118,10 @@ internal fun SharedMainHeader(page:Page,locale:String) {
                     fontSize=if(compact)16.sp else 18.sp,fontWeight=FontWeight.ExtraBold,
                     maxLines=1,overflow=TextOverflow.Ellipsis,
                     modifier=Modifier.widthIn(max=maxTitleWidth))
+            }
+            if(page==Page.HOME) IconButton(onClick={go(Page.NOTIFICATIONS)},modifier=Modifier.align(Alignment.CenterEnd)) {
+                Icon(Icons.Default.Notifications,contentDescription=rememberHomeCopy(locale)(R.string.vx_home_notifications),
+                    tint=MaterialTheme.colorScheme.primary)
             }
         }
     }

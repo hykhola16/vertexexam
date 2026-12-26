@@ -128,8 +128,7 @@ private fun resultRecoveryLabel(raw:String,locale:String):String=when(raw.lowerc
             },
             NativeFunctionalSlot("actions") {
                 Primary(L("Answer Review")){go(Page.REVIEW)}
-                Outline(if(s.payload.optBoolean("details_locked"))resultLabel(s.locale,
-                    "Active Premium: Detailed Result","Active Premium: विस्तृत परिणाम") else L("Detailed Result")){go(Page.RESULT_DETAILS)}
+                Outline(resultLabel(s.locale,"Detailed Result","विस्तृत परिणाम")){go(Page.RESULT_DETAILS)}
                 if(s.sessionKind==SessionKind.MOCK && summary.string("test_type")=="live")
                     Outline(resultLabel(s.locale,"Published Leaderboard","प्रकाशित लीडरबोर्ड")){go(Page.LEADERBOARD)}
                 Outline(L("Test History")){go(Page.HISTORY)}
@@ -165,11 +164,15 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                 MockResultOverview(summary,s.payload,s.locale){go(Page.LEADERBOARD)}
             },
             NativeFunctionalSlot("chart") {
-                MockResultCounts(summary)
+                MockResultCounts(summary,s.locale)
+                ResultTrendCard(s.payload.array("recent_progress").objects(),s.locale)
             },
             NativeFunctionalSlot("analysis") {
-                SubjectPerformanceCard(subjects,s.locale)
-                ResultFocusAndInsights(summary,subjects,topics,s.locale)
+                val timing=s.payload.obj("timing").array("by_subject").objects()
+                SubjectPerformanceCard(subjects,timing,s.locale)
+                ResultTimeAccuracyCard(subjects,timing,s.locale)
+                ResultFocusAndInsights(summary,s.payload.obj("score_breakdown"),subjects,topics,s.locale)
+                ResultNextPlanCard(summary,topics,s.locale,go)
             },
             NativeFunctionalSlot("actions") {
                 MockResultButtons(summary,s,vm,go)
@@ -206,15 +209,17 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
             .padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
             BoxWithConstraints(Modifier.fillMaxWidth()){
                 if(maxWidth<340.dp){
-                    Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
-                        verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        ResultAccuracyRing(accuracy)
+                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                            ResultAccuracyRing(accuracy,locale);ResultScoreRing(summary,locale)
+                        }
                         ResultHeadline(message,summary,locale,Modifier.fillMaxWidth())
                     }
                 }else{
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(16.dp)){
-                        ResultAccuracyRing(accuracy)
+                        ResultAccuracyRing(accuracy,locale)
+                        ResultScoreRing(summary,locale)
                         ResultHeadline(message,summary,locale,Modifier.weight(1f))
                     }
                 }
@@ -223,6 +228,25 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
             if(rank!=null || percentile!=null)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 rank?.let{ResultPublishedMetric(L("Rank"),"#$it",Icons.Default.Leaderboard,Modifier.weight(1f))}
                 percentile?.let{ResultPublishedMetric(L("Percentile"),"$it%",Icons.Default.PieChart,Modifier.weight(1f))}
+            }
+            val cohort=payload.obj("cohort")
+            when(cohort.string("status")){
+                "ready"->Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.85f)){
+                    Row(Modifier.fillMaxWidth().padding(11.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        Icon(Icons.Default.Groups,null,tint=resultBlue,modifier=Modifier.size(22.dp))
+                        Column(Modifier.weight(1f)){
+                            Text(resultLabel(locale,"Published mock cohort","प्रकाशित मॉक समूह"),color=resultNavy,fontWeight=FontWeight.Bold,fontSize=11.sp)
+                            Text(resultLabel(locale,"${cohort.optInt("cohort_size")} students compared","${cohort.optInt("cohort_size")} विद्यार्थियों से तुलना"),color=resultMuted,fontSize=10.sp)
+                        }
+                        Text(resultLabel(locale,"#${cohort.optInt("your_rank")} · ${cohort.optDouble("your_percentile_pct").toInt()}th percentile",
+                            "रैंक #${cohort.optInt("your_rank")} · ${cohort.optDouble("your_percentile_pct").toInt()}वाँ प्रतिशतक"),
+                            color=resultBlue,fontWeight=FontWeight.ExtraBold,fontSize=11.sp)
+                    }
+                }
+                "insufficient_sample"->Text(resultLabel(locale,
+                    "Cohort comparison appears after at least ${cohort.optInt("minimum_sample",5)} released results.",
+                    "समूह तुलना कम से कम ${cohort.optInt("minimum_sample",5)} जारी परिणामों के बाद दिखेगी।"),color=resultMuted,fontSize=10.sp)
             }
             if(summary.string("test_type")=="live")TextButton(onClick=onLeaderboard,modifier=Modifier.align(Alignment.End)){
                 Text(resultLabel(locale,"Open leaderboard","लीडरबोर्ड खोलें"),color=resultBlue,fontWeight=FontWeight.Bold,fontSize=12.sp)
@@ -233,7 +257,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     }
 }
 
-@Composable private fun ResultAccuracyRing(accuracy:Float?){
+@Composable private fun ResultAccuracyRing(accuracy:Float?,locale:String){
     val ringTrack=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.75f)
     Box(Modifier.size(112.dp),contentAlignment=Alignment.Center){
         Canvas(Modifier.fillMaxSize()){
@@ -246,7 +270,26 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
         Column(horizontalAlignment=Alignment.CenterHorizontally){
             Text(accuracy?.let{"${"%.1f".format(java.util.Locale.US,it)}%"} ?: "—",color=resultNavy,fontSize=27.sp,
                 fontWeight=FontWeight.ExtraBold)
-            Text(resultLabel(UiLocale.code,"Attempted accuracy","हल किए गए प्रश्नों में सटीकता"),color=resultMuted,fontSize=10.sp,textAlign=TextAlign.Center)
+            Text(resultLabel(locale,"Accuracy","सटीकता"),color=resultMuted,fontSize=10.sp,textAlign=TextAlign.Center)
+        }
+    }
+}
+
+@Composable private fun ResultScoreRing(summary:JSONObject,locale:String){
+    val score=summary.optDouble("score",Double.NaN).takeUnless{it.isNaN()}?.toFloat()
+    val maximum=summary.optDouble("maximum_score",Double.NaN).takeUnless{it.isNaN()}?.toFloat()
+    val percent=if(score!=null&&maximum!=null&&maximum>0f)(score/maximum*100f).coerceIn(0f,100f) else null
+    val ringTrack=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.75f)
+    val ringBlue=resultBlue
+    Box(Modifier.size(112.dp),contentAlignment=Alignment.Center){
+        Canvas(Modifier.fillMaxSize()){
+            drawArc(ringTrack,-90f,360f,false,style=Stroke(11.dp.toPx(),cap=StrokeCap.Round))
+            if(percent!=null)drawArc(ringBlue,-90f,360f*percent/100f,false,style=Stroke(11.dp.toPx(),cap=StrokeCap.Round))
+        }
+        Column(horizontalAlignment=Alignment.CenterHorizontally){
+            Text(if(score!=null)"${"%.0f".format(java.util.Locale.US,score)}/${maximum?.let{"%.0f".format(java.util.Locale.US,it)}?:"—"}" else "—",
+                color=resultNavy,fontSize=17.sp,fontWeight=FontWeight.ExtraBold)
+            Text(resultLabel(locale,"Score","स्कोर"),color=resultMuted,fontSize=10.sp)
         }
     }
 }
@@ -284,7 +327,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     }
 }
 
-@Composable private fun MockResultCounts(summary:JSONObject){
+@Composable private fun MockResultCounts(summary:JSONObject,locale:String){
     val attempted=summary.optInt("attempted",summary.optInt("correct")+summary.optInt("wrong"))
     val correct=summary.optInt("correct")
     val wrong=summary.optInt("wrong")
@@ -299,8 +342,83 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
             ResultCountCell(L("Incorrect"),wrong,Icons.Default.Cancel,resultRed,Modifier.weight(1f))
             ResultCountCell(L("Unattempted"),unattempted,Icons.Default.RemoveCircle,resultMuted,Modifier.weight(1f))
         }
-        Text("Unattempted details: $skipped explicit skip • $blank visited blank • $untouched not visited",
+        Text(resultLabel(locale,"Unattempted: $skipped skipped · $blank viewed blank · $untouched not visited",
+            "उत्तर नहीं दिए: $skipped छोड़े · $blank देखे, खाली छोड़े · $untouched नहीं देखे"),
             color=resultMuted,fontSize=10.sp,lineHeight=14.sp)
+    }
+}
+
+@Composable private fun ResultTrendCard(rows:List<JSONObject>,locale:String){
+    val recent=rows.sortedBy{it.long("attempt_id")}.takeLast(5)
+    ResultSurface {
+        Text(resultLabel(locale,"Recent mock score and accuracy","हाल के मॉक के अंक और सटीकता"),
+            color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
+        if(recent.isEmpty())Text(resultLabel(locale,"Your released mock trend will appear after more results are available.",
+            "और परिणाम उपलब्ध होने पर आपके मॉक का रुझान यहाँ दिखेगा।"),color=resultMuted,fontSize=11.sp)
+        recent.forEachIndexed{index,row->
+            val accuracy=row.optDouble("accuracy_pct",Double.NaN).takeUnless{it.isNaN()}?.toFloat()
+            val score=row.optDouble("score",Double.NaN).takeUnless{it.isNaN()}?.toFloat()
+            val maximum=row.optDouble("maximum_score",Double.NaN).takeUnless{it.isNaN()}?.toFloat()
+            val scorePct=if(score!=null&&maximum!=null&&maximum>0f)(score/maximum).coerceIn(0f,1f) else 0f
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                Text(resultLabel(locale,"Mock ${index+1}","मॉक ${index+1}"),color=resultMuted,fontSize=10.sp,
+                    modifier=Modifier.width(52.dp))
+                Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    if(maximum!=null)Box(Modifier.fillMaxWidth(scorePct).fillMaxHeight().background(resultBlue))
+                }
+                Text(score?.let{"${"%.0f".format(java.util.Locale.US,it)}"}?:"—",
+                    color=resultNavy,fontWeight=FontWeight.Bold,fontSize=11.sp,modifier=Modifier.width(43.dp),textAlign=TextAlign.End)
+            }
+            Text(resultLabel(locale,"Accuracy ${accuracy?.let{"${"%.1f".format(java.util.Locale.US,it)}%"}?:"—"}",
+                "सटीकता ${accuracy?.let{"${"%.1f".format(java.util.Locale.US,it)}%"}?:"—"}"),color=resultMuted,fontSize=9.sp)
+        }
+        if(recent.size<2)Text(resultLabel(locale,"Trend comparison needs at least two released mocks.",
+            "रुझान की तुलना के लिए कम से कम दो जारी मॉक चाहिए।"),color=resultMuted,fontSize=10.sp)
+    }
+}
+
+@Composable private fun ResultNextPlanCard(summary:JSONObject,topics:List<JSONObject>,locale:String,go:(Page)->Unit){
+    val wrong=summary.optInt("wrong")
+    val nextTopic=topics.filter{it.optInt("correct")+it.optInt("wrong")>=5}.minByOrNull{
+        it.optInt("correct").toFloat()/(it.optInt("correct")+it.optInt("wrong")).coerceAtLeast(1)
+    }
+    ResultSurface {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.TrackChanges,null,tint=resultBlue,modifier=Modifier.size(21.dp))
+            Text(resultLabel(locale,"Your next practice plan","आपकी अगली अभ्यास योजना"),
+                color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
+        }
+        if(wrong>0)ResultPlanStep("1",resultLabel(locale,"Review $wrong wrong answers","$wrong गलत उत्तरों की समीक्षा करें"),
+            resultLabel(locale,"Check the correct option and explanation for each.","हर प्रश्न का सही विकल्प और समाधान देखें।"))
+        nextTopic?.let{topic->
+            val tried=topic.optInt("correct")+topic.optInt("wrong")
+            ResultPlanStep(if(wrong>0)"2" else "1",
+                resultLabel(locale,"Practise ${topic.localizedName(locale).ifBlank{"the priority topic"}}",
+                    "${topic.localizedName(locale).ifBlank{"प्राथमिक टॉपिक"}} का अभ्यास करें"),
+                resultLabel(locale,"Based on $tried attempted questions in this mock.","इस मॉक में $tried प्रयास किए प्रश्नों के आधार पर।"))
+        }
+        ResultPlanStep(if(wrong>0&&nextTopic!=null)"3" else if(wrong>0||nextTopic!=null)"2" else "1",
+            resultLabel(locale,"Take another timed mock","एक और समयबद्ध मॉक दें"),
+            resultLabel(locale,"Compare the next result with this one.","अगले परिणाम की इस मॉक से तुलना करें।"))
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(wrong>0)Box(Modifier.weight(1f)){Primary(resultLabel(locale,"Review wrong answers","गलत उत्तर देखें")){go(Page.REVIEW)}}
+            Box(Modifier.weight(1f)){Outline(resultLabel(locale,"Practise weak areas","कमजोर टॉपिक का अभ्यास")){go(Page.PRACTICE)}}
+        }
+    }
+}
+
+@Composable private fun ResultPlanStep(number:String,title:String,detail:String){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+        Surface(shape=CircleShape,color=resultBlue.copy(alpha=.10f)) {
+            Text(number,color=resultBlue,fontWeight=FontWeight.ExtraBold,fontSize=11.sp,
+                modifier=Modifier.padding(horizontal=9.dp,vertical=6.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title,color=resultNavy,fontWeight=FontWeight.Bold,fontSize=12.sp)
+            Text(detail,color=resultMuted,fontSize=10.sp,lineHeight=14.sp)
+        }
     }
 }
 
@@ -316,20 +434,22 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     }
 }
 
-@Composable private fun SubjectPerformanceCard(subjects:List<JSONObject>,locale:String){
+@Composable private fun SubjectPerformanceCard(subjects:List<JSONObject>,timing:List<JSONObject>,locale:String){
+    val timeBySubject=timing.associate{it.optInt("subject_id") to it.optDouble("average_time_seconds",Double.NaN)}
     ResultSurface{
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(L("Subject Performance"),color=resultNavy,fontSize=16.sp,fontWeight=FontWeight.ExtraBold,
                 modifier=Modifier.weight(1f))
-            Text("${subjects.size} subjects",color=resultBlue,fontSize=11.sp,fontWeight=FontWeight.Bold)
+            Text(resultLabel(locale,"${subjects.size} subjects","${subjects.size} विषय"),color=resultBlue,fontSize=11.sp,fontWeight=FontWeight.Bold)
         }
-        if(subjects.isEmpty())Text("Subject-wise performance is not available for this result.",
+        if(subjects.isEmpty())Text(resultLabel(locale,"Subject-wise performance is not available for this result.",
+            "इस परिणाम के लिए विषयवार प्रदर्शन उपलब्ध नहीं है।"),
             color=resultMuted,fontSize=12.sp)
-        subjects.forEachIndexed{index,row->SubjectPerformanceRow(row,locale,index)}
+        subjects.forEachIndexed{index,row->SubjectPerformanceRow(row,locale,index,timeBySubject[row.optInt("id")])}
     }
 }
 
-@Composable private fun SubjectPerformanceRow(row:JSONObject,locale:String,index:Int){
+@Composable private fun SubjectPerformanceRow(row:JSONObject,locale:String,index:Int,timeSeconds:Double?=null){
     val total=row.optInt("questions")
     val correct=row.optInt("correct")
     val wrong=row.optInt("wrong")
@@ -337,7 +457,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
         .coerceAtLeast((total-correct-wrong).coerceAtLeast(0))
     val attempted=correct+wrong
     val accuracy=if(attempted>0)correct*100f/attempted else null
-    val subjectName=row.localizedName(locale).ifBlank{"Subject ${index+1}"}
+    val subjectName=row.localizedName(locale).ifBlank{resultLabel(locale,"Subject ${index+1}","विषय ${index+1}")}
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Surface(shape=CircleShape,color=resultBlue.copy(alpha=.08f)){
@@ -347,13 +467,57 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
             }
             Text(subjectName,color=resultNavy,fontWeight=FontWeight.Bold,fontSize=12.sp,
                 maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-            Text("$correct correct • $wrong wrong • $remaining left",color=resultMuted,fontSize=9.sp,
+            Text(resultLabel(locale,"$correct correct · $wrong wrong · $remaining left",
+                "$correct सही · $wrong गलत · $remaining बाकी"),color=resultMuted,fontSize=9.sp,
                 maxLines=1,overflow=TextOverflow.Ellipsis)
+            timeSeconds?.takeUnless{it.isNaN()}?.let{Text("${it.toInt()}s",color=resultBlue,fontWeight=FontWeight.Bold,fontSize=10.sp)}
             Text(accuracy?.let{"${"%.1f".format(java.util.Locale.US,it)}%"} ?: "—",color=when{
                 accuracy==null->resultMuted;accuracy>=60f->resultGreen;else->resultRed},
                 fontWeight=FontWeight.ExtraBold,fontSize=11.sp)
         }
         ResultSegmentedBar(correct,wrong,remaining,total)
+    }
+}
+
+@Composable private fun ResultTimeAccuracyCard(subjects:List<JSONObject>,timing:List<JSONObject>,locale:String){
+    val timeBySubject=timing.associate{it.optInt("subject_id") to it.optDouble("average_time_seconds",Double.NaN)}
+    val rows=subjects.mapNotNull{row->
+        val tried=row.optInt("correct")+row.optInt("wrong")
+        val time=timeBySubject[row.optInt("id")]
+        if(tried<1||time==null||time.isNaN())null else Triple(row,row.optInt("correct")*100f/tried,time)
+    }
+    ResultSurface{
+        Text(resultLabel(locale,"Time vs accuracy","समय और सटीकता"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
+        when{
+            rows.isEmpty()->Text(resultLabel(locale,"Question timing will appear after it is captured during a mock.",
+                "मॉक के दौरान प्रश्न समय दर्ज होने के बाद यह विश्लेषण दिखेगा।"),color=resultMuted,fontSize=11.sp)
+            rows.size==1->Text(resultLabel(locale,"More subject samples are needed to compare time with accuracy.",
+                "समय और सटीकता की तुलना के लिए और विषय नमूने चाहिए।"),color=resultMuted,fontSize=11.sp)
+            else->{
+                val minTime=rows.minOf{it.third};val maxTime=rows.maxOf{it.third}
+                val chartEdge=resultEdge
+                val chartBlue=resultBlue
+                val chartSurface=MaterialTheme.colorScheme.surface
+                Canvas(Modifier.fillMaxWidth().height(132.dp)){
+                    val left=22.dp.toPx();val right=size.width-8.dp.toPx();val top=10.dp.toPx();val bottom=size.height-12.dp.toPx()
+                    drawLine(chartEdge,androidx.compose.ui.geometry.Offset(left,top),androidx.compose.ui.geometry.Offset(left,bottom),2.dp.toPx())
+                    drawLine(chartEdge,androidx.compose.ui.geometry.Offset(left,bottom),androidx.compose.ui.geometry.Offset(right,bottom),2.dp.toPx())
+                    val xRange=(maxTime-minTime).coerceAtLeast(1.0)
+                    rows.forEach{(_,accuracy,time)->
+                        val x=left+(right-left)*((time-minTime)/xRange).toFloat()
+                        val y=bottom-(bottom-top)*(accuracy/100f).coerceIn(0f,1f)
+                        drawCircle(chartBlue,7.dp.toPx(),androidx.compose.ui.geometry.Offset(x,y))
+                        drawCircle(chartSurface,3.dp.toPx(),androidx.compose.ui.geometry.Offset(x,y))
+                    }
+                }
+                rows.forEach{(subject,accuracy,time)->
+                    Text("${subject.localizedName(locale).ifBlank{resultLabel(locale,"Subject","विषय")}} · ${"%.0f".format(java.util.Locale.US,accuracy)}% · ${time.toInt()}s",
+                        color=resultMuted,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Text(resultLabel(locale,"Times are observed active time and do not affect your score.",
+            "समय दर्ज सक्रिय समय है; इससे आपका स्कोर नहीं बदलता।"),color=resultMuted,fontSize=9.sp)
     }
 }
 
@@ -368,7 +532,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     }
 }
 
-@Composable private fun ResultFocusAndInsights(summary:JSONObject,subjects:List<JSONObject>,topics:List<JSONObject>,locale:String){
+@Composable private fun ResultFocusAndInsights(summary:JSONObject,scoreBreakdown:JSONObject,subjects:List<JSONObject>,topics:List<JSONObject>,locale:String){
     val focus=topics.filter{it.optInt("correct")+it.optInt("wrong")>=5}
         .sortedWith(compareBy<JSONObject>{row->
             val attempted=row.optInt("correct")+row.optInt("wrong")
@@ -378,12 +542,12 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
         if(maxWidth>=620.dp){
             Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
                 FocusTopicsCard(focus,locale,Modifier.weight(1f))
-                ResultInsightsCard(summary,subjects,locale,Modifier.weight(1f))
+                ResultInsightsCard(summary,scoreBreakdown,subjects,locale,Modifier.weight(1f))
             }
         }else{
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                 FocusTopicsCard(focus,locale)
-                ResultInsightsCard(summary,subjects,locale)
+                ResultInsightsCard(summary,scoreBreakdown,subjects,locale)
             }
         }
     }
@@ -395,8 +559,8 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
             Icon(Icons.Default.WarningAmber,null,tint=resultRed,modifier=Modifier.size(20.dp))
             Text(L("Focus Topics"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
         }
-        if(topics.isEmpty())Text("No attempted topic evidence is available for this result.",
-            color=resultMuted,fontSize=11.sp)
+        if(topics.isEmpty())Text(resultLabel(locale,"There is not enough attempted evidence to identify weak topics yet.",
+            "कमजोर टॉपिक पहचानने के लिए अभी पर्याप्त प्रयास-आधारित प्रमाण नहीं है।"),color=resultMuted,fontSize=11.sp)
         topics.forEach{topic->
             val correct=topic.optInt("correct");val wrong=topic.optInt("wrong")
             Surface(shape=RoundedCornerShape(13.dp),color=resultRed.copy(alpha=.055f)){
@@ -404,7 +568,9 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
                     Column(Modifier.weight(1f)){
                         Text(topic.localizedName(locale).ifBlank{L("Topic")},color=resultNavy,
                             fontWeight=FontWeight.Bold,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text("$correct correct • $wrong wrong in this mock",color=resultMuted,fontSize=9.sp)
+                        val attempts=correct+wrong
+                        Text(resultLabel(locale,"$correct correct · $wrong wrong · $attempts attempted",
+                            "$correct सही · $wrong गलत · $attempts प्रयास"),color=resultMuted,fontSize=9.sp)
                     }
                     Icon(Icons.Default.Close,null,tint=resultRed,modifier=Modifier.size(15.dp))
                 }
@@ -413,7 +579,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     }
 }
 
-@Composable private fun ResultInsightsCard(summary:JSONObject,subjects:List<JSONObject>,locale:String,
+@Composable private fun ResultInsightsCard(summary:JSONObject,scoreBreakdown:JSONObject,subjects:List<JSONObject>,locale:String,
     modifier:Modifier=Modifier){
     val correct=summary.optInt("correct");val wrong=summary.optInt("wrong")
     val unattempted=summary.optInt("explicit_skip")+summary.optInt("visited_blank")+summary.optInt("not_visited")
@@ -421,18 +587,23 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
         val attempts=it.optInt("correct")+it.optInt("wrong")
         it.optInt("correct")*100f/attempts
     }
+    val wrongImpact=scoreBreakdown.obj("wrong").optString("score").toDoubleOrNull()
     val insights=buildList{
-        add(if(correct>=wrong)resultLabel(locale,"More attempted questions were correct than wrong.","हल किए गए प्रश्नों में गलत से अधिक सही थे।")
-            else resultLabel(locale,"$wrong attempted questions were wrong; review their solutions.","$wrong हल किए गए प्रश्न गलत थे; उनके समाधान देखें।"))
-        if(unattempted>0)add(resultLabel(locale,"$unattempted questions were unattempted.","$unattempted प्रश्नों के उत्तर नहीं दिए गए।"))
-        weakest?.let{add(resultLabel(locale,"Lowest attempted accuracy: ${it.localizedName(locale).ifBlank{"one subject"}}.","सबसे कम सटीकता वाला विषय: ${it.localizedName(locale).ifBlank{"एक विषय"}}।"))}
+        wrongImpact?.takeIf{it<0}?.let{add(resultLabel(locale,
+            "Wrong answers reduced your score by ${"%.3f".format(java.util.Locale.US,-it)} marks.",
+            "गलत उत्तरों से आपका स्कोर ${"%.3f".format(java.util.Locale.US,-it)} अंक घटा।"))}
+        if(wrong>0)add(resultLabel(locale,"Review $wrong wrong answers and their explanations.","$wrong गलत उत्तर और उनके समाधान दोबारा देखें।"))
+        if(unattempted>0)add(resultLabel(locale,"$unattempted questions were left unanswered.","$unattempted प्रश्नों के उत्तर नहीं दिए गए।"))
+        weakest?.let{val tried=it.optInt("correct")+it.optInt("wrong");add(resultLabel(locale,
+            "${it.localizedName(locale).ifBlank{"One subject"}} had the lowest accuracy ($tried attempts).",
+            "${it.localizedName(locale).ifBlank{"एक विषय"}} की सटीकता सबसे कम रही ($tried प्रयास)।"))}
     }.take(3)
     ResultSurface(modifier){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
             Icon(Icons.Default.AutoAwesome,null,tint=purple,modifier=Modifier.size(20.dp))
             Text(resultLabel(locale,"Result insights","परिणाम से मिली जानकारी"),color=resultNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,
                 modifier=Modifier.weight(1f))
-            Badge("Result-based",purple)
+            Badge(resultLabel(locale,"Verified result signals","सत्यापित परिणाम संकेत"),purple)
         }
         insights.forEachIndexed{index,text->
             Surface(shape=RoundedCornerShape(13.dp),color=MaterialTheme.colorScheme.surfaceVariant){
@@ -470,16 +641,6 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     ScrollPage {
         PageTitle(resultLabel(s.locale,"Detailed Result","विस्तृत परिणाम"),
             resultLabel(s.locale,"Verified score, subject and topic evidence","सत्यापित अंक, विषय और टॉपिक का विवरण"))
-        if(payload.optBoolean("details_locked")){
-            ResultSurface {
-                Icon(Icons.Default.Lock,contentDescription=null,tint=brightBlue)
-                Text(resultLabel(s.locale,"Active Premium unlocks detailed results and full question analysis.",
-                    "Active Premium से विस्तृत परिणाम और पूरे प्रश्न का विश्लेषण देखें।"),color=textInk)
-                Primary(resultLabel(s.locale,"Activate Premium","Premium सक्रिय करें")){go(Page.PLANS)}
-            }
-            Outline(resultLabel(s.locale,"Back to result","परिणाम पर वापस")){go(Page.RESULT)}
-            return@ScrollPage
-        }
         if(!released){
             EmptyState(resultLabel(s.locale,"Result is not published yet.","परिणाम अभी जारी नहीं हुआ है।")){vm.load(Page.RESULT_DETAILS)}
             return@ScrollPage

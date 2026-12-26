@@ -96,6 +96,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
         Page.EDIT_PROFILE->L("Edit Profile");Page.PLANS->L("Plans & Billing")
         Page.NOTIFICATIONS->L("Notifications");else->L("Settings & Help")
     }
+    val cashfreeEnabled=if(page==Page.PLANS)hiltViewModel<BillingViewModel>().state.collectAsState().value.cashfreeAndroidEnabled else false
     Surface(color=aBlue,shadowElevation=3.dp) {
         Row(Modifier.fillMaxWidth().background(aGradient).heightIn(min=60.dp)
             .padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,
@@ -115,7 +116,15 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
                     Icon(Icons.Default.DeveloperMode,"Developer preview controls",tint=Color.White)
                 }
             }
-            Text("VertexExam",fontSize=13.sp,fontWeight=FontWeight.ExtraBold,color=Color.White)
+            if(page==Page.PLANS) {
+                Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(1.dp),
+                    modifier=Modifier.widthIn(max=132.dp)) {
+                    if(cashfreeEnabled)Text(L(UiTextKey.BILLING_CASHFREE_NO_AUTO_DEBIT),fontSize=9.sp,fontWeight=FontWeight.Bold,
+                        color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(L(UiTextKey.BILLING_PLAY_AUTO_RENEWS),fontSize=9.sp,fontWeight=FontWeight.Bold,
+                        color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+            } else Text("VertexExam",fontSize=13.sp,fontWeight=FontWeight.ExtraBold,color=Color.White)
         }
     }
 }
@@ -507,16 +516,22 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
         Card05 {
             Title05("आपकी तैयारी से जुड़ी सूचनाएँ",Icons.Default.NotificationsActive,
                 "Tests, Revision, Account और Support")
-            Row(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
-                if(notifications.isNotEmpty())Chip05("${unreadCount} unread",aBlue)
-                    else Hint05(if(s.locale=="hi")"नई सूचनाएँ उपलब्ध होने पर यहाँ दिखेंगी।" else "New notifications will appear here when available.")
-                Spacer(Modifier.weight(1f))
-                Quiet05(L("Refresh"),icon=Icons.Default.Refresh,enabled=!s.busy){vm.load(Page.NOTIFICATIONS)}
+            if(notifications.isEmpty()){
+                Hint05(if(s.locale=="hi")"अभी कोई सूचना नहीं है। नई सूचनाएँ उपलब्ध होने पर यहाँ दिखेंगी।"
+                    else "No notifications yet. New updates will appear here when available.")
+                Quiet05(L("Refresh"),Modifier.align(Alignment.End),enabled=!s.busy,
+                    icon=Icons.Default.Refresh){vm.load(Page.NOTIFICATIONS)}
+            }else{
+                Row(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
+                    Chip05("${unreadCount} unread",aBlue)
+                    Spacer(Modifier.weight(1f))
+                    Quiet05(L("Refresh"),icon=Icons.Default.Refresh,enabled=!s.busy){vm.load(Page.NOTIFICATIONS)}
+                }
             }
         }
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("categories") {
-                Row(Modifier.horizontalScroll(rememberScrollState()),
+                if(notifications.isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)){
                     (listOf("all","unread")+categories).distinct().forEach{type->
                         FilterChip(selected=category==type,onClick={category=type},
@@ -526,10 +541,9 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                 }
             },
             NativeFunctionalSlot("empty_state") {
-                if(filtered.isEmpty())Card05 {
+                if(notifications.isNotEmpty()&&filtered.isEmpty())Card05 {
                     Title05(L("No notifications"),Icons.Default.NotificationsNone)
-                    Hint05(if(notifications.isEmpty())"आपकी सूचनाएँ अभी उपलब्ध नहीं हैं।"
-                        else "इस Filter के लिए कोई सूचना नहीं मिली।")
+                    Hint05("इस Filter के लिए कोई सूचना नहीं मिली।")
                     Quiet05("Reload",icon=Icons.Default.Refresh,enabled=!s.busy){vm.load(Page.NOTIFICATIONS)}
                 }
             },
@@ -705,9 +719,8 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
             }
             Hint05(if(locale=="hi")"Membership केवल purchase verification के बाद सक्रिय होगी।"
                 else "Membership is activated only after purchase verification.")
-            if(active)Hint05(if(state.entitlement.array("sources").objects().any{it.string("provider")=="google_play"})
-                profileText05(locale,"Your Premium membership is active. Manage changes in Google Play.","आपका Premium सक्रिय है। बदलाव Google Play में करें।")
-                else L(UiTextKey.BILLING_CASHFREE_PREPAID))
+            if(active)Hint05(if(locale=="hi")"आपका Premium सक्रिय है। बदलाव Google Play में करें।"
+                else "Your Premium membership is active. Manage changes in Google Play.")
             Quiet05("Refresh Entitlement",Modifier.fillMaxWidth(),enabled=!state.loading,
                 icon=Icons.Default.Refresh){vm.refresh()}
         }
@@ -732,14 +745,12 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                     Column(Modifier.weight(1f)){
                         Text(billingPlanDisplayName(plan.string("name").ifBlank{plan.string("slug")}),color=aInk,
                             fontSize=16.sp,fontWeight=FontWeight.ExtraBold)
-                        val days=plan.long("duration_days")
-                        if(days>0)Hint05("Google Play billing cycle")
                     }
                     price?.let{Chip05(it,aGreen)}
                 }
                 if(intro!=null)Hint05("Introductory price: $intro · regular price: $price")
                 if(price==null)Hint05("Price is available only when Google Play returns an eligible offer.")
-                Action05("Subscribe with Google Play",enabled=!state.submitting && activity!=null && price!=null,
+                Action05(L(UiTextKey.BILLING_UNLOCK_PREMIUM),enabled=!state.submitting && activity!=null && price!=null,
                     icon=Icons.Default.ShoppingCart){
                     val accountId=state.entitlement.obj("account").long("id")
                     if(accountId>0L)vm.buy(activity!!,productId,base,accountId)
@@ -757,8 +768,7 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                 state.entitlement.string("expires_at").takeIf{it.isNotBlank()}?.let{
                     Hint05("Valid until: ${displayDateTime(it)}")
                 }
-                Hint05(if(source?.string("provider")=="google_play")profileText05(locale,"Manage or cancel your subscription in Google Play.","Google Play में subscription manage या cancel करें।")
-                    else L(UiTextKey.BILLING_CASHFREE_PREPAID))
+                Hint05("Manage or cancel your subscription in Google Play.")
             }
         }
         Card05 {
@@ -774,21 +784,17 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
             Title05("Payment & Subscription",Icons.Default.ReceiptLong)
             Quiet05("Restore Google Play Purchases",Modifier.fillMaxWidth(),enabled=!state.submitting,
                 icon=Icons.Default.Restore){vm.restore()}
-            val hasPlayPurchase=state.history.any{it.string("provider")=="google_play"} || state.entitlement.array("sources").objects().any{it.string("provider")=="google_play"}
-            if(hasPlayPurchase)Quiet05(L(UiTextKey.BILLING_PLAY_MANAGE),Modifier.fillMaxWidth(),icon=Icons.Default.OpenInNew){
+            Quiet05("Manage Subscription in Google Play",Modifier.fillMaxWidth(),icon=Icons.Default.OpenInNew){
                 val intent=Intent(Intent.ACTION_VIEW,
                     Uri.parse("https://play.google.com/store/account/subscriptions?package=in.vertexexam.app"))
                 ctx.startActivity(intent)
             }
-            if(state.history.isEmpty())Hint05(L(UiTextKey.BILLING_HISTORY_EMPTY))
+            if(state.history.isEmpty())Hint05("No verified purchase history yet.")
             state.history.forEach{h->
                 Divider05()
                 Text("${billingPlanDisplayName(h.string("plan_name"))} · ${billingProviderDisplayName(h.string("provider"))} · ${billingStatusDisplayName(h.string("status"))}",
                     color=aInk,fontSize=12.sp)
-                Hint05(billingHistorySummary(h,locale))
-                Hint05("${profileText05(locale,"Support reference","सहायता reference")}: ${h.string("support_reference")}")
             }
         }
-        Hint05("Prices and billing cycles are shown by Google Play.")
     }
 }

@@ -2,6 +2,7 @@ package `in`.vertexexam.app.ui
 
 import `in`.vertexexam.app.R
 import `in`.vertexexam.app.data.*
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,10 +24,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +39,7 @@ import org.json.JSONObject
 import java.util.Locale
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlinx.coroutines.delay
 
 
 private val homeNavy:Color @Composable get()=MaterialTheme.colorScheme.onSurface
@@ -68,6 +73,7 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
         val scheme=MaterialTheme.colorScheme
         val wide=maxWidth>=410.dp
         val tiny=maxWidth<360.dp
+        val availableWidth=maxWidth
         val horizontal=if(tiny)14.dp else if(wide)28.dp else 18.dp
         Canvas(Modifier.matchParentSize()) {
             drawCircle(scheme.primaryContainer.copy(alpha=.72f),radius=size.width*.57f,
@@ -78,13 +84,16 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
         Column(Modifier.widthIn(max=900.dp).fillMaxWidth().align(Alignment.TopCenter)
             .verticalScroll(rememberScrollState()).padding(start=horizontal,end=horizontal,top=12.dp,bottom=25.dp),
             verticalArrangement=Arrangement.spacedBy(17.dp)) {
-            UI02Greeting(s,go)
+            UI02Greeting(s,dashboard.unreadNotifications==true,go)
             UI02ExamSelector(s,vm)
-            UI02ContinueCard(s,vm,go,tiny)
+            UI02ContinueCard(s,dashboard,vm,go,tiny)
+            val pendingMock=s.activeMocks.firstOrNull { it.long("id")>0 && it.string("status") in setOf("active","paused") }
+            val pendingPractice=s.practiceHistory.firstOrNull { it.long("id")>0 && it.long("exam_id")==s.examId && it.string("status") in setOf("active","paused") }
+            if(pendingMock!=null && pendingPractice!=null) UI02PendingPracticeCard(s,pendingPractice,vm,go)
             UI02LiveCard(s,dashboard,vm,go)
             UI02QuickActions(s.locale,go,wide)
             UI02SectionHeading(copy(R.string.vx_home_progress),s.examName.takeIf { it.isNotBlank() })
-            UI02Progress(s,dashboard,go,wide)
+            UI02Progress(s,dashboard,go,availableWidth>=460.dp)
             UI02SectionHeading(copy(R.string.vx_home_topics),actionLabel=copy(R.string.vx_home_all),action={go(Page.PRACTICE)})
             UI02WeakConcepts(s,dashboard,vm,go,wide)
             UI02SectionHeading(copy(R.string.vx_home_recent),actionLabel=copy(R.string.vx_home_view_all),action={go(Page.HISTORY)})
@@ -93,18 +102,22 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
     }
 }
 
-@Composable private fun UI02Greeting(s:NativeUiState,go:(Page)->Unit) {
+@Composable private fun UI02Greeting(s:NativeUiState,unread:Boolean,go:(Page)->Unit) {
     val copy = rememberHomeCopy(s.locale)
     val name=s.me.string("name").trim().ifBlank { copy(R.string.vx_home_student) }.take(45)
     val time=remember { ZonedDateTime.now(ZoneId.of("Asia/Kolkata")).hour }
     val greeting=when(time){in 4..11->copy(R.string.vx_home_morning); in 12..16->copy(R.string.vx_home_afternoon);else->copy(R.string.vx_home_evening)}
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        val avatar=remember(s.avatarBytes) { s.avatarBytes?.let { bytes ->
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap()
+        } }
         Box(Modifier.size(53.dp).clip(CircleShape)
             .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer,
                 MaterialTheme.colorScheme.surfaceVariant))),
             contentAlignment=Alignment.Center) {
-            Text(name.firstOrNull()?.uppercaseChar()?.toString() ?: "",fontSize=26.sp,fontWeight=FontWeight.Bold,color=homeBlue)
+            if(avatar!=null) Image(avatar,copy(R.string.vx_home_student_photo),Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            else Text(name.firstOrNull()?.uppercaseChar()?.toString() ?: "",fontSize=26.sp,fontWeight=FontWeight.Bold,color=homeBlue)
         }
         Box(Modifier.width(1.dp).height(45.dp).background(homeBorder))
         Column(Modifier.weight(1f)) {
@@ -112,10 +125,13 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
                 color=homeNavy,maxLines=2,overflow=TextOverflow.Ellipsis)
             Text(copy(R.string.vx_home_intro),fontSize=12.sp,color=homeMuted,maxLines=2)
         }
-        Box(Modifier.size(46.dp).clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.primaryContainer).clickable(role=Role.Button,onClick={go(Page.NOTIFICATIONS)}),
-            contentAlignment=Alignment.Center) {
-            Icon(Icons.Default.Notifications,contentDescription=copy(R.string.vx_home_notifications),tint=homeNavy,modifier=Modifier.size(26.dp))
+        Box {
+            IconButton(onClick={go(Page.NOTIFICATIONS)}) {
+                Icon(Icons.Default.Notifications,copy(R.string.vx_home_notifications),
+                    tint=homeNavy,modifier=Modifier.size(25.dp))
+            }
+            if(unread) Box(Modifier.align(Alignment.TopEnd).padding(top=5.dp,end=5.dp).size(9.dp)
+                .clip(CircleShape).background(Color(0xFFE76B10)))
         }
     }
 }
@@ -153,10 +169,35 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
     }
 }
 
-@Composable private fun UI02ContinueCard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,tiny:Boolean) {
+@Composable private fun UI02ContinueCard(s:NativeUiState,dashboard:UI02HomeSnapshot,vm:NativeViewModel,go:(Page)->Unit,tiny:Boolean) {
     val copy = rememberHomeCopy(s.locale)
-    val current=s.activeMocks.firstOrNull {it.long("id")>0}
-    val attemptId=current?.long("id") ?: 0L
+    val current=s.activeMocks.firstOrNull {it.long("id")>0 && it.string("status") in setOf("active","paused")}
+    val pendingPractice=s.practiceHistory.firstOrNull {it.long("id")>0 && it.long("exam_id")==s.examId && it.string("status") in setOf("active","paused")}
+    val attempts=dashboard.attempts?.list().orEmpty().filter { it.long("exam_id")==s.examId }
+    val completedMock=attempts.any { it.string("status") in setOf("submitted","auto_submitted") && it.string("test_type")!="live" }
+    val activityLoaded=dashboard.attempts!=null && s.activeMocksExamId==s.examId && s.practiceHistoryExamId==s.examId
+    val firstMock=activityLoaded && s.examId>0 && s.examSlug.isNotBlank() && current==null && pendingPractice==null && !completedMock
+    val id=current?.long("id") ?: 0L
+    val isLive=current?.string("test_type")=="live"
+    val mockName=current?.localizedName(s.locale).orEmpty().ifBlank { copy(R.string.vx_home_mock) }
+    val title=when {
+        current!=null -> copy(if(isLive)R.string.vx_home_resume_live else R.string.vx_home_resume_mock)
+        pendingPractice!=null -> copy(R.string.vx_home_resume)
+        firstMock -> copy(R.string.vx_home_first_mock_title)
+        else -> copy(R.string.vx_home_continue)
+    }
+    val subtitle=when {
+        current!=null -> copy(R.string.vx_home_pending_mock,mockName)
+        pendingPractice!=null -> copy(R.string.vx_home_pending_practice)
+        firstMock -> copy(R.string.vx_home_first_mock_body)
+        else -> copy(R.string.vx_home_prepare,s.examName.ifBlank { copy(R.string.vx_home_your_exam) })
+    }
+    val action=when {
+        current!=null -> copy(if(isLive)R.string.vx_home_resume_live else R.string.vx_home_resume_mock)
+        pendingPractice!=null -> copy(R.string.vx_home_resume)
+        firstMock -> copy(R.string.vx_home_first_mock_action)
+        else -> copy(R.string.vx_home_start)
+    }
     Surface(shape=RoundedCornerShape(26.dp),color=MaterialTheme.colorScheme.surface,
         border=androidx.compose.foundation.BorderStroke(1.5.dp,homeBorder),shadowElevation=6.dp) {
         Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(
@@ -164,23 +205,45 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
             Row(Modifier.fillMaxWidth().padding(start=18.dp,top=20.dp,bottom=18.dp,end=8.dp),
                 verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Text(copy(R.string.vx_home_continue),fontWeight=FontWeight.ExtraBold,color=homeNavy,
+                    val titleText=if(title==copy(R.string.vx_home_continue)) buildAnnotatedString {
+                        val phrase=title;val split=phrase.lastIndexOf(' ')
+                        if(split>0){append(phrase.substring(0,split+1));pushStyle(SpanStyle(color=homeBlue));append(phrase.substring(split+1));pop()}
+                        else append(phrase)
+                    } else buildAnnotatedString {append(title)}
+                    Text(titleText,fontWeight=FontWeight.ExtraBold,color=homeNavy,
                         fontSize=if(tiny)23.sp else 26.sp,lineHeight=29.sp)
-                    Text(if(attemptId>0)copy(R.string.vx_home_pickup)
-                         else copy(R.string.vx_home_prepare, s.examName.ifBlank { copy(R.string.vx_home_your_exam) }),
+                    Text(subtitle,
                         color=homeMuted,fontSize=12.sp,lineHeight=16.sp,maxLines=3)
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        UI02ActionButton(if(attemptId>0)copy(R.string.vx_home_resume) else copy(R.string.vx_home_start),
-                            enabled=(!s.busy && (attemptId>0 || s.examSlug.isNotBlank())),modifier=Modifier.weight(1f,fill=false)) {
-                            if(attemptId>0) vm.resume(SessionKind.MOCK,attemptId){go(Page.PLAYER)}
-                            else go(Page.PRACTICE)
+                        UI02ActionButton(action,
+                            enabled=(!s.busy && (id>0 || pendingPractice!=null || s.examSlug.isNotBlank())),modifier=Modifier.weight(1f,fill=false)) {
+                            when {
+                                id>0 -> vm.resume(SessionKind.MOCK,id){go(Page.PLAYER)}
+                                pendingPractice!=null -> vm.resume(SessionKind.PRACTICE,pendingPractice.long("id")){go(Page.PLAYER)}
+                                firstMock -> go(Page.CENTER)
+                                else -> go(Page.PRACTICE)
+                            }
                         }
                     }
-                    if(attemptId>0) Text(copy(R.string.vx_home_active, attemptId),color=homeBlue,
-                        style=MaterialTheme.typography.labelSmall)
                 }
                 Image(painterResource(R.drawable.dashboard_book),copy(R.string.vx_home_book),
                     modifier=Modifier.width(if(tiny)104.dp else 136.dp).height(154.dp),contentScale=ContentScale.Fit)
+            }
+        }
+    }
+}
+
+@Composable private fun UI02PendingPracticeCard(s:NativeUiState,attempt:JSONObject,vm:NativeViewModel,go:(Page)->Unit) {
+    val copy=rememberHomeCopy(s.locale)
+    UI02Tile {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            UI02IconBox(R.drawable.feature_weakness)
+            Column(Modifier.weight(1f)) {
+                Text(copy(R.string.vx_home_resume),fontWeight=FontWeight.Bold,color=homeNavy,fontSize=14.sp)
+                Text(copy(R.string.vx_home_pending_practice),color=homeMuted,fontSize=11.sp)
+            }
+            UI02ActionButton(copy(R.string.vx_home_resume),enabled=!s.busy) {
+                vm.resume(SessionKind.PRACTICE,attempt.long("id")){go(Page.PLAYER)}
             }
         }
     }
@@ -190,30 +253,87 @@ internal fun UI02HomeDashboard(s:NativeUiState,vm:NativeViewModel,go:(Page)->Uni
     val copy = rememberHomeCopy(s.locale)
     val cached=dashboard.liveMocks ?: s.pagePayloads[Page.MOCKS] ?: s.pagePayloads[Page.CENTER]
     val live=cached?.list()?.firstOrNull { it.string("type")=="live" }
-    val schedule=live?.optHuman("scheduled_at","starts_at","start_at")?.takeIf {it.isNotBlank()}
-    val formatted=schedule?.let(::UI02SafeDate)
-    UI02Tile {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            UI02IconBox(R.drawable.feature_live_test)
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    Text(copy(R.string.vx_home_upcoming),color=homeNavy,fontWeight=FontWeight.Bold,fontSize=16.sp)
-                    if(live!=null) UI02Chip(copy(R.string.vx_home_live),Color(0xFFE76B10))
-                }
-                Text(live?.localizedName(s.locale)?.takeIf {it.isNotBlank()} ?: copy(R.string.vx_home_browse),
-                    fontSize=12.sp,color=homeMuted,maxLines=2,overflow=TextOverflow.Ellipsis)
-                if(formatted!=null) Text(formatted,fontSize=11.sp,color=homeNavy)
-            }
+    val schedule=live?.obj("scheduled")
+    val startsAt=schedule?.optHuman("starts_at")?.takeIf {it.isNotBlank()}
+    val formatted=startsAt?.let(::UI02SafeDate)
+    var countdownNow by remember(startsAt) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startsAt) {
+        if(startsAt!=null) while(true) {
+            delay(60_000L)
+            countdownNow=System.currentTimeMillis()
         }
-        Spacer(Modifier.height(9.dp))
-        UI02OutlineButton(copy(R.string.vx_home_details) + "  →",modifier=Modifier.fillMaxWidth()) {
-            vm.requestCenterLive();go(Page.CENTER)
+    }
+    val countdown=startsAt?.let{UI02Countdown(it,countdownNow)}
+    BoxWithConstraints {
+        // Keep the web-style trailing action on normal phones; only reserve a
+        // stacked layout for unusually narrow screens.
+        val compact=maxWidth<300.dp
+        UI02Tile(Modifier.fillMaxWidth(),padding=13.dp) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
+                UI02IconBox(R.drawable.feature_live_test)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text(copy(R.string.vx_home_upcoming),modifier=Modifier.weight(1f),color=homeNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp,
+                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                        // The web dashboard uses this as a browse card, so keep the
+                        // EXPLORE pill visible even when there is no live item yet.
+                        UI02Chip(copy(R.string.vx_home_explore),Color(0xFFE76B10))
+                    }
+                    Text(live?.localizedName(s.locale)?.takeIf {it.isNotBlank() }
+                        ?: copy(R.string.vx_home_find,s.examName.ifBlank { copy(R.string.vx_home_your_exam) }),
+                        fontSize=12.sp,color=homeNavy,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    if(formatted!=null) Text(formatted,fontSize=11.sp,color=homeMuted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                if(!compact) {
+                    Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                        if(countdown!=null) {
+                            UI02CountdownBadge(countdown,s.locale)
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        UI02OutlineButton(copy(R.string.vx_home_details) + "  →",modifier=Modifier.width(122.dp)) {
+                            vm.requestCenterLive();go(Page.CENTER)
+                        }
+                    }
+                }
+            }
+            if(compact && countdown!=null) {
+                Spacer(Modifier.height(5.dp)); UI02CountdownBadge(countdown,s.locale)
+            }
+            if(compact) {
+                Spacer(Modifier.height(8.dp))
+                UI02OutlineButton(copy(R.string.vx_home_details) + "  →",modifier=Modifier.fillMaxWidth()) {
+                    vm.requestCenterLive();go(Page.CENTER)
+                }
+            }
         }
     }
 }
 
-
 private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it.isNotBlank() && it != raw.trim() }
+
+private fun UI02Countdown(raw:String,nowMillis:Long):List<String>? = try {
+    val target=java.time.OffsetDateTime.parse(raw).toInstant()
+    val seconds=java.time.Duration.between(java.time.Instant.ofEpochMilli(nowMillis),target).seconds
+    if(seconds<=0)null else {
+        val days=seconds/86400;val hours=(seconds%86400)/3600;val mins=(seconds%3600)/60
+        listOf(days.toString().padStart(2,'0'),hours.toString().padStart(2,'0'),mins.toString().padStart(2,'0'))
+    }
+} catch(_:Exception){null}
+
+@Composable private fun UI02CountdownBadge(values:List<String>,locale:String) {
+    Surface(color=MaterialTheme.colorScheme.primaryContainer.copy(alpha=.42f),shape=RoundedCornerShape(15.dp)) {
+        Row(Modifier.padding(horizontal=8.dp,vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(5.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            values.forEachIndexed {index,value->
+                Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text(value,color=homeBlue,fontSize=15.sp,fontWeight=FontWeight.ExtraBold)
+                    val copy=rememberHomeCopy(locale)
+                    Text(copy(when(index){0->R.string.vx_home_countdown_days;1->R.string.vx_home_countdown_hours;else->R.string.vx_home_countdown_minutes}),color=homeMuted,fontSize=8.sp)
+                }
+            }
+        }
+    }
+}
 
 @Composable private fun UI02QuickActions(locale:String,go:(Page)->Unit,wide:Boolean) {
     val copy = rememberHomeCopy(locale)
@@ -221,7 +341,10 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it.
         Triple(copy(R.string.vx_home_weak_practice),R.drawable.feature_weakness,Page.WEAKNESS),
         Triple(copy(R.string.vx_home_results),R.drawable.feature_analytics,Page.HISTORY),
         Triple(copy(R.string.vx_home_revision),R.drawable.feature_revision,Page.REVISION))
-    val chunk=if(wide)4 else 2
+    // The reference dashboard keeps all four shortcuts in one compact row.
+    // The cards are intentionally small on phone widths so the next sections
+    // remain visible without turning the home screen into a tall two-column grid.
+    val chunk=4
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
         items.chunked(chunk).forEach {row->
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -255,26 +378,51 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it.
     val latest=points.lastOrNull()
     val accuracy=latest?.opt("accuracy_pct")?.takeIf {it!=JSONObject.NULL}?.toString()?.toDoubleOrNull()?.takeIf{it in 0.0..100.0}
     val score=latest?.opt("score")?.takeIf {it!=JSONObject.NULL}?.toString()?.toDoubleOrNull()
-    val metrics=listOf(copy(R.string.vx_home_accuracy) to (accuracy?.let{"${"%.1f".format(Locale.US,it)}%"} ?: "—"),
-        copy(R.string.vx_home_analyzed) to (if(points.isNotEmpty())points.size.toString() else "—"),
-        copy(R.string.vx_home_score) to (score?.let {"${"%.1f".format(Locale.US,it)}"} ?: "—"))
-    val perRow=if(wide)3 else  if(s.examName.length>30)1 else 3
-    Column(verticalArrangement=Arrangement.spacedBy(9.dp)) {
-        metrics.chunked(perRow).forEach {group->
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                group.forEach {pair->
-                    UI02Tile(Modifier.weight(1f).clickable(role=Role.Button,onClick={go(Page.ANALYTICS)}),padding=10.dp) {
-                        Icon(when(pair.first){copy(R.string.vx_home_accuracy)->Icons.Default.TrackChanges;copy(R.string.vx_home_analyzed)->Icons.Default.Layers;else->Icons.Default.EmojiEvents},
-                            null,tint=homeBlue,modifier=Modifier.size(23.dp))
-                        Text(pair.second,fontSize=if(perRow==1)21.sp else 16.sp,fontWeight=FontWeight.ExtraBold,
-                            color=homeNavy,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(pair.first,fontSize=10.sp,color=homeMuted,lineHeight=12.sp,maxLines=2)
-                    }
+    val practiceCount=dashboard.practiceProgress?.array("concepts")?.objects()?.sumOf{it.optInt("total").coerceAtLeast(0)}
+    val mockCount=dashboard.attempts?.list().orEmpty().filter {it.long("exam_id")==s.examId && it.string("status") in setOf("submitted","auto_submitted")}
+        .sumOf {it.obj("result_summary").optInt("question_count").coerceAtLeast(0)}
+    val questionCount=practiceCount?.plus(mockCount)
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+        UI02Tile(Modifier.weight(1.04f).heightIn(min=91.dp).clickable(role=Role.Button,onClick={go(Page.ANALYTICS)}),padding=9.dp) {
+            if(wide) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    UI02AccuracyRing(accuracy)
+                    Text(copy(R.string.vx_home_accuracy),fontWeight=FontWeight.Bold,color=homeNavy,fontSize=11.sp,maxLines=1,
+                        overflow=TextOverflow.Ellipsis)
+                }
+            } else {
+                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                    UI02AccuracyRing(accuracy,44.dp)
+                    Text(copy(R.string.vx_home_accuracy),fontWeight=FontWeight.Bold,color=homeNavy,fontSize=10.sp,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
         }
-        if(points.isEmpty()) Text(copy(R.string.vx_home_no_progress),
-            color=homeMuted,fontSize=11.sp)
+        UI02MetricCard(Modifier.weight(1f),Icons.Default.Layers,questionCount?.takeIf{it>0}?.toString() ?: "—",
+            copy(R.string.vx_home_questions_practiced),go)
+        UI02MetricCard(Modifier.weight(1f),Icons.Default.EmojiEvents,score?.let {"${"%.0f".format(Locale.US,it)}"} ?: "—",
+            copy(R.string.vx_home_score),go)
+    }
+}
+
+@Composable private fun UI02AccuracyRing(value:Double?,size:androidx.compose.ui.unit.Dp=52.dp) {
+    val blue=homeBlue
+    Box(Modifier.size(size),contentAlignment=Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawArc(blue.copy(alpha=.15f),-90f,360f,false,style=androidx.compose.ui.graphics.drawscope.Stroke(width=5.dp.toPx()))
+            if(value!=null) drawArc(blue,-90f,(value/100f*360f).toFloat(),false,
+                style=androidx.compose.ui.graphics.drawscope.Stroke(width=5.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round))
+        }
+        Text(value?.let{"${"%.0f".format(Locale.US,it)}%"} ?: "—",fontSize=10.sp,fontWeight=FontWeight.ExtraBold,color=homeNavy)
+    }
+}
+
+@Composable private fun UI02MetricCard(modifier:Modifier,icon:androidx.compose.ui.graphics.vector.ImageVector,value:String,label:String,go:(Page)->Unit) {
+    UI02Tile(modifier.heightIn(min=91.dp).clickable(role=Role.Button,onClick={go(Page.ANALYTICS)}),padding=9.dp) {
+        Icon(icon,null,tint=homeBlue,modifier=Modifier.size(23.dp))
+        Text(value,fontSize=16.sp,fontWeight=FontWeight.ExtraBold,color=homeNavy,maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(label,fontSize=9.sp,color=homeMuted,lineHeight=11.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
 }
 
@@ -296,10 +444,11 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it.
         }
     } else {
         Column(verticalArrangement=Arrangement.spacedBy(9.dp)) {
-            concepts.chunked(if(wide)3 else 1).forEach {items ->
+            concepts.chunked(3).forEach {items ->
                 Row(horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                     items.forEach { concept ->
-                        UI02Tile(Modifier.weight(1f),padding=13.dp) {
+                        UI02Tile(Modifier.weight(1f).heightIn(min=135.dp),padding=10.dp) {
+                            Icon(Icons.Default.Psychology,null,tint=homeBlue,modifier=Modifier.size(26.dp))
                             Text(concept.localizedName(s.locale).ifBlank{copy(R.string.vx_home_concept)},
                                 fontWeight=FontWeight.Bold,color=homeNavy,fontSize=12.sp,maxLines=2)
                             val severity=concept.string("severity")
@@ -318,29 +467,55 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it.
     val copy = rememberHomeCopy(s.locale)
     val attempts=dashboard.attempts?.list().orEmpty().ifEmpty{s.historyRows}
     val last=attempts.firstOrNull {it.long("id")>0} ?: attempts.firstOrNull {it.long("attempt_id")>0}
-    UI02Tile {
-        if(last==null) {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                UI02IconBox(R.drawable.feature_analytics)
-                Text(copy(R.string.vx_home_no_history),
-                    Modifier.weight(1f),fontSize=12.sp,color=homeMuted)
-                TextButton(onClick={go(Page.HISTORY)}) {Text(copy(R.string.vx_home_history),color=homeBlue)}
-            }
-        } else {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                UI02IconBox(R.drawable.feature_analytics)
-                Column(Modifier.weight(1f)) {
-                    Text(mockAttemptTitle(last,s.locale,copy(R.string.vx_home_mock)),
-                        fontWeight=FontWeight.Bold,fontSize=12.sp,color=homeNavy,maxLines=2)
-                    Text(displayDateTime(last.optHuman("submitted_at","created_at")),
-                        fontSize=11.sp,color=homeMuted)
+    BoxWithConstraints {
+        val compact=maxWidth<390.dp
+        UI02Tile(Modifier.fillMaxWidth()) {
+            if(last==null) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    UI02IconBox(R.drawable.feature_analytics)
+                    Text(copy(R.string.vx_home_no_history),Modifier.weight(1f),fontSize=12.sp,color=homeMuted)
+                    TextButton(onClick={go(Page.HISTORY)}) {Text(copy(R.string.vx_home_history),color=homeBlue)}
                 }
-                UI02ActionButton(copy(R.string.vx_home_result)) {
+            } else {
+                val summary=last.obj("result_summary")
+                val resultScore=summary.opt("score")?.takeIf{it!=JSONObject.NULL}?.toString()?.toDoubleOrNull()
+                val resultAccuracy=summary.opt("accuracy_pct")?.takeIf{it!=JSONObject.NULL}?.toString()?.toDoubleOrNull()
+                val openResult:()->Unit={
                     val id=last.long("id").takeIf{it>0} ?: last.long("attempt_id")
                     if(id>0) vm.openFinishedAttempt(id) {go(Page.RESULT)} else go(Page.HISTORY)
                 }
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    UI02IconBox(R.drawable.feature_analytics)
+                    Column(Modifier.weight(1f)) {
+                        Text(mockAttemptTitle(last,s.locale,copy(R.string.vx_home_mock)),
+                            fontWeight=FontWeight.Bold,fontSize=12.sp,color=homeNavy,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Text(displayDateTime(last.optHuman("submitted_at","created_at")),
+                            fontSize=11.sp,color=homeMuted,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                    if(!compact) {
+                        if(resultScore!=null) UI02ResultMetric("${"%.0f".format(Locale.US,resultScore)}",copy(R.string.vx_home_score),homeNavy)
+                        if(resultAccuracy!=null) UI02ResultMetric("${"%.0f".format(Locale.US,resultAccuracy)}%",copy(R.string.vx_home_accuracy),Color(0xFF16834A))
+                        UI02ActionButton(copy(R.string.vx_home_view_analysis),onClick=openResult)
+                    }
+                }
+                if(compact) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        if(resultScore!=null) UI02ResultMetric("${"%.0f".format(Locale.US,resultScore)}",copy(R.string.vx_home_score),homeNavy)
+                        if(resultAccuracy!=null) UI02ResultMetric("${"%.0f".format(Locale.US,resultAccuracy)}%",copy(R.string.vx_home_accuracy),Color(0xFF16834A))
+                        Spacer(Modifier.weight(1f))
+                        UI02ActionButton(copy(R.string.vx_home_view_analysis),onClick=openResult)
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable private fun UI02ResultMetric(value:String,label:String,color:Color) {
+    Column(horizontalAlignment=Alignment.CenterHorizontally) {
+        Text(value,fontSize=14.sp,fontWeight=FontWeight.ExtraBold,color=color,maxLines=1)
+        Text(label,fontSize=9.sp,color=homeMuted,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }
 
@@ -360,8 +535,8 @@ private fun UI02SafeDate(raw:String):String? = displayDateTime(raw).takeIf { it.
 
 @Composable private fun UI02Chip(text:String,color:Color) {
     Surface(color=color.copy(alpha=.10f),shape=RoundedCornerShape(30.dp)) {
-        Text(text,Modifier.padding(horizontal=9.dp,vertical=4.dp),fontSize=10.sp,
-            fontWeight=FontWeight.SemiBold,color=color,maxLines=1)
+        Text(text,Modifier.widthIn(max=130.dp).padding(horizontal=9.dp,vertical=4.dp),fontSize=10.sp,
+            fontWeight=FontWeight.SemiBold,color=color,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }
 

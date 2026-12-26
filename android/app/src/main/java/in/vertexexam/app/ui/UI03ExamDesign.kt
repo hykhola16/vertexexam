@@ -235,31 +235,31 @@ private val types=listOf(
 @Composable private fun UI03TypeTiles(active:String,onSelect:(String)->Unit) {
     val copy=rememberHomeCopy(UiLocale.code)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-      val rows = if(maxWidth<480.dp) types.chunked(3) else listOf(types)
-      Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-       rows.forEach {shown ->
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        shown.forEach {type->
+      val compact=maxWidth<360.dp
+      val iconSize=if(compact)20.dp else if(maxWidth<480.dp)24.dp else 30.dp
+      val titleSize=if(compact)8.sp else if(maxWidth<480.dp)10.sp else 12.sp
+      val titleLine=if(compact)10.sp else if(maxWidth<480.dp)13.sp else 16.sp
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(if(compact)2.dp else 6.dp)) {
+        types.forEach {type->
             val selected=active==type.key
-            Surface(Modifier.weight(1f).heightIn(min=105.dp)
+            Surface(Modifier.weight(1f).heightIn(min=if(compact)92.dp else 105.dp)
                 .clickable(role=Role.Button,onClick={onSelect(type.key)}),
                 shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surfaceVariant,
                 border=BorderStroke(if(selected)1.5.dp else .5.dp,
                     if(selected)examBlue else MaterialTheme.colorScheme.outlineVariant),shadowElevation=if(selected)3.dp else 1.dp) {
-                Column(Modifier.padding(horizontal=4.dp,vertical=11.dp),
+                Column(Modifier.padding(horizontal=if(compact)1.dp else 4.dp,vertical=if(compact)8.dp else 11.dp),
                     horizontalAlignment=Alignment.CenterHorizontally,
                     verticalArrangement=Arrangement.Center) {
-                    Icon(type.icon,null,tint=type.tint,modifier=Modifier.size(30.dp))
-                    Spacer(Modifier.height(9.dp))
+                    Icon(type.icon,null,tint=type.tint,modifier=Modifier.size(iconSize))
+                    Spacer(Modifier.height(if(compact)4.dp else 7.dp))
                     Text(copy(type.title),color=examNavy,fontWeight=FontWeight.Bold,
-                        fontSize=12.sp,lineHeight=16.sp,
-                        textAlign=TextAlign.Center,maxLines=4)
-                    if(type.key=="expert")Text(copy(R.string.vx_home_center_premium),color=examBlue,fontWeight=FontWeight.Bold,fontSize=10.sp)
+                        fontSize=titleSize,lineHeight=titleLine,
+                        textAlign=TextAlign.Center,maxLines=5,overflow=TextOverflow.Clip)
+                    if(type.key=="expert")Text(copy(R.string.vx_home_center_premium),color=examBlue,
+                        fontWeight=FontWeight.Bold,fontSize=if(compact)7.sp else 9.sp,maxLines=1)
                 }
             }
         }
-    }
-       }
       }
     }
 }
@@ -342,6 +342,8 @@ private val types=listOf(
     var kind by rememberSaveable { mutableStateOf(if(s.centerLive)"live" else if(legacy)s.mockFilter else "") }
     LaunchedEffect(s.centerLive){if(s.centerLive){kind="live";vm.consumeCenterLive()}}
     var page by rememberSaveable { mutableStateOf(1) }
+    var accessFilter by rememberSaveable { mutableStateOf("all") }
+    var newestFirst by rememberSaveable { mutableStateOf(true) }
     var showExams by rememberSaveable { mutableStateOf(!s.centerLive || s.examSlug.isBlank()) }
     var syllabus by remember { mutableStateOf<ExamCache?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -374,10 +376,10 @@ private val types=listOf(
     val ready=!scoped || (activeSubject!=null && (kind=="subject" || topics.any{it.long("id")==topic}))
     var results by remember(exam,kind,query,page,reload,subject,topic,ready){mutableStateOf<JSONObject?>(null)}
     var failed by remember(exam,kind,query,page,reload,subject,topic,ready){mutableStateOf(false)}
-    LaunchedEffect(exam,kind,query,page,reload,preview,subject,topic,ready) {
+    LaunchedEffect(exam,kind,query,page,reload,preview,subject,topic,ready,accessFilter,newestFirst) {
         if(exam==null || preview || !ready)return@LaunchedEffect
         if(query.isNotBlank())kotlinx.coroutines.delay(320)
-        try {results=vm.centerTests(exam.slug,kind,query.trim(),page,subject,topic)}
+        try {results=vm.centerTests(exam.slug,kind,query.trim(),page,subject,topic,accessFilter,if(newestFirst)"newest" else "oldest")}
         catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(_:Exception){failed=true}
     }
@@ -476,14 +478,32 @@ private val types=listOf(
                     data==null -> CircularProgressIndicator()
                     else -> {
                         Text(copy(R.string.vx_home_center_showing,exam.localizedName(s.locale)),fontWeight=FontWeight.Bold,fontSize=18.sp)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick={page=1;accessFilter=when(accessFilter){"all"->"free";"free"->"premium";else->"all"}}){
+                                Text(copy(when(accessFilter){"free"->R.string.vx_home_center_filter_free;"premium"->R.string.vx_home_center_filter_premium;else->R.string.vx_home_center_filter_all}))
+                            }
+                            TextButton(onClick={page=1;newestFirst=!newestFirst}){Text(copy(if(newestFirst)R.string.vx_home_center_sort_newest else R.string.vx_home_center_sort_oldest))}
+                        }
                         val premium=data.optBoolean("center_premium",false)
-                        if(data.list().isEmpty())Text(copy(R.string.vx_home_center_no_tests))
-                        data.list().forEach { mock ->
+                        val catalog=data.list()
+                        if(catalog.isEmpty())Text(copy(R.string.vx_home_center_no_tests))
+                        catalog.forEach { mock ->
                             val paid=mock.string("type")=="expert" || mock.optBoolean("premium_only") || !mock.optBoolean("is_free")
                             UI03Panel {
-                                Text(mock.localizedName(s.locale),fontWeight=FontWeight.Bold)
-                                Text(copy(if(paid)R.string.vx_home_center_premium else R.string.vx_home_center_free)+" · "+
-                                    copy(R.string.vx_home_center_info,mock.optInt("question_count"),(mock.optInt("duration_seconds")+30)/60))
+                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,
+                                    horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    val logo=when(exam.logoId){1->R.drawable.ui03_exam_logo_1;2->R.drawable.ui03_exam_logo_2;
+                                        3->R.drawable.ui03_exam_logo_3;4->R.drawable.ui03_exam_logo_4;5->R.drawable.ui03_exam_logo_5;
+                                        else->R.drawable.vertex_brand_symbol}
+                                    Image(painterResource(logo),null,modifier=Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(mock.localizedName(s.locale),fontWeight=FontWeight.Bold)
+                                        Text(copy(if(paid)R.string.vx_home_center_premium else R.string.vx_home_center_free)+" · "+
+                                            copy(R.string.vx_home_center_info,mock.optInt("question_count"),(mock.optInt("duration_seconds")+30)/60)+
+                                            (if(mock.has("total_marks")&&!mock.isNull("total_marks"))" · "+copy(R.string.vx_home_center_marks,mock.opt("total_marks").toString()) else ""),
+                                            fontSize=12.sp,color=examMuted,lineHeight=17.sp)
+                                    }
+                                }
                                 val attempt=mock.long("attempt_id")
                                 if(attempt>0 && mock.string("attempt_state")=="resume"){
                                     UI03Primary(copy(R.string.vx_home_center_resume),enabled=!s.busy){

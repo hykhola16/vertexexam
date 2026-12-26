@@ -38,7 +38,7 @@ function showLanguage(language){
  languageButton.lang=hindi?'en':'hi';
  languageButton.hidden=false;
 }
-let preferred='hi';
+let preferred='en';
 try{preferred=localStorage.getItem('vx_lang')||preferred;}catch{}
 showLanguage(preferred);
 languageButton.addEventListener('click',()=>{

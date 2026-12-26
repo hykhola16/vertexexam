@@ -18,7 +18,9 @@ data class UI02HomeSnapshot(
     val liveMocks:JSONObject?=null,
     val analytics:JSONObject?=null,
     val weakness:JSONObject?=null,
-    val attempts:JSONObject?=null
+    val attempts:JSONObject?=null,
+    val practiceProgress:JSONObject?=null,
+    val unreadNotifications:Boolean?=null
 )
 
 @HiltViewModel
@@ -62,6 +64,12 @@ class UI02HomeDataViewModel @Inject constructor(private val api:ApiClient):ViewM
             val attempts=get("attempts")
             if(!stillCurrent())return@launch
             _data.value=_data.value.copy(attempts=attempts)
+            val practiceProgress=get("exams/$examSlug/practice/progress")
+            if(!stillCurrent())return@launch
+            _data.value=_data.value.copy(practiceProgress=practiceProgress)
+            val notifications=get("student/notifications?per_page=20")
+            if(!stillCurrent())return@launch
+            _data.value=_data.value.copy(unreadNotifications=notifications?.list()?.any{it.opt("read_at")==null || it.isNull("read_at")==true})
         }
     }
 }

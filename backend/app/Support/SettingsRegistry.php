@@ -31,6 +31,9 @@ final class SettingsRegistry
         if ($type === 'integer' && (!preg_match('/^[0-9]+$/D', $value) || (int)$value < (int)($definition['min'] ?? 0) || (int)$value > (int)($definition['max_value'] ?? PHP_INT_MAX))) {
             throw new InvalidArgumentException('Value outside the allowed number range.');
         }
+        if ($type === 'version' && !preg_match('/^[0-9]+(?:\\.[0-9]+){1,3}$/D',trim($value))) {
+            throw new InvalidArgumentException('Use a version such as 2.0.21.');
+        }
         if ($type === 'choice' && !in_array($value, $definition['choices'] ?? [], true)) {
             throw new InvalidArgumentException('Select one of the supported options.');
         }

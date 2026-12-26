@@ -8,7 +8,7 @@ export function mountCenter({ctx,frame,H,icon,notify,navigate,live,initialType,i
  const C=(key,values)=>H('center_'+key,values);
  const t=(key,values)=>esc(C(key,values));
  const examName=exam=>label(exam,ctx.lang);
- let slug=ctx.exam?.slug||'',kind=live?'live':kinds.includes(initialType)?initialType:'',page=initialPage||1,epoch=0,timer;
+ let slug=ctx.exam?.slug||'',kind=live?'live':kinds.includes(initialType)?initialType:'',page=initialPage||1,epoch=0,timer,access='all',sort='newest';
  let subject='',topic='',tree=null,treeSlug='',treeRequest=0,treeError=false;
  const action=(name,text,value='',cls='')=>
   `<button type="button" class="btn ${cls}" data-center="${name}" data-id="${esc(value)}">${esc(text)}</button>`;
@@ -85,17 +85,17 @@ export function mountCenter({ctx,frame,H,icon,notify,navigate,live,initialType,i
      if(focus)scope.scrollIntoView({block:'center'});
      return;
    }
-   results.innerHTML=`<h2>${t('showing',{exam:examName(exam)})}</h2><div>${esc(H('loading'))}</div>`;
+   results.innerHTML=`<div class="tc-list-head"><h2>${t('showing',{exam:examName(exam)})}</h2><label>${t('filter')}<select data-center-select="access"><option value="all" ${access==='all'?'selected':''}>${t('filter_all')}</option><option value="free" ${access==='free'?'selected':''}>${t('filter_free')}</option><option value="premium" ${access==='premium'?'selected':''}>${t('filter_premium')}</option></select></label><label>${t('sort')}<select data-center-select="sort"><option value="newest" ${sort==='newest'?'selected':''}>${t('sort_newest')}</option><option value="oldest" ${sort==='oldest'?'selected':''}>${t('sort_oldest')}</option></select></label></div><div>${esc(H('loading'))}</div>`;
    if(focus){results.focus({preventScroll:true});results.scrollIntoView({block:'start'});}
    timer=setTimeout(async()=>{
      if(!root.isConnected||id!==epoch)return;
-     const params=new URLSearchParams({page:String(page),per_page:'12',mode:kind==='live'?'live':'mock'});
+     const params=new URLSearchParams({page:String(page),per_page:'12',mode:kind==='live'?'live':'mock',access,sort});
      if(kind && kind!=='live')params.set('type',kind);
      if(kind==='subject'||kind==='topic')params.set('subject_id',subject);
      if(kind==='topic')params.set('topic_id',topic);
      if(query)params.set('q',query);
      const path='/student/exams/'+segment(exam.slug)+'/mocks?'+params.toString().replaceAll('+','%20').replaceAll('*','%2A');
-     const box=results.querySelector('div');
+     const box=results.querySelector(':scope > div:last-child');
      try{
        const [list,access]=await Promise.all([get(path),get('/billing/entitlement')]);
        if(id!==epoch||!root.isConnected)return;
@@ -109,15 +109,15 @@ export function mountCenter({ctx,frame,H,icon,notify,navigate,live,initialType,i
          const controls=resume?action('resume',C('resume'),item.attempt_id,'primary'):
            done?`<div><small>✓ ${t('completed')}</small>${action('result',C('result'),item.attempt_id,'primary')}${item.can_retry&&!locked?action('instructions',C('retry_test'),item.id):''}</div>`:
            locked?action('unlock',C('unlock')):action('instructions',C('instructions'),item.id,'primary');
-         return `<article class="panel row between"><div><strong>${esc(label(item,ctx.lang))}</strong>
-          <small>${t(paid?'premium':'free')} · ${t('info',{count:item.question_count,minutes:Math.round(item.duration_seconds/60)})}</small></div>
-          ${controls}</article>`;
+         const logo=[1,2,3,4,5].includes(Number(exam.logo_id))?`<img src="./assets/exam-logos/${Number(exam.logo_id)}.png" width="48" height="48" alt="">`:icon('exams');
+         return `<article class="panel tc-test-card"><div class="tc-test-logo">${logo}</div><div class="tc-test-title"><strong>${esc(label(item,ctx.lang))}</strong><small>${t(paid?'premium':'free')}</small></div><div class="tc-test-meta"><span>${icon('tests')} ${t('info',{count:item.question_count,minutes:Math.round(item.duration_seconds/60)})}${item.total_marks!=null?' · '+t('marks',{marks:item.total_marks}):''}</span></div><div class="tc-test-action">${controls}</div></article>`;
        }).join('')||`<p>${t('no_tests')}</p>`;
        if(data.last_page>1)box.innerHTML+=`<div class="row">${page>1?action('previous',C('previous')):''}${t('page',{current:page,total:data.last_page})}${page<data.last_page?action('next',C('next')):''}</div>`;
      }catch{if(id===epoch)box.innerHTML=t('failed')+' '+action('retry',H('retry'));}
    },delay);
  }
  input.addEventListener('input',()=>{page=1;update(320);});
+ root.addEventListener('change',event=>{const select=event.target.closest('[data-center-select]');if(!select)return;if(select.dataset.centerSelect==='access')access=select.value;else sort=select.value;page=1;update();});
  let saving=false;
  root.addEventListener('click',async event=>{
    const button=event.target.closest('[data-center]');

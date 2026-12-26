@@ -107,6 +107,15 @@ final class ExamSyllabusIsolationTest extends TestCase {
         $this->patchJson('/api/v1/admin/exams/police-revision/taxonomy/subjects/'.$a['subject'],
             ['revision'=>1,'name_en'=>'Stale overwrite'])->assertStatus(409);
     }
+    public function test_subject_question_count_and_empty_subject_deletion():void {
+        $a=$this->fullTree('subject-delete',20,50,30);
+        $this->getJson('/api/v1/admin/exams/subject-delete/taxonomy/subjects')
+            ->assertOk()->assertJsonPath('data.0.id',$a['subject'])->assertJsonPath('data.0.question_count',0);
+        $this->deleteJson('/api/v1/admin/exams/subject-delete/taxonomy/subjects/'.$a['subject'])
+            ->assertOk()->assertJsonPath('data.deleted',true);
+        $this->getJson('/api/v1/admin/exams/subject-delete/taxonomy/subjects')
+            ->assertOk()->assertJsonCount(0,'data');
+    }
     public function test_student_tokens_cannot_access_admin_api_and_unpublished_exam_is_rejected_in_auth():void {
         $student=User::create(['name'=>'Student','phone_e164'=>'+919900000222',
             'password'=>'secure-StudentPass!1','status'=>'active','phone_verified_at'=>now()]);

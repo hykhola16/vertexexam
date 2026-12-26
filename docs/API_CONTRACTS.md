@@ -4,7 +4,7 @@ Base: `https://vertexexam.in/api/v1` production; HTTPS mandatory. Local: `http:/
 
 ## Request/response conventions
 
-- JSON UTF-8, snake_case API fields; E.164 phone numbers. Dates ISO 8601 UTC with client-local conversion.
+- JSON UTF-8, snake_case API fields; E.164 phone numbers. Dates remain ISO 8601 UTC on the wire; user-facing displays and date filters use Asia/Kolkata (IST).
 - `Accept: application/json`, `X-Request-Id: <UUID>`, `Idempotency-Key` for start/submit/pay/resend actions.
 - Auth token `Authorization: Bearer <token>` or browser secure HttpOnly session depending client. Never expose bearer token to logs.
 - Success `{ "data": {...}, "meta": {"api_version":"v1", "request_id":"..."} }`.

@@ -152,7 +152,7 @@ async function billing(){
  const controls=panel('Free Plan Limits');root.append(controls);
  const freePolicyKeys={free_practice_daily_questions:['Daily Shared Practice Questions',10],
     free_mocks_period_days:['Free Mock Cooldown (Days)',7],free_mocks_per_period:['Free Mocks Per Interval',1],
-    free_weak_subjects:['Free Weak Subject Preview Count',1],free_review_wrong_limit:['Free Basic Wrong-Answer Review Count',5]};
+    free_weak_subjects:['Free Weak Subject Preview Count',1]};
  for(const [key,[name,defaultValue]] of Object.entries(freePolicyKeys)){const value=policy[key]??defaultValue;
   const line=create('div','list-item');line.append(create('span','',name+' = '+value));
   if(can('billing.manage'))line.append(button('Edit',async()=>{const next=prompt('New integer limit',String(value));if(next===null)return;
@@ -170,9 +170,11 @@ async function billing(){
   msg(next?'Cashfree User Choice enabled for new Android purchases.':'Cashfree disabled for new Android purchases; Play Billing remains.');await show('billing');
  },cashfreeOn?'outline':'primary'));
  const p=panel('Verified Purchase Records'),rows=create('div');p.append(rows);root.append(p);let n=1;
- async function load(){const data=await api('admin/billing/purchases?page='+n);paged(rows,data,[['id','ID'],['user_id','Student'],['provider','Provider'],['status','Status',x=>status(x.status)],['expires_at','Expires']],v=>{n=v;return load();});}await load();
+ async function load(){const data=await api('admin/billing/purchases?page='+n);paged(rows,data,[['id','ID'],['user_id','Student'],['provider','Provider'],['status','Status',x=>status(x.status)],['acknowledgement_status','Play acknowledgement'],['expires_at','Expires']],v=>{n=v;return load();});}await load();
+ const op=panel('Cashfree Orders'),orderRows=create('div');op.append(orderRows);root.append(op);let orderPage=1;
+ async function loadOrders(){const data=await api('admin/billing/orders?page='+orderPage);paged(orderRows,data,[['id','Order'],['user_id','Student'],['plan_name','Plan'],['status','Payment',x=>status(x.status)],['amount_paise','Amount (paise)'],['external_report_status','Play report'],['paid_at','Paid at']],v=>{orderPage=v;return loadOrders();});}await loadOrders();
  const ev=panel('RTDN / Cashfree Event Processing'),list=create('div');ev.append(list);root.append(ev);let page=1;
- async function refresh(){const data=await api('admin/billing/events?page='+page);paged(list,data,[['id','ID'],['provider','Provider'],['event_type','Event'],['status','Processing',x=>status(x.status)],['attempts','Retries'],['created_at','Received']],v=>{page=v;return refresh();});}await refresh();
+ async function refresh(){const data=await api('admin/billing/events?page='+page);paged(list,data,[['id','ID'],['provider','Provider'],['event_type','Event'],['reference','Reference'],['status','Processing',x=>status(x.status)],['attempts','Retries'],['last_error','Issue'],['created_at','Received']],v=>{page=v;return refresh();});}await refresh();
 }
 async function operations(){const r=await api('admin/operations/overview'),root=$('workspace');const tiles=create('div','cards');for(const [k,v] of Object.entries({Pending_Queue_Jobs:r.pending_jobs,Failed_Jobs:r.failed_jobs,Backup:r.backup_status,Readiness:r.readiness.ready?'READY':'CHECK_REQUIRED'})){const p=create('article','metric-card');p.append(create('small','',k.replaceAll('_',' ')),create('strong','',v));tiles.append(p);}root.append(tiles);const checks=panel('Live Infrastructure Checks');root.append(checks);checks.append(table([['name','Check'],['value','State',x=>status(x.value)]],Object.entries(r.readiness.checks).map(([name,value])=>({name,value}))));const failed=panel('Failed Job References');failed.append(create('p','muted','Exception payloads and secrets are never exposed in this overview.'),table([['id','Job ID'],['uuid','UUID'],['queue','Queue'],['failed_at','Failed at']],r.recent_failed_jobs||[]));root.append(failed,create('p','attention',r.backup_note));}
 async function enterAdmin(token,message){state.token=token||'';if(!state.token)throw Error('Backend did not return an access token.');const [me,nav]=await Promise.all([api('admin/me'),api('admin/navigation')]);state.user=me;state.navigation=nav;if(!nav.length)throw Error('This account has no configured admin sections.');$('login').hidden=true;$('app').hidden=false;$('staff-name').textContent=me.name||'Admin';renderNav();msg(message);await show(nav.some(x=>x.id==='dashboard')?'dashboard':nav[0].id);}

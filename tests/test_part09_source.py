@@ -95,14 +95,14 @@ class Part09SourceRegression(unittest.TestCase):
   def test_android_release_configuration_untouched(self):
     m=src('manifests/release_contract.json')
     self.assertIn('in.vertexexam.app',m)
-    self.assertIn('2.0.19',m)
+    self.assertIn('2.0.21',m)
   def test_no_unsafe_cross_exam_global_mastery(self):
     s=src('backend/app/Domain/Weakness/WeaknessEstimator.php')
     self.assertIn('CROSS_EXAM_CONCEPT_EVIDENCE',s)
     self.assertIn('CROSS_SYLLABUS_PREREQUISITE',s)
   def test_portable_php_contract_present(self):
     p=ROOT/'backend/tools/verify_weakness_v2.php'
-    self.assertIn('Weakness V2 portable domain assertions',p.read_text())
+    self.assertIn('Weakness V2 portable domain assertions',p.read_text(encoding='utf-8'))
   def test_deep_reaudit_evidence_and_release_window(self):
     service=src('backend/app/Services/Weakness/WeaknessAnalysisService.php')
     estimator=src('backend/app/Domain/Weakness/WeaknessEstimator.php')

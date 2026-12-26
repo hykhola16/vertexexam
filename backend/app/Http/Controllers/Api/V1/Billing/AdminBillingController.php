@@ -65,7 +65,6 @@ final class AdminBillingController {
             'free_mocks_period_days'=>'sometimes|integer|min:1|max:60',
             'free_mocks_per_period'=>'sometimes|integer|min:0|max:30',
             'free_weak_subjects'=>'sometimes|integer|min:0|max:2',
-            'free_review_wrong_limit'=>'sometimes|integer|min:0|max:50',
             'cashfree_android_enabled'=>'sometimes|boolean']);
         if(!$d)return response()->json(['ok'=>false,'error'=>'NO_POLICY_CHANGES'],422);
         if(filter_var($d['cashfree_android_enabled']??false,FILTER_VALIDATE_BOOLEAN)){
@@ -82,13 +81,25 @@ final class AdminBillingController {
         return response()->json(['ok'=>true,'data'=>['updated'=>true]]);
     }
     public function purchases():JsonResponse {
-        return response()->json(['ok'=>true,'data'=>DB::table('billing_purchases')
-            ->select('id','user_id','billing_plan_id','provider','status','provider_state','expires_at','last_verified_at','created_at')
-            ->orderByDesc('id')->paginate(30)]);
+        $page=DB::table('billing_purchases')
+            ->select('id','user_id','billing_plan_id','provider','status','provider_state','expires_at','last_verified_at','provider_summary','created_at')
+            ->orderByDesc('id')->paginate(30);
+        $page->getCollection()->transform(function($row){$summary=json_decode((string)$row->provider_summary,true)?:[];
+            unset($row->provider_summary);$row->acknowledgement_status=$row->provider==='google_play'?($summary['acknowledgement_status']??'unknown'):null;return $row;});
+        return response()->json(['ok'=>true,'data'=>$page]);
+    }
+    public function orders():JsonResponse {
+        return response()->json(['ok'=>true,'data'=>DB::table('billing_orders as o')
+            ->join('billing_plans as p','p.id','=','o.billing_plan_id')
+            ->select('o.id','o.user_id','p.name as plan_name','o.provider','o.status','o.amount_paise','o.currency','o.paid_at','o.external_report_status','o.created_at')
+            ->orderByDesc('o.created_at')->paginate(30)]);
     }
     public function events():JsonResponse {
-        return response()->json(['ok'=>true,'data'=>DB::table('billing_provider_events')
-            ->select('id','provider','event_type','status','attempts','last_error','created_at')
-            ->orderByDesc('id')->paginate(30)]);
+        $page=DB::table('billing_provider_events')->select('id','provider','event_type','reference','status','attempts','last_error','created_at')
+            ->orderByDesc('id')->paginate(30);
+        $page->getCollection()->transform(function($row){
+            $raw=(string)($row->last_error??'');$row->last_error=$raw===''?null:(preg_match('/^[A-Z0-9_]{3,100}$/',$raw)?$raw:'PROVIDER_ERROR');return $row;
+        });
+        return response()->json(['ok'=>true,'data'=>$page]);
     }
 }

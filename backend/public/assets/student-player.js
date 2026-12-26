@@ -35,9 +35,10 @@ export class StudentPlayer {
   Object.assign(this,{type,id:Number(id),io:urls[type],onView,onToast,onDone,getUser,position:1,state:null,question:null,
    stopped:false,busy:false,dirty:false,selectedLabel:null,marked:false,feedback:null,bookmarked:false,
    paletteOpen:false,reportOpen:false,tick:null,heartbeat:null,offset:0,media:[],generation:0,animation:null,
-   explicitSubmission:false});
+   explicitSubmission:false,timingStartedAt:0,timingFlushBusy:false,pendingTiming:[],timingTick:null,visibilityHandler:null});
  }
- stop(){this.stopped=true;this.generation++;clearInterval(this.tick);clearInterval(this.heartbeat);
+ stop(){void this.flushQuestionTiming();this.stopped=true;this.generation++;clearInterval(this.tick);clearInterval(this.heartbeat);clearInterval(this.timingTick);
+   if(this.visibilityHandler)document.removeEventListener('visibilitychange',this.visibilityHandler);
    if(this.animation){clearInterval(this.animation.step);clearTimeout(this.animation.delay);this.animation=null;}
    this.revokeMedia();}
  revokeMedia(){for(const u of this.media)URL.revokeObjectURL(u);this.media=[];}
@@ -61,12 +62,18 @@ export class StudentPlayer {
   await this.go(this.position);if(this.stopped)return;
   this.tick=setInterval(()=>this.renderClock(),1000);
   if(this.type==='mock')this.heartbeat=setInterval(()=>this.ping(),20000);
+  if(this.type==='mock'){
+   this.timingTick=setInterval(()=>this.flushQuestionTiming(),15000);
+   this.visibilityHandler=()=>{if(document.visibilityState==='hidden'){void this.flushQuestionTiming();this.timingStartedAt=0;}
+    else if(this.active())this.timingStartedAt=performance.now();};
+   document.addEventListener('visibilitychange',this.visibilityHandler);
+  }
  }
  async ping(){if(this.stopped||!this.active()||this.busy)return;
   try{const d=await post(`/attempts/${this.id}/heartbeat`,{});if(d.server_now)this.offset=Date.parse(d.server_now)-Date.now();
    if(d.status!=='active'){this.state.status=d.status;this.onDone(this.type,this.id);}}
   catch(e){this.notify(e.message,true);}}
- async go(n){if(this.stopped)return;const generation=++this.generation;
+ async go(n){if(this.stopped)return;if(this.type==='mock'&&this.timingStartedAt&&n!==this.position)await this.flushQuestionTiming();const generation=++this.generation;
   this.cancelExplanation();this.revokeMedia();this.position=n;this.feedback=null;this.bookmarked=false;this.dirty=false;
   const q=await get(this.io.question(this.id,n));if(this.stopped||generation!==this.generation)return;
   this.question=q;const row=this.current();this.selectedLabel=row.selected_label??q.saved?.selected_label??null;
@@ -86,7 +93,22 @@ export class StudentPlayer {
   try{const d=await get('/student/bookmarks/status?'+new URLSearchParams(source(this.type,this.id,n)).toString());
    if(this.stopped||generation!==this.generation)return;this.bookmarked=Boolean(d.bookmarked);
   }catch(e){this.notify(`Bookmark status unavailable: ${e.message}`,true);}
-  this.render();
+  this.render();if(this.type==='mock'&&this.active()&&document.visibilityState!=='hidden')this.timingStartedAt=performance.now();
+ }
+ async flushQuestionTiming(){
+  if(this.type!=='mock'||this.timingFlushBusy)return;
+  const now=performance.now();
+  if(this.timingStartedAt){
+   const elapsed=Math.max(0,now-this.timingStartedAt),whole=Math.floor(elapsed/1000);
+   if(whole>0){let remaining=whole;while(remaining>0){const duration=Math.min(60,remaining);this.pendingTiming.push({position:this.position,duration_seconds:duration,segment_id:newIdempotencyKey()});remaining-=duration;}
+    this.timingStartedAt+=whole*1000;}
+  }
+  if(!this.pendingTiming.length)return;
+  this.timingFlushBusy=true;
+  try{while(this.pendingTiming.length){const item=this.pendingTiming[0];
+    await post(`/attempts/${this.id}/timing`,item);this.pendingTiming.shift();}}
+  catch(error){this.notify(this.text('Question timing will sync when connection returns.','प्रश्न समय का डेटा कनेक्शन लौटने पर sync होगा।'),true);}
+  finally{this.timingFlushBusy=false;}
  }
  async commit(){if(this.stopped||this.busy)return false;if(!this.dirty)return true;
   this.busy=true;this.disableButtons(true);const row=this.current();const pos=this.position;
@@ -150,7 +172,7 @@ export class StudentPlayer {
   this.animation={delay,step:null};container.scrollIntoView({block:'nearest'});
  }
  async perform(action,value){if(this.stopped||this.busy)return;
-  if(action==='pause' && this.io.pause){this.busy=true;this.disableButtons(true);try{this.state=await post(this.paused()?this.io.resume(this.id):this.io.pause(this.id),{});this.offset=Date.parse(this.state.server_now||new Date().toISOString())-Date.now();this.render();}catch(e){this.notify(e.message,true);}finally{this.busy=false;this.disableButtons(false);}return;}
+  if(action==='pause' && this.io.pause){await this.flushQuestionTiming();this.timingStartedAt=0;this.busy=true;this.disableButtons(true);try{this.state=await post(this.paused()?this.io.resume(this.id):this.io.pause(this.id),{});this.offset=Date.parse(this.state.server_now||new Date().toISOString())-Date.now();this.render();if(this.active()&&document.visibilityState!=='hidden')this.timingStartedAt=performance.now();}catch(e){this.notify(e.message,true);}finally{this.busy=false;this.disableButtons(false);}return;}
   if(this.paused() && !['pause','palette'].includes(action))return;
   if(action==='answer')return this.select(String(value));
   if(action==='bookmark')return this.bookmark();
@@ -170,6 +192,7 @@ export class StudentPlayer {
    const summary=this.text(`Answered: ${Number(counts.answered||0)} · Skipped: ${Number(counts.explicit_skip||0)} · Marked: ${Number(counts.marked||0)}. Final submit?`,
     `उत्तर दिए: ${Number(counts.answered||0)} · छोड़े: ${Number(counts.explicit_skip||0)} · चिह्नित: ${Number(counts.marked||0)}। अंतिम बार जमा करें?`);
    if(!confirm(summary))return;
+   await this.flushQuestionTiming();this.timingStartedAt=0;
    this.busy=true;try{await post(this.io.submit(this.id),{});this.clearAllDrafts();this.onDone(this.type,this.id);}
    catch(e){this.notify(e.message,true);}finally{this.busy=false;}
   }

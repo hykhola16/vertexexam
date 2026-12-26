@@ -58,7 +58,7 @@ Artisan::command('vertex:admin:create {phone} {name} {--confirm-phone-ownership 
     $user=\Illuminate\Support\Facades\DB::transaction(function () use ($phone,$name,$password,$role) {
         $user = User::query()->create([
             'phone_e164'=>$phone,'name'=>$name,'password'=>Hash::make($password),
-            'status'=>'active','locale'=>'hi','phone_verified_at'=>now(),
+            'status'=>'active','locale'=>'en','phone_verified_at'=>now(),
         ]);
         $user->roles()->attach($role->id);
         app(\App\Services\AuditWriter::class)->record(null,'admin.trusted_bootstrap','user',(string)$user->id,

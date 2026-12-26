@@ -78,6 +78,11 @@ internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
         Page.ANALYTICS->Page.HISTORY
         else->Page.HOME
     }
+    val subtitle=when(page){
+        Page.HISTORY->if(locale=="hi")"आपके सभी Mock Test और Live Test का रिकॉर्ड" else "All your Mock Test and Live Test records"
+        Page.WEAKNESS->if(locale=="hi")"Practice According to Weakness" else "Practice using your verified evidence"
+        else->null
+    }
     Surface(color=Color.Transparent,shadowElevation=3.dp){
         Row(Modifier.fillMaxWidth().background(uHeader).heightIn(min=70.dp)
             .padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -89,9 +94,15 @@ internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
             Column(Modifier.weight(1f).padding(start=12.dp)){
                 Text(if(locale=="hi")hi else en,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.ExtraBold,
                     maxLines=2,lineHeight=21.sp,overflow=TextOverflow.Ellipsis)
+                subtitle?.let{Text(it,color=Color.White.copy(alpha=.9f),
+                    fontSize=10.sp,lineHeight=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
             }
-            Icon(when(page){Page.LEADERBOARD->Icons.Default.EmojiEvents
-                Page.HISTORY->Icons.Default.History
+            if(page==Page.HISTORY)Row(horizontalArrangement=Arrangement.spacedBy(3.dp),
+                verticalAlignment=Alignment.CenterVertically){
+                Icon(Icons.Default.History,null,tint=Color.White,modifier=Modifier.size(30.dp))
+                Icon(Icons.Default.Assignment,null,tint=Color(0xFFBDE4FF),modifier=Modifier.size(29.dp))
+            }else Icon(when(page){Page.LEADERBOARD->Icons.Default.EmojiEvents
                 Page.WEAKNESS,Page.CONCEPT->Icons.Default.TrackChanges
                 Page.RECOVERY->Icons.Default.VerifiedUser
                 Page.REVISION->Icons.Default.EventAvailable
@@ -370,84 +381,227 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
     }
 }
 
-/** Screen 14 — loaded attempt records; completed results open the existing protected result screen. */
+/** Screen 14 — bilingual result history built only from the attempts/result APIs. */
+private fun historyAccuracy04(record:JSONObject):Float?{
+    val summary=record.obj("result_summary")
+    val raw=summary.optDouble("accuracy_pct",record.optDouble("accuracy_pct",Double.NaN))
+    if(raw.isFinite()&&raw in 0.0..100.0)return raw.toFloat()
+    val score=summary.optDouble("score",record.optDouble("score",Double.NaN))
+    val maximum=summary.optDouble("maximum_score",record.optDouble("maximum_score",Double.NaN))
+    return if(score.isFinite()&&maximum.isFinite()&&maximum>0) (100.0*score/maximum).toFloat().coerceIn(0f,100f) else null
+}
+private fun historyScore04(record:JSONObject):Float?{
+    val summary=record.obj("result_summary")
+    val score=summary.optDouble("score",record.optDouble("score",Double.NaN))
+    return score.takeIf{it.isFinite()}?.toFloat()
+}
+private fun historyEpoch04(raw:String):Long?{
+    if(raw.isBlank())return null
+    val normalized=raw.trim().replace(' ','T')
+    return runCatching{java.time.Instant.parse(normalized).toEpochMilli()}.getOrNull()
+        ?:runCatching{java.time.OffsetDateTime.parse(normalized).toInstant().toEpochMilli()}.getOrNull()
+        ?:runCatching{java.time.LocalDateTime.parse(normalized).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()}.getOrNull()
+}
+
+@Composable private fun UI04HistoryMenu(label:String,value:String,options:List<Pair<String,String>>,modifier:Modifier=Modifier,onSelect:(String)->Unit){
+    var expanded by remember{mutableStateOf(false)}
+    Box(modifier){
+        Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface,
+            border=BorderStroke(1.dp,uEdge),modifier=Modifier.fillMaxWidth().clickable{expanded=true}){
+            Row(Modifier.heightIn(min=48.dp).padding(horizontal=9.dp,vertical=7.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                Text(label,color=uMuted,fontSize=10.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
+                Text(options.firstOrNull{it.first==value}?.second.orEmpty(),Modifier.weight(1f),
+                    color=uNavy,fontSize=11.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Icon(Icons.Default.ExpandMore,null,tint=uBlue,modifier=Modifier.size(18.dp))
+            }
+        }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+            options.forEach{(key,title)->DropdownMenuItem(text={Text(title)},onClick={expanded=false;onSelect(key)})}
+        }
+    }
+}
+
+@Composable private fun UI04HistoryTrend(values:List<Float>,locale:String,scoreChange:Float?){
+    if(values.size<2)return
+    val trendBlue=uBlue
+    Card04{
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Icon(Icons.Default.BarChart,null,tint=uBlue,modifier=Modifier.size(24.dp))
+            Text(learningLabel04(locale,"Your Progress (Last 5 Tests)","आपकी प्रगति (पिछले 5 टेस्ट)"),
+                Modifier.weight(1f),color=uNavy,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
+            val delta=scoreChange?:values.last()-values.first()
+            Tag04("${if(delta>0)"+" else ""}${delta.roundToInt()} ${learningLabel04(locale,"pts","अंक")}",if(delta<0)uRed else uGreen)
+        }
+        Canvas(Modifier.fillMaxWidth().height(130.dp)){
+            val left=18.dp.toPx();val right=size.width-8.dp.toPx();val top=12.dp.toPx();val bottom=size.height-10.dp.toPx()
+            for(i in 0..4){val y=top+(bottom-top)*i/4f;drawLine(Color(0xFFDDE8FA),Offset(left,y),Offset(right,y),1.dp.toPx())}
+            val pts=values.mapIndexed{index,value->Offset(left+(right-left)*index/(values.size-1),bottom-(bottom-top)*value.coerceIn(0f,100f)/100f)}
+            val area=androidx.compose.ui.graphics.Path().apply{moveTo(pts.first().x,bottom);pts.forEach{lineTo(it.x,it.y)};lineTo(pts.last().x,bottom);close()}
+            drawPath(area,trendBlue.copy(alpha=.13f))
+            val line=androidx.compose.ui.graphics.Path().apply{pts.forEachIndexed{index,p->if(index==0)moveTo(p.x,p.y)else lineTo(p.x,p.y)}}
+            drawPath(line,trendBlue,style=Stroke(width=3.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round))
+            pts.forEach{drawCircle(Color.White,5.dp.toPx(),it);drawCircle(trendBlue,3.dp.toPx(),it)}
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            values.forEachIndexed{index,value->Column(horizontalAlignment=Alignment.CenterHorizontally){
+                Text("${value.roundToInt()}%",color=uNavy,fontSize=10.sp,fontWeight=FontWeight.Bold)
+                Text("${learningLabel04(locale,"Test","टेस्ट")} ${index+1}",color=uMuted,fontSize=9.sp)
+            }}
+        }
+    }
+}
+
 @Composable internal fun UI04History(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
                                    presentation:ScreenPresentation?=null){
     val records=s.historyRows
-    var filter by remember {mutableStateOf("all")}
-    val selected=when(filter){
-        "active"->records.filter{it.string("status")=="active"}
-        "submitted"->records.filter{it.string("status") in setOf("submitted","auto_submitted")}
-        else->records
-    }
+    var type by remember{mutableStateOf("all")}
+    var days by remember{mutableStateOf("30")}
+    var newestFirst by remember{mutableStateOf(true)}
+    val now=System.currentTimeMillis()
+    val cutoff=if(days=="all")0L else now-(days.toLongOrNull()?:30L)*86_400_000L
+    val typed=records.filter{type=="all"||(type=="live"&&it.string("test_type")=="live")||(type=="mock"&&it.string("test_type")!="live")}
+    val selected=typed.filter{row->val epoch=historyEpoch04(row.string("started_at"));cutoff==0L||(epoch!=null&&epoch>=cutoff)}
+        .sortedBy{historyEpoch04(it.string("started_at"))?:0L}
+        .let{rows->if(newestFirst)rows.reversed() else rows}
+    val summaryRows=s.historySummaryRows
+    val periodSummary=summaryRows.orEmpty().filter{row->val epoch=historyEpoch04(row.string("started_at"));cutoff==0L||(epoch!=null&&epoch>=cutoff)}
+    val summaryForType=periodSummary.filter{type=="all"||(type=="live"&&it.string("test_type")=="live")||(type=="mock"&&it.string("test_type")!="live")}
+    val released=summaryForType.filter{it.string("result_status")=="released"}
+    val allReleasedForType=summaryRows.orEmpty().filter{it.string("result_status")=="released"&&
+        (type=="all"||(type=="live"&&it.string("test_type")=="live")||(type=="mock"&&it.string("test_type")!="live"))}
+    val scored=released.mapNotNull{row->historyAccuracy04(row)?.let{row to it}}
+    val average=scored.map{it.second}.takeIf{it.isNotEmpty()}?.average()?.toFloat()
+    val best=scored.maxByOrNull{it.second}
+    val trend=scored.sortedBy{historyEpoch04(it.first.string("started_at"))?:0L}.takeLast(5).map{it.second}
+    val recentScores=scored.sortedBy{historyEpoch04(it.first.string("started_at"))?:0L}.takeLast(5).mapNotNull{historyScore04(it.first)}
+    val accuracyChanges=trend.zipWithNext{a,b->b-a}
+    val averageImprovement=accuracyChanges.takeIf{it.isNotEmpty()}?.average()?.toFloat()
+    val totalScoreChange=recentScores.takeIf{it.size>=2}?.let{it.last()-it.first()}
+    val totalLabel=if(s.historyExamScope=="all")learningLabel04(s.locale,"All exams","सभी परीक्षाएँ")
+        else s.examName.ifBlank{learningLabel04(s.locale,"Target exam","लक्षित परीक्षा")}
     Frame04{
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("filters"){
-                Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    Metric04(learningLabel04(s.locale,L("Test Attempts"),"टेस्ट प्रयास"),records.size.toString(),Icons.Default.Assignment,uBlue,Modifier.weight(1f))
-                    Metric04(learningLabel04(s.locale,L("Completed"),"पूरे हुए"),records.count{it.string("status") in setOf("submitted","auto_submitted")}.toString(),
-                        Icons.Default.CheckCircle,uGreen,Modifier.weight(1f))
-                    Metric04(learningLabel04(s.locale,"Active","जारी"),records.count{it.string("status")=="active"}.toString(),
-                        Icons.Default.Schedule,uOrange,Modifier.weight(1f))
+                BoxWithConstraints(Modifier.fillMaxWidth()){
+                    val columns=if(maxWidth<520.dp)2 else 4
+                    val stats=listOf(
+                        Triple(learningLabel04(s.locale,"Total Tests","कुल टेस्ट"),summaryRows?.let{summaryForType.size.toString()}?:"—",Icons.Default.Assignment to uBlue),
+                        Triple(learningLabel04(s.locale,"Average Score","औसत स्कोर"),average?.let{"${it.roundToInt()}%"}?:"—",Icons.Default.TrackChanges to uGreen),
+                        Triple(learningLabel04(s.locale,"Best Score","सर्वश्रेष्ठ स्कोर"),best?.first?.obj("result_summary")?.let{summary->
+                            val score=value04(summary,"score");val max=value04(summary,"maximum_score");if(score!=null&&max!=null)"$score/$max" else "${best.second.roundToInt()}%"
+                        }?:"—",Icons.Default.EmojiEvents to uOrange),
+                        Triple(learningLabel04(s.locale,"Average Improvement","औसत सुधार"),averageImprovement?.let{"${if(it>0)"+" else ""}${it.roundToInt()}%"}?:"—",Icons.Default.TrendingUp to uPurple))
+                    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        stats.chunked(columns).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            row.forEach{(label,value,style)->Metric04(label,value,style.first,style.second,Modifier.weight(1f))}
+                            repeat(columns-row.size){Spacer(Modifier.weight(1f))}
+                        }}
+                    }
                 }
-                Card04{
-                    Heading04(learningLabel04(s.locale,"Your Test Records","आपके टेस्ट रिकॉर्ड"),Icons.Default.FilterList)
-                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        listOf("all" to learningLabel04(s.locale,L("All Tests"),"सभी टेस्ट"),"active" to learningLabel04(s.locale,"Active","जारी"),"submitted" to learningLabel04(s.locale,L("Completed"),"पूरे हुए")).forEach{(key,title)->
-                            FilterChip(selected=filter==key,onClick={filter=key},label={Text(title)})
-                        }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    listOf(Triple("all",learningLabel04(s.locale,"All Tests","सभी टेस्ट"),periodSummary.size),
+                        Triple("mock",learningLabel04(s.locale,"Mock Test","मॉक टेस्ट"),periodSummary.count{it.string("test_type")!="live"}),
+                        Triple("live",learningLabel04(s.locale,"Live Test","लाइव टेस्ट"),periodSummary.count{it.string("test_type")=="live"})).forEach{(key,label,count)->
+                        FilterChip(selected=type==key,onClick={type=key},label={Text(if(summaryRows==null)label else "$label ($count)",maxLines=1)})
                     }
-                    Secondary04("View official published results"){vm.loadResults()}
-                    val verifiedHistory=records.mapNotNull{pct04(it,"accuracy_pct")}
-                    if(verifiedHistory.size>=2){
-                        Heading04(learningLabel04(s.locale,"Recent Performance Growth","हाल की प्रगति"),Icons.Default.ShowChart)
-                        VerifiedAccuracyTrend(verifiedHistory.takeLast(8))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    UI04HistoryMenu(learningLabel04(s.locale,"Exam","परीक्षा"),s.historyExamScope,
+                        listOf("current" to totalLabel,"all" to learningLabel04(s.locale,"All exams","सभी परीक्षाएँ")),Modifier.weight(1f),vm::filterHistoryExamScope)
+                    UI04HistoryMenu(learningLabel04(s.locale,"Period","अवधि"),days,
+                        listOf("7" to learningLabel04(s.locale,"Last 7 days","पिछले 7 दिन"),
+                            "30" to learningLabel04(s.locale,"Last 30 days","पिछले 30 दिन"),
+                            "90" to learningLabel04(s.locale,"Last 90 days","पिछले 90 दिन"),
+                            "all" to learningLabel04(s.locale,"All time","सभी समय"))){days=it}
+                }
+                if(trend.size>=2)UI04HistoryTrend(trend,s.locale,totalScoreChange) else Card04{
+                    Heading04(learningLabel04(s.locale,"Your Progress","आपकी प्रगति"),Icons.Default.BarChart)
+                    Text(learningLabel04(s.locale,"At least two released results are needed to show a trend.",
+                        "प्रगति दिखाने के लिए कम से कम दो जारी परिणाम चाहिए।"),color=uMuted,fontSize=12.sp)
+                }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Heading04(learningLabel04(s.locale,"Test Attempt List","टेस्ट प्रयास सूची"),Icons.Default.Assignment)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick={newestFirst=!newestFirst}){
+                        Icon(if(newestFirst)Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,null,modifier=Modifier.size(17.dp))
+                        Text(learningLabel04(s.locale,if(newestFirst)"Newest first" else "Oldest first",
+                            if(newestFirst)"नवीनतम पहले" else "पुराने पहले"),fontSize=10.sp,maxLines=1)
                     }
-                    if(s.showResultHistory){
-                        Heading04(learningLabel04(s.locale,"Official Released Results","प्रकाशित परिणाम"),Icons.Default.Verified)
-                        if(s.resultRows.isEmpty())Text("No released results available",color=uMuted)
-                        s.resultRows.forEach{r->
-                            Text("Attempt #${r.long("attempt_id")} • ${display04(r,"score")} • ${attemptStatus04(r.string("status"),s.locale)}",
-                                color=uNavy,fontSize=12.sp)
-                        }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    listOf("all" to learningLabel04(s.locale,"All status","सभी स्थिति"),
+                        "in_progress" to learningLabel04(s.locale,"In progress","जारी"),
+                        "completed" to learningLabel04(s.locale,"Completed","पूरे हुए")).forEach{(key,label)->
+                        FilterChip(selected=s.historyFilter==key,onClick={vm.filterHistory(key)},enabled=!s.busy,label={Text(label)})
                     }
+                    Secondary04(learningLabel04(s.locale,"Refresh","रीफ्रेश")){vm.load(Page.HISTORY)}
                 }
             },
             NativeFunctionalSlot("empty_state"){
                 if(selected.isEmpty())Card04{
-                    Text("इस Filter में कोई Test Attempt नहीं मिला।",color=uMuted,fontSize=13.sp)
-                    Secondary04("Refresh history"){vm.load(Page.HISTORY)}
+                    Text(learningLabel04(s.locale,"No test attempts match these filters.",
+                        "इन फ़िल्टर में कोई टेस्ट प्रयास नहीं मिला।"),color=uMuted,fontSize=13.sp)
+                    Secondary04(learningLabel04(s.locale,"Refresh history","इतिहास रीफ्रेश करें")){vm.load(Page.HISTORY)}
                 }
             },
             NativeFunctionalSlot("attempts"){
-                Card04{
-                    Heading04(L("Attempt History"),Icons.Default.History)
-                    selected.forEach{item->
-                        val id=item.long("attempt_id").takeIf{it>0}?:item.long("id")
-                        val status=item.string("status")
-                        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                            Row(verticalAlignment=Alignment.CenterVertically){
-                            Text(item.localizedName(s.locale).ifBlank{"Attempt #$id"},
-                                Modifier.weight(1f),color=uNavy,fontWeight=FontWeight.Bold,fontSize=14.sp)
-                                Tag04(attemptStatus04(status,s.locale),if(status=="active")uOrange else uGreen)
+                selected.forEach{item->
+                    val id=item.long("attempt_id").takeIf{it>0}?:item.long("id")
+                    val status=item.string("status");val resumable=status in setOf("active","paused")
+                    val live=item.string("test_type")=="live";val summary=item.obj("result_summary")
+                    val pct=historyAccuracy04(item)
+                    val currentTime=historyEpoch04(item.string("started_at"))
+                    val prev=allReleasedForType.filter{it.long("attempt_id")!=id&&currentTime!=null&&
+                        (historyEpoch04(it.string("started_at"))?:Long.MAX_VALUE)<currentTime}
+                        .maxByOrNull{historyEpoch04(it.string("started_at"))?:Long.MIN_VALUE}
+                    val currentScore=historyScore04(item)
+                    val delta=if(currentScore!=null&&prev!=null)currentScore-(historyScore04(prev)?:currentScore) else null
+                    val state=when(status){"active"->learningLabel04(s.locale,"In progress","जारी");"paused"->learningLabel04(s.locale,"Paused","रुका हुआ");
+                        "submitted","auto_submitted"->learningLabel04(s.locale,"Completed","पूरा हुआ");else->learningLabel04(s.locale,"Recorded","दर्ज")}
+                    Card04{
+                        Row(verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            Surface(shape=RoundedCornerShape(14.dp),color=if(live)uPurple.copy(alpha=.1f) else uOrange.copy(alpha=.1f)){
+                                Icon(if(live)Icons.Default.WifiTethering else Icons.Default.Layers,null,
+                                    tint=if(live)uPurple else uOrange,modifier=Modifier.padding(10.dp).size(24.dp))
                             }
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                                Icon(Icons.Default.Event,null,tint=uBlue,modifier=Modifier.size(17.dp))
-                                Text(displayDateTime(item.string("started_at"),"Date unavailable"),
-                                    fontSize=11.sp,color=uMuted,modifier=Modifier.weight(1f),maxLines=2)
-                                Text(value04(item,"score")?.let{"Score $it"} ?: "Score —",
-                                    fontWeight=FontWeight.Bold,color=uNavy,fontSize=12.sp)
-                            }
-                            Primary04(if(status=="active")L("Resume Test") else L("View Result"),
-                                enabled=!s.busy && id>0,modifier=Modifier.fillMaxWidth()){
-                                if(status=="active")vm.resume(SessionKind.MOCK,id){go(Page.PLAYER)}
-                                else vm.openFinishedAttempt(id){go(Page.RESULT)}
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                                Text(item.localizedName(s.locale).ifBlank{learningLabel04(s.locale,"Test attempt #$id","टेस्ट प्रयास #$id")},
+                                    color=uNavy,fontWeight=FontWeight.ExtraBold,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Tag04(if(live)learningLabel04(s.locale,"LIVE","लाइव") else learningLabel04(s.locale,"MOCK","मॉक"),if(live)uPurple else uBlue)
+                                    Text(item.string(if(s.locale=="en")"exam_name_en" else "exam_name_hi").ifBlank{item.string("exam_name").ifBlank{totalLabel}},color=uMuted,fontSize=10.sp,
+                                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                                }
+                                Text(displayDateTime(item.string("started_at"),learningLabel04(s.locale,"Date unavailable","तारीख उपलब्ध नहीं")),
+                                    color=uMuted,fontSize=10.sp)
+                                Row(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Text(if(pct==null)learningLabel04(s.locale,"Score unavailable","स्कोर उपलब्ध नहीं") else
+                                        "${value04(summary,"score")?:"—"}/${value04(summary,"maximum_score")?:"—"}",
+                                        color=uNavy,fontSize=17.sp,fontWeight=FontWeight.ExtraBold)
+                                    Text("${learningLabel04(s.locale,"Accuracy","सटीकता")} ${pct?.let{"${it.roundToInt()}%"}?:"—"}",
+                                        color=uMuted,fontSize=11.sp)
+                                    if(delta!=null)Tag04("${if(delta>0)"+" else ""}${delta.roundToInt()} ${learningLabel04(s.locale,"pts","अंक")}",if(delta<0)uRed else uGreen)
+                                }
+                                Tag04(state,if(resumable)uOrange else uGreen)
                             }
                         }
-                        HorizontalDivider(color=uEdge)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            if(resumable)Primary04(learningLabel04(s.locale,"Resume Test","टेस्ट फिर शुरू करें"),
+                                enabled=!s.busy&&id>0,modifier=Modifier.weight(1f)){vm.resume(SessionKind.MOCK,id){go(Page.PLAYER)}}
+                            else if(item.string("result_status")=="released"){
+                                Primary04(learningLabel04(s.locale,"View Result","परिणाम देखें"),enabled=!s.busy&&id>0,
+                                    modifier=Modifier.weight(1f)){vm.openFinishedAttempt(id){go(Page.RESULT)}}
+                                Secondary04(learningLabel04(s.locale,"Answer Review","उत्तर समीक्षा"),modifier=Modifier.weight(1f)){
+                                    vm.openFinishedAttempt(id){go(Page.REVIEW)}
+                                }
+                            }
+                        }
                     }
                 }
-                if(s.nextHistoryPage!=null)Primary04(L("Load more attempts"),!s.busy,Modifier.fillMaxWidth()){
+                if(s.nextHistoryPage!=null)Primary04(learningLabel04(s.locale,"Load more attempts","और टेस्ट देखें"),!s.busy,Modifier.fillMaxWidth()){
                     vm.loadMoreHistory()
                 }
             }
@@ -463,95 +617,306 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
     val requirements=data.obj("evidence_requirements")
     val minimumQuestions=requirements.optInt("independent_questions",6).coerceAtLeast(1)
     val minimumTests=requirements.optInt("distinct_tests",2).coerceAtLeast(1)
+    val extrasVm:UI04WeaknessDashboardDataViewModel=androidx.hilt.navigation.compose.hiltViewModel()
+    val extras by extrasVm.data.collectAsState()
     val verifiedWeak=profiles.filter{it.string("evidence_status")=="sufficient" &&
         it.string("severity") in setOf("critical","high","moderate")}
-    val needsAssessment=profiles.filter{it.string("evidence_status")!="sufficient"}
     val status=s.payload.string("status")
     val locked=data.optBoolean("upgrade_required",false)
+    LaunchedEffect(s.examSlug,s.me.string("id"),status,locked){
+        if(status=="ready"&&!locked)extrasVm.refresh(s.examSlug,s.me.string("id").ifBlank{s.me.string("mobile")},force=true)
+        else extrasVm.invalidate()
+    }
+    var selectedTab by remember(s.examId){mutableStateOf("subjects")}
+    val assessed=profiles.filter{it.string("evidence_status")=="sufficient"}
+    val overall=assessed.mapNotNull{bps04(it,"mastery_bps")}.takeIf{it.isNotEmpty()}
+        ?.average()?.toFloat()
+    val confidence=assessed.mapNotNull{bps04(it,"confidence_bps")}.takeIf{it.isNotEmpty()}
+        ?.average()?.toFloat()
+    val recovery=extras.recovery
+    val recovered=recovery?.array("concepts")?.objects()?.count{it.string("recovery_status")=="verified"}
+    val questionCount=extras.practiceInput?.obj("data")?.optInt("default_question_count")?.takeIf{it>0}
+    val priorities=extras.priorities?.obj("data")?.array("priorities")?.objects()?.take(6)
+        ?:profiles.filter{it.string("severity")!="strong"}.take(6)
+    val subjectRows=data.array(if(locked)"weak_subject_preview" else "subjects").objects()
     Frame04{
-        ExamPill04(s)
+        UI04WeaknessExamSelector(s,vm)
         NativeFunctionalSections(presentation,s,listOf(
             NativeFunctionalSlot("weak_topics"){
                 Card04{
-                    Heading04(learningLabel04(s.locale,L("Your Current Preparation"),"आपकी वर्तमान तैयारी"),Icons.Default.TrackChanges)
-                    if(status!="ready")Text(if(status=="refresh_required")
-                        "Analysis update हो रहा है" else "कमज़ोरी तय करने के लिए पर्याप्त verified evidence नहीं है।",
-                        color=uMuted,fontSize=13.sp)
-                    else if(locked){
-                        Tag04("Detailed concept evidence • Premium",uPurple)
-                        Text("Server ने इस विवरण के लिए Premium access निर्धारित किया है।",color=uMuted,fontSize=13.sp)
+                    if(status!="ready"){
+                        Heading04(learningLabel04(s.locale,"Your Current Preparation","आपकी वर्तमान तैयारी"),Icons.Default.TrackChanges)
+                        Tag04(if(status=="refresh_required")learningLabel04(s.locale,"Analysis update in progress","विश्लेषण अपडेट हो रहा है")
+                            else learningLabel04(s.locale,"Analysis is being prepared","विश्लेषण तैयार हो रहा है"),uBlue)
+                        Text(if(status=="refresh_required")learningLabel04(s.locale,
+                            "Your verified evidence is being refreshed. Please check back shortly.",
+                            "आपका सत्यापित प्रमाण अपडेट हो रहा है। थोड़ी देर बाद फिर देखें।")
+                            else learningLabel04(s.locale,"Complete more verified tests to build your exam analysis.",
+                                "परीक्षा विश्लेषण तैयार करने के लिए और सत्यापित टेस्ट पूरे करें।"),color=uMuted,fontSize=12.sp)
+                    }else if(locked){
+                        Heading04(learningLabel04(s.locale,"Your Current Preparation","आपकी वर्तमान तैयारी"),Icons.Default.TrackChanges)
+                        Tag04(learningLabel04(s.locale,"Detailed analysis is a Premium feature","विस्तृत विश्लेषण Premium सुविधा है"),uPurple)
+                        subjectRows.firstOrNull()?.let{sub->
+                            val accuracy=pct04(sub,"accuracy_pct")
+                            Text(learningLabel04(s.locale,"Allowed subject preview","उपलब्ध विषय प्रीव्यू"),color=uNavy,fontWeight=FontWeight.Bold,fontSize=13.sp)
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Text(sub.localizedName(s.locale).ifBlank{learningLabel04(s.locale,"Subject","विषय")},
+                                    Modifier.weight(1f),color=uNavy,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                Text(accuracy?.let{"${it.roundToInt()}%"}?:"—",color=uBlue,fontWeight=FontWeight.ExtraBold)
+                            }
+                            UI04WeaknessTrack(accuracy,if(accuracy!=null&&accuracy<50f)uRed else uGreen,s.locale)
+                        }
+                        Text(learningLabel04(s.locale,"Unlock concept priorities, evidence details and personalized practice.",
+                            "टॉपिक प्राथमिकताएँ, प्रमाण का विवरण और व्यक्तिगत अभ्यास अनलॉक करें।"),color=uMuted,fontSize=12.sp)
                     }else{
-                        Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                            Metric04("Critical",verifiedWeak.count{it.string("severity")=="critical"}.toString(),
-                                Icons.Default.PriorityHigh,uRed,Modifier.weight(1f))
-                            Metric04("High",verifiedWeak.count{it.string("severity")=="high"}.toString(),
-                                Icons.Default.Warning,uOrange,Modifier.weight(1f))
-                            Metric04("Need Assessment",needsAssessment.size.toString(),Icons.Default.Assessment,
-                                uBlue,Modifier.weight(1f))
+                        BoxWithConstraints(Modifier.fillMaxWidth()){
+                            val compact=maxWidth<470.dp
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(if(compact)10.dp else 18.dp)){
+                                Donut04(overall,learningLabel04(s.locale,"Assessed mastery","आकलित महारत"),uGreen,
+                                    Modifier.size(if(compact)98.dp else 126.dp))
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                                    Heading04(learningLabel04(s.locale,"Your Current Preparation","आपकी वर्तमान तैयारी"),Icons.Default.TrackChanges)
+                                    Tag04(when{overall==null->learningLabel04(s.locale,"More evidence needed","और प्रमाण चाहिए")
+                                        overall<65f->learningLabel04(s.locale,"Improvement needed","सुधार की आवश्यकता है")
+                                        else->learningLabel04(s.locale,"Keep improving","अभ्यास जारी रखें")},
+                                        if(overall==null)uBlue else if(overall<65f)uOrange else uGreen)
+                                    UI04WeaknessTrack(overall,if(overall!=null&&overall<65f)uOrange else uGreen,s.locale)
+                                    Text(learningLabel04(s.locale,"Only concepts with sufficient verified evidence are included.",
+                                        "इसमें केवल पर्याप्त सत्यापित प्रमाण वाले टॉपिक शामिल हैं।"),color=uMuted,fontSize=10.sp)
+                                }
+                                if(!compact)Image(painterResource(R.drawable.weakness_checklist),null,
+                                    Modifier.size(96.dp,112.dp),contentScale=ContentScale.Fit)
+                            }
+                        }
+                        BoxWithConstraints(Modifier.fillMaxWidth()){
+                            val stats=listOf(
+                                Triple(learningLabel04(s.locale,"Verified weak topics","सत्यापित कमजोर टॉपिक"),verifiedWeak.size.toString(),Icons.Default.TrackChanges to uRed),
+                                Triple(learningLabel04(s.locale,"Recovered","सुधार सत्यापित"),recovered?.toString()?:"—",Icons.Default.VerifiedUser to uGreen),
+                                Triple(learningLabel04(s.locale,"Evidence confidence","प्रमाण भरोसेमंद"),confidence?.let{"${it.roundToInt()}%"}?:"—",Icons.Default.Shield to uBlue),
+                                Triple(learningLabel04(s.locale,"Recommended questions","सुझाए गए प्रश्न"),questionCount?.toString()?:"—",Icons.Default.TrackChanges to uPurple))
+                            val columns=if(maxWidth<520.dp)2 else 4
+                            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                stats.chunked(columns).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    row.forEach{(label,value,style)->UI04WeaknessStat(label,value,style.first,style.second,Modifier.weight(1f))}
+                                }}
+                            }
                         }
                     }
                 }
             },
             NativeFunctionalSlot("evidence"){
-                if(status=="ready" && !locked)Card04{
-                    Heading04(learningLabel04(s.locale,"Verified Weakness & Assessment","सत्यापित कमजोरी और आकलन"),Icons.Default.EmojiObjects)
-                    val subjects=data.array("weak_subject_preview").objects()
-                    if(subjects.isNotEmpty()) {
-                        Heading04(learningLabel04(s.locale,L("Subject-wise Preparation"),"विषयवार तैयारी"),Icons.Default.BarChart)
-                        subjects.take(8).forEach {sub->
-                            val accuracy=pct04(sub,"accuracy_pct")
-                            Row(verticalAlignment=Alignment.CenterVertically){
-                                Text(sub.localizedName(s.locale).ifBlank{L("Subject")},
-                                    Modifier.weight(1f),fontSize=12.sp,color=uNavy,maxLines=2)
-                                Text(accuracy?.let{"${it.roundToInt()}%"} ?: "—",
-                                    fontSize=12.sp,fontWeight=FontWeight.Bold,color=uBlue)
+                if(status=="ready"&&!locked){
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                        listOf("subjects" to learningLabel04(s.locale,"Subject analysis","विषयवार विश्लेषण"),
+                            "topics" to learningLabel04(s.locale,"Weak topics","कमजोर टॉपिक"),
+                            "recovery" to learningLabel04(s.locale,"Recovery progress","सुधार प्रगति")).forEach{(key,label)->
+                            val selected=selectedTab==key
+                            Surface(color=if(selected)uBlue else MaterialTheme.colorScheme.surface,
+                                shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,uBlue.copy(alpha=.35f)),
+                                modifier=Modifier.clickable(role=androidx.compose.ui.semantics.Role.Tab){selectedTab=key}){
+                                Row(Modifier.heightIn(min=44.dp).padding(horizontal=12.dp),
+                                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                    Icon(when(key){"subjects"->Icons.Default.BarChart;"topics"->Icons.Default.MenuBook;else->Icons.Default.History},
+                                        null,tint=if(selected)Color.White else uBlue,modifier=Modifier.size(17.dp))
+                                    Text(label,color=if(selected)Color.White else uNavy,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                                }
                             }
-                            Track04(accuracy,if(accuracy!=null && accuracy<50f)uRed else uGreen)
                         }
-                        HorizontalDivider(color=uEdge)
                     }
-                    if(verifiedWeak.isEmpty())Text(if(s.locale=="hi")
-                        "अभी कोई कमजोरी पर्याप्त प्रमाण के साथ सत्यापित नहीं हुई है।"
-                        else "No weakness has enough evidence to be verified yet.",color=uMuted,fontSize=12.sp)
-                    verifiedWeak.take(8).forEach{p->
-                        WeaknessProfileRow04(p,s.locale,minimumQuestions,minimumTests){id->
-                            vm.selectConcept(id);go(Page.CONCEPT)
-                        }
-                        HorizontalDivider(color=uEdge)
-                    }
-                    if(needsAssessment.isNotEmpty()){
-                        Heading04(learningLabel04(s.locale,"Topics Needing Assessment","जिन विषयों का आकलन बाकी है"),
-                            Icons.Default.Assignment)
-                        Text(if(s.locale=="hi")
-                            "इन टॉपिक को कमजोरी नहीं माना गया है। सही आकलन के लिए और प्रश्न हल करें।"
-                            else "These are not verified weaknesses. Answer more questions for a reliable assessment.",
-                            color=uMuted,fontSize=11.sp)
-                        needsAssessment.take(8).forEach{p->
-                            WeaknessProfileRow04(p,s.locale,minimumQuestions,minimumTests){id->
-                                vm.selectConcept(id);go(Page.CONCEPT)
+                    when(selectedTab){
+                        "topics"->UI04WeaknessTopics(priorities,s.locale,minimumQuestions,minimumTests,vm,go)
+                        "recovery"->UI04WeaknessRecovery(recovery,s.locale,go)
+                        else->BoxWithConstraints(Modifier.fillMaxWidth()){
+                            if(maxWidth>=680.dp)Row(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.Top){
+                                UI04WeaknessSubjects(subjectRows,false,s.locale,Modifier.weight(1f))
+                                UI04WeaknessTopics(priorities,s.locale,minimumQuestions,minimumTests,vm,go,Modifier.weight(1f))
+                            }else Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                UI04WeaknessSubjects(subjectRows,false,s.locale)
+                                UI04WeaknessTopics(priorities,s.locale,minimumQuestions,minimumTests,vm,go)
                             }
-                            HorizontalDivider(color=uEdge)
                         }
-                        if(needsAssessment.size>8)Text(if(s.locale=="hi")
-                            "${needsAssessment.size-8} और टॉपिक अभ्यास के बाद अपने-आप अपडेट होंगे।"
-                            else "${needsAssessment.size-8} more topics will update automatically after practice.",
-                            color=uMuted,fontSize=10.sp)
                     }
                 }
             },
             NativeFunctionalSlot("practice_cta"){
+                val first=priorities.firstOrNull()
                 Card04{
-                    Heading04(learningLabel04(s.locale,"Recommended Next Action","अगला सुझाव"),Icons.Default.PlayCircleOutline)
-                    Text(if(locked)"Premium access से विस्तृत analysis देखें।"
-                         else "अपनी कमजोरी के अनुसार अभ्यास शुरू करें।",color=uMuted,fontSize=12.sp)
-                    Primary04(if(locked)"See Premium Plans" else L("Start Weakness Practice"),
-                        modifier=Modifier.fillMaxWidth()){
-                        go(if(locked)Page.PLANS else Page.PRACTICE)
+                    Heading04(learningLabel04(s.locale,"Recommended Next Practice","आपके लिए अगला अभ्यास"),Icons.Default.EmojiObjects)
+                    if(locked){
+                        Text(learningLabel04(s.locale,"Unlock detailed weakness evidence and personalized practice.",
+                            "विस्तृत कमजोरी प्रमाण और व्यक्तिगत अभ्यास अनलॉक करें।"),color=uMuted,fontSize=12.sp)
+                        Primary04(learningLabel04(s.locale,"Unlock Premium","Premium अनलॉक करें"),modifier=Modifier.fillMaxWidth()){go(Page.PLANS)}
+                    }else if(status!="ready"){
+                        Text(learningLabel04(s.locale,"Use subject-wise practice while your verified analysis is being prepared.",
+                            "सत्यापित विश्लेषण तैयार होने तक विषयवार अभ्यास करें।"),color=uMuted,fontSize=12.sp)
+                        Primary04(learningLabel04(s.locale,"Open Subject-wise Practice","विषयवार अभ्यास खोलें"),modifier=Modifier.fillMaxWidth()){
+                            vm.preparePractice("subject");go(Page.PRACTICE)
+                        }
+                    }else{
+                        if(first!=null)Surface(color=uRed.copy(alpha=.08f),shape=RoundedCornerShape(15.dp),
+                            border=BorderStroke(1.dp,uRed.copy(alpha=.18f))){
+                            Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                                Icon(Icons.Default.TrackChanges,null,tint=uRed)
+                                Column(Modifier.weight(1f)){
+                                    Text(first.localizedName(s.locale).ifBlank{learningLabel04(s.locale,"Priority topic","प्राथमिक टॉपिक")},
+                                        color=uNavy,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                    Text(studentEvidence04(first.string("evidence_status"),s.locale),color=uMuted,fontSize=10.sp)
+                                }
+                                Tag04(studentSeverity04(first.string("severity"),s.locale),uRed)
+                            }
+                        }
+                        Text(learningLabel04(s.locale,"Practice with approved questions selected for your current evidence.",
+                            "आपके वर्तमान प्रमाण के अनुसार चुने गए स्वीकृत प्रश्नों से अभ्यास करें।"),color=uMuted,fontSize=12.sp)
+                        Primary04(learningLabel04(s.locale,"Start Practice According to Weakness","कमजोरी के अनुसार अभ्यास शुरू करें"),
+                            modifier=Modifier.fillMaxWidth()){
+                            first?.let{vm.preparePractice(if(it.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",
+                                it.long("id").takeIf{id->id>0}?:it.long("concept_id"))} ?: vm.preparePractice("weakness")
+                            go(Page.PRACTICE)
+                        }
                     }
-                    Secondary04(learningLabel04(s.locale,L("Recovery Progress"),"रिकवरी प्रगति"),Modifier.fillMaxWidth()){go(Page.RECOVERY)}
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Secondary04(learningLabel04(s.locale,"Detailed analysis","विस्तृत विश्लेषण"),Modifier.weight(1f)){go(Page.ANALYTICS)}
+                        Secondary04(learningLabel04(s.locale,"Recovery progress","सुधार प्रगति"),Modifier.weight(1f)){go(Page.RECOVERY)}
+                        Secondary04(learningLabel04(s.locale,"My recommendations","मेरी सिफारिशें"),Modifier.weight(1f)){
+                            if(status=="ready")first?.let{vm.preparePractice(if(it.string("evidence_status")=="sufficient")"weakness" else "coverage_gap",
+                                it.long("id").takeIf{id->id>0}?:it.long("concept_id"))} else vm.preparePractice("subject")
+                            go(Page.PRACTICE)
+                        }
+                    }
                 }
             }
         ))
+    }
+}
+
+@Composable private fun UI04WeaknessExamSelector(s:NativeUiState,vm:NativeViewModel){
+    var expanded by remember{mutableStateOf(false)}
+    Box{
+        Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(28.dp),
+            border=BorderStroke(1.dp,uEdge),modifier=Modifier.fillMaxWidth().clickable(role=androidx.compose.ui.semantics.Role.Button){expanded=true}){
+            Row(Modifier.padding(horizontal=12.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                Icon(Icons.Default.TrackChanges,null,tint=uBlue)
+                Text(learningLabel04(s.locale,"Target Exam","लक्षित परीक्षा"),color=uNavy,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Text(s.examName.ifBlank{learningLabel04(s.locale,"Select exam","परीक्षा चुनें")},
+                    color=uBlue,fontSize=12.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Icon(Icons.Default.ExpandMore,null,tint=uBlue)
+            }
+        }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+            if(s.exams.isEmpty())DropdownMenuItem(text={Text(learningLabel04(s.locale,"No exams available","परीक्षा उपलब्ध नहीं है"))},onClick={expanded=false})
+            s.exams.forEach{exam->DropdownMenuItem(text={Text(exam.localizedName(s.locale).ifBlank{exam.slug})},
+                onClick={expanded=false;vm.chooseExam(exam){vm.onPage(Page.WEAKNESS)}})}
+        }
+    }
+}
+
+@Composable private fun UI04WeaknessStat(label:String,value:String,icon:ImageVector,tint:Color,modifier:Modifier=Modifier){
+    Surface(modifier=modifier.heightIn(min=82.dp),shape=RoundedCornerShape(17.dp),
+        color=tint.copy(alpha=.065f),border=BorderStroke(1.dp,tint.copy(alpha=.18f))){
+        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=9.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            Icon(icon,null,tint=tint,modifier=Modifier.size(22.dp))
+            Column(Modifier.weight(1f)){
+                Text(value,color=uNavy,fontSize=19.sp,fontWeight=FontWeight.ExtraBold,maxLines=1)
+                Text(label,color=uMuted,fontSize=9.sp,lineHeight=11.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable private fun UI04WeaknessSubjects(rows:List<JSONObject>,locked:Boolean,locale:String,modifier:Modifier=Modifier){
+    Card04(modifier){
+        Heading04(learningLabel04(locale,"Subject-wise Mastery","विषयवार तैयारी"),Icons.Default.BarChart)
+        if(rows.isEmpty())Text(learningLabel04(locale,"Subject results appear after enough verified evidence is available.",
+            "पर्याप्त सत्यापित प्रमाण मिलने पर विषयवार परिणाम यहाँ दिखेंगे।"),color=uMuted,fontSize=12.sp)
+        rows.take(if(locked)1 else 8).forEach{row->
+            val score=if(locked)pct04(row,"accuracy_pct") else bps04(row,"mastery_bps")
+            Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(row.localizedName(locale).ifBlank{learningLabel04(locale,"Subject","विषय")},Modifier.weight(1f),
+                        color=uNavy,fontWeight=FontWeight.Bold,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text(score?.let{"${it.roundToInt()}%"}?:"—",color=uNavy,fontWeight=FontWeight.ExtraBold,fontSize=13.sp)
+                }
+                UI04WeaknessTrack(score,if(score!=null&&score<50f)uRed else uGreen,locale)
+                if(!locked)Text(learningLabel04(locale,"Assessed ${row.optInt("assessed")}/${row.optInt("concepts")} concepts",
+                    "आकलित ${row.optInt("assessed")}/${row.optInt("concepts")} टॉपिक"),color=uMuted,fontSize=9.sp)
+            }
+            if(row!=rows.take(if(locked)1 else 8).last())HorizontalDivider(color=uEdge)
+        }
+    }
+}
+
+@Composable private fun UI04WeaknessTopics(rows:List<JSONObject>,locale:String,minimumQuestions:Int,
+    minimumTests:Int,vm:NativeViewModel,go:(Page)->Unit,modifier:Modifier=Modifier){
+    Card04(modifier){
+        Heading04(learningLabel04(locale,"Top Weak Topics","सबसे कमजोर टॉपिक"),Icons.Default.TrackChanges)
+        if(rows.isEmpty())Text(learningLabel04(locale,"No verified weakness or evidence gap was found.",
+            "कोई सत्यापित कमजोरी या प्रमाण की कमी नहीं मिली।"),color=uMuted,fontSize=12.sp)
+        rows.forEachIndexed{index,p->
+            val evidenceReady=p.string("evidence_status")=="sufficient"
+            val mastery=if(evidenceReady)pct04(p,"mastery_pct","accuracy_pct")?:bps04(p,"mastery_bps") else null
+            val id=p.long("id").takeIf{it>0}?:p.long("concept_id")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .clickable(enabled=id>0,role=androidx.compose.ui.semantics.Role.Button){vm.selectConcept(id);go(Page.CONCEPT)}
+                .padding(vertical=5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Box(Modifier.size(25.dp).clip(CircleShape).background(uBlue.copy(alpha=.12f)),contentAlignment=Alignment.Center){
+                        Text("${index+1}",color=uBlue,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                    }
+                    Text(p.localizedName(locale).ifBlank{learningLabel04(locale,"Concept","टॉपिक")},
+                        Modifier.weight(1f),color=uNavy,fontWeight=FontWeight.Bold,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text(mastery?.let{"${it.roundToInt()}%"}?:"—",color=if(mastery!=null&&mastery<50f)uRed else uNavy,
+                        fontWeight=FontWeight.ExtraBold,fontSize=13.sp)
+                }
+                UI04WeaknessTrack(mastery,if(mastery!=null&&mastery<50f)uRed else uOrange,locale,Modifier.padding(start=33.dp))
+                Text(if(evidenceReady)studentSeverity04(p.string("severity"),locale)
+                    else learningLabel04(locale,"More evidence needed","और प्रमाण चाहिए"),
+                    Modifier.padding(start=33.dp),color=uMuted,fontSize=10.sp)
+                if(!evidenceReady){
+                    val q=p.optInt("independent_questions").coerceAtLeast(0).coerceAtMost(minimumQuestions)
+                    val tests=p.optInt("distinct_tests").coerceAtLeast(0).coerceAtMost(minimumTests)
+                    Text(learningLabel04(locale,"Evidence $q/$minimumQuestions questions · $tests/$minimumTests tests",
+                        "प्रमाण $q/$minimumQuestions प्रश्न · $tests/$minimumTests टेस्ट"),
+                        Modifier.padding(start=33.dp),color=uMuted,fontSize=9.sp)
+                }
+            }
+            if(index<rows.lastIndex)HorizontalDivider(color=uEdge)
+        }
+    }
+}
+
+@Composable private fun UI04WeaknessTrack(value:Float?,color:Color,locale:String,modifier:Modifier=Modifier){
+    if(value==null)Text(learningLabel04(locale,"Verified data not available","सत्यापित डेटा उपलब्ध नहीं"),
+        modifier,color=uMuted,fontSize=10.sp)
+    else Track04(value,color,modifier)
+}
+
+@Composable private fun UI04WeaknessRecovery(recovery:JSONObject?,locale:String,go:(Page)->Unit){
+    Card04{
+        Heading04(learningLabel04(locale,"Recovery Progress","सुधार की प्रगति"),Icons.Default.History)
+        if(recovery==null){
+            Text(learningLabel04(locale,"Recovery progress could not be loaded yet.","सुधार की प्रगति अभी लोड नहीं हो सकी।"),
+                color=uMuted,fontSize=12.sp)
+        }else{
+            val rows=recovery.array("concepts").objects()
+            val verified=rows.count{it.string("recovery_status")=="verified"}
+            val due=recovery.array("due_revisions").length()
+            val scheduled=recovery.array("scheduled_revisions").length()
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                UI04WeaknessStat(learningLabel04(locale,"Verified recoveries","सत्यापित सुधार"),verified.toString(),
+                    Icons.Default.VerifiedUser,uGreen,Modifier.weight(1f))
+                UI04WeaknessStat(learningLabel04(locale,"Tracked topics","ट्रैक किए टॉपिक"),
+                    recovery.optInt("tracked_concepts").toString(),Icons.Default.TrackChanges,uBlue,Modifier.weight(1f))
+            }
+            Text(learningLabel04(locale,"Due now: $due · Upcoming: $scheduled",
+                "आज बाकी: $due · आने वाले: $scheduled"),color=uMuted,fontSize=12.sp)
+        }
+        Primary04(learningLabel04(locale,"Open Recovery Progress","सुधार की प्रगति खोलें"),modifier=Modifier.fillMaxWidth()){go(Page.RECOVERY)}
     }
 }
 
@@ -815,6 +1180,23 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
 /** Screen 19 — revision counts and dates are from the due endpoint, not reference image. */
 @Composable internal fun UI04Revision(s:NativeUiState,vm:NativeViewModel,go:(Page)->Unit,
                                     presentation:ScreenPresentation?=null){
+    if(s.payload.optBoolean("upgrade_required",false)){
+        Frame04 {
+            ExamPill04(s)
+            Hero04(learningLabel04(s.locale,L("Smart Revision"),"स्मार्ट दोहराव"),
+                learningLabel04(s.locale,"Spaced revision is a Premium feature.","निर्धारित दोहराव Premium सुविधा है।"),
+                R.drawable.ui04_calendar)
+            Card04 {
+                Heading04(learningLabel04(s.locale,L("Unlock Premium"),"प्रीमियम अनलॉक करें"),Icons.Default.Lock)
+                Text(learningLabel04(s.locale,"Unlock scheduled revision stages and continue your learning plan.",
+                    "निर्धारित दोहराव चरण खोलें और अपनी पढ़ाई जारी रखें।"),color=uMuted,fontSize=13.sp)
+                Primary04(learningLabel04(s.locale,L("Unlock Premium"),"प्रीमियम अनलॉक करें"),true,Modifier.fillMaxWidth()){
+                    go(Page.PLANS)
+                }
+            }
+        }
+        return
+    }
     val due=s.payload.array("due").objects()
     val scheduled=s.payload.array("scheduled").objects().ifEmpty{due}
     val summary=s.payload.obj("revision_summary")

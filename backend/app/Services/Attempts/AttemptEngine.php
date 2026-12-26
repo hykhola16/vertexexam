@@ -4,7 +4,7 @@ namespace App\Services\Attempts;
 use App\Domain\Attempts\{AttemptRules,AttemptQuestionPresenter,AttemptEvidence};
 use App\Domain\Mocks\PerAttemptPaperOrder;
 use App\Models\{Exam,MediaAsset,MockTest,MockTestQuestion,MockTestSchedule,MockTestVersion,
-    TestAttempt,TestAttemptQuestion,TestAttemptEvent,TestResponse,TestSaveRequest,TestSubmissionReceipt,User,UserExamPreference};
+    TestAttempt,TestAttemptQuestion,TestAttemptEvent,TestQuestionTimeSegment,TestResponse,TestSaveRequest,TestSubmissionReceipt,User,UserExamPreference};
 use App\Services\Mocks\FrozenPaperVerifier;
 use Carbon\CarbonImmutable;
 use DomainException;
@@ -315,6 +315,28 @@ final class AttemptEngine {
                 'receipt'=>$receipt,'created_at'=>$this->clock()]);
             $this->event($attempt,'response_saved',$position,['state'=>$state,'revision'=>$revision+1]);
             return $receipt;
+        },3);
+    }
+    /** Timing is an analytics signal only; it never changes answers, marks, rank, or score. */
+    public function recordQuestionTime(int $studentId,int $attemptId,int $position,string $segmentId,int $seconds):array {
+        return DB::transaction(function()use($studentId,$attemptId,$position,$segmentId,$seconds){
+            $attempt=$this->ownedLocked($studentId,$attemptId);
+            if(!$this->requireActiveOrExpire($attempt))throw new DomainException('ATTEMPT_DEADLINE_EXPIRED');
+            if($seconds<1||$seconds>60)throw new DomainException('INVALID_QUESTION_TIME_SEGMENT');
+            if(!TestAttemptQuestion::where('attempt_id',$attempt->id)->where('position',$position)->exists())
+                throw new DomainException('INVALID_QUESTION_POSITION');
+            $duplicate=TestQuestionTimeSegment::where('attempt_id',$attempt->id)->where('segment_id',$segmentId)->exists();
+            if(!$duplicate){
+                $total=(int)TestQuestionTimeSegment::where('attempt_id',$attempt->id)
+                    ->where('position',$position)->sum('duration_seconds');
+                $accepted=min($seconds,max(0,1800-$total));
+                if($accepted>0)TestQuestionTimeSegment::create(['attempt_id'=>$attempt->id,'position'=>$position,
+                    'segment_id'=>$segmentId,'duration_seconds'=>$accepted,'created_at'=>$this->clock()]);
+            }
+            $total=(int)TestQuestionTimeSegment::where('attempt_id',$attempt->id)
+                ->where('position',$position)->sum('duration_seconds');
+            return ['attempt_id'=>$attempt->id,'position'=>$position,'time_seconds'=>$total,
+                'timing_confidence'=>$total>0?'observed_client_active':'unavailable'];
         },3);
     }
     public function submit(int $studentId,int $attemptId):array {

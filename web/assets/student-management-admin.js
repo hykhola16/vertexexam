@@ -141,7 +141,7 @@ async function metrics(){
       else if(key==='verified_paid_premium')f.elements.namedItem('plan').value='paid_premium';
       else if(key==='gsm_address_pending')f.elements.namedItem('gsm').value='pending';
       else if(key==='deletion_pending'&&can('users.privacy.review')){openDeletionQueue();return}
-      else if(key==='new_7d'){const d=new Date(Date.now()-7*86400000);f.elements.namedItem('from').value=d.toISOString().slice(0,10)}
+      else if(key==='new_7d'){const d=new Date(Date.now()-7*86400000+330*60000);f.elements.namedItem('from').value=d.toISOString().slice(0,10)}
       else {f.reset()}
       state.page=1;directory().catch(err=>notify(err.message,'error'));
     });root.append(c);

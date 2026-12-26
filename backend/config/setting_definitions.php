@@ -6,6 +6,10 @@ return [
         'support_phone'=>['type'=>'string','secret'=>false,'max'=>30],
         'maintenance_notice'=>['type'=>'string','secret'=>false,'max'=>500],
     ],
+    'app_update'=>[
+        'minimum_android_version_code'=>['type'=>'integer','secret'=>false,'min'=>0,'max_value'=>1000000],
+        'minimum_android_version_name'=>['type'=>'version','secret'=>false,'max'=>30],
+    ],
     'auth'=>[
         'msg91_enabled'=>['type'=>'boolean','secret'=>false,'max'=>5],
         'msg91_auth_key'=>['type'=>'string','secret'=>true,'max'=>2048],
@@ -43,5 +47,10 @@ return [
         'production_app_id'=>['type'=>'string','secret'=>true,'max'=>250],
         'production_secret'=>['type'=>'string','secret'=>true,'max'=>250],
         'production_webhook_secret'=>['type'=>'string','secret'=>true,'max'=>250],
+    ],
+    'onesignal'=>[
+        'enabled'=>['type'=>'boolean','secret'=>false,'max'=>5],
+        'app_id'=>['type'=>'string','secret'=>false,'max'=>36],
+        'rest_api_key'=>['type'=>'string','secret'=>true,'max'=>2048],
     ],
 ];

@@ -18,38 +18,10 @@ final class StudentBillingController {
     }
     public function entitlement(Request $r,Entitlements $service):JsonResponse{return response()->json(['ok'=>true,'data'=>$service->forUser((int)$r->user()->id)+['account'=>['id'=>(int)$r->user()->id],'access_policy'=>app(\App\Services\Billing\FreePremiumPolicy::class)->status($r->user())]]);}
     public function history(Request $r):JsonResponse {
-        $perPage=max(1,min(50,(int)$r->input('per_page',20)));
         $rows=DB::table('billing_purchases as p')->join('billing_plans as plan','p.billing_plan_id','=','plan.id')
-            ->leftJoin('billing_orders as order','p.billing_order_id','=','order.id')
             ->where('p.user_id',$r->user()->id)->orderByDesc('p.id')
             ->select('p.id','p.provider','p.status','p.provider_state','p.starts_at','p.expires_at',
-                'p.created_at','p.provider_order_id','p.product_id','p.provider_summary',
-                'order.amount_paise','order.currency','order.cf_order_id','order.cf_payment_id',
-                'plan.name as plan_name','plan.slug as plan')->paginate($perPage);
-        $rows->getCollection()->transform(function(object $row):object {
-            $summary=[];
-            if(is_string($row->provider_summary) && $row->provider_summary!=='')
-                $summary=json_decode($row->provider_summary,true) ?: [];
-            $cashfree=$row->provider==='cashfree';
-            $providerReference=$cashfree
-                ?(((string)($row->cf_order_id ?: $row->cf_payment_id)) ?: null)
-                :(((string)($row->provider_order_id ?: '')) ?: null);
-            $row->purchase_date=$row->starts_at ?: $row->created_at;
-            $row->access_start=$row->starts_at;
-            $row->access_expiry=$row->expires_at;
-            $row->order_reference=$cashfree?(string)($row->cf_order_id ?: ''):$providerReference;
-            $row->payment_reference=$cashfree?(string)($row->cf_payment_id ?: ''):null;
-            // A local purchase id is safe to share with support when a provider
-            // reference is not available (for example, a pending Play record).
-            $row->support_reference=$providerReference ?: 'purchase-'.$row->id;
-            $row->renewal_type=$cashfree?'one_time_prepaid':(((bool)($summary['auto_renew']??false))?'auto_renewing':'subscription');
-            $row->auto_renew=$cashfree?false:(bool)($summary['auto_renew']??false);
-            $row->play_subscription_management_url=$cashfree?null:
-                'https://play.google.com/store/account/subscriptions?package='.rawurlencode((string)config('billing.play.package'))
-                .($row->product_id?'&sku='.rawurlencode((string)$row->product_id):'');
-            unset($row->provider_summary,$row->token_ciphertext);
-            return $row;
-        });
+                'p.created_at','plan.name as plan_name','plan.slug as plan')->paginate(20);
         return response()->json(['ok'=>true,'data'=>$rows]);
     }
     public function verifyGoogle(Request $r,GoogleSubscriptions $service):JsonResponse {
@@ -78,5 +50,10 @@ final class StudentBillingController {
         if(!DB::table('billing_orders')->where('cf_order_id',$order)->where('user_id',$r->user()->id)->exists())abort(404);
         try{return response()->json(['ok'=>true,'data'=>$service->sync($order)]);}
         catch(\Throwable $e){return $this->fail($e);}
+    }
+    public function cashfreePending(Request $r):JsonResponse {
+        $order=DB::table('billing_orders')->where('user_id',$r->user()->id)->where('provider','cashfree')
+            ->where('status','pending')->whereNotNull('cf_order_id')->orderByDesc('created_at')->value('cf_order_id');
+        return response()->json(['ok'=>true,'data'=>['order_id'=>$order]]);
     }
 }

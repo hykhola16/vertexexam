@@ -5,6 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.kapt")
     id("com.google.dagger.hilt.android")
 }
+
+// Firebase/FCM config is intentionally local-only. CI can compile without the
+// ignored google-services.json; developer/release machines use it when present.
+if (file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
 android {
     namespace = "in.vertexexam.app"
     compileSdk = 36
@@ -23,8 +29,8 @@ android {
         applicationId = "in.vertexexam.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 41
-        versionName = "2.0.19"
+        versionCode = 43
+        versionName = "2.0.21"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$productionBaseUrl\"")
         // SDUI-02 local preview ONLY. This is not a remote release or a production feature.
@@ -101,7 +107,9 @@ dependencies {
     kapt("androidx.room:room-compiler:2.7.2")
     implementation("androidx.work:work-runtime-ktx:2.10.3")
     implementation("com.android.billingclient:billing-ktx:9.1.0")
+    implementation("com.google.android.play:app-update-ktx:2.1.0")
     implementation("com.cashfree.pg:api:2.8.1")
+    implementation("com.onesignal:OneSignal:5.6.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

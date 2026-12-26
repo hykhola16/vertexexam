@@ -60,8 +60,30 @@ function taxonomyName(row){
 }
 function renderRows(level){const list=state.tax[level];
  $('tab-content').innerHTML='<div class="panel-note">Working draft · changes stay private until Publish Version. Unpublishing a node in the working draft does not erase historical published snapshots.</div><div class="row-list" style="margin-top:12px">'+
- (list.map(x=>`<div class="data-row"><div><strong>${esc(taxonomyName(x))}</strong><small>${esc(x.code)} · ${level==='subjects'?'Weight '+(x.weight_bps/100).toFixed(2)+'%':'Auto Managed'} · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button></div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
+ (list.map(x=>`<div class="data-row"><div><strong>${esc(taxonomyName(x))}</strong><small>${esc(x.code)} · ${level==='subjects'?'Weight '+(x.weight_bps/100).toFixed(2)+'% · Questions '+Number(x.question_count||0):'Auto Managed'} · ${esc(parentName(level,x))}${level==='subjects'?' · Difficulty E:'+x.easy_pct+'% M:'+x.medium_pct+'% H:'+x.hard_pct+'%':''}</small></div><div class="row-actions"><span class="status ${x.is_active?'':'archived'}">${x.is_active?'Active':'Inactive'}</span><button class="btn ghost small" data-edit="${x.id}">Edit</button>${level==='subjects'?`<button class="btn ghost small" data-view-subject="${x.id}">View Questions</button><button class="btn ghost danger small" data-delete-subject="${x.id}" ${Number(x.question_count||0)>0?'disabled title="Remove all assigned questions before deleting this subject."':''}>Delete</button>`:''}</div></div>`).join('')||'<p class="empty">No entries yet. Add your first '+esc(labels[level])+'.</p>')+'</div>';
  $('tab-content').querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openNodeEditor(level,Number(b.dataset.edit))));
+ $('tab-content').querySelectorAll('[data-delete-subject]').forEach(b=>b.addEventListener('click',async()=>{const id=Number(b.dataset.deleteSubject);if(!confirm('Delete this subject and its empty syllabus branches?'))return;try{await api('admin/exams/'+state.selected.slug+'/taxonomy/subjects/'+id,'DELETE');setNotice('Subject deleted.');await refresh();}catch(err){showError(err);}}));
+ $('tab-content').querySelectorAll('[data-view-subject]').forEach(b=>b.addEventListener('click',()=>openSubjectQuestions(Number(b.dataset.viewSubject))));
+}
+async function openSubjectQuestions(subjectId){
+ const subject=state.tax.subjects.find(x=>Number(x.id)===subjectId),dialog=$('subject-questions'),body=$('subject-questions-body');
+ $('subject-questions-title').textContent=(subject?taxonomyName(subject):'Subject')+' · Questions';
+ dialog.showModal();body.innerHTML='<p class="fine">Loading questions…</p>';
+ try{
+  const result=await api('admin/exams/'+encodeURIComponent(state.selected.slug)+'/questions?exam_subject_id='+subjectId+'&per_page=100');
+  const rows=result.data||[];
+  body.innerHTML=rows.map(x=>{const r=x.revision||{};return `<div class="data-row"><div><strong>#${x.id} · ${esc(r.stem_hi||r.stem_en||'Question')}</strong><small>${esc(x.status||'')} · ${esc(x.effective_difficulty||'')} · Revision ${r.revision_no||'—'}</small></div><button class="btn ghost small" data-open-question="${x.id}">Open question</button></div>`;}).join('')||'<p class="empty">No questions are assigned to this subject.</p>';
+  body.querySelectorAll('[data-open-question]').forEach(b=>b.addEventListener('click',()=>openSubjectQuestion(Number(b.dataset.openQuestion),subjectId)));
+ }catch(err){body.innerHTML='<p class="alert error">'+esc(err.message)+'</p>';showError(err);}
+}
+async function openSubjectQuestion(assignmentId,subjectId){
+ const body=$('subject-questions-body');body.innerHTML='<p class="fine">Loading question…</p>';
+ try{
+  const x=await api('admin/exams/'+encodeURIComponent(state.selected.slug)+'/questions/'+assignmentId),r=x.revision||{};
+  body.innerHTML='<button class="btn ghost small" data-back-subject>← Back to subject questions</button>'+
+   `<article class="card"><h3>#${x.id} · ${esc(r.stem_hi||r.stem_en||'Question')}</h3><p class="fine">${esc(x.status||'')} · ${esc(x.effective_difficulty||'')} · Revision ${r.revision_no||'—'}</p>${(r.options||[]).map(o=>`<div class="data-row"><strong>${esc(o.label)}</strong><span>${esc(o.text_hi||o.text_en||'')}</span></div>`).join('')}${r.correct_label?`<p class="fine"><strong>Correct answer:</strong> ${esc(r.correct_label)}</p>`:''}${r.explanation_hi||r.explanation_en?`<p><strong>Explanation:</strong> ${esc(r.explanation_hi||r.explanation_en)}</p>`:''}</article>`;
+  body.querySelector('[data-back-subject]').addEventListener('click',()=>openSubjectQuestions(subjectId));
+ }catch(err){body.innerHTML='<p class="alert error">'+esc(err.message)+'</p>';showError(err);}
 }
 function field(name,label,value='',type='text',extras=''){return `<label>${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extras}/></label>`;}
 function openEditor(title,markup,ctx){state.editing=ctx;$('editor-title').textContent=title;$('form-fields').innerHTML=markup;$('editor').showModal();}
@@ -313,6 +335,7 @@ $('publish').addEventListener('click',async()=>{if(!confirm('Publish the current
 $('tabs').querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{state.tab=b.dataset.tab;renderTab();}));
 $('add-node').addEventListener('click',()=>openNodeEditor(state.tab));
 $('close-dialog').addEventListener('click',()=>$('editor').close());$('cancel-editor').addEventListener('click',()=>$('editor').close());
+$('close-subject-questions').addEventListener('click',()=>$('subject-questions').close());
 $('editor-form').addEventListener('submit',e=>saveEditor(e).catch(showError));
 
 // Part 12: same-origin, in-memory bearer handoff from the trusted unified console.

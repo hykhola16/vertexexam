@@ -4,12 +4,12 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 class ReleaseContractTests(unittest.TestCase):
  def setUp(self):
-  self.contract=json.loads((ROOT/'manifests/release_contract.json').read_text())
-  self.screens=json.loads((ROOT/'manifests/screen_registry.json').read_text())
+     self.contract=json.loads((ROOT/'manifests/release_contract.json').read_text(encoding='utf-8'))
+     self.screens=json.loads((ROOT/'manifests/screen_registry.json').read_text(encoding='utf-8'))
  def test_identity_and_versions(self):
   self.assertEqual(self.contract['android']['applicationId'],'in.vertexexam.app')
-  self.assertEqual(self.contract['android']['versionName'],'2.0.19')
-  self.assertEqual(self.contract['android']['versionCode'],41)
+  self.assertEqual(self.contract['android']['versionName'],'2.0.21')
+  self.assertEqual(self.contract['android']['versionCode'],43)
  def test_screen_ids_complete(self):
   self.assertEqual([s['id'] for s in self.screens['screens']],[f'{i:02d}' for i in range(1,26)])
   self.assertEqual(len(set(s['reference_filename'] for s in self.screens['screens'])),25)

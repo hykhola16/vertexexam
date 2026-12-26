@@ -163,9 +163,9 @@ fun NativeApp(vm:NativeViewModel) {
         // Keeping Scaffold's inner insets at zero prevents double padding on Android 15.
         contentWindowInsets=WindowInsets(0,0,0,0),
         containerColor=background,
-        topBar={if(current !in authPages && current !in setOf(Page.PLAYER,Page.REVIEW,Page.ADDRESS_CHANGE))
+        topBar={if(current !in authPages && current !in setOf(Page.HOME,Page.PLAYER,Page.REVIEW,Page.ADDRESS_CHANGE))
             if(current==Page.CENTER || current==Page.INSTRUCTIONS) UI03ExamHeader(current,state.locale,::go,state.fromCenter)
-            else if(isSharedMainPage(current)) SharedMainHeader(current,state.locale)
+            else if(isSharedMainPage(current)) SharedMainHeader(current,state.locale,::go)
             else if(isContextualDetailPage(current)) ContextualDetailHeader(current,state.locale,::go)
             else if(isUI05AccountPage(current)) UI05AccountHeader(current,state.locale,::go) {showDeveloperTools=!showDeveloperTools}
             else if(isUI04PremiumPage(current)) UI04PremiumHeader(current,state.locale,::go)

@@ -52,4 +52,10 @@ final class TaxonomyController extends Controller {
         catch(DomainException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],$e->getMessage()==='STALE_REVISION'?409:422);}
         return response()->json(['ok'=>true,'data'=>$record]);
     }
+    public function destroy(Request $request,Exam $exam,string $level,int $id):JsonResponse {
+        $this->check($level);
+        try{$this->writer->delete($exam,$level,$id,$request->user()->id);}
+        catch(DomainException $e){return response()->json(['ok'=>false,'error'=>$e->getMessage()],$e->getMessage()==='SUBJECT_HAS_QUESTIONS'?409:422);}
+        return response()->json(['ok'=>true,'data'=>['deleted'=>true]]);
+    }
 }

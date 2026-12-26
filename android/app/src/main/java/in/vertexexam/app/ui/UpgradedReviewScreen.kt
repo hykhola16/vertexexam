@@ -72,23 +72,10 @@ private fun reviewSourceLabel(raw:String,locale:String):String=when(raw.lowercas
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(14.dp),
             verticalArrangement=Arrangement.spacedBy(13.dp)) {
             if(!hasQuestion) {
-                Text(if(s.reviewLimited)reviewLabel(s.locale,
-                    "Active Premium unlocks detailed results and full question analysis. Free review includes up to ${s.reviewLimit} wrong questions.",
-                    "विस्तृत परिणाम और पूरे प्रश्न विश्लेषण के लिए Active Premium लें। Free में अधिकतम ${s.reviewLimit} गलत प्रश्न देख सकते हैं।")
-                    else reviewLabel(s.locale,"This question has not been released for review.","यह प्रश्न समीक्षा के लिए अभी जारी नहीं हुआ है।"),color=inkMuted)
-                if(s.reviewLimited)Button(onClick={vm.onPage(Page.PLANS)}){Text(reviewLabel(s.locale,"Activate Premium","Premium सक्रिय करें"))}
+                Text(reviewLabel(s.locale,"This question has not been released for review.",
+                    "यह प्रश्न समीक्षा के लिए अभी जारी नहीं हुआ है।"),color=inkMuted)
             } else {
-                if(s.reviewLimited)Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),color=fadeBlue){
-                    Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        Icon(Icons.Default.Lock,null,tint=brightBlue)
-                        Column(Modifier.weight(1f)){
-                            Text(reviewLabel(s.locale,"Active Premium unlocks detailed results and full question analysis.","Active Premium से विस्तृत परिणाम और पूरे प्रश्न का विश्लेषण देखें।"),color=textInk,fontWeight=FontWeight.SemiBold)
-                            Text(reviewLabel(s.locale,"Free review: up to ${s.reviewLimit} wrong questions.","Free समीक्षा: अधिकतम ${s.reviewLimit} गलत प्रश्न।"),color=inkMuted,style=MaterialTheme.typography.labelSmall)
-                        }
-                        TextButton(onClick={vm.onPage(Page.PLANS)}){Text(reviewLabel(s.locale,"Activate","सक्रिय करें"))}
-                    }
-                }
-                BilingualLines(item,"stem",Modifier.fillMaxWidth(),true)
+                BilingualLines(item,"stem",Modifier.fillMaxWidth(),true,s.locale)
                 item.array("media").objects().forEach { media ->
                     PrivateQuestionMedia(s.reviewImages[media.long("media_asset_id")],
                         media.optHuman("alt_en","alt_hi").ifBlank{reviewLabel(s.locale,"Question diagram","प्रश्न का चित्र")})
@@ -105,7 +92,7 @@ private fun reviewSourceLabel(raw:String,locale:String):String=when(raw.lowercas
                         Row(Modifier.padding(12.dp),verticalAlignment=Alignment.Top) {
                             Text(label,Modifier.padding(end=12.dp),fontWeight=FontWeight.Bold)
                             Column(Modifier.weight(1f)) {
-                                BilingualLines(option,"text")
+                                BilingualLines(option,"text",locale=s.locale)
                             PrivateQuestionMedia(s.reviewImages[option.long("media_asset_id")],reviewLabel(s.locale,"Option $label","विकल्प $label"))
                             }
                             if(isCorrect)Icon(Icons.Default.CheckCircle,reviewLabel(s.locale,"Correct option","सही विकल्प"),tint=green)
@@ -116,9 +103,12 @@ private fun reviewSourceLabel(raw:String,locale:String):String=when(raw.lowercas
                 Text("${reviewLabel(s.locale,L("Your Answer"),"आपका उत्तर")}: ${chosen.ifBlank{reviewLabel(s.locale,L("Unattempted"),"प्रयास नहीं किया")}} · ${reviewLabel(s.locale,L("Correct"),"सही")}: $correct · ${reviewClassificationLabel(item.string("classification"),s.locale)}",
                     color=inkMuted,style=MaterialTheme.typography.bodySmall)
                 Text("${reviewLabel(s.locale,"Marks awarded","प्राप्त अंक")}: ${item.string("score").ifBlank{"0.000"}}",color=brightBlue,fontWeight=FontWeight.Bold)
+                if(!item.isNull("time_seconds") && item.optInt("time_seconds")>0) {
+                    Text("${reviewLabel(s.locale,"Recorded active time","दर्ज सक्रिय समय")}: ${item.optInt("time_seconds")}s",
+                        color=inkMuted,style=MaterialTheme.typography.bodySmall)
+                }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-                    listOf("hi" to reviewLabel(s.locale,"View Hindi Explanation","हिंदी में समाधान देखें"),
-                        "en" to reviewLabel(s.locale,"View English Explanation","अंग्रेज़ी में समाधान देखें")).forEach{(lang,label)->
+                    listOf(s.locale to reviewLabel(s.locale,"View explanation","समाधान देखें")).forEach{(lang,label)->
                         val text=item.string("explanation_$lang")
                         if(text.isNotBlank())OutlinedButton(onClick={
                             explanation=text
@@ -140,7 +130,7 @@ private fun reviewSourceLabel(raw:String,locale:String):String=when(raw.lowercas
                     val filters=listOf("all","wrong","correct","explicit_skip","visited_blank","not_visited")
                     items(filters){filter->
                         val label=when(filter){"all"->reviewLabel(s.locale,"All","सभी");"wrong"->reviewClassificationLabel("wrong",s.locale);"correct"->reviewClassificationLabel("correct",s.locale);else->reviewClassificationLabel(filter,s.locale)}
-                        FilterChip(selected=s.reviewFilter==filter,onClick={vm.setReviewFilter(filter)},enabled=!s.busy&&(!s.reviewLimited||filter=="wrong"),label={Text(label,style=MaterialTheme.typography.labelSmall)})
+                        FilterChip(selected=s.reviewFilter==filter,onClick={vm.setReviewFilter(filter)},enabled=!s.busy,label={Text(label,style=MaterialTheme.typography.labelSmall)})
                     }
                 }
                 LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {

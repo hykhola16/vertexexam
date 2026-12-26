@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "project": "Vertex Exam",
-  "versionName": "2.0.19",
-  "versionCode": 41,
+  "versionName": "2.0.21",
+  "versionCode": 43,
   "primary_source": "ChatGPT Library /Vertex Exam (2026-11-05)",
   "source_assets_in_zip": true,
   "visual_policy": "approved_reference_fidelity_with_adaptive_reflow",

@@ -33,7 +33,8 @@ final class MockCatalogController extends Controller {
             'mode'=>'sometimes|in:live,mock','type'=>'sometimes|in:full,subject,topic,expert,pyq,live',
             'subject_id'=>'sometimes|integer|min:1','topic_id'=>'sometimes|integer|min:1',
             'page'=>'sometimes|integer|min:1','per_page'=>'sometimes|integer|min:1|max:50',
-            'q'=>'sometimes|string|max:90',
+            'q'=>'sometimes|string|max:90','access'=>'sometimes|in:all,free,premium',
+            'sort'=>'sometimes|in:newest,oldest',
         ]);
         $type=$filters['type']??'';
         $subject=(int)($filters['subject_id']??0);
@@ -72,6 +73,11 @@ final class MockCatalogController extends Controller {
             $term='%'.trim($filters['q']).'%';
             $query->where(fn($q)=>$q->where('v.name_en','like',$term)->orWhere('v.name_hi','like',$term));
         }
+        if(($filters['access']??'all')==='free')$query->where('v.test_type','!=','expert')
+            ->whereRaw("JSON_EXTRACT(v.blueprint_snapshot, '$.is_free') = true");
+        elseif(($filters['access']??'all')==='premium')$query->where(function($q){
+            $q->where('v.test_type','expert')->orWhereRaw("COALESCE(JSON_EXTRACT(v.blueprint_snapshot, '$.is_free'), false) <> true");
+        });
         if($subject){
             $query->whereExists(function($q)use($subject,$topic){
                 $q->selectRaw('1')->from('mock_test_questions as mq')->whereColumn('mq.mock_test_version_id','v.id')
@@ -86,6 +92,7 @@ final class MockCatalogController extends Controller {
             WHEN attempts.finished_id IS NOT NULL THEN 3
             WHEN v.test_type <> 'expert' AND JSON_EXTRACT(v.blueprint_snapshot, '$.is_free') = true THEN 1
             ELSE 2 END");
+        $query->orderBy('v.published_at',($filters['sort']??'newest')==='oldest'?'asc':'desc');
         $page=$query->orderBy('mock_tests.id')->paginate($filters['per_page']??12);
         $versions=\App\Models\MockTestVersion::whereIn('id',$page->getCollection()->pluck('active_version_id'))->get()->keyBy('id');
         $page->getCollection()->transform(function($row)use($versions){
@@ -114,9 +121,9 @@ final class MockCatalogController extends Controller {
         $version=\App\Models\MockTestVersion::whereKey($mock->active_version_id)->where('mock_test_id',$mock->id)->firstOrFail();
         $bp=$version->blueprint_snapshot;
         return response()->json(['ok'=>true,'data'=>['test_id'=>$mock->id,'version_id'=>$version->id,
-            'total_marks'=>$version->blueprint_snapshot['total_marks']??null,
             'instructions_en'=>$bp['instructions_en']??null,'instructions_hi'=>$bp['instructions_hi']??null,
             'question_count'=>$version->question_count,'duration_seconds'=>$version->duration_seconds,
+            'total_marks'=>$bp['total_marks']??null,'published_at'=>$version->published_at?->toIso8601String(),
             'fifth_option_mode'=>$version->pattern_snapshot['fifth_option_mode']??'none',
             'marks'=>array_intersect_key($version->pattern_snapshot,array_flip(['correct_marks','wrong_marks','explicit_skip_marks','blank_marks'])),
             'schedule'=>$this->scheduleMeta($mock->schedule)]]);
@@ -127,6 +134,7 @@ final class MockCatalogController extends Controller {
         return ['id'=>$mock->id,'exam_id'=>$mock->exam_id,'type'=>$version->test_type,
             'name_en'=>$version->name_en,'name_hi'=>$version->name_hi,'version_id'=>$version->id,
             'question_count'=>$version->question_count,'duration_seconds'=>$version->duration_seconds,
+            'total_marks'=>$bp['total_marks']??null,'published_at'=>$version->published_at?->toIso8601String(),
             'is_free'=>$version->test_type==='expert'?false:($bp['is_free']??false),
             'premium_only'=>$version->test_type==='expert'||!($bp['is_free']??false),
             'max_attempts'=>$bp['max_attempts']??1,

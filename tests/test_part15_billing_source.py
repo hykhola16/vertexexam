@@ -3,7 +3,7 @@ import re
 import unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-def source(path):return (ROOT/path).read_text()
+def source(path):return (ROOT/path).read_text(encoding='utf-8')
 PLAY=source('android/app/src/main/java/in/vertexexam/app/ui/PlayBillingScreens.kt')
 API=source('backend/routes/api.php')
 WEB=source('web/assets/student-app.js')
@@ -45,17 +45,24 @@ class BillingPart15SourceContracts(unittest.TestCase):
         self.assertIn('PLAY_PLAN_NOT_AVAILABLE_FOR_NEW_PURCHASES',verify)
     def test_play_billing_version_nine(self):
         self.assertIn('billing-ktx:9.1.0',source('android/app/build.gradle.kts'))
-    def test_android_cashfree_is_provider_gated(self):
-        # Android supports Cashfree only through the Play User Choice Billing
-        # path, with the server-created order and approved-product guards.
-        self.assertIn('Cashfree',PLAY)
-        self.assertIn('enableUserChoiceBilling',PLAY)
-        self.assertIn('cashfree_android_enabled',PLAY)
+    def test_android_play_and_cashfree_user_choice(self):
+        self.assertIn('onAlternative',PLAY)
         self.assertIn('billing/android/cashfree/orders',PLAY)
-        self.assertIn('CFPaymentGatewayService',PLAY)
-        self.assertNotIn('WebView',PLAY)
         self.assertIn('BillingClient',PLAY)
         self.assertIn('launchBillingFlow',PLAY)
+        self.assertNotIn('WebView',PLAY)
+    def test_purchase_confirmation_does_not_reenter_restore_loop(self):
+        self.assertIn('fun connect(restorePurchases:Boolean=true)',PLAY)
+        self.assertIn('play.connect(shouldRestore)',PLAY)
+        self.assertIn('play.connect(false)',PLAY)
+        self.assertIn('acknowledgement_pending',VERIFY)
+        self.assertIn('billing:reconcile --limit=50',source('backend/routes/console.php'))
+    def test_cashfree_pending_order_can_be_recovered(self):
+        self.assertIn("billing/cashfree/pending",API)
+        self.assertIn('cashfreePending',source('backend/app/Http/Controllers/Api/V1/Billing/StudentBillingController.php'))
+        self.assertIn('cashfree-check',WEB)
+        self.assertIn("billing/orders",API)
+        self.assertIn('acknowledgement_status',source('backend/public/assets/admin-panel.js'))
     def test_web_cashfree_only(self):
         self.assertIn('billing/cashfree/orders',WEB)
         self.assertIn('sdk.cashfree.com/js/v3/cashfree.js',WEB)

@@ -46,7 +46,7 @@ final class LocalTestingSeeder extends Seeder
                 'phone_e164' => '+919900009998',
                 'password' => 'LocalContent@2026',
                 'status' => 'active',
-                'locale' => 'hi',
+                'locale' => 'en',
                 'phone_verified_at' => now(),
                 'email_verified_at' => now(),
             ]

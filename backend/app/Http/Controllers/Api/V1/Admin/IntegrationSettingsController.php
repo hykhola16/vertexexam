@@ -20,7 +20,7 @@ use InvalidArgumentException;
 /** Strict, permission-gated, mask-only provider settings. No raw JSON or .env editing. */
 final class IntegrationSettingsController {
     public function index(SystemSettings $settings, RuntimeIntegrationConfig $runtime): JsonResponse {
-        $sections=['mail','cashfree','auth'];
+        $sections=['mail','cashfree','auth','app_update','onesignal'];
         $rows=array_values(array_filter($settings->catalogue(), fn($row)=>in_array($row['namespace'],$sections,true)));
         $creds=$runtime->cashfreeCredentials();
         $last=[];
@@ -38,7 +38,10 @@ final class IntegrationSettingsController {
                     'status'=>'configuration_only'],
                 'cashfree'=>['environment'=>$creds['environment'],'configured'=>(bool)($creds['app_id']&&$creds['secret']),'webhook_ready'=>(bool)$creds['webhook_secret'],
                     'status'=>'configuration_only'],
-                'msg91'=>['enabled'=>filter_var($runtime->value('auth','msg91_enabled',config('services.msg91.enabled')),FILTER_VALIDATE_BOOLEAN),
+            'onesignal'=>['enabled'=>$runtime->value('onesignal','enabled')==='true',
+                'configured'=>(bool)($runtime->value('onesignal','app_id')&&$runtime->value('onesignal','rest_api_key')),
+                'status'=>'configuration_only'],
+            'msg91'=>['enabled'=>filter_var($runtime->value('auth','msg91_enabled',config('services.msg91.enabled')),FILTER_VALIDATE_BOOLEAN),
                     'configured'=>(bool)($runtime->value('auth','msg91_auth_key',config('services.msg91.auth_key'))
                         && $runtime->value('auth','msg91_sender_number',config('services.msg91.integrated_number'))
                         && $runtime->value('auth','msg91_template_namespace',config('services.msg91.template_namespace'))
@@ -52,8 +55,8 @@ final class IntegrationSettingsController {
             'note'=>'Configured does not prove provider connectivity, approved WhatsApp templates, or delivered messages.',
         ]]);
     }
-    public function save(Request $request,SystemSettings $settings,string $namespace,string $key):JsonResponse {
-        if (!in_array($namespace,['mail','auth','cashfree'],true))return response()->json(['message'=>'Integration setting unavailable.'],404);
+    public function save(Request $request,SystemSettings $settings,RuntimeIntegrationConfig $runtime,string $namespace,string $key):JsonResponse {
+        if (!in_array($namespace,['mail','auth','cashfree','app_update','onesignal'],true))return response()->json(['message'=>'Integration setting unavailable.'],404);
         $input=$request->validate([
             'value'=>['required','string','max:2048'],
             'expected_version'=>['required','integer','min:0'],
@@ -61,10 +64,32 @@ final class IntegrationSettingsController {
         ]);
         if ($namespace==='cashfree' && $key==='environment' && $input['value']==='production' && !($input['confirm_live']??false))
             throw ValidationException::withMessages(['confirm_live'=>'Confirm production mode explicitly.']);
+        if($namespace==='onesignal'&&$key==='app_id'&&!preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iD',$input['value']))
+            throw ValidationException::withMessages(['value'=>'Enter the OneSignal App ID UUID.']);
+        if($namespace==='onesignal'&&$key==='enabled'&&strtolower($input['value'])==='true'&&
+            (!$runtime->value('onesignal','app_id') || !$runtime->value('onesignal','rest_api_key')))
+            throw ValidationException::withMessages(['value'=>'Save the OneSignal App ID and REST API key before enabling push.']);
         try {$row=$settings->write($namespace,$key,$input['value'],(int)$input['expected_version'],
             (int)$request->user()->id,(string)$request->attributes->get('request_id'));}
         catch(InvalidArgumentException $e){return response()->json(['message'=>$e->getMessage(),'code'=>'INVALID_SETTING'],422);}
         return response()->json(['ok'=>true,'data'=>$row]);
+    }
+
+    public function pushHistory():JsonResponse {
+        $rows=DB::table('onesignal_push_logs')->orderByDesc('id')->limit(50)->get([
+            'id','actor_user_id','audience_type','target_user_id','title','message','provider_message_id','status','error_code','created_at']);
+        return response()->json(['ok'=>true,'data'=>$rows]);
+    }
+    public function sendPush(Request $request,\App\Services\Integrations\OneSignalPushService $push,AuditWriter $audit):JsonResponse {
+        $data=$request->validate(['audience'=>['required','in:all,student'],'student_id'=>['nullable','integer','min:1'],
+            'title'=>['required','string','min:2','max:100'],'message'=>['required','string','min:2','max:1000']]);
+        if($data['audience']==='student'&&!isset($data['student_id']))throw ValidationException::withMessages(['student_id'=>'Choose a student account ID.']);
+        try{$result=$push->send($data['audience'],isset($data['student_id'])?(int)$data['student_id']:null,
+            trim($data['title']),trim($data['message']),(int)$request->user()->id);}
+        catch(\RuntimeException $e){return response()->json(['message'=>$e->getMessage(),'code'=>'ONESIGNAL_SEND_FAILED'],422);}
+        $audit->record((int)$request->user()->id,'integrations.onesignal_push_sent','onesignal_push',
+            (string)$result['log_id'],['audience'=>$data['audience'],'status'=>$result['status']]);
+        return response()->json(['ok'=>true,'data'=>$result]);
     }
     public function sendTestEmail(Request $request,RuntimeIntegrationConfig $runtime,IntegrationActivity $activity,AuditWriter $audit):JsonResponse {
         $user=$request->user();

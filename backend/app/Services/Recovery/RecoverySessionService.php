@@ -10,6 +10,7 @@ use App\Models\{Exam,ExamQuestionPatternVersion,PracticeEvidenceExport,PracticeS
 use App\Services\Practice\PracticeSelector;
 use App\Services\Questions\PatternManager;
 use App\Services\Weakness\WeaknessAnalysisService;
+use App\Services\Billing\Entitlements;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -18,7 +19,8 @@ use Illuminate\Support\Str;
 final class RecoverySessionService {
     public function __construct(private readonly RecoverySelector $selector,
         private readonly RecoveryRuleManager $rules,private readonly PracticeSelector $syllabusReader,
-        private readonly PatternManager $patterns,private readonly WeaknessAnalysisService $weakness){}
+        private readonly PatternManager $patterns,private readonly WeaknessAnalysisService $weakness,
+        private readonly Entitlements $entitlements){}
     private function owner(int $user,int $id,bool $lock=false):RecoverySession {
         $q=RecoverySession::whereKey($id)->where('user_id',$user);
         return ($lock?$q->lockForUpdate():$q)->firstOrFail();
@@ -199,6 +201,12 @@ final class RecoverySessionService {
     }
     /** Only the next actionable stage is due; day 15 is gated on days 1/3/7. */
     public function due(int $user,Exam $exam):array {
+        if(!$this->entitlements->active($user))return [
+            'upgrade_required'=>true,'due'=>[],'scheduled'=>[],'total'=>0,
+            'requirements'=>[],'tracked_concepts'=>0,
+            'revision_summary'=>['tracked_concepts'=>0,'due_now'=>0,'upcoming'=>0,
+                'completed_stages'=>0,'pending_stages'=>0],
+        ];
         $dashboard=$this->dashboard($user,$exam);
         return ['due'=>$dashboard['due_revisions'],'scheduled'=>$dashboard['scheduled_revisions'],
             'total'=>count($dashboard['due_revisions']),'requirements'=>$dashboard['requirements'],
@@ -287,6 +295,8 @@ final class RecoverySessionService {
                     return ['resumed'=>true,'session'=>$this->sessionData($existing)];
                 }else throw new DomainException('RECOVERY_ACTIVE_SESSION_EXISTS');
             }
+            if($mode==='revision'&&!$this->entitlements->active((int)$u->id))
+                throw new DomainException('PREMIUM_REQUIRED_FOR_REVISION');
             $rule=$this->rules->active();$rules=$rule->rules_json;
             $tree=$this->syllabusReader->syllabus($exam);
             $report=$this->fresh((int)$u->id,$exam);

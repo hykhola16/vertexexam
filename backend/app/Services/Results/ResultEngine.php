@@ -324,6 +324,71 @@ final class ResultEngine {
             'computed_at'=>$r->computed_at?->toIso8601String(),
             'timing_confidence'=>'unavailable'];
     }
+    /** Cohort comparison for a regular mock, computed from released results only. */
+    public function cohortSummary(TestAttempt $target,TestResult $result):array {
+        $version=MockTestVersion::whereKey($target->mock_test_version_id)->firstOrFail();
+        if($version->test_type==='live')return ['status'=>'live_leaderboard','cohort_size'=>0];
+        $this->requireVisible($target,'result');
+        $records=DB::table('test_results as r')->join('test_result_revisions as rr','rr.id','=','r.current_revision_id')
+            ->join('test_attempts as a','a.id','=','r.attempt_id')
+            ->where('r.mock_test_version_id',$target->mock_test_version_id)
+            ->whereIn('a.status',['submitted','auto_submitted'])->whereNotNull('a.finalized_at')
+            ->select(['r.user_id','r.attempt_id','rr.total_score_milli','a.started_at','a.finalized_at','rr.id as revision_id'])
+            ->get();
+        $best=[];
+        foreach($records as $row){
+            $user=(int)$row->user_id;
+            if($user===(int)$target->user_id)continue;
+            $otherAttempt=TestAttempt::find((int)$row->attempt_id);
+            if(!$otherAttempt || !$this->visible($otherAttempt,'result'))continue;
+            $elapsed=max(0,CarbonImmutable::parse($row->started_at)->diffInSeconds(CarbonImmutable::parse($row->finalized_at),false));
+            $candidate=['user_id'=>$user,'attempt_id'=>(int)$row->attempt_id,
+                'score_milli'=>(int)$row->total_score_milli,'elapsed_seconds'=>$elapsed,'revision_id'=>(int)$row->revision_id];
+            $prior=$best[$user]??null;
+            if(!$prior||$candidate['score_milli']>$prior['score_milli']||
+                ($candidate['score_milli']===$prior['score_milli']&&$candidate['elapsed_seconds']<$prior['elapsed_seconds']))$best[$user]=$candidate;
+        }
+        $started=CarbonImmutable::parse($target->started_at);
+        $finished=CarbonImmutable::parse($target->finalized_at);
+        $own=['user_id'=>(int)$target->user_id,'attempt_id'=>(int)$target->id,
+            'score_milli'=>(int)$result->currentRevision->total_score_milli,
+            'elapsed_seconds'=>max(0,$started->diffInSeconds($finished,false)),
+            'revision_id'=>(int)$result->current_revision_id];
+        $ranked=array_values($best);$ranked[]=$own;
+        usort($ranked,fn($a,$b)=>$b['score_milli']<=>$a['score_milli'] ?: $a['elapsed_seconds']<=>$b['elapsed_seconds'] ?: $a['user_id']<=>$b['user_id']);
+        $size=count($ranked);
+        if($size<5)return ['status'=>'insufficient_sample','cohort_size'=>$size,'minimum_sample'=>5];
+        $ownIndex=array_search((int)$target->id,array_column($ranked,'attempt_id'),true);
+        if($ownIndex===false)return ['status'=>'unavailable','cohort_size'=>$size];
+        $score=$own['score_milli'];$higher=0;$atOrBelow=0;
+        foreach($ranked as $row){if($row['score_milli']>$score)$higher++;if($row['score_milli']<=$score)$atOrBelow++;}
+        return ['status'=>'ready','cohort_size'=>$size,'your_rank'=>$higher+1,
+            'your_percentile_pct'=>round($atOrBelow*100/$size,2),'percentile_method'=>'ECDF including tied scores'];
+    }
+    /** Question timing is separate from scoring evidence and is never used to change marks. */
+    public function timingEvidence(TestResult $result):array {
+        $items=TestResultItem::where('test_result_revision_id',$result->current_revision_id)
+            ->get(['position','exam_subject_id','exam_micro_concept_id'])->keyBy('position');
+        $totals=DB::table('test_question_time_segments')->where('attempt_id',$result->attempt_id)
+            ->selectRaw('position, SUM(duration_seconds) as time_seconds, COUNT(*) as segment_count')
+            ->groupBy('position')->get()->keyBy('position');
+        $positions=[];$subjects=[];
+        foreach($items as $item){
+            $sample=$totals->get($item->position);$seconds=$sample?(int)$sample->time_seconds:null;
+            $positions[]=['position'=>(int)$item->position,'subject_id'=>(int)$item->exam_subject_id,
+                'concept_id'=>$item->exam_micro_concept_id===null?null:(int)$item->exam_micro_concept_id,
+                'time_seconds'=>$seconds,'segment_count'=>(int)($sample?->segment_count??0),
+                'timing_confidence'=>$seconds!==null?'observed_client_active':'unavailable'];
+            if($seconds!==null){$key=(int)$item->exam_subject_id;if(!isset($subjects[$key]))$subjects[$key]=['subject_id'=>$key,'time_seconds'=>0,'sampled_questions'=>0];
+                $subjects[$key]['time_seconds']+=$seconds;$subjects[$key]['sampled_questions']++;}
+        }
+        foreach($subjects as &$subject)$subject['average_time_seconds']=$subject['sampled_questions']?
+            round($subject['time_seconds']/$subject['sampled_questions'],1):null;
+        unset($subject);
+        return ['by_position'=>$positions,'by_subject'=>array_values($subjects),
+            'sampled_questions'=>count(array_filter($positions,fn($p)=>$p['time_seconds']!==null)),
+            'timing_confidence'=>'observed_client_active'];
+    }
     /** Published score contribution by response class, derived from immutable result items. */
     public function scoreBreakdown(TestResult $result):array {
         $rows=TestResultItem::query()->where('test_result_revision_id',$result->current_revision_id)
@@ -450,6 +515,10 @@ final class ResultEngine {
         $total=(clone $q)->count();
         if($position===null)$q->offset(($page-1)*$perPage)->limit($perPage);
         $selected=$q->get();
+        $timings=$selected->isEmpty()?collect():DB::table('test_question_time_segments')
+            ->where('attempt_id',$attemptId)->whereIn('position',$selected->pluck('position')->all())
+            ->selectRaw('position, SUM(duration_seconds) as time_seconds, COUNT(*) as segment_count')
+            ->groupBy('position')->get()->keyBy('position');
         $items=TestResultItem::where('test_result_revision_id',$result->current_revision_id)
             ->whereIn('position',$selected->pluck('position')->all())->get()->keyBy('position');
         $rows=[];$pattern=$attempt->version->pattern_snapshot;
@@ -477,7 +546,9 @@ final class ResultEngine {
                 'marked_for_review'=>(bool)$item->marked_for_review,
                 'score'=>ResultScorer::format((int)$item->score_milli),
                 'subject_id'=>$item->exam_subject_id,'concept_id'=>$item->exam_micro_concept_id,
-                'effective_difficulty'=>$item->effective_difficulty,'time_seconds'=>null,'timing_confidence'=>'unavailable'];
+                'effective_difficulty'=>$item->effective_difficulty,
+                'time_seconds'=>$timings->has($entry->position)?(int)$timings->get($entry->position)->time_seconds:null,
+                'timing_confidence'=>$timings->has($entry->position)?'observed_client_active':'unavailable'];
         }
         if($position!==null&&!$rows)throw (new ModelNotFoundException)->setModel(TestAttemptQuestion::class);
         return ['attempt_id'=>$attemptId,'result_revision_id'=>$result->current_revision_id,'questions'=>$rows,

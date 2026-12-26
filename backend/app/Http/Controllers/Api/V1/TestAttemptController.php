@@ -100,6 +100,13 @@ final class TestAttemptController extends Controller {
         try{return response()->json(['ok'=>true,'data'=>$this->engine->visit($request->user()->id,$attempt,(int)$data['position'])]);}
         catch(DomainException $e){return $this->error($e);}
     }
+    public function timing(Request $request,int $attempt):JsonResponse {
+        $data=$request->validate(['position'=>'required|integer|min:1|max:1000',
+            'segment_id'=>'required|uuid','duration_seconds'=>'required|integer|min:1|max:60']);
+        try{return response()->json(['ok'=>true,'data'=>$this->engine->recordQuestionTime(
+            (int)$request->user()->id,$attempt,(int)$data['position'],$data['segment_id'],(int)$data['duration_seconds'])]);}
+        catch(DomainException $e){return $this->error($e);}
+    }
     public function save(Request $request,int $attempt,int $position):JsonResponse {
         $data=$request->validate(['idempotency_key'=>'required|uuid','client_sequence'=>'required|integer|min:1|max:2147483647',
             'expected_revision'=>'required|integer|min:0|max:2147483647',

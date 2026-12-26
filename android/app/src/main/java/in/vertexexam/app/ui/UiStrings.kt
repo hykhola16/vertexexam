@@ -5,16 +5,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** One place for English -> Hindi UI text. Compose recomposes readers when the language changes. */
-internal object UiLocale { var code by mutableStateOf("hi") }
+internal object UiLocale { var code by mutableStateOf("en") }
 internal object UiTextKey {
     const val BILLING_CHECKING_PAYMENT_OPTIONS="Checking payment options…"
     const val BILLING_PAYMENT_OPTIONS_RETRY="Payment options unavailable. Tap to retry."
     const val BILLING_CASHFREE_NO_AUTO_DEBIT="Cashfree · No auto-debit"
     const val BILLING_CASHFREE_METHODS="Cards / UPI · PhonePe · GPay · Paytm"
     const val BILLING_PLAY_AUTO_RENEWS="Google Play · Auto-renews"
-    const val BILLING_CASHFREE_PREPAID="Cashfree is one-time prepaid; no auto-debit."
-    const val BILLING_PLAY_MANAGE="Manage subscription in Google Play"
-    const val BILLING_HISTORY_EMPTY="No verified purchase history yet."
+    const val BILLING_UNLOCK_PREMIUM="Unlock Premium"
 }
 
 private val HINDI=mapOf(
@@ -23,9 +21,7 @@ private val HINDI=mapOf(
     UiTextKey.BILLING_CASHFREE_NO_AUTO_DEBIT to "Cashfree · ऑटो-डेबिट नहीं",
     UiTextKey.BILLING_CASHFREE_METHODS to "कार्ड / UPI · PhonePe · GPay · Paytm",
     UiTextKey.BILLING_PLAY_AUTO_RENEWS to "Google Play · अपने-आप रिन्यू होगा",
-    UiTextKey.BILLING_CASHFREE_PREPAID to "Cashfree one-time prepaid है; ऑटो-डेबिट नहीं होगा।",
-    UiTextKey.BILLING_PLAY_MANAGE to "Google Play में subscription manage करें",
-    UiTextKey.BILLING_HISTORY_EMPTY to "अभी कोई verified purchase history नहीं है।",
+    UiTextKey.BILLING_UNLOCK_PREMIUM to "प्रीमियम अनलॉक करें",
     "Mock Tests" to "मॉक टेस्ट",
     "Live Tests" to "लाइव टेस्ट",
     "Find Weakness" to "कमज़ोरी पहचानें",
@@ -255,3 +251,4 @@ private val HINDI=mapOf(
 )
 
 internal fun L(en:String):String = if(UiLocale.code=="hi") HINDI[en] ?: en else en
+internal fun L(en:String,hi:String):String = if(UiLocale.code=="hi") hi else en

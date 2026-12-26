@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => env('APP_VERSION','2.0.15'),
+    'version' => env('APP_VERSION','2.0.21'),
     'api_version' => 'v1',
     'queue_heartbeat_ttl_seconds' => 300,
     'scheduler_heartbeat_ttl_seconds' => 180,

@@ -109,7 +109,9 @@ private fun HomeActiveAttempts(s: NativeUiState, vm: NativeViewModel, go: (Page)
     if(s.activeMocks.isNotEmpty()) Panel(copy(R.string.vx_home_active_mock)) {
         s.activeMocks.take(3).forEach { attempt ->
             val id=attempt.long("id")
-            Primary(copy(R.string.vx_home_resume_id, id),!s.busy && id>0) {
+            val name=attempt.localizedName(s.locale).ifBlank{copy(R.string.vx_home_mock)}
+            Text(name,fontWeight=FontWeight.SemiBold)
+            Primary(copy(R.string.vx_home_resume_mock),!s.busy && id>0) {
                 vm.resume(SessionKind.MOCK,id){go(Page.PLAYER)}
             }
         }

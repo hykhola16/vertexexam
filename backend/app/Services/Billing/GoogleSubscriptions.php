@@ -3,10 +3,31 @@ namespace App\Services\Billing;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 final class GoogleSubscriptions {
     public function __construct(private readonly GooglePlayGateway $google,private readonly BillingCatalog $catalog,
         private readonly Entitlements $entitlements){}
     public function verifyForStudent(int $studentId,string $token,?string $claimedProduct=null):array {
+        $tokenHash=hash('sha256',$token);
+        $eventKey=hash('sha256','client-google-verify:'.$studentId.':'.$tokenHash);
+        DB::table('billing_provider_events')->insertOrIgnore([
+            'provider'=>'google_play','event_key_hash'=>$eventKey,'event_type'=>'client_purchase_verification',
+            'reference'=>'student:'.$studentId,'status'=>'received','attempts'=>0,'created_at'=>now(),'updated_at'=>now()]);
+        DB::table('billing_provider_events')->where('provider','google_play')->where('event_key_hash',$eventKey)
+            ->update(['status'=>'processing','attempts'=>DB::raw('attempts + 1'),'last_error'=>null,'updated_at'=>now()]);
+        try{
+            $result=$this->verifyProviderToken($studentId,$token,$claimedProduct);
+            DB::table('billing_provider_events')->where('provider','google_play')->where('event_key_hash',$eventKey)
+                ->update(['status'=>'processed','last_error'=>null,'processed_at'=>now(),'updated_at'=>now()]);
+            return $result;
+        }catch(\Throwable $e){
+            $safe=$e instanceof \DomainException && preg_match('/^[A-Z0-9_]{3,100}$/',$e->getMessage())?$e->getMessage():'PROVIDER_VERIFICATION_FAILED';
+            DB::table('billing_provider_events')->where('provider','google_play')->where('event_key_hash',$eventKey)
+                ->update(['status'=>$e instanceof \DomainException?'rejected':'retry','last_error'=>$safe,'updated_at'=>now()]);
+            throw $e;
+        }
+    }
+    private function verifyProviderToken(int $studentId,string $token,?string $claimedProduct=null):array {
         if(strlen($token)<16 || strlen($token)>4096)throw new \DomainException('INVALID_PURCHASE_TOKEN');
         $details=$this->google->verify($token);
         $state=(string)($details['subscriptionState']??'UNKNOWN');
@@ -54,13 +75,25 @@ final class GoogleSubscriptions {
         $expiry=isset($line['expiryTime'])?Carbon::parse($line['expiryTime']):null;
         $eligible=in_array($state,['SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_CANCELED','SUBSCRIPTION_STATE_IN_GRACE_PERIOD'],true);
         $summary=['product_id'=>$plan->play_product_id,'base_plan_id'=>$line['offerDetails']['basePlanId']??null,
-            'acknowledgement_state'=>$details['acknowledgementState']??null,'auto_renew'=>$line['autoRenewingPlan']['autoRenewEnabled']??null];
+            'acknowledgement_state'=>$details['acknowledgementState']??null,'auto_renew'=>$line['autoRenewingPlan']['autoRenewEnabled']??null,
+            'acknowledgement_status'=>($details['acknowledgementState']??'')==='ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED'?'acknowledged':'not_required'];
         $id=$this->entitlements->upsertVerified($studentId,(int)$plan->id,'google_play',$token,$state,
             $eligible,$expiry,Crypt::encryptString($token),null,$line['latestSuccessfulOrderId']??null,$summary);
         if($legacy)DB::table('billing_legacy_tokens')->where('id',$legacy->id)->update(['status'=>'provider_verified','updated_at'=>now()]);
         // Only acknowledge PURCHASED, unacknowledged subscriptions; never acknowledge PENDING.
         if($eligible && ($details['acknowledgementState']??'')==='ACKNOWLEDGEMENT_STATE_PENDING'){
-            $this->google->acknowledge($plan->play_product_id,$token);
+            try{
+                $this->google->acknowledge($plan->play_product_id,$token);
+                $summary['acknowledgement_status']='acknowledged';
+                $summary['acknowledgement_state']='ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED';
+            }catch(\Throwable $e){
+                // Verification and entitlement are already provider-confirmed. Keep the
+                // acknowledgement retryable by scheduled reconciliation instead of telling
+                // the client that a successful payment failed verification.
+                $summary['acknowledgement_status']='acknowledgement_pending';
+                Log::warning('Google Play acknowledgement deferred for retry',['purchase_id'=>$id,'error'=>class_basename($e)]);
+            }
+            DB::table('billing_purchases')->where('id',$id)->update(['provider_summary'=>json_encode($summary,JSON_THROW_ON_ERROR),'updated_at'=>now()]);
         }
         return ['purchase_id'=>$id,'provider'=>'google_play','state'=>$state,'plan'=>$plan->slug,
             'expires_at'=>$expiry?->toIso8601String(),'entitlement'=>$this->entitlements->forUser($studentId)];
@@ -80,6 +113,6 @@ final class GoogleSubscriptions {
                 ->where('provider_ref_hash',hash('sha256',$linked))->first();
             if(!$row)throw new \DomainException('UNLINKED_RTDN_TOKEN_REQUIRES_RECONCILIATION');
         }
-        return $this->verifyForStudent((int)$row->user_id,$token);
+        return $this->verifyProviderToken((int)$row->user_id,$token);
     }
 }

@@ -5,6 +5,7 @@ use App\Models\ExamSubject;
 use App\Models\ExamMasterTopic;
 use App\Models\ExamCategoryTopic;
 use App\Models\ExamMicroConcept;
+use App\Models\QuestionExamAssignment;
 use App\Services\AuditWriter;
 use DomainException;
 use Illuminate\Database\Eloquent\Model;
@@ -23,7 +24,22 @@ final class TaxonomyWriter {
     }
     public function list(Exam $exam,string $level):array {
         [$model]=$this->info($level);
-        return $model::where('exam_id',$exam->id)->orderBy('sort_order')->orderBy('id')->get()->toArray();
+        $query=$model::where('exam_id',$exam->id);
+        if($level==='subjects')$query->withCount(['questionAssignments as question_count']);
+        return $query->orderBy('sort_order')->orderBy('id')->get()->toArray();
+    }
+    public function delete(Exam $exam,string $level,int $id,int $actor):void {
+        [$model]=$this->info($level);
+        if($level!=='subjects')throw new DomainException('Only subjects can be deleted from this screen.');
+        DB::transaction(function()use($exam,$level,$id,$actor,$model){
+            $locked=$this->lockExam($exam);
+            $record=$model::where('exam_id',$exam->id)->whereKey($id)->lockForUpdate()->firstOrFail();
+            if(QuestionExamAssignment::where('exam_id',$exam->id)->where('exam_subject_id',$record->id)->exists())
+                throw new DomainException('SUBJECT_HAS_QUESTIONS');
+            $record->delete();
+            $locked->revision++;$locked->save();
+            $this->audit->record($actor,'taxonomy.delete',$level,(string)$record->id,['exam_id'=>$exam->id]);
+        },3);
     }
     public function create(Exam $exam,string $level,array $payload,int $actor):Model {
         [$model,$parentModel,$parentColumn]=$this->info($level);

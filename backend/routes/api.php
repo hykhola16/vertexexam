@@ -82,6 +82,11 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::get('system/health',HealthController::class);
         Route::get('system/version',VersionController::class);
         Route::get('website/branding',[WebsiteBrandingController::class,'publicBranding']);
+        Route::get('system/push-config',function(\App\Services\Integrations\RuntimeIntegrationConfig $runtime){
+            $id=$runtime->value('onesignal','app_id');
+            $valid=is_string($id)&&preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iD',$id);
+            return response()->json(['ok'=>true,'data'=>['enabled'=>$runtime->value('onesignal','enabled')==='true'&&$valid,'app_id'=>$valid?$id:null]]);
+        });
     });
     // Part 16: website-only GSM location and contributions. Cashfree confirms payments server-side.
     Route::prefix('gsm')->group(function():void {
@@ -179,6 +184,7 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::get('billing/plans',[StudentBillingController::class,'plans']);
         Route::get('billing/entitlement',[StudentBillingController::class,'entitlement']);
         Route::get('billing/history',[StudentBillingController::class,'history']);
+        Route::get('billing/cashfree/pending',[StudentBillingController::class,'cashfreePending']);
         Route::post('billing/google/verify',[StudentBillingController::class,'verifyGoogle']);
         // Web checkout does not have a Play external transaction token.
         Route::post('billing/cashfree/orders',[StudentBillingController::class,'cashfreeOrder']);
@@ -196,6 +202,7 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::post('attempts/{attempt}/resume',[TestAttemptController::class,'resume']);
         Route::get('attempts/{attempt}/questions/{position}',[TestAttemptController::class,'question']);
         Route::post('attempts/{attempt}/visit',[TestAttemptController::class,'visit']);
+        Route::post('attempts/{attempt}/timing',[TestAttemptController::class,'timing']);
         Route::put('attempts/{attempt}/responses/{position}',[TestAttemptController::class,'save']);
         Route::post('attempts/{attempt}/submit',[TestAttemptController::class,'submit']);
         // Part 10: five separate student practice modes with owner-scoped, server-frozen sessions.
@@ -293,6 +300,7 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::get('billing/policy',[AdminBillingController::class,'policy'])->middleware('permission:billing.read');
         Route::patch('billing/policy',[AdminBillingController::class,'updatePolicy'])->middleware('permission:billing.manage');
         Route::get('billing/purchases',[AdminBillingController::class,'purchases'])->middleware('permission:billing.read');
+        Route::get('billing/orders',[AdminBillingController::class,'orders'])->middleware('permission:billing.read');
         Route::get('billing/events',[AdminBillingController::class,'events'])->middleware('permission:billing.read');
         Route::get('navigation',[AdminConsoleController::class,'navigation']);
         // VDAE SDUI-03: dedicated app-design permissions, never inherited from website CMS.
@@ -390,6 +398,7 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
             Route::get('exams/{exam:slug}/taxonomy/{level}','index')->middleware('permission:exams.read');
             Route::post('exams/{exam:slug}/taxonomy/{level}','store')->middleware('permission:exams.manage');
             Route::patch('exams/{exam:slug}/taxonomy/{level}/{id}','update')->middleware('permission:exams.manage');
+            Route::delete('exams/{exam:slug}/taxonomy/{level}/{id}','destroy')->middleware('permission:exams.manage');
         });
         // Part 07: read-only operations monitor. No endpoint permits editing student answers.
         Route::get('attempts',[TestAttemptMonitorController::class,'index'])->middleware('permission:tests.read');
@@ -509,6 +518,9 @@ Route::prefix('v1')->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
         Route::get('integrations',[IntegrationSettingsController::class,'index'])->middleware('permission:settings.read');
         Route::get('integrations/activity',[IntegrationSettingsController::class,'activity'])->middleware('permission:settings.read');
         Route::get('integrations/webhook-events',[IntegrationSettingsController::class,'webhookEvents'])->middleware('permission:settings.read');
+        Route::get('integrations/onesignal/history',[IntegrationSettingsController::class,'pushHistory'])->middleware('permission:settings.read');
+        Route::post('integrations/onesignal/send',[IntegrationSettingsController::class,'sendPush'])
+            ->middleware(['permission:integrations.manage','throttle:5,1']);
         Route::put('integrations/settings/{namespace}/{key}',[IntegrationSettingsController::class,'save'])
             ->middleware('permission:integrations.manage');
         Route::post('integrations/smtp/test',[IntegrationSettingsController::class,'sendTestEmail'])
