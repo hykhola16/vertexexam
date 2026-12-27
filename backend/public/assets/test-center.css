@@ -29,9 +29,8 @@ body[data-theme=dark] #tc{--tc-line:#385073;--tc-bg:#14233a;--tc-brand:#93c5fd;-
 #tc .tc-results{overflow-wrap:anywhere}
 #tc .tc-search input{width:0}
 @media(max-width:760px){
- #tc .tc-types{grid-template-columns:repeat(6,minmax(0,1fr))}
- #tc .tc-types button{grid-column:span 2}
- #tc .tc-types button:nth-child(n+4){grid-column:span 3}
+ #tc .tc-types{grid-template-columns:repeat(5,minmax(0,1fr));}
+ #tc .tc-types button{grid-column:auto;}
 }
 
 #tc .tc-scope:not([hidden]){display:flex;flex-wrap:wrap;gap:12px}
