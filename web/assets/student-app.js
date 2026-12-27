@@ -1,5 +1,5 @@
 import {mountCenter} from './test-center.js?v=20261225-1';
-import {api,get,post,put,patch,del,segment,unwrapPage,setToken,hasToken,setUnauthorizedHandler,restoreBrowserSession,upload,media} from './student-api.js?v=20261227-1';
+import {api,get,post,put,patch,del,segment,unwrapPage,setToken,hasToken,setUnauthorizedHandler,restoreBrowserSession,hasBrowserSessionCookie,upload,media} from './student-api.js?v=20261227-2';
 import {esc,label,printable,bilingual,StudentPlayer} from './student-player.js?v=20261224-1';
 import {mountAddress} from './student-address.js';
 const root=document.querySelector('#root'),toast=document.querySelector('#toast');
@@ -112,13 +112,20 @@ async function dashboard(){
   get(`/student/results?per_page=5${ctx.exam?examQuery:''}`),
   ctx.exam?get(`/attempts?per_page=20${examQuery}`):Promise.resolve(null),
   ctx.exam?get('/student/practice/history?per_page=20'):Promise.resolve(null),
-  ...(ctx.exam?[get(epath('revision/due')),get(epath('weakness/priorities'))]:[])];
+  ...(ctx.exam?[get(epath('revision/due'))]:[])];
  const results=await Promise.allSettled(tasks),data=i=>results[i]?.status==='fulfilled'?results[i].value:null;
  if(version!==ctx.routeVersion)return;
  await loadAvatar();
  if(version!==ctx.routeVersion)return;
  const progress=data(0)?.progress||[],last=progress.at(-1),attemptRows=unwrapPage(data(2)).items,
-  practiceRows=unwrapPage(data(3)).items,due=data(4)?.due||[],weak=data(5)?.data?.priorities||[];
+  practiceRows=unwrapPage(data(3)).items,due=data(4)?.due||[],weak=[];
+ if(ctx.exam){
+  const entitlement=await get('/billing/entitlement').catch(()=>null);
+  if(entitlement?.premium){
+   const priority=await get(epath('weakness/priorities')).catch(()=>null);
+   weak=priority?.data?.priorities||[];
+  }
+ }
  const active=attemptRows.filter(x=>['active','paused'].includes(String(x.status||'')));
  const pendingMock=active.find(x=>x.test_type!=='live'),pendingLive=active.find(x=>x.test_type==='live');
  const pendingPractice=practiceRows.find(x=>Number(x.exam_id)===Number(ctx.exam?.id)&&['active','paused'].includes(String(x.status||'')));
@@ -825,6 +832,11 @@ root.addEventListener('click',async event=>{const button=event.target.closest('b
    case 'dispute':{const [id,position]=val.split(':');const reason=prompt('Explain the issue with this answer (at least 15 characters):');if(reason){await post(`/attempts/${segment(id)}/result-disputes`,{position:Number(position),reason});notify('Dispute submitted for review.');}break;}
  }}catch(err){notify(err.message,true);}finally{ctx.pending=false;button.disabled=false;}});
 async function boot(){
+ if(!hasBrowserSessionCookie()){
+  if(!location.hash||['welcome','login','register','otp','forgot','reset'].includes(route()[0])){if(!location.hash)navigate('login');else await dispatch();}
+  else await dispatch();
+  return;
+ }
  try{
   const restored=await restoreBrowserSession();
   if(!restored?.access_token)throw new Error('Browser session token missing');

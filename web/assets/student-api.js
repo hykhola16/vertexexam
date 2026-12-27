@@ -18,6 +18,7 @@ function browserCsrfToken(){
   const row=document.cookie.split('; ').find(x=>x.startsWith('vertexexam_student_csrf='));
   return row?decodeURIComponent(row.slice(row.indexOf('=')+1)):'';
 }
+export function hasBrowserSessionCookie(){ return Boolean(browserCsrfToken()); }
 export function setToken(value) { accessToken=typeof value==='string'&&value.length>10?value:null; }
 export function hasToken() { return Boolean(accessToken); }
 export function setUnauthorizedHandler(fn) { unauthorizedHandler=typeof fn==='function'?fn:()=>{}; }
