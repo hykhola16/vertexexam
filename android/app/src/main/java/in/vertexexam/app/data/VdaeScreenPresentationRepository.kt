@@ -28,7 +28,7 @@ import javax.inject.Singleton
  * Never carries auth headers, student data, JavaScript, image URLs or exam/business logic.
  */
 @Singleton
-class VdaeScreenPresentationRepository @Inject constructor(@ApplicationContext private val context: Context) {
+class VdaeScreenPresentationRepository @Inject constructor(@param:ApplicationContext private val context: Context) {
     data class State(val bundle: PresentationBundle? = null, val origin: String = "native", val detail: String = "")
     private val _active = MutableStateFlow(State())
     val active = _active.asStateFlow()

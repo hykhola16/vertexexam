@@ -1,5 +1,5 @@
 import {mountCenter} from './test-center.js?v=20261225-1';
-import {api,get,post,put,patch,del,segment,unwrapPage,setToken,hasToken,setUnauthorizedHandler,restoreBrowserSession,upload,media} from './student-api.js';
+import {api,get,post,put,patch,del,segment,unwrapPage,setToken,hasToken,setUnauthorizedHandler,restoreBrowserSession,upload,media} from './student-api.js?v=20261227-1';
 import {esc,label,printable,bilingual,StudentPlayer} from './student-player.js?v=20261224-1';
 import {mountAddress} from './student-address.js';
 const root=document.querySelector('#root'),toast=document.querySelector('#toast');

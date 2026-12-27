@@ -31,7 +31,7 @@ import javax.inject.Singleton
  * Network data is display-only. Only HOME schema V1 can be activated by this module.
  */
 @Singleton
-class VdaeRemoteRepository @Inject constructor(@ApplicationContext private val context: Context) {
+class VdaeRemoteRepository @Inject constructor(@param:ApplicationContext private val context: Context) {
     data class Active(val document: UiScreen?, val version: Long, val origin: String, val detail: String = "")
     private data class Stored(val raw: String, val version: Long, val sha: String, val parsed: UiScreen)
 

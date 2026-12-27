@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -104,7 +105,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
             Surface(shape=CircleShape,color=Color.White) {
                 IconButton(onClick={go(if(page==Page.PROFILE)Page.HOME else Page.PROFILE)},
                     modifier=Modifier.size(38.dp)) {
-                    Icon(Icons.Default.ArrowBack,L("Back"),tint=aInk)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack,L("Back"),tint=aInk)
                 }
             }
             Column(Modifier.weight(1f)) {
@@ -160,7 +161,7 @@ internal fun isUI05AccountPage(page:Page)=page in setOf(
     }
 }
 @Composable private fun Action05(label:String,modifier:Modifier=Modifier,enabled:Boolean=true,
-    icon:ImageVector=Icons.Default.ArrowForward,onClick:()->Unit){
+    icon:ImageVector=Icons.AutoMirrored.Filled.ArrowForward,onClick:()->Unit){
     Row(modifier.clip(RoundedCornerShape(14.dp)).background(if(enabled)aGradient
         else Brush.horizontalGradient(listOf(aSub,aSub)))
         .clickable(enabled=enabled,role=Role.Button,onClick=onClick).heightIn(min=48.dp)
@@ -283,7 +284,7 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                         Divider05()
                         if(s.exams.isEmpty())Quiet05(profileText05(s.locale,"Load available exams","परीक्षाएँ लोड करें"),icon=Icons.Default.Refresh){vm.refreshExams()}
                         s.exams.forEach{exam ->
-                            Cell05(Icons.Default.Assignment,aBlue,
+                            Cell05(Icons.AutoMirrored.Filled.Assignment,aBlue,
                                 exam.localizedName(s.locale).ifBlank{exam.slug},
                                 if(exam.slug==s.examSlug)profileText05(s.locale,"Currently selected","अभी चुनी हुई") else profileText05(s.locale,"Select target exam","लक्ष्य परीक्षा चुनें")) {
                                 vm.chooseExam(exam);showExamPicker=false
@@ -401,7 +402,7 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                     Hint05(profileText05(s.locale,"No published exams are available yet.","अभी कोई प्रकाशित परीक्षा उपलब्ध नहीं है।"))
                     Quiet05(profileText05(s.locale,"Refresh exams","परीक्षाएँ रीफ़्रेश करें"),icon=Icons.Default.Refresh){vm.refreshExams()}
                 }
-                s.exams.forEach{exam->Cell05(Icons.Default.Assignment,aBlue,exam.localizedName(s.locale).ifBlank{exam.slug},
+                s.exams.forEach{exam->Cell05(Icons.AutoMirrored.Filled.Assignment,aBlue,exam.localizedName(s.locale).ifBlank{exam.slug},
                     if(exam.slug==s.examSlug)profileText05(s.locale,"Currently selected","अभी चुनी हुई") else profileText05(s.locale,"Select target exam","लक्ष्य परीक्षा चुनें")){
                     if(exam.slug!=s.examSlug)vm.chooseExam(exam)
                     showExamPicker=false
@@ -493,7 +494,7 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                         BilingualLines(item,"stem")
                         item.optInt("source_position").takeIf{it>0}?.let{Hint05("Question reference: $it")}
                         Action05("Open Saved Question",enabled=!s.busy,
-                            icon=Icons.Default.OpenInNew){vm.openBookmark(item){go(it)}}
+                            icon=Icons.AutoMirrored.Filled.OpenInNew){vm.openBookmark(item){go(it)}}
                     }
                 }
             }
@@ -642,7 +643,7 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                         modifier=Modifier.fillMaxWidth(),label={Text("Describe the issue")},minLines=3,
                         colors=vertexOutlinedFieldColors())
                     Action05("Submit Support Ticket",enabled=!s.busy && subject.trim().length>=4 && detail.trim().length>=10,
-                        icon=Icons.Default.Send){vm.support(subject.trim(),detail.trim())}
+                        icon=Icons.AutoMirrored.Filled.Send){vm.support(subject.trim(),detail.trim())}
                     Quiet05("My Support Tickets",enabled=!s.busy,icon=Icons.Default.Refresh){vm.loadSupport()}
                     s.supportTickets.take(10).forEach{ticket->
                         if(ticket.has("subject"))Hint05("#${ticket.long("id")}  ${ticket.string("subject")} · ${supportStatusLabel(ticket.string("status"),s.locale)}")
@@ -682,7 +683,7 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
             Title05("Vertex Exam",Icons.Default.Info)
             Hint05("Practice · Analyse · Improve")
             Quiet05(L("Sign Out"),Modifier.fillMaxWidth(),enabled=!s.busy,
-                icon=Icons.Default.Logout){signOutConfirm=true}
+                icon=Icons.AutoMirrored.Filled.Logout){signOutConfirm=true}
         }
     }
     if(signOutConfirm)AlertDialog(onDismissRequest={signOutConfirm=false},
@@ -781,10 +782,10 @@ private fun profileStatus05(raw:String,locale:String)=when(raw.lowercase()){
                 if(locale=="hi")"Purchase status सुरक्षित रूप से verify होता है।" else "Purchase status is securely verified.")
         }
         Card05 {
-            Title05("Payment & Subscription",Icons.Default.ReceiptLong)
+            Title05("Payment & Subscription",Icons.AutoMirrored.Filled.ReceiptLong)
             Quiet05("Restore Google Play Purchases",Modifier.fillMaxWidth(),enabled=!state.submitting,
                 icon=Icons.Default.Restore){vm.restore()}
-            Quiet05("Manage Subscription in Google Play",Modifier.fillMaxWidth(),icon=Icons.Default.OpenInNew){
+            Quiet05("Manage Subscription in Google Play",Modifier.fillMaxWidth(),icon=Icons.AutoMirrored.Filled.OpenInNew){
                 val intent=Intent(Intent.ACTION_VIEW,
                     Uri.parse("https://play.google.com/store/account/subscriptions?package=in.vertexexam.app"))
                 ctx.startActivity(intent)

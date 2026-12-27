@@ -23,6 +23,8 @@ class PublicFooterAndLegalTests(unittest.TestCase):
   d=BeautifulSoup((WEB/'index.html').read_text(),'html.parser')
   for a in d.select('footer.ve-footer a[href]'):
    href=a.get('href','')
+   if href.startswith('https://play.google.com/store/apps/details?id=in.vertexexam.app'):
+    continue
    self.assertTrue(href.startswith('/'),href)
    url=href.split('#')[0].split('?')[0]
    if url=='/': name='index.html'

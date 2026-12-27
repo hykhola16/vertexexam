@@ -1,6 +1,7 @@
 <?php
 /** Portable domain regression: php backend/tools/verify_weakness_v2.php. No Laravel installation required. */
 require __DIR__.'/../app/Domain/Taxonomy/PrerequisiteGraph.php';
+require __DIR__.'/../app/Domain/Learning/EvidencePolicy.php';
 require __DIR__.'/../app/Domain/Weakness/WeaknessEstimator.php';
 require __DIR__.'/../app/Domain/Weakness/AnalysisClock.php';
 require __DIR__.'/../app/Domain/Weakness/ReleasedResultWindow.php';

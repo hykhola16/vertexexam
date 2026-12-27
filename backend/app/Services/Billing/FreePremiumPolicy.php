@@ -22,6 +22,7 @@ final class FreePremiumPolicy {
             'free_mock_interval_days'=>max(1,$this->limit('free_mocks_period_days',7)),
             'free_mock_count'=>$this->limit('free_mocks_per_period',1),
             'free_weak_subjects'=>$this->limit('free_weak_subjects',1),
+            'free_review_wrong_limit'=>$this->limit('free_review_wrong_limit',3),
             'reset_timezone'=>'Asia/Kolkata'];
     }
     public function assertMock(User $user,bool $isFree,string $testType="full"):void {

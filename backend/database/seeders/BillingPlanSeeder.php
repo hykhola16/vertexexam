@@ -14,7 +14,7 @@ class BillingPlanSeeder extends Seeder {
                 'play_base_plan_id'=>$base,'active'=>true,'created_at'=>now(),'updated_at'=>now()]);
         }
         foreach(['free_practice_daily_questions'=>'10','free_mocks_period_days'=>'7','free_mocks_per_period'=>'1',
-            'free_weak_subjects'=>'1'] as $key=>$value)
+            'free_weak_subjects'=>'1','free_review_wrong_limit'=>'3'] as $key=>$value)
             DB::table('billing_policy')->insertOrIgnore(['key'=>$key,'value'=>$value,'created_at'=>now(),'updated_at'=>now()]);
     }
 }

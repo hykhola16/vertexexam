@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -191,7 +192,7 @@ import org.json.JSONObject
         Surface(tonalElevation=2.dp,shadowElevation=2.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal=11.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
                 IconButton(onClick={if(s.dirty)confirmExit=true else go(Page.CENTER)}) {
-                    Icon(Icons.Default.ArrowBack,L("Leave player"))
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack,L("Leave player"))
                 }
                 Column(Modifier.weight(1f)) {
                     Text(if(mock)"Mock / Live Test" else if(practice)L("Practice Session") else "Recovery Verification",

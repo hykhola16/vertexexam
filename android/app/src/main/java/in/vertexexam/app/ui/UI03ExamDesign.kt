@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -62,7 +63,7 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
                     if(page==Page.CENTER) menuOpen=true
                     else go(if(page==Page.INSTRUCTIONS && !fromCenter) Page.MOCKS else Page.CENTER)
                 }) {
-                    Icon(if(page==Page.CENTER)Icons.Default.Menu else Icons.Default.ArrowBack,
+                    Icon(if(page==Page.CENTER)Icons.Default.Menu else Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription=if(page==Page.CENTER)copy(R.string.vx_home_menu) else L("Back"),
                         tint=examNavy,modifier=Modifier.size(26.dp))
                 }
@@ -101,7 +102,7 @@ private val examBrush:Brush @Composable get()=Brush.horizontalGradient(
                 val chosen=target==Page.CENTER
                 val icon=when(target){
                     Page.HOME->Icons.Default.Home
-                    Page.CENTER->Icons.Default.Assignment
+                    Page.CENTER->Icons.AutoMirrored.Filled.Assignment
                     Page.WEAKNESS->Icons.Default.TrackChanges
                     Page.HISTORY->Icons.Default.BarChart
                     else->Icons.Default.PersonOutline
@@ -489,6 +490,7 @@ private val types=listOf(
                         if(catalog.isEmpty())Text(copy(R.string.vx_home_center_no_tests))
                         catalog.forEach { mock ->
                             val paid=mock.string("type")=="expert" || mock.optBoolean("premium_only") || !mock.optBoolean("is_free")
+                            val totalMarks=mock.opt("total_marks")
                             UI03Panel {
                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,
                                     horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -500,7 +502,7 @@ private val types=listOf(
                                         Text(mock.localizedName(s.locale),fontWeight=FontWeight.Bold)
                                         Text(copy(if(paid)R.string.vx_home_center_premium else R.string.vx_home_center_free)+" · "+
                                             copy(R.string.vx_home_center_info,mock.optInt("question_count"),(mock.optInt("duration_seconds")+30)/60)+
-                                            (if(mock.has("total_marks")&&!mock.isNull("total_marks"))" · "+copy(R.string.vx_home_center_marks,mock.opt("total_marks").toString()) else ""),
+                                            (if(totalMarks!=null && totalMarks!=JSONObject.NULL)" · "+copy(R.string.vx_home_center_marks,totalMarks.toString()) else ""),
                                             fontSize=12.sp,color=examMuted,lineHeight=17.sp)
                                     }
                                 }
@@ -596,7 +598,7 @@ private val types=listOf(
             }
             HorizontalDivider(color=examStroke)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-                UI03InstructionMetric(Icons.Default.Assignment,if(count>0)"$count" else "—","प्रश्न",
+                UI03InstructionMetric(Icons.AutoMirrored.Filled.Assignment,if(count>0)"$count" else "—","प्रश्न",
                     examBlue,Modifier.weight(1f))
                 UI03InstructionMetric(Icons.Default.Schedule,if(seconds>0)"${seconds/60}" else "—","मिनट",
                     Color(0xFF8446F1),Modifier.weight(1f))
@@ -623,7 +625,7 @@ private val types=listOf(
                 "आप Questions के बीच आ-जा सकते हैं; उत्तर Save करने की स्थिति Player में दिखेगी।")
             UI03InstructionRow(Icons.Default.Bookmark,Color(0xFFF49B12),
                 "बाद में देखने के लिए Question को Mark for Review कर सकते हैं।")
-            if(decline!=null || blank!=null) UI03InstructionRow(Icons.Default.Assignment,
+            if(decline!=null || blank!=null) UI03InstructionRow(Icons.AutoMirrored.Filled.Assignment,
                 Color(0xFF8A50D4),buildString {
                     if(decline!=null)append("Explicit Skip: $decline अंक")
                     if(decline!=null && blank!=null)append("  ·  ")

@@ -6,11 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StudentAddressGateTest {
-    @Test fun incomplete_signed_in_student_is_always_sent_to_address() {
+    @Test fun incomplete_address_does_not_rewrite_student_navigation() {
         listOf(Page.HOME,Page.CENTER,Page.PROFILE,Page.LOGIN,Page.REGISTER).forEach { requested ->
-            assertEquals(Page.ADDRESS,guardedStudentDestination(true,false,requested))
+            assertEquals(requested,guardedStudentDestination(true,false,requested))
         }
-        assertEquals(Page.ADDRESS,guardedStudentDestination(true,false,Page.ADDRESS))
+        assertEquals(Page.ADDRESS_CHANGE,guardedStudentDestination(true,false,Page.ADDRESS_CHANGE))
     }
 
     @Test fun completed_or_signed_out_navigation_is_not_rewritten() {

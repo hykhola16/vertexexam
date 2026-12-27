@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -87,7 +88,7 @@ internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
         Row(Modifier.fillMaxWidth().background(uHeader).heightIn(min=70.dp)
             .padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
             Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White),contentAlignment=Alignment.Center){
-                IconButton(onClick={go(back)}){Icon(Icons.Default.ArrowBack,L("Back"),tint=uNavy)}
+                IconButton(onClick={go(back)}){Icon(Icons.AutoMirrored.Filled.ArrowBack,L("Back"),tint=uNavy)}
             }
             Spacer(Modifier.width(12.dp))
             Box(Modifier.width(1.dp).height(40.dp).background(Color.White.copy(alpha=.7f)))
@@ -101,7 +102,7 @@ internal fun isUI04PremiumPage(page:Page):Boolean=page in premiumPages
             if(page==Page.HISTORY)Row(horizontalArrangement=Arrangement.spacedBy(3.dp),
                 verticalAlignment=Alignment.CenterVertically){
                 Icon(Icons.Default.History,null,tint=Color.White,modifier=Modifier.size(30.dp))
-                Icon(Icons.Default.Assignment,null,tint=Color(0xFFBDE4FF),modifier=Modifier.size(29.dp))
+                Icon(Icons.AutoMirrored.Filled.Assignment,null,tint=Color(0xFFBDE4FF),modifier=Modifier.size(29.dp))
             }else Icon(when(page){Page.LEADERBOARD->Icons.Default.EmojiEvents
                 Page.WEAKNESS,Page.CONCEPT->Icons.Default.TrackChanges
                 Page.RECOVERY->Icons.Default.VerifiedUser
@@ -223,7 +224,7 @@ private fun studentEvidenceDetail04(key:String,raw:String,locale:String):String=
     else->learningLabel04(locale,"More information needed","अधिक जानकारी चाहिए")
 }
 @Composable private fun Primary04(label:String,enabled:Boolean=true,modifier:Modifier=Modifier,
-                                 icon:ImageVector=Icons.Default.ArrowForward,onClick:()->Unit){
+                                 icon:ImageVector=Icons.AutoMirrored.Filled.ArrowForward,onClick:()->Unit){
     Row(modifier.clip(RoundedCornerShape(16.dp))
         .background(if(enabled)uGrad else Brush.horizontalGradient(listOf(uMuted,uMuted)))
         .clickable(enabled=enabled,role=Role.Button,onClick=onClick)
@@ -321,7 +322,7 @@ private fun display04(data:JSONObject,vararg keys:String):String=value04(data,*k
                 Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
                     Metric04(learningLabel04(s.locale,"My Rank","मेरी रैंक"),display04(summary,"your_rank"),Icons.Default.EmojiEvents,uBlue,Modifier.weight(1f))
                     Metric04(learningLabel04(s.locale,L("Percentile"),"प्रतिशतक"),value04(summary,"your_percentile_pct")?.plus("%") ?: "—",
-                        Icons.Default.TrendingUp,uGreen,Modifier.weight(1f))
+                        Icons.AutoMirrored.Filled.TrendingUp,uGreen,Modifier.weight(1f))
                     Metric04(learningLabel04(s.locale,"Participants","प्रतिभागी"),display04(summary,"total_participants","participants","total"),
                         Icons.Default.Groups,uPurple,Modifier.weight(1f))
                 }
@@ -487,12 +488,12 @@ private fun historyEpoch04(raw:String):Long?{
                 BoxWithConstraints(Modifier.fillMaxWidth()){
                     val columns=if(maxWidth<520.dp)2 else 4
                     val stats=listOf(
-                        Triple(learningLabel04(s.locale,"Total Tests","कुल टेस्ट"),summaryRows?.let{summaryForType.size.toString()}?:"—",Icons.Default.Assignment to uBlue),
+                        Triple(learningLabel04(s.locale,"Total Tests","कुल टेस्ट"),summaryRows?.let{summaryForType.size.toString()}?:"—",Icons.AutoMirrored.Filled.Assignment to uBlue),
                         Triple(learningLabel04(s.locale,"Average Score","औसत स्कोर"),average?.let{"${it.roundToInt()}%"}?:"—",Icons.Default.TrackChanges to uGreen),
                         Triple(learningLabel04(s.locale,"Best Score","सर्वश्रेष्ठ स्कोर"),best?.first?.obj("result_summary")?.let{summary->
                             val score=value04(summary,"score");val max=value04(summary,"maximum_score");if(score!=null&&max!=null)"$score/$max" else "${best.second.roundToInt()}%"
                         }?:"—",Icons.Default.EmojiEvents to uOrange),
-                        Triple(learningLabel04(s.locale,"Average Improvement","औसत सुधार"),averageImprovement?.let{"${if(it>0)"+" else ""}${it.roundToInt()}%"}?:"—",Icons.Default.TrendingUp to uPurple))
+                        Triple(learningLabel04(s.locale,"Average Improvement","औसत सुधार"),averageImprovement?.let{"${if(it>0)"+" else ""}${it.roundToInt()}%"}?:"—",Icons.AutoMirrored.Filled.TrendingUp to uPurple))
                     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                         stats.chunked(columns).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             row.forEach{(label,value,style)->Metric04(label,value,style.first,style.second,Modifier.weight(1f))}
@@ -522,7 +523,7 @@ private fun historyEpoch04(raw:String):Long?{
                         "प्रगति दिखाने के लिए कम से कम दो जारी परिणाम चाहिए।"),color=uMuted,fontSize=12.sp)
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Heading04(learningLabel04(s.locale,"Test Attempt List","टेस्ट प्रयास सूची"),Icons.Default.Assignment)
+                    Heading04(learningLabel04(s.locale,"Test Attempt List","टेस्ट प्रयास सूची"),Icons.AutoMirrored.Filled.Assignment)
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick={newestFirst=!newestFirst}){
                         Icon(if(newestFirst)Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,null,modifier=Modifier.size(17.dp))
@@ -718,7 +719,7 @@ private fun historyEpoch04(raw:String):Long?{
                                 modifier=Modifier.clickable(role=androidx.compose.ui.semantics.Role.Tab){selectedTab=key}){
                                 Row(Modifier.heightIn(min=44.dp).padding(horizontal=12.dp),
                                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                    Icon(when(key){"subjects"->Icons.Default.BarChart;"topics"->Icons.Default.MenuBook;else->Icons.Default.History},
+                                    Icon(when(key){"subjects"->Icons.Default.BarChart;"topics"->Icons.AutoMirrored.Filled.MenuBook;else->Icons.Default.History},
                                         null,tint=if(selected)Color.White else uBlue,modifier=Modifier.size(17.dp))
                                     Text(label,color=if(selected)Color.White else uNavy,fontSize=11.sp,fontWeight=FontWeight.Bold)
                                 }
@@ -1109,7 +1110,7 @@ private fun historyEpoch04(raw:String):Long?{
             },
             NativeFunctionalSlot("recovery_cards"){
                 Card04{
-                    Heading04(learningLabel04(s.locale,"Concept Recovery Verification","विषय रिकवरी सत्यापन"),Icons.Default.FactCheck)
+                    Heading04(learningLabel04(s.locale,"Concept Recovery Verification","विषय रिकवरी सत्यापन"),Icons.AutoMirrored.Filled.FactCheck)
                     if(candidates.isEmpty()){
                         Surface(color=uOrange.copy(alpha=.08f),shape=RoundedCornerShape(14.dp),
                             border=BorderStroke(1.dp,uOrange.copy(alpha=.22f))){
@@ -1288,7 +1289,7 @@ private fun historyEpoch04(raw:String):Long?{
                     Secondary04(L("Refresh data")){vm.load(Page.ANALYTICS)}
                 }else{
                     Card04{
-                        Heading04(learningLabel04(s.locale,"Latest Verified Performance","नवीनतम सत्यापित प्रदर्शन"),Icons.Default.TrendingUp)
+                        Heading04(learningLabel04(s.locale,"Latest Verified Performance","नवीनतम सत्यापित प्रदर्शन"),Icons.AutoMirrored.Filled.TrendingUp)
                         Row(verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(14.dp)){
                             Donut04(latest?.let{pct04(it,"accuracy_pct")},L("Latest Accuracy"),uGreen)
@@ -1304,7 +1305,7 @@ private fun historyEpoch04(raw:String):Long?{
                         }
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        Metric04(learningLabel04(s.locale,"Results analyzed","विश्लेषित परिणाम"),s.payload.optInt("samples",points.size).toString(),Icons.Default.Assignment,
+                        Metric04(learningLabel04(s.locale,"Results analyzed","विश्लेषित परिणाम"),s.payload.optInt("samples",points.size).toString(),Icons.AutoMirrored.Filled.Assignment,
                             uBlue,Modifier.weight(1f))
                         Metric04(learningLabel04(s.locale,L("Latest Accuracy"),"नवीनतम सटीकता"),latest?.let{pct04(it,"accuracy_pct")}
                             ?.let{"${it.roundToInt()}%"} ?: "—",Icons.Default.TrackChanges,
@@ -1316,7 +1317,7 @@ private fun historyEpoch04(raw:String):Long?{
             },
             NativeFunctionalSlot("charts"){
                 if(points.isNotEmpty())Card04{
-                    Heading04(learningLabel04(s.locale,"Performance Growth","प्रदर्शन प्रगति"),Icons.Default.ShowChart,
+                    Heading04(learningLabel04(s.locale,"Performance Growth","प्रदर्शन प्रगति"),Icons.AutoMirrored.Filled.ShowChart,
                         learningLabel04(s.locale,"Test-wise accuracy trend","टेस्टवार सटीकता"))
                     VerifiedAccuracyTrend(values)
                     recent.forEach{p->

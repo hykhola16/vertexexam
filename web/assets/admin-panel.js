@@ -152,7 +152,7 @@ async function billing(){
  const controls=panel('Free Plan Limits');root.append(controls);
  const freePolicyKeys={free_practice_daily_questions:['Daily Shared Practice Questions',10],
     free_mocks_period_days:['Free Mock Cooldown (Days)',7],free_mocks_per_period:['Free Mocks Per Interval',1],
-    free_weak_subjects:['Free Weak Subject Preview Count',1]};
+    free_weak_subjects:['Free Weak Subject Preview Count',1],free_review_wrong_limit:['Free Wrong-Answer Review Limit',3]};
  for(const [key,[name,defaultValue]] of Object.entries(freePolicyKeys)){const value=policy[key]??defaultValue;
   const line=create('div','list-item');line.append(create('span','',name+' = '+value));
   if(can('billing.manage'))line.append(button('Edit',async()=>{const next=prompt('New integer limit',String(value));if(next===null)return;

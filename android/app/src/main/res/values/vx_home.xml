@@ -7,7 +7,6 @@
     <string name="vx_home_analysis">Performance Analysis</string>
     <string name="vx_home_assessment">Assessment Needed</string>
     <string name="vx_home_book">Vertex Exam study illustration</string>
-    <string name="vx_home_browse">Browse upcoming scheduled tests</string>
     <string name="vx_home_cannot_start">Practice could not start. Please try again.</string>
     <string name="vx_home_center">Test Center</string>
     <string name="vx_home_center_browse">View Tests</string>
@@ -19,11 +18,15 @@
     <string name="vx_home_center_empty_syllabus">No published syllabus available.</string>
     <string name="vx_home_center_expert">Expert Mock</string>
     <string name="vx_home_center_failed">Could not load this section.</string>
+    <string name="vx_home_center_filter_all">All</string>
+    <string name="vx_home_center_filter_free">Free</string>
+    <string name="vx_home_center_filter_premium">Premium</string>
     <string name="vx_home_center_free">Free</string>
     <string name="vx_home_center_full">Full Mock Test</string>
     <string name="vx_home_center_info">%1$s questions · %2$s min</string>
-    <string name="vx_home_center_instructions">Start Test</string>
+    <string name="vx_home_center_instructions">View instructions</string>
     <string name="vx_home_center_live_tab">Live Tests</string>
+    <string name="vx_home_center_marks">%1$s marks</string>
     <string name="vx_home_center_mock_tab">Mock Tests</string>
     <string name="vx_home_center_next">Next</string>
     <string name="vx_home_center_no_tests">No matching published tests</string>
@@ -44,6 +47,8 @@
     <string name="vx_home_center_selected">Target exam</string>
     <string name="vx_home_center_set">Set as Target</string>
     <string name="vx_home_center_showing">Tests for %1$s</string>
+    <string name="vx_home_center_sort_newest">Newest</string>
+    <string name="vx_home_center_sort_oldest">Oldest</string>
     <string name="vx_home_center_subject">Subject Test</string>
     <string name="vx_home_center_subject_hint">Choose a subject to see its tests.</string>
     <string name="vx_home_center_syllabus">Syllabus</string>
@@ -60,11 +65,11 @@
     <string name="vx_home_countdown_minutes">Mins</string>
     <string name="vx_home_critical">Critical</string>
     <string name="vx_home_details">View Details</string>
-    <string name="vx_home_explore">EXPLORE</string>
-    <string name="vx_home_find">Find available tests for %1$s</string>
     <string name="vx_home_dismiss">Close</string>
     <string name="vx_home_evening">Good Evening</string>
     <string name="vx_home_expired">Your practice session expired. Start a new session.</string>
+    <string name="vx_home_explore">EXPLORE</string>
+    <string name="vx_home_find">Find available tests for %1$s</string>
     <string name="vx_home_first_mock_action">Choose a Mock Test</string>
     <string name="vx_home_first_mock_body">Complete your first mock to discover your strengths and weak topics.</string>
     <string name="vx_home_first_mock_title">Take your first mock test</string>
@@ -74,7 +79,6 @@
     <string name="vx_home_home">Home</string>
     <string name="vx_home_intro">Let\'s continue your preparation</string>
     <string name="vx_home_learning">Continue Learning</string>
-    <string name="vx_home_live">LIVE</string>
     <string name="vx_home_locked">Weakness details require Premium access.</string>
     <string name="vx_home_logo">Vertex Exam logo</string>
     <string name="vx_home_menu">Open menu</string>
@@ -123,10 +127,4 @@
     <string name="vx_home_weak_practice">Weakness Practice</string>
     <string name="vx_home_weakness">Weakness</string>
     <string name="vx_home_your_exam">your exam</string>
-    <string name="vx_home_center_filter_all">All tests</string>
-    <string name="vx_home_center_filter_free">Free tests</string>
-    <string name="vx_home_center_filter_premium">Premium tests</string>
-    <string name="vx_home_center_sort_newest">Newest</string>
-    <string name="vx_home_center_sort_oldest">Oldest</string>
-    <string name="vx_home_center_marks">%1$s marks</string>
 </resources>

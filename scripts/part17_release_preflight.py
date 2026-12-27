@@ -55,9 +55,9 @@ def source_checks():
     def code_requirements():
         files=['backend/app/Console/Commands/GsmImportLGDReference.php','backend/app/Services/Gsm/GsmDirectoryImport.php','backend/database/migrations/2026_11_08_000001_create_gsm_lgd_reference_tables.php','backend/database/migrations/2026_11_08_000101_add_legal_consent_evidence.php','scripts/publish_verified_legal.py','backend/app/Services/Gsm/GsmPayment.php','backend/app/Services/Gsm/GsmPolicy.php']
         assert all((ROOT/f).is_file() for f in files), 'Required merged LGD + Legal implementation missing'
-        api=(ROOT/'backend/routes/api.php').read_text()
+        api=(ROOT/'backend/routes/api.php').read_text(encoding='utf-8')
         assert "Route::get('lgd-review'" in api and "Route::post('supporter/draft/complete'" in api
-        assert 'SPONSORSHIP_RECONCILIATION_REQUIRED' in (ROOT/'backend/app/Http/Controllers/Api/V1/Gsm/GsmPublicController.php').read_text()
+        assert 'SPONSORSHIP_RECONCILIATION_REQUIRED' in (ROOT/'backend/app/Http/Controllers/Api/V1/Gsm/GsmPublicController.php').read_text(encoding='utf-8')
         return {'mandatory_components':len(files),'lgd_admin_review_api':True}
     verify('merged_backend_and_legal',code_requirements)
     def copies():
@@ -76,7 +76,7 @@ def source_checks():
         return {'identical_web_public_files':len(paths)}
     verify('web_to_backend_public_parity',copies)
     def routes():
-        src=(ROOT/'backend/routes/api.php').read_text()
+        src=(ROOT/'backend/routes/api.php').read_text(encoding='utf-8')
         imports={}
         for spec in re.findall(r'\buse\s+([^;]+);',src):
             if not spec.startswith('App\\'):continue
@@ -92,12 +92,12 @@ def source_checks():
             assert name, f'Missing import for {cls}'
             path=ROOT/'backend/app'/(name.replace('App\\','').replace('\\','/')+'.php')
             assert path.is_file(),f'Missing Controller {path}'
-            assert re.search(r'\bfunction\s+'+re.escape(method)+r'\s*\(',path.read_text()),f'Missing {cls}::{method}'
+            assert re.search(r'\bfunction\s+'+re.escape(method)+r'\s*\(',path.read_text(encoding='utf-8')),f'Missing {cls}::{method}'
         return {'api_method_references_checked':total}
     verify('api_routes_to_methods',routes)
     def public():
         for filename in ['index.html','about.html','features.html','exams.html','pricing.html','help.html','contact.html','privacy.html','terms.html','refunds.html','cancellation.html','delivery.html','grievance.html','data-rights.html','gsm/index.html','gsm/register.html']:
-            html=(ROOT/'web'/filename).read_text()
+            html=(ROOT/'web'/filename).read_text(encoding='utf-8')
             assert 'site-footer' in html, f'Missing unified footer on {filename}'
             assert 'Vertex Exam 2.0' not in html, f'Old display brand {filename}'
         return {'public_pages_with_unified_footer':16}

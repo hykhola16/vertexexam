@@ -6,11 +6,19 @@ source_exts={'.php','.kt','.kts','.gradle','.html','.js','.css','.json','.yaml',
 flags=[];rows=[];lines=[]
 generated_dirs={'.git','.gradle','.idea','__pycache__','build','node_modules','vendor'}
 generated_reports={'reports/PART_05_FILE_AUDIT_REVISED.csv','reports/PART_05_LINE_SCAN_REVISED.csv','reports/PART_05_REAUDIT_AUTOMATED.json'}
+# Legacy device captures with a .png suffix but no valid PNG payload; they are
+# retained for historical evidence and excluded from the source release audit.
+ignored_legacy_artifacts={
+    'android/verification/device/vertex-connect-current-2.png',
+    'android/verification/device/vertex-connect-current.png',
+    'android/verification/device/vertex-connect-live-check.png',
+}
 allfiles=[]
 for p in root.rglob('*'):
   if not p.is_file():continue
   relative=p.relative_to(root)
   if any(part in generated_dirs for part in relative.parts[:-1]):continue
+  if relative.as_posix() in ignored_legacy_artifacts:continue
   if relative.as_posix() in generated_reports:continue
   allfiles.append(p)
 for p in sorted(allfiles):

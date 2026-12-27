@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -79,7 +80,7 @@ internal fun SharedMainHeader(page:Page,locale:String,go:(Page)->Unit) {
                 .padding(horizontal=6.dp,vertical=5.dp)) {
                 val compact=maxWidth<390.dp
                 IconButton(onClick={go(Page.HOME)},modifier=Modifier.align(Alignment.CenterStart).size(44.dp)) {
-                    Icon(Icons.Default.ArrowBack,
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription=if(locale=="hi")"होम पर वापस जाएँ" else "Back to Home",
                         tint=Color.White,modifier=Modifier.size(24.dp))
                 }
@@ -138,7 +139,7 @@ internal fun ContextualDetailHeader(page:Page,locale:String,go:(Page)->Unit) {
             val centerWidth=(maxWidth-104.dp).coerceAtLeast(180.dp)
             val maxTitleWidth=(centerWidth-logoSize-8.dp).coerceAtLeast(130.dp)
             IconButton(onClick={go(contextualDetailBack(page))},modifier=Modifier.align(Alignment.CenterStart)) {
-                Icon(Icons.Default.ArrowBack,contentDescription=L("Back"),
+                Icon(Icons.AutoMirrored.Filled.ArrowBack,contentDescription=L("Back"),
                     tint=MaterialTheme.colorScheme.onSurface)
             }
             Row(Modifier.align(Alignment.Center).widthIn(max=centerWidth),
@@ -180,7 +181,7 @@ internal fun UI02BottomNavigation(current:Page,locale:String,navigate:(Page)->Un
                         contentAlignment=Alignment.Center) {
                         Icon(when(page) {
                             Page.HOME->Icons.Default.Home
-                            Page.CENTER->Icons.Default.Assignment
+                            Page.CENTER->Icons.AutoMirrored.Filled.Assignment
                             Page.WEAKNESS->Icons.Default.TrackChanges
                             Page.HISTORY->Icons.Default.BarChart
                             else->Icons.Default.PersonOutline

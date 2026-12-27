@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -337,7 +338,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     val unattempted=skipped+blank+untouched
     ResultSurface{
         Row(Modifier.fillMaxWidth()){
-            ResultCountCell(L("Attempted"),attempted,Icons.Default.Assignment,resultBlue,Modifier.weight(1f))
+            ResultCountCell(L("Attempted"),attempted,Icons.AutoMirrored.Filled.Assignment,resultBlue,Modifier.weight(1f))
             ResultCountCell(L("Correct"),correct,Icons.Default.CheckCircle,resultGreen,Modifier.weight(1f))
             ResultCountCell(L("Incorrect"),wrong,Icons.Default.Cancel,resultRed,Modifier.weight(1f))
             ResultCountCell(L("Unattempted"),unattempted,Icons.Default.RemoveCircle,resultMuted,Modifier.weight(1f))
@@ -461,7 +462,7 @@ private val resultEdge:Color @Composable get()=MaterialTheme.colorScheme.outline
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Surface(shape=CircleShape,color=resultBlue.copy(alpha=.08f)){
-                Icon(listOf(Icons.Default.MenuBook,Icons.Default.Public,Icons.Default.Science,
+                Icon(listOf(Icons.AutoMirrored.Filled.MenuBook,Icons.Default.Public,Icons.Default.Science,
                     Icons.Default.Calculate,Icons.Default.Psychology)[index%5],null,tint=resultBlue,
                     modifier=Modifier.padding(7.dp).size(17.dp))
             }

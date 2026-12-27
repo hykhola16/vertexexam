@@ -65,6 +65,7 @@ final class AdminBillingController {
             'free_mocks_period_days'=>'sometimes|integer|min:1|max:60',
             'free_mocks_per_period'=>'sometimes|integer|min:0|max:30',
             'free_weak_subjects'=>'sometimes|integer|min:0|max:2',
+            'free_review_wrong_limit'=>'sometimes|integer|min:0|max:100',
             'cashfree_android_enabled'=>'sometimes|boolean']);
         if(!$d)return response()->json(['ok'=>false,'error'=>'NO_POLICY_CHANGES'],422);
         if(filter_var($d['cashfree_android_enabled']??false,FILTER_VALIDATE_BOOLEAN)){

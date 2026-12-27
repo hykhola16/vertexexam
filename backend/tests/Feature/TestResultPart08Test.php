@@ -68,17 +68,19 @@ final class TestResultPart08Test extends TestCase {
             'expected_revision'=>1,'blueprint'=>[
                 'question_count'=>$questions,'duration_seconds'=>600,'selection_mode'=>'manual',
                 'question_order_mode'=>'fixed','max_attempts'=>2,'option_shuffle'=>true,'is_free'=>$free,'show_result_immediately'=>$immediate],
-            'allocations'=>[['exam_subject_id'=>$subject,'exam_micro_concept_id'=>$concept,
+            'allocations'=>[['exam_subject_id'=>$subject,
                 'difficulty'=>'medium','question_count'=>$questions]],
             'manual_assignment_ids'=>$qids])->assertOk();
-        $this->postJson("/api/v1/admin/exams/$slug/mocks/$mockId/publish",[
+        $published=$this->postJson("/api/v1/admin/exams/$slug/mocks/$mockId/publish",[
             'expected_revision'=>2])->assertCreated();
         UserExamPreference::create(['user_id'=>$this->student->id,'exam_slug'=>$slug,'is_primary'=>true]);
-        return ['exam'=>$examId,'mock'=>$mockId,'slug'=>$slug];
+        return ['exam'=>$examId,'mock'=>$mockId,'slug'=>$slug,
+            'instruction_version_id'=>(int)$published->json('data.id')];
     }
     private function start(array $f,?User $user=null):int {
         $this->asStudent($user);
-        return (int)$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[])
+        return (int)$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[
+            'instruction_version_id'=>$f['instruction_version_id'],'instructions_accepted'=>true])
             ->assertCreated()->assertJsonPath('data.status','active')->json('data.attempt_id');
     }
 

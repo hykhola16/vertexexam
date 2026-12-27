@@ -2,13 +2,14 @@
 namespace App\Http\Controllers\Api\V1;
 use App\Models\{TestAttempt,TestResult,TestResultDispute,MockTest,Exam};
 use App\Services\Results\ResultEngine;
+use App\Services\Billing\FreePremiumPolicy;
 use App\Domain\Results\ResultScorer;
 use DomainException;
 use Illuminate\Http\{Request,JsonResponse};
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Storage;
 final class TestResultController extends Controller {
-    public function __construct(private readonly ResultEngine $engine){}
+    public function __construct(private readonly ResultEngine $engine,private readonly FreePremiumPolicy $freePolicy){}
     private function error(DomainException $e):JsonResponse {
         return response()->json(['ok'=>false,'error'=>$e->getMessage()],match($e->getMessage()){
             'RESULT_NOT_RELEASED','LEADERBOARD_NOT_PUBLISHED','LEADERBOARD_REPUBLISH_REQUIRED'=>423,
@@ -37,8 +38,10 @@ final class TestResultController extends Controller {
     public function review(Request $r,int $attempt):JsonResponse {
         $d=$r->validate(['page'=>'sometimes|integer|min:1|max:100000','per_page'=>'sometimes|integer|min:1|max:100',
             'classification'=>'sometimes|in:correct,wrong,explicit_skip,visited_blank,not_visited']);
-        try{return response()->json(['ok'=>true,'data'=>$this->engine->review($r->user()->id,$attempt,null,
-            $d['page']??1,$d['per_page']??25,$d['classification']??null)]);}
+        try{$data=$this->engine->review($r->user()->id,$attempt,null,
+            $d['page']??1,$d['per_page']??25,$d['classification']??null);
+            $data['free_review_wrong_limit']=$this->freePolicy->limit('free_review_wrong_limit',3);
+            return response()->json(['ok'=>true,'data'=>$data]);}
         catch(DomainException $e){return $this->error($e);}
     }
     public function reviewQuestion(Request $r,int $attempt,int $position):JsonResponse {

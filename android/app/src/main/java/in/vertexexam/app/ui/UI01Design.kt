@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -87,7 +88,7 @@ internal fun UI01BrandHeader(onBack:(()->Unit)?=null, showLanguage:Boolean=false
         if(onBack!=null) {
             Surface(shape=CircleShape,color=Color(0xFFECF4FF)) {
                 IconButton(onClick=onBack,modifier=Modifier.size(40.dp)) {
-                    Icon(Icons.Default.ArrowBack,L("Back"),tint=ui01Navy)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack,L("Back"),tint=ui01Navy)
                 }
             }
         }
@@ -145,7 +146,7 @@ internal fun UI01Action(label:String,enabled:Boolean=true,modifier:Modifier=Modi
         Spacer(Modifier.width(20.dp))
         Text(label,Modifier.weight(1f),textAlign=TextAlign.Center,color=Color.White,
             fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
-        Icon(Icons.Default.ArrowForward,"Continue",tint=Color.White,modifier=Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Filled.ArrowForward,"Continue",tint=Color.White,modifier=Modifier.size(20.dp))
     }
 }
 

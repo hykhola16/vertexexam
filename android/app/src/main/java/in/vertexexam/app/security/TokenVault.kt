@@ -14,7 +14,7 @@ import javax.inject.Singleton
 
 /** A device-bound AES/GCM bearer-token envelope. Never log the plaintext or back it up. */
 @Singleton
-class TokenVault @Inject constructor(@dagger.hilt.android.qualifiers.ApplicationContext private val context: Context) {
+class TokenVault @Inject constructor(@param:dagger.hilt.android.qualifiers.ApplicationContext private val context: Context) {
     private val prefs by lazy { context.getSharedPreferences("vertex_session_secure", Context.MODE_PRIVATE) }
     private val alias = "vertexexam_android_v2_session"
     private fun key(): SecretKey {

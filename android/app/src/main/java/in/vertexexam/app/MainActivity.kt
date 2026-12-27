@@ -76,14 +76,10 @@ class MainActivity:ComponentActivity() {
             val homeStatusBar=ui.currentPage==`in`.vertexexam.app.ui.Page.HOME
             SideEffect {
                 `in`.vertexexam.app.ui.UiLocale.code=ui.locale
-                // Android 15+ enforces edge-to-edge for targetSdk 35+. Keep the status bar
-                // transparent over a white decor surface and use dark, readable system icons.
-                window.statusBarColor=if(homeStatusBar)android.graphics.Color.TRANSPARENT else
-                    android.graphics.Color.parseColor(if(dark)"#0B1431" else "#F5F7FC")
+                // Android 15+ enforces edge-to-edge for targetSdk 35+. The decor surface
+                // supplies the background while the insets controller manages system icons.
                 window.decorView.setBackgroundColor(if(homeStatusBar)android.graphics.Color.WHITE else
                     android.graphics.Color.parseColor(if(dark)"#0B1431" else "#F5F7FC"))
-                if(android.os.Build.VERSION.SDK_INT>=29)window.isStatusBarContrastEnforced=!homeStatusBar
-                window.navigationBarColor=android.graphics.Color.parseColor(if(dark)"#0B1431" else "#F5F7FC")
                 val controller=WindowCompat.getInsetsController(window,window.decorView)
                 controller.isAppearanceLightStatusBars=homeStatusBar||!dark
                 controller.isAppearanceLightNavigationBars=!dark

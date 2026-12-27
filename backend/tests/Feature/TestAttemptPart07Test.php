@@ -69,17 +69,19 @@ final class TestAttemptPart07Test extends TestCase {
             'expected_revision'=>1,'blueprint'=>[
                 'question_count'=>$questions,'duration_seconds'=>600,'selection_mode'=>'manual',
                 'question_order_mode'=>'fixed','max_attempts'=>2,'option_shuffle'=>true,'is_free'=>$free],
-            'allocations'=>[['exam_subject_id'=>$subject,'exam_micro_concept_id'=>$concept,
+            'allocations'=>[['exam_subject_id'=>$subject,
                 'difficulty'=>'medium','question_count'=>$questions]],
             'manual_assignment_ids'=>$qids])->assertOk();
-        $this->postJson("/api/v1/admin/exams/$slug/mocks/$mockId/publish",[
+        $published=$this->postJson("/api/v1/admin/exams/$slug/mocks/$mockId/publish",[
             'expected_revision'=>2])->assertCreated();
         UserExamPreference::create(['user_id'=>$this->student->id,'exam_slug'=>$slug,'is_primary'=>true]);
-        return ['exam'=>$examId,'mock'=>$mockId,'slug'=>$slug];
+        return ['exam'=>$examId,'mock'=>$mockId,'slug'=>$slug,
+            'instruction_version_id'=>(int)$published->json('data.id')];
     }
     private function start(array $f):int {
         $this->asStudent();
-        return (int)$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[])
+        return (int)$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[
+            'instruction_version_id'=>$f['instruction_version_id'],'instructions_accepted'=>true])
             ->assertCreated()->assertJsonPath('data.status','active')->json('data.attempt_id');
     }
     public function test_haryana_explicit_skip_blank_idempotency_and_submission():void {
@@ -140,7 +142,8 @@ final class TestAttemptPart07Test extends TestCase {
     public function test_premium_mock_fails_closed_without_entitlement_implementation():void {
         $this->asEditor();$f=$this->fixture('p7-paid','decline',false,'subject',1);
         $this->asStudent();
-        $response=$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[]);
+        $response=$this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[
+            'instruction_version_id'=>$f['instruction_version_id'],'instructions_accepted'=>true]);
         $this->assertSame(403,$response->status(),$response->getContent());
         $response->assertJsonPath('error','PREMIUM_REQUIRED_FOR_MOCK');
         $this->assertDatabaseCount('test_attempts',0);
@@ -155,10 +158,11 @@ final class TestAttemptPart07Test extends TestCase {
             'allow_late_join'=>false])->assertCreated();
         $this->asStudent();
         $endpoint="/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts";
-        $this->postJson($endpoint,[])->assertStatus(425)->assertJsonPath('error','LIVE_TEST_NOT_STARTED');
+        $selection=['instruction_version_id'=>$f['instruction_version_id'],'instructions_accepted'=>true];
+        $this->postJson($endpoint,$selection)->assertStatus(425)->assertJsonPath('error','LIVE_TEST_NOT_STARTED');
         Carbon::setTestNow($start->copy()->addSeconds(10));
-        $this->postJson($endpoint,[])->assertCreated()->assertJsonPath('data.status','active');
-        $this->postJson($endpoint,[])->assertOk()->assertJsonPath('data.resumed',true); // resume, no duplicate
+        $this->postJson($endpoint,$selection)->assertCreated()->assertJsonPath('data.status','active');
+        $this->postJson($endpoint,$selection)->assertOk()->assertJsonPath('data.resumed',true); // resume, no duplicate
         $this->assertDatabaseCount('test_attempts',1);
     }
 
@@ -219,7 +223,8 @@ final class TestAttemptPart07Test extends TestCase {
             'ends_at'=>$start->copy()->addMinutes(20)->format('Y-m-d\TH:i:sP'),
             'allow_late_join'=>false])->assertCreated();
         $this->asStudent();Carbon::setTestNow($start->copy()->addSeconds(31));
-        $this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[])
+        $this->postJson("/api/v1/exams/{$f['slug']}/mocks/{$f['mock']}/attempts",[
+            'instruction_version_id'=>$f['instruction_version_id'],'instructions_accepted'=>true])
             ->assertStatus(410)->assertJsonPath('error','LIVE_JOIN_WINDOW_CLOSED');
         $this->assertDatabaseCount('test_attempts',0);
     }
