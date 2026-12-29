@@ -299,13 +299,14 @@ private fun legacyConceptValue(raw:String,locale:String):String=when(raw.lowerca
     val copy=rememberHomeCopy(s.locale)
     val active=if(server.has("active_session"))listOfNotNull(server.optJSONObject("active_session"))
         else s.practiceHistory.filter{it.string("status") in listOf("active","paused") && it.long("exam_id")==s.examId}
-    val maximum=minOf(server.optInt("max_questions",50),if(premium)50 else server.obj("billing_access").optInt("free_practice_remaining",0))
-    val initial=server.optInt("default_questions",20).coerceIn(0,maximum.coerceAtLeast(0))
-    var count by remember(s.examSlug,initial,maximum){mutableStateOf(initial.toString())}
-    var difficulty by remember(s.examSlug){mutableStateOf("adaptive")}
-    var availability by remember(s.examSlug,selected,subject,topic,difficulty){mutableIntStateOf(-1)}
     var focused by remember(s.practiceConceptId,firstMode,s.practiceModePreset){mutableStateOf(
         s.practiceConceptId.takeIf{it>0 && selected==s.practiceModePreset})}
+    val focusedSession=focused!=null && selected in setOf("weakness","coverage_gap","smart_mixed")
+    val maximum=minOf(server.optInt("max_questions",50),if(focusedSession)20 else 50,if(premium)50 else server.obj("billing_access").optInt("free_practice_remaining",0))
+    val initial=server.optInt("default_questions",20).coerceIn(0,maximum.coerceAtLeast(0))
+    var count by remember(s.examSlug,initial,maximum,focusedSession){mutableStateOf(initial.toString())}
+    var difficulty by remember(s.examSlug){mutableStateOf("adaptive")}
+    var availability by remember(s.examSlug,selected,subject,topic,difficulty){mutableIntStateOf(-1)}
     fun title(en:String,hi:String)=practiceLabel(s.locale,en,hi)
     fun choose(key:String){focused=null;selected=key;availability=-1}
     val isPreview=LocalVdaePreviewMode.current
@@ -412,7 +413,7 @@ private fun legacyConceptValue(raw:String,locale:String):String=when(raw.lowerca
                     if(availability==0)Text(title("No fresh questions. Try another topic or mode.","नए प्रश्न उपलब्ध नहीं हैं। दूसरा टॉपिक या मोड चुनें।"))
                     if(availability>0)Text(title("$availability fresh questions available. Tap Start again.","$availability नए प्रश्न उपलब्ध हैं। शुरू करने के लिए फिर दबाएँ।"))
                 }
-                if(s.examSlug.isNotBlank() && active.isEmpty())Primary(practiceLabel(s.locale,L("Start Practice"),"अभ्यास शुरू करें"),!s.busy && quotaAllowed && (count.toIntOrNull()?:0) in 1..maximum &&
+                if(s.examSlug.isNotBlank() && active.isEmpty())Primary(practiceLabel(s.locale,L("Start Practice"),"अभ्यास शुरू करें"),!s.busy && quotaAllowed && (count.toIntOrNull()?:0) in (if(focusedSession) 10 else 1)..maximum &&
                     active.isEmpty() && selectedAvailable &&
                     !(selected in setOf("weakness","smart_mixed") && (!fresh || !premium)) &&
                     !(selected=="coverage_gap" && !premium) &&

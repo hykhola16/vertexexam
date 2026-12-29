@@ -155,7 +155,7 @@ async function dashboard(){
  const live=`<div class="vx-upcoming"><span class="vx-upcoming-icon">${vxIcon('calendar')}</span><div><strong>${ht('mock_live')} <span class="vx-live-pill">${ht('explore')}</span></strong><small>${ctx.exam?ht('find',{exam:examName}):ht('browse')}</small></div>${btn(H('details'),'go','test-center/live','small')}</div>`;
  const links=`<nav class="vx-home-shortcuts" aria-label="${ht('shortcuts')}"><a href="#/test-center">${vxAsset('mock-test')}<strong>${ht('mocks')}</strong></a><a href="#/practice">${vxAsset('weakness')}<strong>${ht('weak_practice')}</strong></a><a href="#/results">${vxAsset('analytics')}<strong>${ht('results')}</strong></a><a href="#/revision">${vxAsset('revision')}<strong>${ht('revision')}</strong></a></nav>`;
  const cards=`<div class="vx-home-section-title"><h2>${ht('progress')}</h2><span>${s(examName)}</span></div><div class="grid cols3 vx-progress-stats">${metric(H('accuracy'),last?.accuracy_pct!==undefined?percent(last.accuracy_pct):'—','target')}${metric(H('total'),unwrapPage(data(1)).total,'layers')}${metric(H('score'),last?.score??'—','trophy')}</div>`;
- const weakness=`<div class="vx-home-section-title"><h2>${ht('topics')}</h2><a href="#/weakness">${ht('all')} ${vxIcon('arrow')}</a></div><div class="vx-home-weak-grid">${weak.length?weak.slice(0,3).map((x,i)=>`<article class="vx-topic-card"><span class="vx-topic-icon">${vxIcon(['target','layers','practice'][i])}</span><strong>${s(label(x,ctx.lang))}</strong><span class="vx-severity ${s(['weak','needs','medium'].includes(String(x.severity).toLowerCase())?'alert':'')}">${severity(x.severity)}</span>${btn(H('practice')+' →','go','practice','small')}</article>`).join(''):panel(empty(H('no_weak')))}</div>`;
+ const weakness=`<div class="vx-home-section-title"><h2>${ht('topics')}</h2><a href="#/weakness">${ht('all')} ${vxIcon('arrow')}</a></div><div class="vx-home-weak-grid">${weak.length?weak.slice(0,3).map((x,i)=>{const mode=x.evidence_status==='sufficient'?'weakness':'coverage_gap';return `<article class="vx-topic-card"><span class="vx-topic-icon">${vxIcon(['target','layers','practice'][i])}</span><strong>${s(label(x,ctx.lang))}</strong><span class="vx-severity ${s(['weak','needs','medium'].includes(String(x.severity).toLowerCase())?'alert':'')}">${severity(x.severity)}</span>${btn(H('practice')+' →','practice-concept',`${Number(x.id||x.concept_id)}:${mode}`,'small')}</article>`;}).join(''):panel(empty(H('no_weak')))}</div>`;
  const recent=`<div class="vx-home-section-title"><h2>${ht('recent')}</h2><a href="#/results">${ht('view_all')} ${vxIcon('arrow')}</a></div>${panel(progress.length?progress.slice(-3).reverse().map(x=>listRow(mockAttemptLabel(x),H('summary',{score:printable(x.score),accuracy:percent(x.accuracy_pct)}),btn(H('view_analysis'),'result-mock',x.attempt_id,'primary small'))).join(''):empty(H('no_results')))}`;
  const resume=active.length?`<div class="section">${panel(active.map(x=>listRow(label(x,ctx.lang),H('started',{time:displayDateTime(x.started_at)}),btn(x.test_type==='live'?H('resume_live'):H('resume_mock'),'play-mock',x.attempt_id||x.id,'small'))).join(''),H('active_tests'))}</div>`:'';
  const revisions=due.length?`<div class="section">${panel(due.slice(0,3).map(x=>listRow(label(x,ctx.lang),H('rev_day',{day:x.day_offset??'—'}),btn(H('open'),'go','revision','small'))).join(''),H('due'))}</div>`:'';
@@ -245,7 +245,8 @@ async function practicePage(){
  const focused=preset.mode===first&&Number(preset.concept_id)>0&&premium;
  ctx.practicePreset=null;
  const countFor=key=>Number(modes.find(x=>x.key===key)?.eligible_concepts||0);
- const max=Math.min(Number(data.max_questions)||50,premium?50:Number(policy.free_practice_remaining||0));
+  const focusedLimit=focused?20:50;
+  const max=Math.min(Number(data.max_questions)||50,focusedLimit,premium?50:Number(policy.free_practice_remaining||0));
  const active=data.active_session;
  const intro=data.analysis_stage==='initial'?t('पहले नतीजों के आधार पर सुझाव','Initial recommendations from released results'):
    data.analysis_stage==='assessed'?t('आपके प्रदर्शन के आधार पर अभ्यास','Practice based on your results'):
@@ -258,7 +259,7 @@ async function practicePage(){
  const form=`<div class="practice-mode-cards" role="group">${cards}</div>
    <form id="practice-form" class="form-grid" data-concept="${focused?Number(preset.concept_id):0}">
    <label class="field">${t('अभ्यास मोड','Practice mode')}<select name="mode" required>${opts}</select></label>
-   <label class="field">${t('प्रश्नों की संख्या','Questions')}<input name="question_count" type="number" min="1" max="${max}" value="${Math.min(max,Number(data.default_questions)||20)}" required></label>
+   <label class="field">${t('प्रश्नों की संख्या','Questions')}<input name="question_count" type="number" min="${focused?10:1}" max="${max}" value="${Math.min(max,Number(data.default_questions)||20)}" required></label>
    <label class="field">${ht('center_subject_name')}<select name="subject_id"><option value="">${ht('center_pick_subject')}</option>${subjects}</select></label>
    <label class="field">${ht('center_topic_name')}<select name="topic_id"></select></label>
    <label class="field">${t('कठिनाई','Difficulty')}<select name="difficulty"><option value="adaptive">${t('अपने आप','Adaptive')}</option><option value="easy">${t('आसान','Easy')}</option><option value="medium">${t('मध्यम','Medium')}</option><option value="hard">${t('कठिन','Hard')}</option></select></label>
