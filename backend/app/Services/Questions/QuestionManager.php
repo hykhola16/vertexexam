@@ -14,6 +14,7 @@ use App\Models\QuestionExamAssignment;
 use App\Models\QuestionReviewEvent;
 use App\Models\MediaAsset;
 use App\Models\QuestionRevisionMedia;
+use App\Models\User;
 use App\Services\AuditWriter;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -164,7 +165,11 @@ final class QuestionManager {
             if($row->status!=='in_review')throw new DomainException('QUESTION_NOT_IN_REVIEW');
             if(!in_array($action,['approve','reject'],true))throw new DomainException('INVALID_REVIEW_ACTION');
             $revision=QuestionRevision::whereKey($row->revision_id)->firstOrFail();
-            if((int)$revision->created_by===$actor)throw new DomainException('REVIEWER_MUST_DIFFER_FROM_AUTHOR');
+            // Super Admin is the explicitly trusted exception for audited local
+            // imports; all other reviewers must differ from the question author.
+            $reviewer=User::findOrFail($actor);
+            if((int)$revision->created_by===$actor&&!$reviewer->hasRole('super_admin'))
+                throw new DomainException('REVIEWER_MUST_DIFFER_FROM_AUTHOR');
             if($action==='approve'){
                 if($row->exam_micro_concept_id===null)throw new DomainException('CONCEPT_MAPPING_REQUIRED_FOR_APPROVAL');
                 $this->assertTaxonomy($locked,(int)$row->exam_subject_id,$row->exam_micro_concept_id!==null?(int)$row->exam_micro_concept_id:null);
