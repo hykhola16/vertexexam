@@ -18,8 +18,8 @@ final class SystemEndpointsTest extends TestCase
         $this->getJson('/api/v1/system/health')->assertOk()->assertJsonPath('data.status','ok')
             ->assertDontSee('database_password');
         $this->getJson('/api/v1/system/version')->assertOk()
-            ->assertJsonPath('data.android_version_name','2.0.21')
-            ->assertJsonPath('data.android_version_code',43);
+            ->assertJsonPath('data.android_version_name','2.0.22')
+            ->assertJsonPath('data.android_version_code',44);
     }
 
     public function test_admin_endpoints_reject_guest_and_unprivileged_student(): void

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -16,8 +18,13 @@ android {
     compileSdk = 36
     // Release signing is supplied only through ignored local properties or the
     // VERTEX_* environment variables. Never commit passwords or keystores.
+    val localSigning = Properties().apply {
+        val file = rootProject.file("signing.local.properties")
+        if (file.isFile) file.inputStream().use { load(it) }
+    }
     fun signingValue(property: String, environment: String): String? =
         (project.findProperty(property) as? String)?.takeIf { it.isNotBlank() }
+            ?: localSigning.getProperty(property)?.takeIf { it.isNotBlank() }
             ?: System.getenv(environment)?.takeIf { it.isNotBlank() }
     val releaseStoreFile = signingValue("vertexStoreFile", "VERTEX_STORE_FILE")
     val releaseStorePassword = signingValue("vertexStorePassword", "VERTEX_STORE_PASSWORD")
@@ -29,8 +36,8 @@ android {
         applicationId = "in.vertexexam.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 43
-        versionName = "2.0.21"
+        versionCode = 44
+        versionName = "2.0.22"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$productionBaseUrl\"")
         // OneSignal App IDs are public client identifiers. Keep the REST key server-side.

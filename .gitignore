@@ -17,6 +17,7 @@ Desktop.ini
 !**/.env.docker.example
 **/google-services.json
 **/local.properties
+**/signing.local.properties
 **/*.jks
 **/*.keystore
 **/*.p12

@@ -1,8 +1,8 @@
 <?php
 
 return [
-    'version' => env('APP_VERSION', '2.0.21'),
-    'release' => ['android_version_code' => 43, 'android_application_id' => 'in.vertexexam.app'],
+    'version' => env('APP_VERSION', '2.0.22'),
+    'release' => ['android_version_code' => 44, 'android_application_id' => 'in.vertexexam.app'],
     'features' => [
         'community' => false, 'vini_chat' => false, 'jobs' => false,
         'referrals' => false, 'partners' => false, 'youtube_video_v1' => false,

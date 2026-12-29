@@ -1,0 +1,5 @@
+# Copy this file to signing.local.properties and fill in your local values.
+vertexStoreFile=C:/path/to/vertexexam-upload.jks
+vertexStorePassword=YOUR_KEYSTORE_PASSWORD
+vertexKeyAlias=vertexexam-upload
+vertexKeyPassword=YOUR_KEY_PASSWORD
