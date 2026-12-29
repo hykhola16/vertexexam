@@ -120,7 +120,8 @@ async function dashboard(){
  await loadAvatar();
  if(version!==ctx.routeVersion)return;
  const progress=Array.isArray(data(0)?.progress)?data(0).progress:[],last=progress.at(-1),attemptRows=unwrapPage(data(2)).items,
-  practiceRows=unwrapPage(data(3)).items,due=Array.isArray(data(4)?.due)?data(4).due:[],weak=[];
+   practiceRows=unwrapPage(data(3)).items,due=Array.isArray(data(4)?.due)?data(4).due:[];
+  let weak=[];
  if(ctx.exam){
   const entitlement=await get('/billing/entitlement').catch(()=>null);
   if(entitlement?.premium){
