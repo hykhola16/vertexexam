@@ -176,7 +176,10 @@ final class FixedPaperWorkspace {
         $this->ensure($exam,$mock,$session);
         $reviewer=User::findOrFail($actor);
         if(!$reviewer->hasPermission('questions.review'))throw new DomainException('REVIEW_PERMISSION_REQUIRED');
-        if((int)$session->created_by===$actor)throw new DomainException('INDEPENDENT_REVIEWER_REQUIRED');
+        // A normal reviewer must be independent from the uploader. Super Admin is
+        // the explicitly trusted exception and may complete the full audited flow.
+        if((int)$session->created_by===$actor&&!$reviewer->hasRole('super_admin'))
+            throw new DomainException('INDEPENDENT_REVIEWER_REQUIRED');
         if(mb_strlen(trim($sourceReference))<8||mb_strlen(trim($notes))<25)
             throw new DomainException('VERIFICATION_EVIDENCE_AND_REVIEW_NOTES_REQUIRED');
         return DB::transaction(function()use($exam,$mock,$session,$actor,$sourceReference,$notes){
