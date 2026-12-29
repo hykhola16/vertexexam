@@ -1,7 +1,7 @@
 <?php
 namespace App\Services\Mocks;
 use App\Domain\Mocks\{BlueprintRules,FrozenPaperHash};
-use App\Models\{Exam,MockTest,MockTestQuestion,MockTestVersion,QuestionExamAssignment,ExamQuestionPatternVersion,MockFixedPaperSession};
+use App\Models\{Exam,MockTest,MockTestQuestion,MockTestVersion,QuestionExamAssignment,ExamQuestionPatternVersion,MockFixedPaperSession,User};
 use App\Services\Questions\{ApprovedQuestionPool,PatternManager};
 use App\Services\AuditWriter;
 use DomainException;
@@ -140,8 +140,11 @@ final class MockAssembler {
             $sessionId=(int)($bp->access_rules['fixed_paper_session_id']??0);
             $session=MockFixedPaperSession::whereKey($sessionId)->where('mock_test_id',$mock->id)
                 ->where('status','attached')->first();
+            $reviewer=$session?->reviewed_by?User::find((int)$session->reviewed_by):null;
+            $samePerson=$session && (int)$session->reviewed_by===(int)$session->created_by;
+            $trustedSelfReview=$samePerson && $reviewer?->hasRole('super_admin');
             if(!$session || !$session->reviewed_by || !$session->reviewed_at ||
-                (int)$session->reviewed_by===(int)$session->created_by ||
+                ($samePerson && !$trustedSelfReview) ||
                 mb_strlen(trim((string)$session->source_reference))<8)
                 throw new DomainException('INDEPENDENT_FIXED_PAPER_REVIEW_REQUIRED');
             $reviewed=$session->items()->orderBy('position')->pluck('assignment_id')->map(fn($x)=>(int)$x)->all();
