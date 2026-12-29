@@ -21,7 +21,11 @@ final class FixedPaperWorkspace {
 
     private function check(Exam $exam,MockTest $mock):void {
         $this->mocks->owns($mock,$exam);
-        if(!in_array($mock->test_type,['pyq','expert'],true))throw new DomainException('FIXED_WORKSPACE_ONLY_PYQ_EXPERT');
+        // Live mocks may also use an editorially uploaded paper. The source mode is
+        // selected in the blueprint; this workspace remains the single audited path.
+        if(!in_array($mock->test_type,['pyq','expert','live'],true))throw new DomainException('FIXED_WORKSPACE_ONLY_PYQ_EXPERT_LIVE');
+        if($mock->test_type==='live' && ($mock->blueprint?->access_rules['paper_source']??null)!=='upload')
+            throw new DomainException('LIVE_UPLOAD_SOURCE_REQUIRED');
         if($mock->status==='archived')throw new DomainException('MOCK_ARCHIVED');
         if($mock->schedule && $mock->schedule->status==='scheduled')throw new DomainException('SCHEDULED_PAPER_CHANGE_BLOCKED');
     }

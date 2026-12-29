@@ -24,6 +24,9 @@ final class MockManager {
             if((int)$locked->revision!==(int)$data['expected_revision'])throw new DomainException('STALE_MOCK_REVISION');
             if($locked->schedule && $locked->schedule->status==='scheduled')throw new DomainException('SCHEDULED_PAPER_CHANGE_BLOCKED');
             $bp=$data['blueprint'];$allocations=$data['allocations'];$manual=$data['manual_assignment_ids']??[];
+            if($locked->test_type==='live' && ($bp['access_rules']['paper_source']??'auto')==='upload'
+                && (int)($bp['question_count']??0)!==100)
+                throw new DomainException('LIVE_FIXED_PAPER_REQUIRES_100_QUESTIONS');
             BlueprintRules::validate($bp,$allocations,$manual);
             if($locked->test_type==='subject'&&count(array_unique(array_column($allocations,'exam_subject_id')))!==1)
                 throw new DomainException('SUBJECT_MOCK_NEEDS_ONE_SUBJECT');
@@ -50,7 +53,7 @@ final class MockManager {
             foreach($manual as $id){
                 if(!QuestionExamAssignment::whereKey((int)$id)->where('exam_id',$exam->id)->exists())throw new DomainException('CROSS_EXAM_MANUAL_QUESTION');
             }
-            if(in_array($locked->test_type,['pyq','expert'],true) && $locked->blueprint){
+            if(in_array($locked->test_type,['pyq','expert','live'],true) && $locked->blueprint){
                 $existing=$locked->blueprint->access_rules['fixed_paper_session_id']??null;
                 if($existing && !isset($bp['access_rules']['fixed_paper_session_id']))$bp['access_rules']['fixed_paper_session_id']=$existing;
             }

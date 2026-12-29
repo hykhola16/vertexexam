@@ -9,12 +9,12 @@ use Illuminate\Support\Facades\DB;
  */
 final class MockCooling {
     public function apply(Builder $pool,MockTest $mock,int $examId,int $lastMocks,int $days):Builder {
-        if(in_array($mock->test_type,['pyq','expert'],true)||($lastMocks===0&&$days===0))return $pool;
+        if(in_array($mock->test_type,['pyq','expert','live'],true)||($lastMocks===0&&$days===0))return $pool;
         $scope=DB::table('mock_test_versions as v')
             ->join('mock_tests as m','m.id','=','v.mock_test_id')
             ->where('v.exam_id',$examId)->where('v.mock_test_id','!=',$mock->id)
             ->whereIn('v.state',['published','superseded'])
-            ->whereNotIn('m.test_type',['pyq','expert']);
+            ->whereNotIn('m.test_type',['pyq','expert','live']);
         $versionIds=[];
         if($lastMocks>0)$versionIds=(clone $scope)->orderByDesc('v.published_at')
             ->orderByDesc('v.id')->limit($lastMocks)->pluck('v.id')->map(fn($x)=>(int)$x)->all();

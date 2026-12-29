@@ -129,7 +129,12 @@ final class MockAssembler {
         $allocations=$mock->allocations->map->only(['exam_subject_id','exam_micro_concept_id','difficulty','question_count'])->all();
         $manual=$mock->manualQuestions->pluck('assignment_id')->map(fn($v)=>(int)$v)->all();
         BlueprintRules::validate($bp->toArray(),$allocations,$manual);
-        if(in_array($mock->test_type,['pyq','expert'],true)){
+        $fixedSessionId=(int)($bp->access_rules['fixed_paper_session_id']??0);
+        if($mock->test_type==='live' && ($bp->access_rules['paper_source']??'auto')==='upload' && !$fixedSessionId)
+            throw new DomainException('LIVE_FIXED_PAPER_REVIEW_REQUIRED');
+        if(in_array($mock->test_type,['pyq','expert','live'],true)
+            && ($mock->test_type!=='live'||$fixedSessionId)
+            && ($mock->test_type!=='live'||($bp->access_rules['paper_source']??'auto')==='upload') ){
             // A legacy manual configuration cannot bypass the new independent 100-question
             // editorial sign-off. Only the exact reviewed ordered paper can be frozen.
             $sessionId=(int)($bp->access_rules['fixed_paper_session_id']??0);
