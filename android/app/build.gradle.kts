@@ -33,6 +33,8 @@ android {
         versionName = "2.0.21"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$productionBaseUrl\"")
+        // OneSignal App IDs are public client identifiers. Keep the REST key server-side.
+        buildConfigField("String", "ONESIGNAL_APP_ID", "\"20e8dc15-8c31-4dff-a5ed-3ce55f0c6a49\"")
         // SDUI-02 local preview ONLY. This is not a remote release or a production feature.
         val homePilot = (project.findProperty("vertexSduiHomePilot") as? String) == "true"
         buildConfigField("boolean", "VDAE_HOME_PILOT", homePilot.toString())
@@ -67,6 +69,7 @@ android {
                 "Release HTTPS API URL ending in / required"
             }
             buildConfigField("String", "API_BASE_URL", "\"$releaseBaseUrl\"")
+            buildConfigField("String", "ONESIGNAL_APP_ID", "\"20e8dc15-8c31-4dff-a5ed-3ce55f0c6a49\"")
             ndk {
                 debugSymbolLevel = "FULL"
             }

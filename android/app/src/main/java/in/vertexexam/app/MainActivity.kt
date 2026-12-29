@@ -99,7 +99,7 @@ class MainActivity:ComponentActivity() {
     }
     override fun onResume(){
         super.onResume()
-        (application as VertexApplication).initializePush()
+        (application as VertexApplication).requestPushPermission()
         if(updateFlowStarted)return
         resumeInterruptedImmediateUpdate()
         checkMandatoryUpdate()

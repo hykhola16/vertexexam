@@ -16,17 +16,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 @HiltAndroidApp
 class VertexApplication : Application() {
     private val pushScope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     @Volatile private var pushInitialized=false
     @Volatile private var boundExternalId:String?=null
-    @Volatile private var pushConfigFetch=false
     override fun onCreate() {
         super.onCreate()
         initializePush()
@@ -59,37 +54,21 @@ class VertexApplication : Application() {
         }
     }
 
-    /** Public App ID only is fetched from the API; the OneSignal REST key stays server-side. */
+    /** The App ID is public client configuration; the REST key remains server-side. */
     fun initializePush() {
-        if(pushConfigFetch||pushInitialized)return
-        synchronized(this){if(pushConfigFetch||pushInitialized)return;pushConfigFetch=true}
-        pushScope.launch {
-            val config=runCatching {
-                val url=URL(BuildConfig.API_BASE_URL+"system/push-config")
-                (url.openConnection() as HttpURLConnection).run {
-                    connectTimeout=5000;readTimeout=5000;requestMethod="GET"
-                    try { if(responseCode !in 200..299)null else inputStream.bufferedReader().use{JSONObject(it.readText())} }
-                    finally {disconnect()}
-                }
-            }.getOrNull()
-            val data=config?.optJSONObject("data")
-            val appId=data?.optString("app_id").orEmpty()
-            if(data?.optBoolean("enabled")!=true||!appId.matches(Regex("(?i)[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))) {
-                synchronized(this@VertexApplication){pushConfigFetch=false};return@launch
-            }
-            withContext(Dispatchers.Main) {
-                if(!pushInitialized) {
-                    runCatching { OneSignal.initWithContext(applicationContext,appId) }
-                        .onFailure { synchronized(this@VertexApplication){pushConfigFetch=false};return@withContext }
-                    pushInitialized=true
-                }
-                boundExternalId?.let { runCatching { OneSignal.login(it) } }
-                val prefs=getSharedPreferences("onesignal_push",MODE_PRIVATE)
-                if(!prefs.getBoolean("permission_prompt_requested",false)) {
-                    prefs.edit().putBoolean("permission_prompt_requested",true).apply()
-                    runCatching { OneSignal.Notifications.requestPermission(fallbackToSettings=false) }
-                }
-            }
+        if(pushInitialized)return
+        val appId=BuildConfig.ONESIGNAL_APP_ID
+        if(appId.isBlank())return
+        runCatching { OneSignal.initWithContext(applicationContext,appId) }
+            .onSuccess { pushInitialized=true }
+    }
+
+    /** Must be called while the Activity is foregrounded so Android can show the system dialog. */
+    fun requestPushPermission() {
+        initializePush()
+        if(!pushInitialized)return
+        pushScope.launch(Dispatchers.Main) {
+            runCatching { OneSignal.Notifications.requestPermission(fallbackToSettings=false) }
         }
     }
 
