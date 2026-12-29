@@ -203,6 +203,19 @@ try{const r=await api(mockUrl()+'/publish','POST',{expected_revision:S.mock.revi
 let fixedSessionId=null, fixedData=null;
 const fixedApi=id=>mockUrl()+'/fixed-sessions'+(id?'/'+id:'');
 const labelSubject=id=>S.subjects.find(x=>Number(x.id)===Number(id))?.name_hi||S.subjects.find(x=>Number(x.id)===Number(id))?.name_en||'Subject';
+function fixedQuestionMeta(item){
+ const source=item?.upload_row?.source||{},assignment=item?.assignment||{};
+ const subject=S.subjects.find(x=>Number(x.id)===Number(assignment.exam_subject_id))||S.subjects.find(x=>String(x.code||'').toLowerCase()===String(source.subject_code||'').toLowerCase());
+ const subjectKey=String(assignment.exam_subject_id||source.subject_code||source.subject_name_en||source.subject_name_hi||'unknown');
+ const subjectName=source.subject_name_hi||source.subject_name_en||subject?.name_hi||subject?.name_en||'Unmapped subject';
+ return {subjectKey,subjectName,difficulty:String(source.effective_difficulty||assignment.effective_difficulty||'unassigned').toLowerCase()};
+}
+function fixedPaperSummary(items){
+ const groups=new Map();
+ items.forEach(item=>{const m=fixedQuestionMeta(item);if(!groups.has(m.subjectKey))groups.set(m.subjectKey,{name:m.subjectName,total:0,easy:0,medium:0,hard:0,unassigned:0});const g=groups.get(m.subjectKey);g.total++;g[m.difficulty]=(g[m.difficulty]||0)+1;});
+ const rows=[...groups.entries()].map(([key,g])=>({key,...g}));
+ return `<section class="mock-panel fixed-summary"><div class="mock-headrow"><h3>Subject-wise Question Summary</h3><strong>${rows.length} Subject${rows.length===1?'':'s'} · ${items.length} Questions</strong></div><div class="fixed-summary-grid">${rows.map(g=>`<article class="fixed-summary-card"><strong>${esc(g.name)}</strong><span>${g.total} Questions</span><small>Easy: ${g.easy||0} · Medium: ${g.medium||0} · Hard: ${g.hard||0}${g.unassigned?` · Unassigned: ${g.unassigned}`:''}</small></article>`).join('')}</div><label class="fixed-subject-filter">View Questions by Subject<select id="fixed-subject-filter"><option value="">All Subjects (${items.length})</option>${rows.map(g=>`<option value="${esc(g.key)}">${esc(g.name)} (${g.total})</option>`).join('')}</select></label></section>`;
+}
 function fixedStem(item){return item.upload_row?.source?.stem_hi||item.upload_row?.source?.stem_en||item.assignment?.revision?.stem_hi||item.assignment?.revision?.stem_en||'Question';}
 async function renderFixed(){
  if(!['pyq','expert'].includes(S.mock.test_type)){
@@ -232,14 +245,15 @@ async function loadFixedDetail(){
  $('fixed-detail').innerHTML=`<section class="mock-panel"><div class="mock-headrow"><h3>Paper #${session.id} — ${esc(session.status)}</h3><strong class="mock-count">${count} / ${target}</strong></div>
  <progress value="${count}" max="100" style="width:100%;height:12px"></progress>
  <p class="fine">Missing ${Math.max(0,100-count)} Questions · ${issueCount} rows need correction · Keep unique canonical Questions. Removing an item here never deletes it from Central Question Bank.</p>
+ ${fixedPaperSummary(items)}
  ${issueCount?`<div class="mock-warning">${issueCount} upload rows contain validation errors. Open Edit & Recheck to correct them. Publish remains blocked.</div>`:''}
  <div class="mock-buttons">${editable?'<button type="button" class="btn ghost" id="fixed-add-new">+ Write / Add Question</button><button type="button" class="btn ghost" id="fixed-pick">+ Pick from Central Bank</button>':''}
  ${editable?`<button type="button" class="btn primary" id="fixed-import" ${count!==100||issueCount?'disabled':''}>Import/Link 100 into Central Bank</button>`:''}</div>
  <div id="fixed-add-zone"></div><div id="fixed-bank-zone"></div></section>
  <section class="mock-panel"><h3>Question Preview — ${count} Items</h3><div id="fixed-list" class="fixed-list">
- ${items.map((item,index)=>{const row=item.upload_row,approved=item.assignment;
+ ${items.map((item,index)=>{const row=item.upload_row,approved=item.assignment,meta=fixedQuestionMeta(item);
  const source=row?.source||{},re=approved?.revision||{};const opts=Array.isArray(source.options)?source.options:[];
- return `<article class="fixed-item"><div class="mock-headrow"><strong>${index+1}. ${esc(fixedStem(item))}</strong><span class="mock-pill">${esc(row?.status||approved?.status||'linked')}</span></div>
+ return `<article class="fixed-item" data-fixed-subject="${esc(meta.subjectKey)}"><div class="mock-headrow"><strong>${index+1}. ${esc(fixedStem(item))}</strong><span class="mock-pill">${esc(meta.subjectName)} · ${esc(meta.difficulty)} · ${esc(row?.status||approved?.status||'linked')}</span></div>
  <p class="fine">${esc((row?.errors||[]).join(', '))}</p>
  <details><summary>Options, Answer and Explanation</summary><div class="fixed-answers">${['A','B','C','D','E'].slice(0,S.pattern?.answer_choice_count||4).map(k=>{
  const o=opts.find(x=>x.label===k)||re.options?.find(x=>x.label===k)||{};
@@ -254,6 +268,7 @@ async function loadFixedDetail(){
  const itemById=id=>items.find(i=>i.id===Number(id));
  if($('fixed-add-new'))$('fixed-add-new').onclick=()=>fixedEditor(null);
  if($('fixed-pick'))$('fixed-pick').onclick=()=>showFixedBank(1).catch(fail);
+ if($('fixed-subject-filter'))$('fixed-subject-filter').onchange=e=>document.querySelectorAll('#fixed-list .fixed-item').forEach(item=>{item.hidden=Boolean(e.target.value&&item.dataset.fixedSubject!==e.target.value);});
  document.querySelectorAll('#fixed-detail [data-edit]').forEach(b=>b.onclick=()=>fixedEditor(itemById(b.dataset.edit)));
  document.querySelectorAll('#fixed-detail [data-remove]').forEach(b=>b.onclick=async()=>{
   if(!confirm('Remove this Question from this Mock draft? Central Bank is not deleted.'))return;
