@@ -3,7 +3,9 @@ import {api,get,post,put,patch,del,segment,unwrapPage,setToken,hasToken,setUnaut
 import {esc,label,printable,bilingual,StudentPlayer} from './student-player.js?v=20261224-1';
 import {mountAddress} from './student-address.js';
 const root=document.querySelector('#root'),toast=document.querySelector('#toast');
-const displayDateTime=value=>window.VertexDateTime.format(value);
+// A malformed optional timestamp must not prevent the complete Home dashboard
+// from rendering. API records can legitimately have a null start/finalized time.
+const displayDateTime=value=>{try{return window.VertexDateTime?.format(value)||'—';}catch{return '—';}};
 const safePrefs={getItem(key){try{return localStorage.getItem(key);}catch{return null;}},setItem(key,value){try{localStorage.setItem(key,value);}catch{/* private mode */}}};
 const ctx={user:null,exams:[],registrationExams:[],registrationCatalogLoaded:false,practicePreset:null,exam:null,lang:safePrefs.getItem('vx_lang')==='hi'?'hi':'en',theme:safePrefs.getItem('vx_theme')==='dark'?'dark':'light',flow:null,player:null,routeVersion:0,pending:false,reviewTexts:new Map(),reviewTimers:[],leaderboardAttempt:null,leaderboardRows:[],historyFilter:'all',historyRows:[],historyType:'all',historyPeriod:'30',historyExamScope:'current',historySort:'newest',historySummaryRows:null,historySummaryKey:'',historyFetchVersion:0,avatarUrl:null};
 const H=(key,values)=>window.VXHome.text(ctx.lang,key,values);
@@ -117,13 +119,13 @@ async function dashboard(){
  if(version!==ctx.routeVersion)return;
  await loadAvatar();
  if(version!==ctx.routeVersion)return;
- const progress=data(0)?.progress||[],last=progress.at(-1),attemptRows=unwrapPage(data(2)).items,
-  practiceRows=unwrapPage(data(3)).items,due=data(4)?.due||[],weak=[];
+ const progress=Array.isArray(data(0)?.progress)?data(0).progress:[],last=progress.at(-1),attemptRows=unwrapPage(data(2)).items,
+  practiceRows=unwrapPage(data(3)).items,due=Array.isArray(data(4)?.due)?data(4).due:[],weak=[];
  if(ctx.exam){
   const entitlement=await get('/billing/entitlement').catch(()=>null);
   if(entitlement?.premium){
    const priority=await get(epath('weakness/priorities')).catch(()=>null);
-   weak=priority?.data?.priorities||[];
+   weak=Array.isArray(priority?.data?.priorities)?priority.data.priorities:[];
   }
  }
  const active=attemptRows.filter(x=>['active','paused'].includes(String(x.status||'')));

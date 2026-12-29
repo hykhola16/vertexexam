@@ -64,7 +64,10 @@ final class TestResultController extends Controller {
         if(isset($d['exam_id']))$q->where('exam_id',$d['exam_id']);
         $page=$q->orderByDesc('id')->paginate($d['per_page']??20);
         $page->getCollection()->transform(function($res){
-            $attempt=TestAttempt::whereKey($res->attempt_id)->firstOrFail();
+            // A legacy/cancelled result can outlive its attempt. Do not let one
+            // orphaned row break the complete student result history response.
+            $attempt=TestAttempt::whereKey($res->attempt_id)->first();
+            if(!$attempt)return ['attempt_id'=>$res->attempt_id,'status'=>'attempt_unavailable'];
             return $this->engine->visible($attempt,'result')?$this->engine->summary($res):
                 ['attempt_id'=>$res->attempt_id,'status'=>'result_pending_release'];
         });
@@ -77,7 +80,10 @@ final class TestResultController extends Controller {
         if(isset($d['exam_id']))$q->where('exam_id',$d['exam_id']);
         $results=$q->orderByDesc('id')->limit($limit)->get();$progress=[];
         foreach($results as $result){
-            $a=TestAttempt::findOrFail($result->attempt_id);
+            // Keep analytics available even when historical data contains an
+            // orphaned test_results row.
+            $a=TestAttempt::find($result->attempt_id);
+            if(!$a)continue;
             if(!$this->engine->visible($a,'result'))continue;
             $summary=$this->engine->summary($result);
             $progress[]=['attempt_id'=>$result->attempt_id,'exam_id'=>$result->exam_id,
